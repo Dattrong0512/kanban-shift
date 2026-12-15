@@ -11,9 +11,14 @@ namespace KanbanShift.Infrastructure.Security;
 /// 3. Origin must match exactly for every mutation and for SignalR (negotiate + WebSocket).
 /// 4. /api and /hubs require the session cookie (except the auth exchange/session probe).
 /// 5. Mutations on /api also require X-CSRF-Token bound to the session (defense in depth).
+/// 6. The Agent MCP Proxy (/mcp/agent) never accepts browser requests (any Origin is rejected) and needs a per-session
+///    bearer token instead of the cookie (D14).
 /// </summary>
-public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint endpoint, SessionStore sessions, InstanceIdentity identity)
+public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint endpoint, SessionStore sessions, InstanceIdentity identity,
+    AgentTokens agentTokens)
 {
+    public const string AgentPath = "/mcp/agent";
+
     public const string CsrfHeader = "X-CSRF-Token";
 
     public async Task InvokeAsync(HttpContext ctx)
@@ -28,6 +33,12 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
         }
 
         ApplyHeaders(ctx, endpoint);
+
+        if (path.StartsWithSegments(AgentPath, StringComparison.OrdinalIgnoreCase))
+        {
+            await HandleAgentAsync(ctx).ConfigureAwait(false);
+            return;
+        }
 
         var isApi = path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
         var isHub = path.StartsWithSegments("/hubs", StringComparison.OrdinalIgnoreCase);
@@ -62,6 +73,29 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
             }
         }
 
+        await next(ctx).ConfigureAwait(false);
+    }
+
+    private async Task HandleAgentAsync(HttpContext ctx)
+    {
+        var req = ctx.Request;
+        if (req.Headers.ContainsKey("Origin") || ctx.WebSockets.IsWebSocketRequest)
+        {
+            await Reject(ctx, StatusCodes.Status403Forbidden, "browser requests are not allowed").ConfigureAwait(false);
+            return;
+        }
+
+        var header = req.Headers.Authorization.ToString();
+        var token = header.StartsWith("Bearer ", StringComparison.Ordinal) ? header["Bearer ".Length..].Trim() : null;
+        var grant = agentTokens.Validate(token);
+        if (grant is null)
+        {
+            ctx.Response.Headers.WWWAuthenticate = "Bearer";
+            await Reject(ctx, StatusCodes.Status401Unauthorized, "invalid or expired agent token").ConfigureAwait(false);
+            return;
+        }
+
+        ctx.Items[typeof(AgentGrant)] = grant;
         await next(ctx).ConfigureAwait(false);
     }
 

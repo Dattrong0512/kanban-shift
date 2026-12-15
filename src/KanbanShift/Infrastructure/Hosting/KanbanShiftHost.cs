@@ -59,6 +59,8 @@ public static class KanbanShiftHost
         s.AddSingleton(_ => new CredentialStore());
         s.AddSingleton<LocalEndpoint>();
         s.AddSingleton<BootstrapTokens>();
+        s.AddSingleton<AgentTokens>();
+        s.AddHttpContextAccessor();
         s.AddSingleton<SessionStore>();
         s.AddSingleton(sp => new BrowserLauncher(sp.GetRequiredService<BootstrapTokens>(), sp.GetRequiredService<LocalEndpoint>(), options.BrowserOpener));
         s.AddSingleton(new ExternalBrowser(options.BrowserOpener));
@@ -118,12 +120,14 @@ public static class KanbanShiftHost
         foreach (var m in modules)
         {
             m.MapEndpoints(api);
+            m.MapRootEndpoints(app);
         }
 
         // SPA fallback for client-side routes (never for /api or /hubs).
         app.MapFallback(async ctx =>
         {
-            if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/hubs") || !HttpMethods.IsGet(ctx.Request.Method))
+            if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/hubs") || ctx.Request.Path.StartsWithSegments("/mcp")
+                || !HttpMethods.IsGet(ctx.Request.Method))
             {
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;

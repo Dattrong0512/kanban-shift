@@ -11,4 +11,9 @@ public interface IAppModule
 {
     void ConfigureServices(IServiceCollection services);
     void MapEndpoints(IEndpointRouteBuilder api);
+
+    /// <summary>Endpoints outside /api (e.g. the Agent MCP Proxy). Most modules have none.</summary>
+    void MapRootEndpoints(IEndpointRouteBuilder app)
+    {
+    }
 }

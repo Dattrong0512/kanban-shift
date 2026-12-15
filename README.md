@@ -102,7 +102,7 @@ Legend: ✅ done · 🚧 in progress · 🗓️ planned
 | **Jira** | Atlassian Remote MCP client: OAuth 2.1 (DCR + PKCE, loopback) or API token, tokens in Credential Manager, rate-limit aware | ✅ |
 | | JQL search with paging, import to Backlog, refresh: new ticket version only when title/description/AC change | ✅ |
 | | AC from a custom field or a description heading (Vietnamese-aware), stable `AC-n` ids with added/changed/removed state | ✅ |
-| | Read-only MCP proxy for agents (strict allowlist, per-session bearer token) | 🗓️ M3 |
+| | Read-only MCP proxy for agents at `/mcp/agent`: per-session bearer token, allowlist by tool and `executeRead` operation, forced compact/evidence views, redacted and size-limited output labelled as untrusted | ✅ |
 | **Agents** | Claude Code and Codex adapters, subscription and API-key profiles | 🗓️ M4 |
 | | Streaming chat, steering, cancel/resume, replay after reload | 🗓️ M4 |
 | | Three-level permission policy with in-app approval requests | 🗓️ M4 |
@@ -251,6 +251,9 @@ KanbanShift runs a local web server, so it treats the browser as an untrusted ne
 - Strict CSP (`default-src 'self'`, no inline script/style, no `data:` fonts), `frame-ancestors 'none'`, `no-referrer`.
 - Single-instance Named Mutex and a current-user-only Named Pipe that can only ask the instance to open a tab — it
   never returns a token.
+- **Agents never get your Atlassian token.** They talk to the read-only Agent MCP Proxy (`/mcp/agent`) with a random
+  per-session bearer token (only its hash is kept in memory). Requests carrying an `Origin` header are refused, write and
+  discovery tools are never exposed, and every result is redacted, truncated and marked as untrusted data.
 - Credentials live in **Windows Credential Manager**, never in the database or config files; tokens, cookies,
   `Authorization` headers and API keys are redacted from logs. Agent child processes get a scrubbed environment.
 
@@ -276,7 +279,7 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 | Phase 0 | Verification PoCs: Claude Code, Codex, Atlassian MCP, packaging, process, fingerprint | ✅ |
 | **M1 Foundation** | Host, security, SQLite, events/outbox/jobs, process manager, credentials, app shell | ✅ |
 | M2 Projects & Git | Projects, branches, diff, commit/push, fingerprint, worktree API ✅ · BeforeTicketStart dialog (needs tickets) | 🚧 |
-| M3 Jira MCP | MCP client, Jira connection, import/refresh, AC parser, board + ticket panel ✅ · agent MCP proxy | 🚧 |
+| **M3 Jira MCP** | MCP client, Jira connection, import/refresh, AC parser, board + ticket panel, agent MCP proxy | ✅ |
 | M4 Providers & Chat | Claude Code / Codex adapters, sessions, streaming chat, approvals | 🗓️ |
 | M5+ Workflow | State machine, review gates, verification, delivery | 🗓️ |
 | Phase 2 | Memory, ticket watcher, versions, more providers | 🗓️ |

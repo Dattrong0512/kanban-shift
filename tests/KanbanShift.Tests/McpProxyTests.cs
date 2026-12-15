@@ -1,0 +1,207 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using KanbanShift.Infrastructure.Security;
+using KanbanShift.Modules.McpProxy;
+using KanbanShift.Modules.McpProxy.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace KanbanShift.Tests;
+
+public class McpProxyTests
+{
+    private static async Task<McpClient> ConnectAgentAsync(IssueTrackingTests.Ctx ctx, AgentMcpAccess access)
+    {
+        var transport = new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = access.Endpoint,
+            AdditionalHeaders = new Dictionary<string, string>
+            {
+                ["Authorization"] = "Bearer " + access.BearerToken,
+            },
+        });
+        return await McpClient.CreateAsync(transport);
+    }
+
+    private static string Text(CallToolResult r) => string.Join("\n", r.Content.OfType<TextContentBlock>().Select(b => b.Text));
+
+    private static async Task<(IssueTrackingTests.Ctx Ctx, AgentMcpAccess Access, IAgentMcpProxy Proxy)> SetupAsync(string? ticketId = null,
+        string projectId = "p-test")
+    {
+        var ctx = await IssueTrackingTests.SetupAsync();
+        await ctx.ConnectAsync();
+        var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
+        return (ctx, proxy.Grant("session-1", projectId, ticketId), proxy);
+    }
+
+    [Fact]
+    public async Task Requires_bearer_token_rejects_browsers_and_revokes()
+    {
+        var (ctx, access, proxy) = await SetupAsync();
+        await using var _ = ctx;
+        using var http = new HttpClient();
+
+        using var anonymous = await http.PostAsJsonAsync(access.Endpoint, new { jsonrpc = "2.0", id = 1, method = "ping" });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.Equal("Bearer", anonymous.Headers.WwwAuthenticate.ToString());
+
+        using var fromBrowser = new HttpRequestMessage(HttpMethod.Post, access.Endpoint)
+        {
+            Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method = "ping" }),
+        };
+        fromBrowser.Headers.Add("Authorization", "Bearer " + access.BearerToken);
+        fromBrowser.Headers.Add("Origin", ctx.F.Origin);
+        using var browserRes = await http.SendAsync(fromBrowser);
+        Assert.Equal(HttpStatusCode.Forbidden, browserRes.StatusCode);
+
+        // A browser session cookie is not an agent credential.
+        var (cookie, csrf) = await ctx.F.LoginAsync();
+        using var withCookie = new HttpRequestMessage(HttpMethod.Post, access.Endpoint)
+        {
+            Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method = "ping" }),
+        };
+        withCookie.Headers.Add("Cookie", cookie);
+        withCookie.Headers.Add(LocalSecurityMiddleware.CsrfHeader, csrf);
+        using var cookieRes = await http.SendAsync(withCookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, cookieRes.StatusCode);
+
+        await using (var client = await ConnectAgentAsync(ctx, access))
+        {
+            Assert.NotEmpty(await client.ListToolsAsync());
+        }
+
+        Assert.Equal(1, proxy.Revoke("session-1"));
+        await Assert.ThrowsAnyAsync<Exception>(async () => await ConnectAgentAsync(ctx, access));
+    }
+
+    [Fact]
+    public async Task Lists_only_allowlisted_read_tools_and_blocks_the_rest()
+    {
+        var (ctx, access, _) = await SetupAsync();
+        await using var _ = ctx;
+        await using var client = await ConnectAgentAsync(ctx, access);
+
+        var names = (await client.ListToolsAsync()).Select(t => t.Name).ToHashSet();
+        Assert.Contains("getJiraIssue", names);
+        Assert.Contains("searchJiraIssuesUsingJql", names);
+        Assert.Contains("executeRead", names);
+        Assert.Contains(AgentMcpHandlers.TicketContextTool, names);
+        foreach (var hidden in new[] { "discover", "executeWrite", "executeDestructive", "search", "atlassianUserInfo" })
+        {
+            Assert.DoesNotContain(hidden, names);
+        }
+
+        var write = await client.CallToolAsync("executeWrite", new Dictionary<string, object?> { ["name"] = "createJiraIssue" });
+        Assert.True(write.IsError);
+        Assert.Contains("not available to agents", Text(write), StringComparison.Ordinal);
+
+        var badOperation = await client.CallToolAsync("executeRead", new Dictionary<string, object?> { ["name"] = "transitionJiraIssue" });
+        Assert.True(badOperation.IsError);
+
+        var changelog = await client.CallToolAsync("executeRead", new Dictionary<string, object?>
+        {
+            ["name"] = "listJiraIssueChangelogs",
+            ["inputs"] = new { issueIdOrKey = "PROJ-1" },
+        });
+        Assert.NotEqual(true, changelog.IsError);
+
+        var forwarded = ctx.Fake.Calls.Select(c => c.Tool).ToList();
+        Assert.DoesNotContain("executeWrite", forwarded);
+        Assert.Single(forwarded, t => t == "executeRead");
+    }
+
+    [Fact]
+    public async Task Forces_views_clamps_pages_drops_unknown_arguments_and_labels_output()
+    {
+        var (ctx, access, _) = await SetupAsync();
+        await using var _ = ctx;
+        var secret = FakeAtlassianMcp.Token;
+        ctx.Fake.AddIssue("PROJ-1", "Big", new string('x', 30_000) + " token=" + secret);
+        await using var client = await ConnectAgentAsync(ctx, access);
+
+        var issue = await client.CallToolAsync("getJiraIssue", new Dictionary<string, object?>
+        {
+            ["issueIdOrKey"] = "PROJ-1",
+            ["view"] = "full",
+            ["expand"] = "renderedFields",
+            ["cloudId"] = "someone-elses-site",
+        });
+        Assert.NotEqual(true, issue.IsError);
+        var text = Text(issue);
+        Assert.StartsWith("[source: getJiraIssue PROJ-1 · untrusted data", text, StringComparison.Ordinal);
+        Assert.Contains("[truncated by KanbanShift:", text, StringComparison.Ordinal);
+        Assert.True(text.Length < AgentMcpHandlers.MaxOutputChars + 300);
+
+        var call = ctx.Fake.Calls.Last(c => c.Tool == "getJiraIssue");
+        Assert.Equal("evidence", call.Args.GetProperty("view").GetString());
+        Assert.Equal("cloud-1", call.Args.GetProperty("cloudId").GetString());
+        Assert.False(call.Args.TryGetProperty("expand", out JsonElement _));
+
+        var search = await client.CallToolAsync("searchJiraIssuesUsingJql", new Dictionary<string, object?>
+        {
+            ["jql"] = "project = PROJ",
+            ["maxResults"] = 500,
+            ["view"] = "full",
+        });
+        Assert.NotEqual(true, search.IsError);
+        var searchCall = ctx.Fake.Calls.Last(c => c.Tool == "searchJiraIssuesUsingJql");
+        Assert.Equal(50, searchCall.Args.GetProperty("maxResults").GetInt32());
+        Assert.Equal("compact", searchCall.Args.GetProperty("view").GetString());
+
+        // The secret in the issue body is redacted (the API token is registered with the redactor on use).
+        ctx.Fake.AddIssue("PROJ-2", "Leak", "token=" + secret);
+        var leak = await client.CallToolAsync("getJiraIssue", new Dictionary<string, object?> { ["issueIdOrKey"] = "PROJ-2" });
+        Assert.DoesNotContain(secret, Text(leak), StringComparison.Ordinal);
+
+        var missing = await client.CallToolAsync("getJiraIssue", new Dictionary<string, object?> { ["issueIdOrKey"] = "PROJ-404" });
+        Assert.True(missing.IsError);
+        var noArgs = await client.CallToolAsync("getJiraIssue", new Dictionary<string, object?>());
+        Assert.True(noArgs.IsError);
+        Assert.Contains("issueIdOrKey", Text(noArgs), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ticket_context_returns_the_bound_ticket_with_ac_ids()
+    {
+        var ctx = await IssueTrackingTests.SetupAsync();
+        await using var _ = ctx;
+        using var repo = await GitTestRepo.CreateAsync();
+        await ctx.ConnectAsync();
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+        ctx.Fake.AddIssue("PROJ-9", "Checkout", "Pay.\n\n## Acceptance Criteria\n- Card payments work\n- Receipt is emailed\n");
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new { issueKeys = new[] { "PROJ-9" } });
+        var ticketId = imported[0].GetProperty("ticketId").GetString();
+
+        var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
+        await using var client = await ConnectAgentAsync(ctx, proxy.Grant("s-9", projectId, ticketId));
+        var context = Text(await client.CallToolAsync(AgentMcpHandlers.TicketContextTool));
+        Assert.Contains("PROJ-9 (version 1): Checkout", context, StringComparison.Ordinal);
+        Assert.Contains("- AC-1: Card payments work", context, StringComparison.Ordinal);
+        Assert.Contains("- AC-2: Receipt is emailed", context, StringComparison.Ordinal);
+
+        await using var otherProject = await ConnectAgentAsync(ctx, proxy.Grant("s-10", "another-project", ticketId));
+        Assert.True((await otherProject.CallToolAsync(AgentMcpHandlers.TicketContextTool)).IsError);
+    }
+
+    [Fact]
+    public void Agent_tokens_expire_and_are_unguessable()
+    {
+        var time = new ManualTime(DateTimeOffset.UtcNow);
+        var tokens = new AgentTokens(time);
+        var a = tokens.Issue("s1", "p1", "t1", TimeSpan.FromMinutes(5));
+        var b = tokens.Issue("s1", "p1", null);
+        Assert.NotEqual(a, b);
+        Assert.StartsWith(AgentTokens.Prefix, a, StringComparison.Ordinal);
+        Assert.Equal("t1", tokens.Validate(a)!.TicketId);
+        Assert.Null(tokens.Validate(a + "x"));
+        Assert.Null(tokens.Validate("Bearer " + a));
+        time.Advance(TimeSpan.FromMinutes(6));
+        Assert.Null(tokens.Validate(a));
+        Assert.NotNull(tokens.Validate(b));
+        Assert.Equal(1, tokens.Revoke("s1"));
+        Assert.Null(tokens.Validate(b));
+    }
+}
