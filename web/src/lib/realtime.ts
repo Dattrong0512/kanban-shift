@@ -173,3 +173,30 @@ export function useGitChanged(rt: Realtime | null, projectId: string | null, onC
     }
   }, [rt, projectId, onChange])
 }
+
+/**
+ * Calls `onEvent` when a batch contains one of `types`. With a project id, joins that project's group and only
+ * reacts to its events; without one, listens to global events (e.g. JiraConnectionChanged).
+ */
+export function useRealtimeEvents(rt: Realtime | null, types: readonly string[], projectId: string | null, onEvent: () => void) {
+  const key = types.join('|')
+
+  useEffect(() => {
+    if (!rt) {
+      return undefined
+    }
+
+    const wanted = new Set(key.split('|'))
+    const leave = projectId ? rt.subscribeProject(projectId) : undefined
+    const unsubscribe = rt.subscribe((batch) => {
+      if (batch.some((e) => wanted.has(e.type) && (!projectId || e.projectId === projectId))) {
+        onEvent()
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      leave?.()
+    }
+  }, [rt, key, projectId, onEvent])
+}

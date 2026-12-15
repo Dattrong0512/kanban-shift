@@ -46,11 +46,11 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] Cảnh báo repo nằm trong OneDrive/Dropbox khi Add Project.
 
 ### Jira (MCP-first, D13)
-- [ ] Shared MCP Client (C# MCP SDK, Streamable HTTP, OAuth/API token).
-- [ ] `IIssueTrackerAdapter` + `JiraMcpAdapter`: connect/test, select project, search/filter, ticket details, AC, comments, linked issues, import, refresh.
+- [x] Shared MCP Client (C# MCP SDK, Streamable HTTP, OAuth/API token) — `JiraGateway`: OAuth DCR+PKCE loopback, API token Basic, token set trong Credential Manager (chia phần), rate limit X-Ratelimit/Retry-After.
+- [ ] `IIssueTrackerAdapter` + `JiraMcpAdapter`: connect/test, select project, search/filter, ticket details, AC, comments, linked issues, import, refresh. — **xong** connect/test/site, project key, JQL search phân trang, evidence view, comments API, import/refresh + version theo hash; còn linked issues và hiển thị comment.
 - [ ] KanbanShift MCP Proxy (D14): endpoint `/mcp/agent` trên loopback, bearer token theo session, allowlist read-only, log/redact/cache/source reference; sinh MCP config tạm + strict mode khi spawn agent.
 - [ ] Write-back lên Jira chỉ qua UI, có xác nhận người dùng.
-- [ ] AC extraction (D30): cấu hình nguồn AC theo project (custom field / heading), parser xác định, ID `AC-<n>` ổn định theo hash qua versions; Explain đề xuất khi thiếu → `AwaitingUser` → người dùng xác nhận; chặn Plan khi chưa có AC.
+- [ ] AC extraction (D30) — **xong phần parser + ID**: cấu hình nguồn AC theo project (custom field / heading), parser xác định, ID `AC-<n>` ổn định theo hash qua versions; **còn (M5)**: Explain đề xuất khi thiếu → `AwaitingUser` → người dùng xác nhận; chặn Plan khi chưa có AC.
 
 ### Providers & Sessions
 - [ ] Provider adapter: Claude Code, Codex — capability declaration, detect install/login status, Subscription / API Key profile.

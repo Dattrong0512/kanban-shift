@@ -91,6 +91,46 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         return DeleteTarget(target);
     }
 
+    /// <summary>Deletes every credential under this store's prefix (test isolation and "forget all").</summary>
+    /// <returns>Number of credentials deleted.</returns>
+    public int DeleteAll()
+    {
+        if (!CredEnumerateW(targetPrefix + "/*", 0, out var count, out var list))
+        {
+            var err = Marshal.GetLastPInvokeError();
+            return err == ERROR_NOT_FOUND ? 0 : throw new Win32Exception(err);
+        }
+
+        var targets = new List<string>();
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var item = Marshal.ReadIntPtr(list, i * IntPtr.Size);
+                var cred = Marshal.PtrToStructure<CREDENTIALW>(item);
+                if (Marshal.PtrToStringUni(cred.TargetName) is { } name)
+                {
+                    targets.Add(name);
+                }
+            }
+        }
+        finally
+        {
+            CredFree(list);
+        }
+
+        var deleted = 0;
+        foreach (var target in targets)
+        {
+            if (DeleteTarget(target))
+            {
+                deleted++;
+            }
+        }
+
+        return deleted;
+    }
+
     private const string ChunkMarker = "\u0000kanbanshift-parts:";
 
     private static string PartTarget(string target, int index) => $"{target}#{index}";
@@ -224,6 +264,10 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CredDeleteW(string target, int type, uint flags);
+
+    [LibraryImport("advapi32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CredEnumerateW(string filter, uint flags, out int count, out nint credentials);
 
     [LibraryImport("advapi32.dll")]
     private static partial void CredFree(nint buffer);

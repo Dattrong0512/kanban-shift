@@ -48,6 +48,12 @@ public class CredentialStoreTests
 
         Assert.Null(store.Read("oauth", "c1"));
         Assert.Null(store.Read("oauth", "c1#1"));
+
+        store.Write("a", "1", "x");
+        store.Write("b", "2", big);
+        Assert.Equal(1 + 1 + (System.Text.Encoding.UTF8.GetByteCount(big) + 2559) / 2560, store.DeleteAll());
+        Assert.Null(store.Read("b", "2"));
+        Assert.Equal(0, store.DeleteAll());
     }
 }
 

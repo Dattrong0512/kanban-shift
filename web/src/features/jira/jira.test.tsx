@@ -1,0 +1,197 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Board } from '../board/Board'
+import { TicketPanel } from '../tickets/TicketPanel'
+import { JiraView } from './JiraView'
+import type { JiraConnection, TicketCard, TicketDetail } from '../../lib/jira'
+import type { Project } from '../../lib/types'
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+afterEach(() => vi.unstubAllGlobals())
+
+const project: Project = {
+  id: 'p1',
+  name: 'shop',
+  repoPath: 'C:\\src\\shop',
+  currentBranch: 'main',
+  inSyncedFolder: false,
+  createdAt: 0,
+  lastOpenedAt: null,
+}
+
+const disconnected: JiraConnection = {
+  status: 'disconnected',
+  authKind: null,
+  accountEmail: null,
+  cloudId: null,
+  siteUrl: null,
+  sites: [],
+  authorizeUrl: null,
+  error: null,
+  lastTestedAt: null,
+}
+
+const connected: JiraConnection = {
+  ...disconnected,
+  status: 'connected',
+  authKind: 'apiToken',
+  accountEmail: 'dev@example.com',
+  cloudId: 'c1',
+  siteUrl: 'https://acme.atlassian.net',
+  sites: [{ cloudId: 'c1', name: 'acme', url: 'https://acme.atlassian.net' }],
+}
+
+const card = (over: Partial<TicketCard> = {}): TicketCard => ({
+  id: 't1',
+  issueKey: 'PROJ-1',
+  title: 'Sign in',
+  type: 'Story',
+  priority: 'Medium',
+  labels: [],
+  jiraStatus: 'To Do',
+  column: 'backlog',
+  substate: null,
+  version: 1,
+  acCount: 3,
+  acFound: true,
+  lastActivityAt: 0,
+  ...over,
+})
+
+describe('Board', () => {
+  it('places cards in their column and flags missing AC with text', () => {
+    const onSelect = vi.fn()
+    render(<Board tickets={[card(), card({ id: 't2', issueKey: 'PROJ-2', title: 'Spike', acFound: false, acCount: 0, version: 2 })]} onSelect={onSelect} />)
+    expect(screen.getByLabelText('2 tickets')).toBeInTheDocument()
+    expect(screen.getByText('3 AC')).toBeInTheDocument()
+    expect(screen.getByText('No AC')).toBeInTheDocument()
+    expect(screen.getByText('v2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'PROJ-1 Sign in' }))
+    expect(onSelect).toHaveBeenCalledWith('t1')
+  })
+})
+
+describe('JiraView', () => {
+  it('offers Atlassian sign-in and API token when disconnected', async () => {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+
+        if (url === '/api/jira/connection/oauth') {
+          return Promise.resolve(json({ ...disconnected, status: 'connecting', authorizeUrl: 'https://auth.atlassian.com/authorize?x=1' }))
+        }
+
+        if (url === '/api/jira/connection') {
+          return Promise.resolve(json(disconnected))
+        }
+
+        return Promise.resolve(json({ jiraProjectKey: null, acSource: { kind: 'heading', headings: ['AC'] } }))
+      }),
+    )
+    render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Use an API token/ }))
+    expect(screen.getByLabelText('API token')).toHaveAttribute('type', 'password')
+    fireEvent.click(screen.getByRole('button', { name: /Connect with Atlassian/ }))
+    expect(await screen.findByRole('link', { name: /Open sign-in page/ })).toHaveAttribute('rel', 'noreferrer noopener')
+    expect(calls).toContain('POST /api/jira/connection/oauth')
+  })
+
+  it('searches with the project JQL and imports selected issues', async () => {
+    const bodies: Record<string, unknown> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.body) {
+          bodies[url] = JSON.parse(init.body as string)
+        }
+
+        if (url === '/api/jira/connection') {
+          return Promise.resolve(json(connected))
+        }
+
+        if (url === '/api/projects/p1/jira') {
+          return Promise.resolve(json({ jiraProjectKey: 'PROJ', acSource: { kind: 'heading', headings: ['AC'] } }))
+        }
+
+        if (url === '/api/jira/search') {
+          return Promise.resolve(
+            json({
+              issues: [
+                { key: 'PROJ-1', summary: 'Sign in', status: 'To Do', issueType: 'Story', priority: null, updated: null },
+                { key: 'PROJ-2', summary: 'Export', status: 'Done', issueType: 'Task', priority: null, updated: null },
+              ],
+              nextPageToken: 'n1',
+              isLast: false,
+            }),
+          )
+        }
+
+        return Promise.resolve(json([{ issueKey: 'PROJ-2', outcome: 'imported', ticketId: 't2', version: 1, error: null, errorCode: null }]))
+      }),
+    )
+    render(<JiraView project={project} realtime={null} importedKeys={new Set(['PROJ-1'])} />)
+    const jql = await screen.findByLabelText('JQL')
+    expect(jql).toHaveValue('project = PROJ AND statusCategory != Done ORDER BY updated DESC')
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText('Export')).toBeInTheDocument()
+    expect(screen.getByText('on board')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select PROJ-2'))
+    fireEvent.click(screen.getByRole('button', { name: /Import 1 to Backlog/ }))
+    expect(await screen.findByText('Imported')).toBeInTheDocument()
+    expect(bodies['/api/projects/p1/tickets/import']).toEqual({ issueKeys: ['PROJ-2'] })
+  })
+})
+
+describe('TicketPanel', () => {
+  it('shows AC keys with change state as icon + text and refreshes', async () => {
+    const detail: TicketDetail = {
+      id: 't1',
+      projectId: 'p1',
+      issueKey: 'PROJ-1',
+      title: 'Sign in',
+      type: 'Story',
+      priority: 'High',
+      labels: ['web'],
+      jiraStatus: 'In Progress',
+      jiraUrl: 'https://acme.atlassian.net/browse/PROJ-1',
+      column: 'backlog',
+      substate: null,
+      version: 2,
+      description: 'As a user…',
+      acFound: true,
+      acceptanceCriteria: [
+        { key: 'AC-2', text: 'Show an error', state: 'active' },
+        { key: 'AC-1', text: 'Sign in with SSO', state: 'modified' },
+        { key: 'AC-4', text: 'Export', state: 'added' },
+        { key: 'AC-3', text: 'Remember me', state: 'removed' },
+      ],
+      versions: [
+        { number: 2, changeSummary: 'AC-1 modified, 1 AC added, AC-3 removed.', createdAt: 2 },
+        { number: 1, changeSummary: 'Imported from Jira.', createdAt: 1 },
+      ],
+      lastRefreshedAt: 2,
+      createdAt: 1,
+    }
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve(
+        url.endsWith('/refresh')
+          ? json({ issueKey: 'PROJ-1', outcome: 'unchanged', ticketId: 't1', version: 2, error: null, errorCode: null })
+          : json(detail),
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    expect(await screen.findByText('Sign in with SSO')).toBeInTheDocument()
+    expect(screen.getByText('Changed')).toBeInTheDocument()
+    expect(screen.getByText('New')).toBeInTheDocument()
+    expect(screen.getByText('Removed')).toBeInTheDocument()
+    expect(screen.getByText('Acceptance criteria (3)')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Open in Jira/ })).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-1')
+    fireEvent.click(screen.getByRole('button', { name: /Refresh from Jira/ }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Already up to date with Jira.'))
+  })
+})

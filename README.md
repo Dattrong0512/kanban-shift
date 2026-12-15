@@ -19,8 +19,9 @@ A local-first, agentic Kanban workspace for Windows. KanbanShift pulls tickets f
 ![KanbanShift app shell (dark theme)](docs/screenshots/m1-shell-dark.jpg)
 
 > [!WARNING]
-> **Pre-alpha.** Milestone **M1 Foundation** is complete: host, security, persistence, process supervision and the empty
-> app shell. Projects, Git, Jira and agents land in M2–M4. It is not usable for real work yet — star/watch the repo to follow along.
+> **Pre-alpha.** M1 Foundation, M2 Projects & Git and the Jira import of M3 work today: connect Atlassian, import
+> tickets with acceptance criteria onto the board, refresh them into new versions. Agents land in M4 — it is not usable
+> for real work yet. Star/watch the repo to follow along.
 
 ---
 
@@ -98,7 +99,9 @@ Legend: ✅ done · 🚧 in progress · 🗓️ planned
 | | Changes panel: staged/unstaged/untracked, diff vs. HEAD and vs. merge-base, commit selected files (hooks run), push with secret scan | ✅ |
 | | Live refresh from a debounced file watcher; workspace fingerprint (D6) | ✅ |
 | | Worktree or local-branch per ticket, Vietnamese-aware branch slugs (API; dialog arrives with tickets) | 🚧 M2/M5 |
-| **Jira** | Atlassian Remote MCP client, JQL search, import, refresh, AC extraction | 🗓️ M3 |
+| **Jira** | Atlassian Remote MCP client: OAuth 2.1 (DCR + PKCE, loopback) or API token, tokens in Credential Manager, rate-limit aware | ✅ |
+| | JQL search with paging, import to Backlog, refresh: new ticket version only when title/description/AC change | ✅ |
+| | AC from a custom field or a description heading (Vietnamese-aware), stable `AC-n` ids with added/changed/removed state | ✅ |
 | | Read-only MCP proxy for agents (strict allowlist, per-session bearer token) | 🗓️ M3 |
 | **Agents** | Claude Code and Codex adapters, subscription and API-key profiles | 🗓️ M4 |
 | | Streaming chat, steering, cancel/resume, replay after reload | 🗓️ M4 |
@@ -156,6 +159,8 @@ dashboard. If KanbanShift is already running, the command just opens a new tab w
 ![Onboarding: environment check, connections and project detection](docs/screenshots/onboarding.jpg)
 
 ![Changes panel: branch menu, working-tree files, live diff, commit and publish](docs/screenshots/changes-panel.jpg)
+
+![Board with imported Jira tickets and the Ticket panel showing AC changes between versions](docs/screenshots/board-ticket.jpg)
 
 ### Commands
 
@@ -271,7 +276,7 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 | Phase 0 | Verification PoCs: Claude Code, Codex, Atlassian MCP, packaging, process, fingerprint | ✅ |
 | **M1 Foundation** | Host, security, SQLite, events/outbox/jobs, process manager, credentials, app shell | ✅ |
 | M2 Projects & Git | Projects, branches, diff, commit/push, fingerprint, worktree API ✅ · BeforeTicketStart dialog (needs tickets) | 🚧 |
-| M3 Jira MCP | MCP client, Jira adapter, AC parser, agent MCP proxy | 🗓️ |
+| M3 Jira MCP | MCP client, Jira connection, import/refresh, AC parser, board + ticket panel ✅ · agent MCP proxy | 🚧 |
 | M4 Providers & Chat | Claude Code / Codex adapters, sessions, streaming chat, approvals | 🗓️ |
 | M5+ Workflow | State machine, review gates, verification, delivery | 🗓️ |
 | Phase 2 | Memory, ticket watcher, versions, more providers | 🗓️ |

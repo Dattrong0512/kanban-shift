@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -17,6 +17,9 @@ import {
 } from 'lucide-react'
 import { Board } from '../features/board/Board'
 import { ProjectsView } from '../features/projects/ProjectsView'
+import { JiraView } from '../features/jira/JiraView'
+import { TicketPanel } from '../features/tickets/TicketPanel'
+import { useTickets } from '../features/tickets/useTickets'
 import type { Project } from '../lib/types'
 import type { Realtime } from '../lib/realtime'
 import { BranchMenu } from '../features/git/BranchMenu'
@@ -71,6 +74,20 @@ export function AppShell({
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [panelTab, setPanelTab] = useState<'changes' | 'ticket'>('changes')
   const git = useGitStatus(currentProject?.id ?? null, realtime)
+  const board = useTickets(currentProject?.id ?? null, realtime)
+  const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
+  const selectedTicketId = selection && selection.projectId === currentProject?.id ? selection.ticketId : null
+  const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
+
+  const openTicket = (ticketId: string) => {
+    if (!currentProject) {
+      return
+    }
+
+    setSelection({ projectId: currentProject.id, ticketId })
+    setPanelTab('ticket')
+    setPanelOpen(true)
+  }
 
   useEffect(() => applyTheme(theme), [theme])
 
@@ -176,7 +193,9 @@ export function AppShell({
         {/* Main */}
         <main className="min-w-0 flex-1" aria-label={current.label}>
           {view === 'board' ? (
-            <Board />
+            <Board tickets={board.tickets} selectedId={selectedTicketId} onSelect={openTicket} />
+          ) : view === 'tickets' ? (
+            <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
           ) : view === 'projects' ? (
             <ProjectsView
               projects={projects}
@@ -219,6 +238,14 @@ export function AppShell({
               </div>
               {panelTab === 'changes' && currentProject ? (
                 <ChangesPanel projectId={currentProject.id} git={git} />
+              ) : panelTab === 'ticket' && currentProject && selectedTicketId ? (
+                <TicketPanel
+                  key={selectedTicketId}
+                  ticketId={selectedTicketId}
+                  projectId={currentProject.id}
+                  realtime={realtime}
+                  onRemoved={() => setSelection(null)}
+                />
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
                   {panelTab === 'changes' ? 'Add a project to see its changes.' : 'Select a ticket to see its chat, plan and results.'}

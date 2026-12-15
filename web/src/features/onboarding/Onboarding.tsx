@@ -102,8 +102,8 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, load = getOnboa
         </Section>
 
         <Section>
-          <ActionRow title="Connect Jira" subtitle="Atlassian Remote MCP — OAuth or API token" note="Available in M3">
-            <OutlineButton disabled>Connect</OutlineButton>
+          <ActionRow title="Connect Jira" subtitle="Atlassian Remote MCP — OAuth or API token" note="Optional · open Jira tickets after launch">
+            {null}
           </ActionRow>
           <ActionRow
             title="Connect AI Provider"

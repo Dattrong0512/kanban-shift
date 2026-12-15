@@ -84,6 +84,7 @@ public sealed class HostFixture : IAsyncDisposable
     {
         await App.StopAsync();
         await App.DisposeAsync();
+        Credentials.DeleteAll();
         _dir.Dispose();
     }
 }
