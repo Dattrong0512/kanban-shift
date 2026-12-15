@@ -14,6 +14,16 @@ describe('AppShell', () => {
     expect(screen.getByText('RAM 61 MB')).toBeInTheDocument()
   })
 
+  it('opens the command palette with Ctrl+K and runs a command', () => {
+    render(<AppShell connection="connected" system={null} />)
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const input = screen.getByRole('combobox', { name: /command or ticket key/ })
+    fireEvent.change(input, { target: { value: 'light theme' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+    expect(document.documentElement).toHaveClass('light')
+  })
+
   it('collapses and expands the sidebar with [ and ]', () => {
     render(<AppShell connection="connected" system={null} />)
     expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Board')

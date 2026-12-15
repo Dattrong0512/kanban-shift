@@ -193,7 +193,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
                     href={ticket.jiraUrl.replace(/\/browse\/[^/]+$/, `/browse/${encodeURIComponent(l.key)}`)}
                     target="_blank"
                     rel="noreferrer noopener"
-                    className="shrink-0 font-mono text-[12px] text-primary underline"
+                    className="shrink-0 font-mono text-[12px] text-link underline"
                   >
                     {l.key}
                   </a>

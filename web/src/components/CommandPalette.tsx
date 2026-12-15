@@ -1,0 +1,125 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Search, type LucideIcon } from 'lucide-react'
+
+export interface Command {
+  id: string
+  label: string
+  /** Shown dimmed after the label (e.g. "Ticket", a shortcut). */
+  hint?: string
+  icon?: LucideIcon
+  run: () => void
+}
+
+interface Props {
+  open: boolean
+  commands: Command[]
+  onClose: () => void
+}
+
+const MAX = 50
+
+/** §17.3/§17.4: Ctrl+K palette. A modal combobox: type to filter, ↑/↓ to choose, Enter to run, Esc to close. */
+export function CommandPalette({ open, commands, onClose }: Props) {
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const listId = useId()
+
+  const matches = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+    return commands.filter((c) => words.every((w) => `${c.label} ${c.hint ?? ''}`.toLowerCase().includes(w))).slice(0, MAX)
+  }, [commands, query])
+
+  useEffect(() => {
+    if (open) {
+      returnFocus.current = document.activeElement as HTMLElement | null
+      input.current?.focus()
+      return () => returnFocus.current?.focus()
+    }
+
+    return undefined
+  }, [open])
+
+  if (!open) {
+    return null
+  }
+
+  const current = Math.min(active, Math.max(0, matches.length - 1))
+
+  const run = (c: Command | undefined) => {
+    if (!c) {
+      return
+    }
+
+    onClose()
+    c.run()
+  }
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      onClose()
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActive((current + 1) % Math.max(1, matches.length))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActive((current - 1 + matches.length) % Math.max(1, matches.length))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      run(matches[current])
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[12vh]" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        onMouseDown={(e) => e.stopPropagation()}
+        className="w-[min(560px,92vw)] overflow-hidden rounded-card border border-border bg-surface shadow-2xl"
+      >
+        <div className="flex items-center gap-2 border-b border-border px-3">
+          <Search aria-hidden="true" className="size-4 text-muted-foreground" />
+          <input
+            ref={input}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={matches[current] ? `${listId}-${current}` : undefined}
+            aria-label="Type a command or ticket key"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setActive(0)
+            }}
+            onKeyDown={onKeyDown}
+            placeholder="Type a command or ticket key…"
+            className="h-10 flex-1 border-0 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
+          />
+          <kbd className="rounded-badge border border-border px-1 font-mono text-[11px] text-muted-foreground">Esc</kbd>
+        </div>
+        <ul id={listId} role="listbox" aria-label="Commands" className="max-h-80 overflow-y-auto p-1">
+          {matches.length === 0 && <li className="px-2 py-3 text-center text-[12px] text-muted-foreground">No matching command</li>}
+          {matches.map((c, i) => (
+            <li
+              key={c.id}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === current}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => run(c)}
+              className={`flex cursor-pointer items-center gap-2 rounded-badge px-2 py-1.5 text-[13px] ${i === current ? 'bg-muted' : ''}`}
+            >
+              {c.icon && <c.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
+              <span className="min-w-0 flex-1 truncate">{c.label}</span>
+              {c.hint && <span className="shrink-0 text-[12px] text-muted-foreground">{c.hint}</span>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}

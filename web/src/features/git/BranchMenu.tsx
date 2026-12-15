@@ -186,7 +186,7 @@ export function BranchMenu({ projectId, git }: Props) {
                       title={b.worktreePath && !b.isCurrent ? `Checked out at ${b.worktreePath}` : b.subject}
                       className="flex w-full items-center gap-2 rounded-card px-1 py-1 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
                     >
-                      <GitBranch aria-hidden="true" className={`size-3.5 shrink-0 ${b.isCurrent ? 'text-primary' : 'text-muted-foreground'}`} />
+                      <GitBranch aria-hidden="true" className={`size-3.5 shrink-0 ${b.isCurrent ? 'text-link' : 'text-muted-foreground'}`} />
                       <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${b.isCurrent ? 'font-semibold' : ''}`}>{b.name}</span>
                       {busy === b.name && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
                       {b.upstreamGone && <span className="text-[12px] text-warning">gone</span>}

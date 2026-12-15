@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ChevronsLeft,
+  GitCompare,
+  MessageSquare,
+  Workflow as WorkflowIcon,
   ChevronsRight,
   FolderGit2,
   KanbanSquare,
@@ -32,6 +35,7 @@ import { BranchMenu } from '../features/git/BranchMenu'
 import { ChangesPanel } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
 import { ResizeHandle } from '../components/ResizeHandle'
+import { CommandPalette, type Command } from '../components/CommandPalette'
 import type { ConnectionStatus, SystemStatus } from '../lib/realtime'
 import { applyTheme, loadTheme, type Theme } from '../lib/theme'
 
@@ -124,6 +128,65 @@ export function AppShell({
 
   useEffect(() => applyTheme(theme), [theme])
 
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
+  // §17.4: Ctrl+K opens the command palette from anywhere, including text fields.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((o) => !o)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const commands = useMemo<Command[]>(() => {
+    const list: Command[] = NAV.map((n) => ({ id: `nav-${n.id}`, label: `Go to ${n.label}`, icon: n.icon, run: () => setView(n.id) }))
+    list.push({
+      id: 'theme',
+      label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+      icon: theme === 'dark' ? Sun : Moon,
+      run: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
+    })
+    list.push({
+      id: 'panel',
+      label: panelOpen ? 'Hide side panel' : 'Show side panel',
+      icon: panelOpen ? PanelRightClose : PanelRightOpen,
+      run: () => setPanelOpen(!panelOpen),
+    })
+    list.push({
+      id: 'changes',
+      label: 'Show changes',
+      icon: GitCompare,
+      run: () => {
+        setPanelTab('changes')
+        setPanelOpen(true)
+      },
+    })
+
+    if (selectedTicketId) {
+      list.push({ id: 'chat', label: 'Open chat of selected ticket', icon: MessageSquare, run: () => openTicketTab(selectedTicketId, 'chat') })
+      list.push({ id: 'workflow', label: 'Open workflow of selected ticket', icon: WorkflowIcon, run: () => openTicketTab(selectedTicketId, 'workflow') })
+    }
+
+    for (const t of board.tickets) {
+      list.push({
+        id: `ticket-${t.id}`,
+        label: `${t.issueKey} ${t.title}`,
+        hint: 'Ticket',
+        icon: Ticket,
+        run: () => {
+          setView('board')
+          openTicket(t.id)
+        },
+      })
+    }
+
+    return list
+  }, [theme, panelOpen, selectedTicketId, board.tickets, openTicketTab, openTicket])
+
   // §17.4: `[` collapses, `]` expands the sidebar.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -138,193 +201,196 @@ export function AppShell({
   const current = NAV.find((n) => n.id === view)!
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)_var(--layout-statusbar)]">
-      {/* Top bar */}
-      <header className="flex items-center gap-3 border-b border-border bg-surface px-3">
-        <img src="/favicon.svg" alt="" className="size-5" />
-        <span className="text-[14px] font-semibold">KanbanShift</span>
-        <span className="text-muted-foreground" aria-hidden="true">
-          /
-        </span>
-        {projects.length > 0 ? (
-          <>
-            <label htmlFor="project-select" className="sr-only">
-              Project
-            </label>
-            <select
-              id="project-select"
-              value={currentProject?.id ?? ''}
-              onChange={(e) => {
-                if (e.target.value === '__add') onAddProject?.()
-                else onSelectProject?.(e.target.value)
-              }}
-              className="h-7 max-w-[240px] rounded-card border border-border bg-background px-2 text-[13px]"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-              <option value="__add">+ Add project…</option>
-            </select>
-            {currentProject && <BranchMenu projectId={currentProject.id} git={git} />}
-          </>
-        ) : (
-          <span className="text-muted-foreground">No project selected</span>
-        )}
-        <div className="ml-auto flex items-center gap-1">
-          <IconButton
-            label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            icon={theme === 'dark' ? Sun : Moon}
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          />
-          <IconButton
-            label={panelOpen ? 'Close right panel' : 'Open right panel'}
-            icon={panelOpen ? PanelRightClose : PanelRightOpen}
-            onClick={() => setPanelOpen(!panelOpen)}
-          />
-          {onLogout && <IconButton label="Sign out" icon={LogOut} onClick={onLogout} />}
-        </div>
-      </header>
-
-      <div className="flex min-h-0">
-        {/* Left sidebar */}
-        <nav
-          aria-label="Main"
-          className={`flex shrink-0 flex-col border-r border-border bg-surface py-2 transition-[width] duration-150 ${
-            collapsed ? 'w-[var(--layout-sidebar-collapsed)]' : 'w-[var(--layout-sidebar)]'
-          }`}
-        >
-          <ul className="flex flex-1 flex-col gap-0.5 px-2">
-            {NAV.map(({ id, label, icon: Icon }) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  onClick={() => setView(id)}
-                  aria-current={view === id ? 'page' : undefined}
-                  title={collapsed ? label : undefined}
-                  aria-label={collapsed ? label : undefined}
-                  className={`flex h-8 w-full items-center gap-2 rounded-card px-2 text-left transition-colors duration-150 ${
-                    view === id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                  } ${collapsed ? 'justify-center' : ''}`}
-                >
-                  <Icon aria-hidden="true" className="size-4 shrink-0" />
-                  {!collapsed && <span className="truncate">{label}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="px-2">
-            <IconButton
-              label={collapsed ? 'Expand sidebar ( ] )' : 'Collapse sidebar ( [ )'}
-              icon={collapsed ? ChevronsRight : ChevronsLeft}
-              onClick={() => setCollapsed(!collapsed)}
-            />
-          </div>
-        </nav>
-
-        {/* Main */}
-        <main className="min-w-0 flex-1" aria-label={current.label}>
-          {view === 'board' ? (
-            <div className="flex h-full min-h-0 flex-col">
-              {boardError && (
-                <p role="alert" className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12px] text-danger">
-                  {boardError}
-                  <button type="button" onClick={() => setBoardError(null)} className="ml-auto text-muted-foreground hover:text-foreground">
-                    Dismiss
-                  </button>
-                </p>
-              )}
-              <div className="min-h-0 flex-1">
-                <Board
-                  tickets={board.tickets}
-                  workflows={workflows}
-                  selectedId={selectedTicketId}
-                  onSelect={openTicket}
-                  onOpenChat={openChat}
-                  onMove={moveTicket}
-                />
-              </div>
-            </div>
-          ) : view === 'tickets' ? (
-            <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
-          ) : view === 'projects' ? (
-            <ProjectsView
-              projects={projects}
-              currentId={currentProject?.id ?? null}
-              onAdd={() => onAddProject?.()}
-              onRemove={(id) => onRemoveProject?.(id) ?? Promise.resolve()}
-            />
-          ) : (
-            <ProvidersSettings realtime={realtime} />
-          )}
-        </main>
-
-        {/* Right panel */}
-        {panelOpen && (
-          <>
-            <ResizeHandle label="Resize right panel" value={panelWidth} min={PANEL.min} max={PANEL.max} onChange={setPanelWidth} />
-            <aside
-              aria-label="Ticket panel"
-              ref={(el) => {
-                // Width via CSSOM (allowed by CSP style-src 'self'; inline style attributes are not needed).
-                if (el) el.style.width = `${panelWidth}px`
-              }}
-              className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
-            >
-              <div role="tablist" aria-label="Panel" className="flex h-9 shrink-0 items-end gap-1 border-b border-border px-2">
-                {(['changes', 'ticket', 'workflow', 'chat'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    role="tab"
-                    aria-selected={panelTab === t}
-                    onClick={() => setPanelTab(t)}
-                    className={`h-8 border-b-2 px-2 text-[13px] ${
-                      panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'
-                    }`}
-                  >
-                    {t === 'changes' ? `Changes${git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : t === 'ticket' ? 'Ticket' : t === 'workflow' ? 'Workflow' : 'Chat'}
-                  </button>
+    <>
+      <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
+      <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)_var(--layout-statusbar)]">
+        {/* Top bar */}
+        <header className="flex items-center gap-3 border-b border-border bg-surface px-3">
+          <img src="/favicon.svg" alt="" className="size-5" />
+          <span className="text-[14px] font-semibold">KanbanShift</span>
+          <span className="text-muted-foreground" aria-hidden="true">
+            /
+          </span>
+          {projects.length > 0 ? (
+            <>
+              <label htmlFor="project-select" className="sr-only">
+                Project
+              </label>
+              <select
+                id="project-select"
+                value={currentProject?.id ?? ''}
+                onChange={(e) => {
+                  if (e.target.value === '__add') onAddProject?.()
+                  else onSelectProject?.(e.target.value)
+                }}
+                className="h-7 max-w-[240px] rounded-card border border-border bg-background px-2 text-[13px]"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
                 ))}
-              </div>
-              {panelTab === 'changes' && currentProject ? (
-                <ChangesPanel projectId={currentProject.id} git={git} />
-              ) : panelTab === 'ticket' && currentProject && selectedTicketId ? (
-                <TicketPanel
-                  key={selectedTicketId}
-                  ticketId={selectedTicketId}
-                  projectId={currentProject.id}
-                  realtime={realtime}
-                  onRemoved={() => setSelection(null)}
-                />
-              ) : panelTab === 'workflow' && currentProject && selectedTicketId ? (
-                <WorkflowPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
-              ) : panelTab === 'chat' && currentProject && selectedTicketId ? (
-                <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
-              ) : (
-                <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
-                  {panelTab === 'changes' ? 'Add a project to see its changes.' : 'Select a ticket to see its chat, plan and results.'}
-                </div>
-              )}
-            </aside>
-          </>
-        )}
-      </div>
+                <option value="__add">+ Add project…</option>
+              </select>
+              {currentProject && <BranchMenu projectId={currentProject.id} git={git} />}
+            </>
+          ) : (
+            <span className="text-muted-foreground">No project selected</span>
+          )}
+          <div className="ml-auto flex items-center gap-1">
+            <IconButton
+              label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              icon={theme === 'dark' ? Sun : Moon}
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            />
+            <IconButton
+              label={panelOpen ? 'Close right panel' : 'Open right panel'}
+              icon={panelOpen ? PanelRightClose : PanelRightOpen}
+              onClick={() => setPanelOpen(!panelOpen)}
+            />
+            {onLogout && <IconButton label="Sign out" icon={LogOut} onClick={onLogout} />}
+          </div>
+        </header>
 
-      {/* Status bar */}
-      <footer className="flex items-center gap-4 border-t border-border bg-surface px-3 text-[12px] text-muted-foreground">
-        <ConnectionIndicator status={connection} />
-        {system && (
-          <>
-            <span>Agents: {system.activeAgents}</span>
-            <span>Queue: {system.queueLength}</span>
-            <span className="font-mono">RAM {system.workingSetMb.toFixed(0)} MB</span>
-            <span className="ml-auto font-mono">v{system.version}</span>
-          </>
-        )}
-      </footer>
-    </div>
+        <div className="flex min-h-0">
+          {/* Left sidebar */}
+          <nav
+            aria-label="Main"
+            className={`flex shrink-0 flex-col border-r border-border bg-surface py-2 transition-[width] duration-150 ${
+              collapsed ? 'w-[var(--layout-sidebar-collapsed)]' : 'w-[var(--layout-sidebar)]'
+            }`}
+          >
+            <ul className="flex flex-1 flex-col gap-0.5 px-2">
+              {NAV.map(({ id, label, icon: Icon }) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    onClick={() => setView(id)}
+                    aria-current={view === id ? 'page' : undefined}
+                    title={collapsed ? label : undefined}
+                    aria-label={collapsed ? label : undefined}
+                    className={`flex h-8 w-full items-center gap-2 rounded-card px-2 text-left transition-colors duration-150 ${
+                      view === id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                    } ${collapsed ? 'justify-center' : ''}`}
+                  >
+                    <Icon aria-hidden="true" className="size-4 shrink-0" />
+                    {!collapsed && <span className="truncate">{label}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="px-2">
+              <IconButton
+                label={collapsed ? 'Expand sidebar ( ] )' : 'Collapse sidebar ( [ )'}
+                icon={collapsed ? ChevronsRight : ChevronsLeft}
+                onClick={() => setCollapsed(!collapsed)}
+              />
+            </div>
+          </nav>
+
+          {/* Main */}
+          <main className="min-w-0 flex-1" aria-label={current.label}>
+            {view === 'board' ? (
+              <div className="flex h-full min-h-0 flex-col">
+                {boardError && (
+                  <p role="alert" className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12px] text-danger">
+                    {boardError}
+                    <button type="button" onClick={() => setBoardError(null)} className="ml-auto text-muted-foreground hover:text-foreground">
+                      Dismiss
+                    </button>
+                  </p>
+                )}
+                <div className="min-h-0 flex-1">
+                  <Board
+                    tickets={board.tickets}
+                    workflows={workflows}
+                    selectedId={selectedTicketId}
+                    onSelect={openTicket}
+                    onOpenChat={openChat}
+                    onMove={moveTicket}
+                  />
+                </div>
+              </div>
+            ) : view === 'tickets' ? (
+              <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
+            ) : view === 'projects' ? (
+              <ProjectsView
+                projects={projects}
+                currentId={currentProject?.id ?? null}
+                onAdd={() => onAddProject?.()}
+                onRemove={(id) => onRemoveProject?.(id) ?? Promise.resolve()}
+              />
+            ) : (
+              <ProvidersSettings realtime={realtime} />
+            )}
+          </main>
+
+          {/* Right panel */}
+          {panelOpen && (
+            <>
+              <ResizeHandle label="Resize right panel" value={panelWidth} min={PANEL.min} max={PANEL.max} onChange={setPanelWidth} />
+              <aside
+                aria-label="Ticket panel"
+                ref={(el) => {
+                  // Width via CSSOM (allowed by CSP style-src 'self'; inline style attributes are not needed).
+                  if (el) el.style.width = `${panelWidth}px`
+                }}
+                className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
+              >
+                <div role="tablist" aria-label="Panel" className="flex h-9 shrink-0 items-end gap-1 border-b border-border px-2">
+                  {(['changes', 'ticket', 'workflow', 'chat'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="tab"
+                      aria-selected={panelTab === t}
+                      onClick={() => setPanelTab(t)}
+                      className={`h-8 border-b-2 px-2 text-[13px] ${
+                        panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'
+                      }`}
+                    >
+                      {t === 'changes' ? `Changes${git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : t === 'ticket' ? 'Ticket' : t === 'workflow' ? 'Workflow' : 'Chat'}
+                    </button>
+                  ))}
+                </div>
+                {panelTab === 'changes' && currentProject ? (
+                  <ChangesPanel projectId={currentProject.id} git={git} />
+                ) : panelTab === 'ticket' && currentProject && selectedTicketId ? (
+                  <TicketPanel
+                    key={selectedTicketId}
+                    ticketId={selectedTicketId}
+                    projectId={currentProject.id}
+                    realtime={realtime}
+                    onRemoved={() => setSelection(null)}
+                  />
+                ) : panelTab === 'workflow' && currentProject && selectedTicketId ? (
+                  <WorkflowPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
+                ) : panelTab === 'chat' && currentProject && selectedTicketId ? (
+                  <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
+                ) : (
+                  <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
+                    {panelTab === 'changes' ? 'Add a project to see its changes.' : 'Select a ticket to see its chat, plan and results.'}
+                  </div>
+                )}
+              </aside>
+            </>
+          )}
+        </div>
+
+        {/* Status bar */}
+        <footer className="flex items-center gap-4 border-t border-border bg-surface px-3 text-[12px] text-muted-foreground">
+          <ConnectionIndicator status={connection} />
+          {system && (
+            <>
+              <span>Agents: {system.activeAgents}</span>
+              <span>Queue: {system.queueLength}</span>
+              <span className="font-mono">RAM {system.workingSetMb.toFixed(0)} MB</span>
+              <span className="ml-auto font-mono">v{system.version}</span>
+            </>
+          )}
+        </footer>
+      </div>
+    </>
   )
 }
 

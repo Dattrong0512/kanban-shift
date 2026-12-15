@@ -5,7 +5,7 @@ export function SignInRequired() {
     <main className="flex h-full items-center justify-center p-6">
       <div className="max-w-md rounded-card border border-border bg-surface p-6">
         <div className="mb-3 flex items-center gap-2 text-[16px] font-semibold">
-          <KeyRound aria-hidden="true" className="size-4 text-primary" />
+          <KeyRound aria-hidden="true" className="size-4 text-link" />
           Sign-in required
         </div>
         <p className="text-muted-foreground">

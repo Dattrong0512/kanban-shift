@@ -609,7 +609,7 @@ function ImportSummary({ results, onOpenTicket }: { results: ImportResult[]; onO
             {r.version !== null && <span className="text-muted-foreground">v{r.version}</span>}
             {r.error && <span className="text-muted-foreground">— {r.error}</span>}
             {r.ticketId && onOpenTicket && (
-              <button type="button" className="ml-auto text-primary underline" onClick={() => onOpenTicket(r.ticketId!)}>
+              <button type="button" className="ml-auto text-link underline" onClick={() => onOpenTicket(r.ticketId!)}>
                 Open
               </button>
             )}

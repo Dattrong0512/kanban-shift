@@ -487,10 +487,12 @@ Nguồn: skill **ui-ux-pro-max** (`--design-system`, density 8, motion 2, varian
 | `--border` | zinc-800 `#27272A` | zinc-200 `#E4E4E7` |
 | `--foreground` | zinc-50 `#FAFAFA` | zinc-950 `#09090B` |
 | `--muted-foreground` | zinc-400 `#A1A1AA` | zinc-600 `#52525B` |
-| `--primary` (brand accent) | indigo-500 `#6366F1` | indigo-600 `#4F46E5` |
+| `--primary` (brand accent) | indigo `#5850EC` (M6: chữ trắng 5.6:1; `#6366F1` chỉ đạt 4.47) | indigo-600 `#4F46E5` |
+| `--link` (chữ indigo) | indigo-400 `#818CF8` | indigo-700 `#4338CA` |
+| `--input` (viền ô nhập, ≥ 3:1) | zinc-500 `#71717A` | `#82828B` |
 | `--ring` | indigo-400 `#818CF8` | indigo-600 `#4F46E5` |
 | `--status-success` | green-500 `#22C55E` | green-700 `#15803D` |
-| `--status-danger` | red-500 `#EF4444` | red-700 `#B91C1C` |
+| `--status-danger` | red-400 `#F87171` (M6: `#EF4444` chỉ 3.96 trên muted) | red-700 `#B91C1C` |
 | `--status-warning` | amber-400 `#FBBF24` | amber-700 `#B45309` |
 | `--status-running` | cyan-400 `#22D3EE` | cyan-700 `#0E7490` |
 
@@ -508,7 +510,7 @@ Giá trị cuối cùng phải qua kiểm tra contrast ≥ 4.5:1 cho text, ≥ 3
 - Icons: **Lucide** only, không emoji.
 
 ### 17.4 Accessibility & interaction
-- Keyboard: `J/K` di chuyển giữa card, `Enter` mở ticket chat, `[`/`]` thu/mở sidebar, `Ctrl+K` command palette, `Ctrl+Enter` gửi chat, `Tab` đổi chat mode trong composer, `Esc` đóng dialog.
+- Keyboard: `J/K` di chuyển giữa card, `Enter` mở ticket chat, `[`/`]` thu/mở sidebar, `Ctrl+K` command palette, `Ctrl+Enter` gửi chat, `Alt+M` đổi chat mode trong composer (M6: không dùng `Tab` để Tab vẫn chuyển focus — WCAG 2.1.2), `Esc` đóng dialog.
 - **Drag-and-drop có lựa chọn thay thế** (WCAG 2.5.7): menu "Move to…" trên card + dnd-kit keyboard sensor.
 - Badge realtime dùng một `role="status"` có ngữ cảnh (vd "PROJ-102 waiting for approval"), không biến mọi badge thành live region.
 - Focus ring rõ (indigo), không xóa outline; `prefers-reduced-motion` tắt spinner animation không cần thiết; transitions 150–200ms.

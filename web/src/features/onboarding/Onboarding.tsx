@@ -123,7 +123,7 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, load = getOnboa
             {showSuggestion && (
               <div role="status" className="flex flex-wrap items-center gap-2 rounded-card border border-primary/50 bg-primary/10 px-3 py-2">
                 <span className="flex min-w-0 flex-1 items-center gap-2">
-                <FolderGit2 aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                <FolderGit2 aria-hidden="true" className="size-4 shrink-0 text-link" />
                 <span className="min-w-0 break-all">
                   Detected repository <code className="font-mono">{pending.repoRoot}</code>
                   {pending.branch && (

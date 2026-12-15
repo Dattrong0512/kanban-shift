@@ -189,6 +189,13 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Alt+M cycles the mode (Tab stays focus navigation, WCAG 2.1.2).
+    if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'm' && inWorkflow) {
+      e.preventDefault()
+      setMode((m) => (m === 'ask' ? 'changeCode' : m === 'changeCode' ? 'changeScope' : 'ask'))
+      return
+    }
+
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
       void send(running && session?.steering === 'inject' ? 'steer' : 'queue')
@@ -335,7 +342,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
               </select>
             </label>
           )}
-          <span className="text-[12px] text-muted-foreground">{primaryHint ?? 'Ctrl+Enter to send'}</span>
+          <span className="text-[12px] text-muted-foreground">{primaryHint ?? (inWorkflow ? 'Ctrl+Enter to send · Alt+M mode' : 'Ctrl+Enter to send')}</span>
           <div className="ml-auto flex gap-2">
             {running && !rework && session?.steering !== 'inject' && (
               <button

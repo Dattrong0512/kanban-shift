@@ -11,11 +11,13 @@
   --border: #27272a;
   --foreground: #fafafa;
   --muted-foreground: #a1a1aa;
-  --primary: #6366f1;
+  --primary: #5850ec;
   --primary-foreground: #ffffff;
+  --link: #818cf8;
+  --input: #71717a;
   --ring: #818cf8;
   --status-success: #22c55e;
-  --status-danger: #ef4444;
+  --status-danger: #f87171;
   --status-warning: #fbbf24;
   --status-running: #22d3ee;
 
@@ -37,6 +39,8 @@
   --muted-foreground: #52525b;
   --primary: #4f46e5;
   --primary-foreground: #ffffff;
+  --link: #4338ca;
+  --input: #82828b;
   --ring: #4f46e5;
   --status-success: #15803d;
   --status-danger: #b91c1c;
@@ -56,6 +60,8 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-input: var(--input);
   --color-success: var(--status-success);
   --color-danger: var(--status-danger);
   --color-warning: var(--status-warning);
@@ -101,4 +107,16 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+/* WCAG 1.4.11: form controls need a 3:1 boundary. Unlayered, so it wins over the decorative border-border utility. */
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  border-color: var(--input);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--primary);
 }
