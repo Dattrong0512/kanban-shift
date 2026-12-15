@@ -75,6 +75,8 @@ public interface IIssueTracker
 
     Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default);
 
+    Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default);
+
     /// <summary>Raw read-only tool call for the Agent MCP Proxy; the caller enforces the allowlist. cloudId is injected.</summary>
     Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default);
 }
@@ -100,7 +102,20 @@ public sealed record JiraIssueContent(
     bool AcFound,
     string AcSourceKind,
     string? BrowseUrl,
-    JsonElement Raw);
+    JsonElement Raw)
+{
+    /// <summary>Parent, sub-tasks and issue links, in that order.</summary>
+    public IReadOnlyList<JiraLinkDto> Links { get; init; } = [];
+
+    public int CommentCount { get; init; }
+}
+
+/// <summary>A related issue. Relation is the Jira wording ("blocks", "is blocked by", "parent", "subtask").</summary>
+public sealed record JiraLinkDto(string Key, string? Summary, string? Status, string Relation);
+
+public sealed record JiraCommentDto(string Id, string? Author, string Body, string? Created);
+
+public sealed record JiraCommentPage(IReadOnlyList<JiraCommentDto> Comments, int StartAt, int Total, bool IsLast);
 
 public static class IssueTrackingEvents
 {

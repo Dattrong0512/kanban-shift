@@ -47,7 +47,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 
 ### Jira (MCP-first, D13)
 - [x] Shared MCP Client (C# MCP SDK, Streamable HTTP, OAuth/API token) — `JiraGateway`: OAuth DCR+PKCE loopback, API token Basic, token set trong Credential Manager (chia phần), rate limit X-Ratelimit/Retry-After.
-- [ ] `IIssueTrackerAdapter` + `JiraMcpAdapter`: connect/test, select project, search/filter, ticket details, AC, comments, linked issues, import, refresh. — **xong** connect/test/site, project key, JQL search phân trang, evidence view, comments API, import/refresh + version theo hash; còn linked issues và hiển thị comment.
+- [x] `IIssueTrackerAdapter` + `JiraMcpAdapter`: connect/test, select project, search/filter, ticket details, AC, comments, linked issues, import, refresh. — xong (connect/test/site, project key, JQL search phân trang, evidence view, comments, parent/subtask/issue links, import/refresh + version theo hash).
 - [ ] KanbanShift MCP Proxy (D14): endpoint `/mcp/agent` trên loopback, bearer token theo session, allowlist read-only, log/redact/cache/source reference; sinh MCP config tạm + strict mode khi spawn agent. — **xong proxy** (`IAgentMcpProxy.Grant/Revoke`, `kanbanshift_get_ticket_context`); còn sinh MCP config + strict mode khi spawn agent (M4), tool plan/findings/test output (M5).
 - [ ] Write-back lên Jira chỉ qua UI, có xác nhận người dùng.
 - [ ] AC extraction (D30) — **xong phần parser + ID**: cấu hình nguồn AC theo project (custom field / heading), parser xác định, ID `AC-<n>` ổn định theo hash qua versions; **còn (M5)**: Explain đề xuất khi thiếu → `AwaitingUser` → người dùng xác nhận; chặn Plan khi chưa có AC.

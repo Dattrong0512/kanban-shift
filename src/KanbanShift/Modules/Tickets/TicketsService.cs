@@ -38,6 +38,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         string? Substate,
         long Current_Ticket_Version,
         long Ac_Found,
+        string Links_Json,
+        long Comment_Count,
         long? Last_Refreshed_At,
         long Last_Activity_At,
         long Created_At);
@@ -48,7 +50,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         string State);
 
     private const string TicketColumns =
-        "id, project_id, issue_key, title, type, priority, labels_json, jira_status, jira_url, board_column, substate, current_ticket_version, ac_found, last_refreshed_at, last_activity_at, created_at";
+        "id, project_id, issue_key, title, type, priority, labels_json, jira_status, jira_url, board_column, substate, current_ticket_version, ac_found, links_json, comment_count, last_refreshed_at, last_activity_at, created_at";
 
     // ---------------------------------------------------------------- import / refresh
 
@@ -154,8 +156,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         await c.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO tickets(id, project_id, issue_key, title, type, priority, labels_json, jira_status, jira_url, board_column,
-                                current_ticket_version, ac_found, last_refreshed_at, last_activity_at, created_at)
-            VALUES (@ticketId, @projectId, @key, @title, @type, @priority, @labels, @status, @url, @column, 1, @acFound, @at, @at, @at)
+                                current_ticket_version, ac_found, links_json, comment_count, last_refreshed_at, last_activity_at, created_at)
+            VALUES (@ticketId, @projectId, @key, @title, @type, @priority, @labels, @status, @url, @column, 1, @acFound, @links, @comments, @at, @at, @at)
             """, new
             {
                 ticketId,
@@ -169,6 +171,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
                 url = content.BrowseUrl,
                 column = BoardColumns.Backlog,
                 acFound = content.AcFound ? 1 : 0,
+                links = JsonSerializer.Serialize(content.Links, Json),
+                comments = content.CommentCount,
                 at,
             }, tx, cancellationToken: ct)).ConfigureAwait(false);
 
@@ -203,6 +207,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             status = content.Status,
             url = content.BrowseUrl,
             acFound = content.AcFound ? 1 : 0,
+            links = JsonSerializer.Serialize(content.Links, Json),
+            comments = content.CommentCount,
             at,
         };
         if (current.Content_Hash == hash)
@@ -210,11 +216,13 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             var changed = ticket.Jira_Status != content.Status
                           || ticket.Priority != content.Priority
                           || ticket.Type != content.IssueType
-                          || ticket.Labels_Json != metadata.labels;
+                          || ticket.Labels_Json != metadata.labels
+                          || ticket.Links_Json != metadata.links
+                          || ticket.Comment_Count != metadata.comments;
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 UPDATE tickets SET type = @type, priority = @priority, labels_json = @labels, jira_status = @status, jira_url = @url,
-                                   ac_found = @acFound, last_refreshed_at = @at
+                                   ac_found = @acFound, links_json = @links, comment_count = @comments, last_refreshed_at = @at
                 WHERE id = @id
                 """, metadata, tx, cancellationToken: ct)).ConfigureAwait(false);
             if (changed)
@@ -250,7 +258,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         await c.ExecuteAsync(new CommandDefinition(
             """
             UPDATE tickets SET title = @title, type = @type, priority = @priority, labels_json = @labels, jira_status = @status, jira_url = @url,
-                               ac_found = @acFound, current_ticket_version = @number, last_refreshed_at = @at, last_activity_at = @at
+                               ac_found = @acFound, links_json = @links, comment_count = @comments, current_ticket_version = @number,
+                               last_refreshed_at = @at, last_activity_at = @at
             WHERE id = @id
             """, new
             {
@@ -262,6 +271,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
                 metadata.status,
                 metadata.url,
                 metadata.acFound,
+                metadata.links,
+                metadata.comments,
                 number,
                 at,
             }, tx, cancellationToken: ct)).ConfigureAwait(false);
@@ -524,7 +535,11 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             acDtos,
             [.. versions.Select(v => new TicketVersionDto((int)v.Number, v.Change_Summary, v.Created_At))],
             ticket.Last_Refreshed_At,
-            ticket.Created_At);
+            ticket.Created_At)
+        {
+            Links = JsonSerializer.Deserialize<List<JiraLinkDto>>(ticket.Links_Json, Json) ?? [],
+            CommentCount = (int)ticket.Comment_Count,
+        };
     }
 
     public async Task<bool> RemoveAsync(string ticketId, CancellationToken ct = default)

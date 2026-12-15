@@ -63,6 +63,101 @@ internal static class JiraJson
         return new JiraSearchPage(issues, isLast ? null : next, isLast);
     }
 
+    /// <summary>Parent, sub-tasks and issue links of an issue's fields; absent arrays mean none (PoC #10).</summary>
+    public static IReadOnlyList<JiraLinkDto> ParseLinks(JsonElement fields)
+    {
+        var links = new List<JiraLinkDto>();
+        if (fields.ValueKind != JsonValueKind.Object)
+        {
+            return links;
+        }
+
+        if (fields.TryGetProperty("parent", out var parent) && Linked(parent, "parent") is { } p)
+        {
+            links.Add(p);
+        }
+
+        if (fields.TryGetProperty("subtasks", out var subtasks) && subtasks.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var s in subtasks.EnumerateArray())
+            {
+                if (Linked(s, "subtask") is { } link)
+                {
+                    links.Add(link);
+                }
+            }
+        }
+
+        if (fields.TryGetProperty("issuelinks", out var issueLinks) && issueLinks.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var l in issueLinks.EnumerateArray())
+            {
+                var type = l.ValueKind == JsonValueKind.Object && l.TryGetProperty("type", out var t) ? t : default;
+                if (l.ValueKind == JsonValueKind.Object && l.TryGetProperty("outwardIssue", out var outward)
+                    && Linked(outward, String(type, "outward") ?? String(type, "name") ?? "relates to") is { } o)
+                {
+                    links.Add(o);
+                }
+
+                if (l.ValueKind == JsonValueKind.Object && l.TryGetProperty("inwardIssue", out var inward)
+                    && Linked(inward, String(type, "inward") ?? String(type, "name") ?? "relates to") is { } i)
+                {
+                    links.Add(i);
+                }
+            }
+        }
+
+        return links;
+    }
+
+    public static int CommentTotal(JsonElement fields) =>
+        fields.ValueKind == JsonValueKind.Object
+        && fields.TryGetProperty("comment", out var c)
+        && c.ValueKind == JsonValueKind.Object
+        && c.TryGetProperty("total", out var t)
+        && t.TryGetInt32(out var n)
+            ? n
+            : 0;
+
+    public static JiraCommentPage ParseComments(JsonElement root, int startAt)
+    {
+        var comments = new List<JiraCommentDto>();
+        if (FindArray(root, "comments", "values") is { } items)
+        {
+            foreach (var c in items.EnumerateArray())
+            {
+                if (c.ValueKind != JsonValueKind.Object || !c.TryGetProperty("id", out var idElement))
+                {
+                    continue;
+                }
+
+                var id = idElement.ValueKind == JsonValueKind.String ? idElement.GetString()! : idElement.ToString();
+                var body = c.TryGetProperty("body", out var b) ? AcceptanceCriteriaParser.TextOf(b) : "";
+                var author = c.TryGetProperty("author", out var a) ? String(a, "displayName") ?? Named(c, "author") : null;
+                comments.Add(new JiraCommentDto(id, author, body, String(c, "created")));
+            }
+        }
+
+        var obj = root.ValueKind == JsonValueKind.Object ? root : default;
+        var total = obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty("total", out var tt) && tt.TryGetInt32(out var tn) ? tn : comments.Count;
+        var isLast = obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty("isLast", out var last)
+            ? startAt + comments.Count >= total
+            : last.ValueKind != JsonValueKind.False;
+        return new JiraCommentPage(comments, startAt, total, isLast);
+    }
+
+    private static JiraLinkDto? Linked(JsonElement issue, string relation)
+    {
+        var key = String(issue, "key");
+        if (key is null)
+        {
+            return null;
+        }
+
+        var f = issue.TryGetProperty("fields", out var ff) ? ff : issue;
+        return new JiraLinkDto(key, String(f, "summary"), Named(f, "status"), relation);
+    }
+
     /// <summary>A string property, or the "name"/"value" of an object property.</summary>
     public static string? Named(JsonElement obj, string property)
     {

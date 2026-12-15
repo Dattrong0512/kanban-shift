@@ -391,8 +391,15 @@ internal sealed partial class JiraConnectionService(
             found,
             settings.AcSource.Kind,
             site is null ? null : $"{site.TrimEnd('/')}/browse/{Uri.EscapeDataString(key)}",
-            raw);
+            raw)
+        {
+            Links = JiraJson.ParseLinks(fields),
+            CommentCount = JiraJson.CommentTotal(fields),
+        };
     }
+
+    public async Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>
+        JiraJson.ParseComments(await ListCommentsAsync(issueKey, startAt, maxResults, ct).ConfigureAwait(false), startAt);
 
     public async Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default) =>
         AcceptanceCriteriaParser.ListCustomFields(await GetIssueAsync(issueKey, ct).ConfigureAwait(false));

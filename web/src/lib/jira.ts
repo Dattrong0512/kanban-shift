@@ -94,6 +94,27 @@ export interface TicketVersion {
   createdAt: number
 }
 
+export interface JiraLink {
+  key: string
+  summary: string | null
+  status: string | null
+  relation: string
+}
+
+export interface JiraComment {
+  id: string
+  author: string | null
+  body: string
+  created: string | null
+}
+
+export interface JiraCommentPage {
+  comments: JiraComment[]
+  startAt: number
+  total: number
+  isLast: boolean
+}
+
 export interface TicketDetail {
   id: string
   projectId: string
@@ -113,6 +134,8 @@ export interface TicketDetail {
   versions: TicketVersion[]
   lastRefreshedAt: number | null
   createdAt: number
+  links: JiraLink[]
+  commentCount: number
 }
 
 const enc = encodeURIComponent
@@ -139,6 +162,8 @@ export const importTickets = (projectId: string, issueKeys: string[]) =>
   api<ImportResult[]>(`/api/projects/${enc(projectId)}/tickets/import`, { method: 'POST', body: { issueKeys } })
 export const getTicket = (ticketId: string) => api<TicketDetail>(`/api/tickets/${enc(ticketId)}`)
 export const refreshTicket = (ticketId: string) => api<ImportResult>(`/api/tickets/${enc(ticketId)}/refresh`, { method: 'POST' })
+export const getTicketComments = (ticketId: string, startAt = 0) =>
+  api<JiraCommentPage>(`/api/tickets/${enc(ticketId)}/comments?startAt=${startAt}`)
 export const removeTicket = (ticketId: string) => api<void>(`/api/tickets/${enc(ticketId)}`, { method: 'DELETE' })
 
 /** Default JQL for a project: its open issues, most recently updated first. */

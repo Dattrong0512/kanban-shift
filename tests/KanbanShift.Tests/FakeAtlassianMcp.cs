@@ -49,6 +49,9 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
 
     public int RateLimitRemaining { get; set; } = 99;
 
+    /// <summary>Comments returned by listJiraIssueComments, by issue key.</summary>
+    public Dictionary<string, List<object>> Comments { get; } = new(StringComparer.Ordinal);
+
     public static async Task<FakeAtlassianMcp> StartAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
@@ -158,10 +161,10 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
                 : Error(404, "Issue does not exist or you do not have permission to see it."),
             "listJiraIssueComments" => Ok(new
             {
-                comments = Array.Empty<object>(),
+                comments = Comments.GetValueOrDefault(Str(args, "issueIdOrKey") ?? "") ?? [],
                 startAt = 0,
                 maxResults = 50,
-                total = 0,
+                total = (Comments.GetValueOrDefault(Str(args, "issueIdOrKey") ?? "") ?? []).Count,
                 isLast = true,
             }),
             "executeRead" => Ok(new

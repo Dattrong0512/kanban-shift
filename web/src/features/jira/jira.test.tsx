@@ -175,12 +175,16 @@ describe('TicketPanel', () => {
       ],
       lastRefreshedAt: 2,
       createdAt: 1,
+      links: [{ key: 'PROJ-7', summary: 'Database', status: 'Done', relation: 'is blocked by' }],
+      commentCount: 1,
     }
     const fetchMock = vi.fn((url: string) =>
       Promise.resolve(
         url.endsWith('/refresh')
           ? json({ issueKey: 'PROJ-1', outcome: 'unchanged', ticketId: 't1', version: 2, error: null, errorCode: null })
-          : json(detail),
+          : url.includes('/comments')
+            ? json({ comments: [{ id: '1', author: 'An', body: 'Ship it', created: null }], startAt: 0, total: 1, isLast: true })
+            : json(detail),
       ),
     )
     vi.stubGlobal('fetch', fetchMock)
@@ -191,6 +195,9 @@ describe('TicketPanel', () => {
     expect(screen.getByText('Removed')).toBeInTheDocument()
     expect(screen.getByText('Acceptance criteria (3)')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Open in Jira/ })).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-1')
+    expect(screen.getByRole('link', { name: 'PROJ-7' })).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-7')
+    fireEvent.click(screen.getByRole('button', { name: 'Load comments' }))
+    expect(await screen.findByText('Ship it')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Refresh from Jira/ }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Already up to date with Jira.'))
   })

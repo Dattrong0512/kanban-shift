@@ -59,6 +59,16 @@ public sealed class TicketsModule : IAppModule
                 return IssueTracking.IssueTrackingModule.Error(ex);
             }
         });
+        ticket.MapGet("/comments", async (string ticketId, int? startAt, ITickets tickets, IIssueTracker tracker, CancellationToken ct) =>
+        {
+            var detail = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
+            if (detail is null)
+            {
+                return UnknownTicket();
+            }
+
+            return await IssueTracking.IssueTrackingModule.Run(() => tracker.GetCommentsAsync(detail.IssueKey, startAt ?? 0, 50, ct)).ConfigureAwait(false);
+        });
         ticket.MapDelete("", async (string ticketId, ITickets tickets, CancellationToken ct) =>
             await tickets.RemoveAsync(ticketId, ct).ConfigureAwait(false) ? Results.NoContent() : UnknownTicket());
     }

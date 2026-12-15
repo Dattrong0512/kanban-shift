@@ -53,7 +53,12 @@ public sealed record TicketDetailDto(
     IReadOnlyList<AcDto> AcceptanceCriteria,
     IReadOnlyList<TicketVersionDto> Versions,
     long? LastRefreshedAt,
-    long CreatedAt);
+    long CreatedAt)
+{
+    public IReadOnlyList<KanbanShift.Modules.IssueTracking.Contracts.JiraLinkDto> Links { get; init; } = [];
+
+    public int CommentCount { get; init; }
+}
 
 /// <summary>Public facade of the Tickets module (D21).</summary>
 public interface ITickets

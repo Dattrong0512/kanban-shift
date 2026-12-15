@@ -268,3 +268,90 @@ public class TicketsApiTests
         Assert.Equal(0, cards["PROJ-3"].GetProperty("acCount").GetInt32());
     }
 }
+
+public class TicketLinksAndCommentsTests
+{
+    [Fact]
+    public void Links_parse_parent_subtasks_and_both_link_directions()
+    {
+        var fields = JsonElement.Parse("""
+            {"parent":{"key":"EPIC-1","fields":{"summary":"Auth epic","status":{"name":"In Progress"}}},
+             "subtasks":[{"key":"P-2","fields":{"summary":"UI","status":{"name":"Done"}}}],
+             "issuelinks":[
+               {"type":{"name":"Blocks","inward":"is blocked by","outward":"blocks"},"outwardIssue":{"key":"P-3","fields":{"summary":"API"}}},
+               {"type":{"name":"Blocks","inward":"is blocked by","outward":"blocks"},"inwardIssue":{"key":"P-4","fields":{"summary":"DB"}}},
+               {"type":{"name":"Relates"},"outwardIssue":{"nokey":true}}],
+             "comment":{"total":7}}
+            """);
+        var links = JiraJson.ParseLinks(fields);
+        Assert.Equal(["EPIC-1 parent", "P-2 subtask", "P-3 blocks", "P-4 is blocked by"], links.Select(l => $"{l.Key} {l.Relation}"));
+        Assert.Equal("Done", links[1].Status);
+        Assert.Equal(7, JiraJson.CommentTotal(fields));
+        Assert.Empty(JiraJson.ParseLinks(JsonElement.Parse("{}")));
+    }
+
+    [Fact]
+    public void Comments_parse_markdown_and_adf_bodies()
+    {
+        var page = JiraJson.ParseComments(JsonElement.Parse("""
+            {"comments":[
+              {"id":"10","author":{"displayName":"An"},"body":"Looks **good**","created":"2026-12-15T09:00+0700"},
+              {"id":11,"author":{"displayName":"Bình"},"body":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"ADF body"}]}]}},
+              {"noid":true}],
+             "total":5,"isLast":false}
+            """), 0);
+        Assert.Equal(2, page.Comments.Count);
+        Assert.Equal("An", page.Comments[0].Author);
+        Assert.Equal("11", page.Comments[1].Id);
+        Assert.Equal("ADF body", page.Comments[1].Body);
+        Assert.Equal(5, page.Total);
+        Assert.False(page.IsLast);
+    }
+
+    [Fact]
+    public async Task Ticket_detail_has_links_and_comments_without_new_versions()
+    {
+        var ctx = await IssueTrackingTests.SetupAsync();
+        await using var _ = ctx;
+        using var repo = await GitTestRepo.CreateAsync();
+        await ctx.ConnectAsync();
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString();
+
+        object Issue(params object[] links) => new
+        {
+            key = "PROJ-5",
+            fields = new
+            {
+                summary = "Login",
+                description = "## AC\n- works",
+                status = new { name = "To Do" },
+                issuelinks = links,
+                comment = new { total = links.Length },
+            },
+        };
+        ctx.Fake.Issues["PROJ-5"] = Issue(new { type = new { outward = "blocks" }, outwardIssue = new { key = "PROJ-6", fields = new { summary = "Pay" } } });
+        ctx.Fake.Comments["PROJ-5"] = [new { id = "1", author = new { displayName = "An" }, body = "First!", created = "2026-12-15T09:00+0700" }];
+
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new { issueKeys = new[] { "PROJ-5" } });
+        var ticketId = imported[0].GetProperty("ticketId").GetString();
+        var detail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        var link = Assert.Single(detail.GetProperty("links").EnumerateArray());
+        Assert.Equal("PROJ-6", link.GetProperty("key").GetString());
+        Assert.Equal("blocks", link.GetProperty("relation").GetString());
+        Assert.Equal(1, detail.GetProperty("commentCount").GetInt32());
+
+        var comments = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/comments");
+        Assert.Equal("First!", comments.GetProperty("comments")[0].GetProperty("body").GetString());
+
+        // A new link is context, not a requirement change: same version.
+        ctx.Fake.Issues["PROJ-5"] = Issue(
+            new { type = new { outward = "blocks" }, outwardIssue = new { key = "PROJ-6", fields = new { summary = "Pay" } } },
+            new { type = new { inward = "is blocked by" }, inwardIssue = new { key = "PROJ-7", fields = new { summary = "DB" } } });
+        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh");
+        Assert.Equal("unchanged", refreshed.GetProperty("outcome").GetString());
+        var after = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        Assert.Equal(2, after.GetProperty("links").GetArrayLength());
+        Assert.Equal(2, after.GetProperty("commentCount").GetInt32());
+    }
+}

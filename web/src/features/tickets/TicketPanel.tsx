@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, CircleDot, ExternalLink, Loader2, MinusCircle, PencilLine, PlusCircle, RefreshCw, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { ApiError } from '../../lib/api'
-import { getTicket, refreshTicket, removeTicket, type AcState, type TicketDetail } from '../../lib/jira'
+import { getTicket, getTicketComments, refreshTicket, removeTicket, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { TICKET_EVENTS } from './useTickets'
 
@@ -181,6 +181,37 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
         )}
       </section>
 
+      {ticket.links.length > 0 && (
+        <section aria-label="Related issues" className="border-b border-border p-3">
+          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Related issues ({ticket.links.length})</h3>
+          <ul className="flex flex-col gap-1 text-[13px]">
+            {ticket.links.map((l) => (
+              <li key={`${l.relation}:${l.key}`} className="flex items-baseline gap-2">
+                <span className="w-24 shrink-0 text-[12px] text-muted-foreground">{l.relation}</span>
+                {ticket.jiraUrl ? (
+                  <a
+                    href={ticket.jiraUrl.replace(/\/browse\/[^/]+$/, `/browse/${encodeURIComponent(l.key)}`)}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="shrink-0 font-mono text-[12px] text-primary underline"
+                  >
+                    {l.key}
+                  </a>
+                ) : (
+                  <span className="shrink-0 font-mono text-[12px]">{l.key}</span>
+                )}
+                <span className="min-w-0 flex-1 truncate" title={l.summary ?? undefined}>
+                  {l.summary}
+                </span>
+                {l.status && <span className="shrink-0 text-[12px] text-muted-foreground">{l.status}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <Comments ticketId={ticket.id} count={ticket.commentCount} />
+
       <section aria-label="Versions" className="p-3">
         <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Versions</h3>
         <ol className="flex flex-col gap-1 text-[12px]">
@@ -196,5 +227,62 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
         </ol>
       </section>
     </div>
+  )
+}
+
+function Comments({ ticketId, count }: { ticketId: string; count: number }) {
+  const [comments, setComments] = useState<JiraComment[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  if (count === 0) {
+    return null
+  }
+
+  const load = async () => {
+    setBusy(true)
+    setError(null)
+
+    try {
+      setComments((await getTicketComments(ticketId)).comments)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not load comments.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-label="Comments" className="border-b border-border p-3">
+      <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Comments ({count})</h3>
+      {comments === null ? (
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={busy}
+          className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 text-[12px] font-semibold disabled:opacity-50"
+        >
+          {busy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
+          Load comments
+        </button>
+      ) : (
+        <ol className="flex flex-col gap-2">
+          {comments.map((c) => (
+            <li key={c.id} className="rounded-card border border-border p-2">
+              <p className="mb-1 text-[12px] text-muted-foreground">
+                {c.author ?? 'Unknown'}
+                {c.created && <span> · {c.created}</span>}
+              </p>
+              <pre className="whitespace-pre-wrap break-words font-sans text-[13px]">{c.body}</pre>
+            </li>
+          ))}
+        </ol>
+      )}
+      {error && (
+        <p role="alert" className="mt-1 text-[12px] text-danger">
+          {error}
+        </p>
+      )}
+    </section>
   )
 }
