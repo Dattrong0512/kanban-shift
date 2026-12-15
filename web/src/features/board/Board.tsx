@@ -53,6 +53,7 @@ const REASON: Record<string, string> = {
   testsFailed: 'Tests failed',
   testEvidenceStale: 'Tests out of date',
   reviewInvalid: 'Review invalid',
+  reviewQuestion: 'Question for you',
   ticketChanged: 'Requirement changed',
   cancelled: 'Stopped',
   appRestarted: 'App restarted',

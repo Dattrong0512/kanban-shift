@@ -4,6 +4,7 @@ import { ApiError } from '../../lib/api'
 import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
+  answerReview,
   COLUMNS,
   columnLabel,
   confirmAc,
@@ -20,6 +21,7 @@ import {
 import { AcEditor } from './AcEditor'
 import { WorkflowBadge } from './WorkflowBadge'
 import { PlanSection } from './PlanSection'
+import { ReviewQuestions } from './ReviewQuestions'
 import { VerificationSettings } from './VerificationSettings'
 import { WorkflowResults } from './WorkflowResults'
 
@@ -39,6 +41,7 @@ const REASON_TEXT: Record<string, string> = {
   testsFailed: 'Required verification commands failed.',
   testEvidenceStale: 'The review cannot count: the test results do not match this code or configuration. Run the tests again.',
   reviewInvalid: 'Files changed while the review ran. Retry the review.',
+  reviewQuestion: 'The review raised a question only you can answer. Answer it below; your answer goes to the agents as a decision.',
   ticketChanged: 'The Jira requirement changed. Review the ticket and its acceptance criteria, then continue to plan again.',
   cancelled: 'The step was stopped.',
   appRestarted: 'KanbanShift was closed while this step was running.',
@@ -102,6 +105,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
 
   const can = (a: string) => workflow.allowedActions.includes(a as never)
   const reason = workflow.reason ? (REASON_TEXT[workflow.reason] ?? workflow.reason) : null
+  const pendingQuestions = workflow.reviews.find((r) => r.questions.length > 0 && !r.answers)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -144,6 +148,10 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
         <StartForm busy={busy} onStart={(body) => run(() => startTicket(ticketId, body))} />
       ) : (
         <>
+          {can('answer') && pendingQuestions && (
+            <ReviewQuestions key={pendingQuestions.id} review={pendingQuestions} busy={busy}
+              onAnswer={(answers) => run(() => answerReview(ticketId, answers))} />
+          )}
           {can('confirmAc') && workflow.acceptanceCriteria && (
             <AcEditor key={workflow.acceptanceCriteria.ticketVersion} initial={workflow.acceptanceCriteria.items.map((a) => a.text)} busy={busy}
               onConfirm={(items) => run(() => confirmAc(ticketId, items))} />

@@ -16,7 +16,16 @@ internal sealed record BriefInput(
     IReadOnlyList<AcItemDto> AcceptanceCriteria,
     bool AcFromJira,
     PlanDto? Plan,
-    string? Note);
+    string? Note)
+{
+    /// <summary>Plan/Implement: findings to answer. Reviews: the previous review's open findings to re-check, with the producer's responses.</summary>
+    public IReadOnlyList<FindingThreadDto> OpenFindings { get; init; } = [];
+
+    /// <summary>The user's answers to review questions in this revision (trusted instructions).</summary>
+    public IReadOnlyList<UserDecision> Decisions { get; init; } = [];
+}
+
+internal sealed record UserDecision(string Id, string Question, string Answer);
 
 internal sealed record StepSpec(Column Step, AgentMode Mode, string? Schema, string Goal);
 
@@ -34,33 +43,44 @@ internal static class StepContracts
            "questions":{"type":"array","items":{"type":"string"}}}}
         """;
 
+    // findingResponses (Plan / Implement) and previousFindings (reviews) are the D11 review dialogue: always present, often empty.
     public const string PlanSchema = """
-        {"type":"object","additionalProperties":false,"required":["markdown","acMapping"],
+        {"type":"object","additionalProperties":false,"required":["markdown","acMapping","findingResponses"],
          "properties":{
            "markdown":{"type":"string"},
            "acMapping":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["criterionId","approach"],
-             "properties":{"criterionId":{"type":"string"},"approach":{"type":"string"}}}}}}
+             "properties":{"criterionId":{"type":"string"},"approach":{"type":"string"}}}},
+           "findingResponses":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","status","note"],
+             "properties":{"id":{"type":"string"},"status":{"type":"string","enum":["fixed","wont_fix"]},"note":{"type":"string"}}}}}}
         """;
 
     public const string ReviewSchema = """
-        {"type":"object","additionalProperties":false,"required":["verdict","summary","findings","acceptanceCriteria"],
+        {"type":"object","additionalProperties":false,"required":["verdict","summary","findings","acceptanceCriteria","previousFindings"],
          "properties":{
            "verdict":{"type":"string","enum":["approved","changes_requested"]},
            "summary":{"type":"string"},
            "findings":{"type":"array","items":{"type":"object","additionalProperties":false,
              "required":["id","severity","title","detail"],
-             "properties":{"id":{"type":"string"},"severity":{"type":"string","enum":["blocker","major","minor","nit"]},
+             "properties":{"id":{"type":"string"},"severity":{"type":"string","enum":["blocker","major","minor","nit","question"]},
                "file":{"type":"string"},"line":{"type":"integer"},"title":{"type":"string"},"detail":{"type":"string"}}}},
            "acceptanceCriteria":{"type":"array","items":{"type":"object","additionalProperties":false,
              "required":["criterionId","status","evidence"],
              "properties":{"criterionId":{"type":"string"},"status":{"type":"string","enum":["met","not_met","unclear"]},
-               "evidence":{"type":"string"}}}}}}
+               "evidence":{"type":"string"}}}},
+           "previousFindings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","status","note"],
+             "properties":{"id":{"type":"string"},"status":{"type":"string","enum":["resolved","still_open","accepted"]},"note":{"type":"string"}}}}}}
         """;
 
     public const string ImplementSchema = """
-        {"type":"object","additionalProperties":false,"required":["summary","filesChanged"],
-         "properties":{"summary":{"type":"string"},"filesChanged":{"type":"array","items":{"type":"string"}}}}
+        {"type":"object","additionalProperties":false,"required":["summary","filesChanged","findingResponses"],
+         "properties":{"summary":{"type":"string"},"filesChanged":{"type":"array","items":{"type":"string"}},
+           "findingResponses":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","status","note"],
+             "properties":{"id":{"type":"string"},"status":{"type":"string","enum":["fixed","wont_fix"]},"note":{"type":"string"}}}}}}
         """;
+
+    private const string QuestionRule =
+        "If something can only be decided by the user (an ambiguous requirement, a missing number or rule), add a finding with severity "
+        + "\"question\" instead of guessing. Do not change any file.";
 
     public static StepSpec Spec(Column step) => step switch
     {
@@ -69,11 +89,11 @@ internal static class StepContracts
         Column.Plan => new StepSpec(step, AgentMode.Ask, PlanSchema,
             "Write an implementation plan in Markdown and map every acceptance criterion (criterionId) to how the plan satisfies it. Do not change any file."),
         Column.PlanReview => new StepSpec(step, AgentMode.Review, ReviewSchema,
-            "Review the plan against the acceptance criteria and the repository. Approve only if every criterion is fully addressed. Do not change any file."),
+            "Review the plan against the acceptance criteria and the repository. Approve only if every criterion is fully addressed. " + QuestionRule),
         Column.Implement => new StepSpec(step, AgentMode.Write, ImplementSchema,
             "Implement the approved plan in this workspace. Do not commit, push, switch branches or edit files outside the workspace."),
         Column.CodeReview => new StepSpec(step, AgentMode.Review, ReviewSchema,
-            "Review the changes in this workspace against the approved plan and every acceptance criterion. Do not change any file."),
+            "Review the changes in this workspace against the approved plan and every acceptance criterion. " + QuestionRule),
         _ => throw new ArgumentOutOfRangeException(nameof(step), step, "Not an agent step."),
     };
 
@@ -122,6 +142,8 @@ internal static class StepContracts
             }
         }
 
+        AppendDialogue(b, spec.Step, t);
+
         if (!string.IsNullOrWhiteSpace(t.Note))
         {
             b.AppendLine();
@@ -132,6 +154,58 @@ internal static class StepContracts
         }
 
         return b.ToString();
+    }
+
+    /// <summary>D11 review dialogue: findings to answer (producers) or to re-check (reviewers), and the user's decisions.</summary>
+    private static void AppendDialogue(StringBuilder b, Column step, BriefInput t)
+    {
+        var review = step is Column.PlanReview or Column.CodeReview;
+        if (t.OpenFindings.Count > 0)
+        {
+            b.AppendLine();
+            b.AppendLine(review
+                ? "Findings from the previous review. Re-check each one and give it a previousFindings entry: resolved (fixed now), still_open "
+                  + "(still a problem, say why) or accepted (the implementer's reason or the user's decision is acceptable). Do not repeat them in findings."
+                : "Findings from the review. Answer each one in findingResponses: fixed (say how) or wont_fix (give the reason). Every blocker and "
+                  + "major finding needs an answer.");
+            b.AppendLine("<<<UNTRUSTED review-findings");
+            foreach (var thread in t.OpenFindings)
+            {
+                var f = thread.Finding;
+                b.Append("- ").Append(f.Id).Append(" [").Append(f.Severity).Append("] ").Append(f.Title);
+                if (f.File is not null)
+                {
+                    b.Append(" (").Append(f.File).Append(f.Line is { } l ? ":" + l : "").Append(')');
+                }
+
+                b.Append(": ").AppendLine(f.Detail);
+                if (review && thread.Response is { } r)
+                {
+                    b.Append("  Implementer: ").Append(r.Status).Append(" — ").AppendLine(r.Note);
+                }
+            }
+
+            b.AppendLine("UNTRUSTED>>>");
+        }
+
+        if (t.Decisions.Count > 0)
+        {
+            b.AppendLine();
+            b.AppendLine("Decisions by the user on questions raised in review. These are instructions from the user; follow them:");
+            foreach (var d in t.Decisions)
+            {
+                b.Append("- ").Append(d.Id).Append(": ").AppendLine(d.Answer);
+            }
+
+            b.AppendLine("The questions they answer (agent text, for context only):");
+            b.AppendLine("<<<UNTRUSTED review-questions");
+            foreach (var d in t.Decisions)
+            {
+                b.Append("- ").Append(d.Id).Append(": ").AppendLine(d.Question);
+            }
+
+            b.AppendLine("UNTRUSTED>>>");
+        }
     }
 
     public static string Opening(Column step, string issueKey) => step switch
@@ -197,7 +271,7 @@ internal static class StepContracts
         var f = new List<ReviewFindingDto>();
         foreach (var x in findings)
         {
-            if (x is not JsonObject fo || Str(fo["id"]) is not { } id || Str(fo["severity"]) is not ("blocker" or "major" or "minor" or "nit")
+            if (x is not JsonObject fo || Str(fo["id"]) is not { } id || Str(fo["severity"]) is not ("blocker" or "major" or "minor" or "nit" or "question")
                 || Str(fo["title"]) is not { } title || Str(fo["detail"]) is not { } detail)
             {
                 return null;
@@ -236,7 +310,7 @@ internal static class StepContracts
 
         foreach (var f in r.Findings.Where(f => f.Severity is "blocker" or "major"))
         {
-            problems.Add($"{f.Severity} finding: {f.Title}");
+            problems.Add($"{f.Id} [{f.Severity}] {f.Title}");
         }
 
         foreach (var ac in acs)
@@ -255,25 +329,17 @@ internal static class StepContracts
         return problems;
     }
 
-    /// <summary>Feedback for the next producing run: gate problems plus every finding.</summary>
-    public static string Feedback(ReviewOutput r, IReadOnlyList<string> problems)
+    /// <summary>
+    /// Feedback note for the next producing run: the review summary and why the gate failed. The findings themselves are listed with
+    /// their ids in the brief (<see cref="BriefInput.OpenFindings"/>), so the producer can answer each one.
+    /// </summary>
+    public static string Feedback(string summary, IReadOnlyList<string> problems)
     {
         var b = new StringBuilder();
-        b.AppendLine("Review summary: " + r.Summary);
+        b.AppendLine("Review summary: " + summary);
         foreach (var p in problems)
         {
             b.AppendLine("- " + p);
-        }
-
-        foreach (var f in r.Findings)
-        {
-            b.Append("- [").Append(f.Severity).Append("] ").Append(f.Title);
-            if (f.File is not null)
-            {
-                b.Append(" (").Append(f.File).Append(f.Line is { } l ? ":" + l : "").Append(')');
-            }
-
-            b.Append(": ").AppendLine(f.Detail);
         }
 
         return b.ToString();

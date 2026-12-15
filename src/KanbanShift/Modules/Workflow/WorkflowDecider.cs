@@ -43,6 +43,9 @@ internal enum OutcomeKind
     /// <summary>Explain found no AC in Jira and proposed some: the user must confirm (D30).</summary>
     NeedsAcConfirmation,
 
+    /// <summary>A review raised questions only the user can answer (or the agents disagree on a finding): wait for the answers.</summary>
+    NeedsAnswer,
+
     /// <summary>Structured output missing or invalid: retried once, then Blocked (D11).</summary>
     Invalid,
 
@@ -92,6 +95,9 @@ internal sealed record ManualRevertCommand : WorkflowCommand;
 /// <summary>D16: the user saved an edited plan (a new draft version): it goes through Plan Review again.</summary>
 internal sealed record PlanEditedCommand : WorkflowCommand;
 
+/// <summary>D11: the user answered the review's questions; the producing step runs again with the review feedback (no retry budget spent).</summary>
+internal sealed record AnswerCommand(string Note) : WorkflowCommand;
+
 internal abstract record WorkflowEffect;
 
 /// <summary>Start an agent step (or verification for Testing) for the state's revision. Note = what to fix / rework text.</summary>
@@ -139,6 +145,7 @@ internal static class WorkflowDecider
         ContinueCommand => Continue(s, ctx),
         ManualRevertCommand => ManualRevert(s),
         PlanEditedCommand => PlanEdited(s),
+        AnswerCommand a => Answer(s, a.Note),
         _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
     };
 
@@ -170,6 +177,11 @@ internal static class WorkflowDecider
         if (s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged })
         {
             actions.Add("continue");
+        }
+
+        if (s is { Column: Column.PlanReview or Column.CodeReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ReviewQuestion })
+        {
+            actions.Add("answer");
         }
 
         if (s.Column == Column.Done || (s.Column is Column.Testing or Column.CodeReview && s.Substate != Substate.Running))
@@ -218,7 +230,8 @@ internal static class WorkflowDecider
             case OutcomeKind.Invalid:
                 return s.InvalidRetries < 1
                     ? new Decision(s with { InvalidRetries = s.InvalidRetries + 1 },
-                        [new StartStepEffect(s.Column, "Your previous answer did not match the required JSON schema. Answer again with valid JSON only.")])
+                        [new StartStepEffect(s.Column, $"Your previous answer was not accepted: {o.Detail ?? "it did not match the required JSON schema."} "
+                                                       + "Answer again with valid JSON only.")])
                     : new Decision(s.To(s.Column, Substate.Blocked, WorkflowReasons.InvalidStructuredOutput, o.Detail), []);
             default:
                 break;
@@ -232,6 +245,8 @@ internal static class WorkflowDecider
                 new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc, o.Detail), []),
             (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview),
             (Column.PlanReview, OutcomeKind.Passed) => Run(next, Column.Implement),
+            (Column.PlanReview or Column.CodeReview, OutcomeKind.NeedsAnswer) =>
+                new Decision(next.To(s.Column, Substate.AwaitingUser, WorkflowReasons.ReviewQuestion, o.Detail), []),
             (Column.PlanReview, OutcomeKind.Rejected) => Loop(next, ctx, b => b with { PlanReview = b.PlanReview + 1 },
                 b => b.PlanReview > ctx.Limits.PlanReview, Column.Plan, o.Detail),
             (Column.Implement, OutcomeKind.Passed) => Run(next, Column.Testing),
@@ -464,6 +479,17 @@ internal static class WorkflowDecider
 
         effects.Add(new StartStepEffect(Column.PlanReview));
         return new Decision(s.To(Column.PlanReview, Substate.Running) with { InvalidRetries = 0 }, effects);
+    }
+
+    private static Decision Answer(WorkflowState s, string note)
+    {
+        if (s is not { Column: Column.PlanReview or Column.CodeReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ReviewQuestion })
+        {
+            return Decision.Reject(s, "not_awaiting_answer", "This ticket is not waiting for answers to review questions.");
+        }
+
+        // The user is in the loop here, so the answered round costs no retry budget; the next review re-checks everything.
+        return Run(s with { InvalidRetries = 0 }, s.Column == Column.PlanReview ? Column.Plan : Column.Implement, note);
     }
 
     private static Decision ManualRevert(WorkflowState s)

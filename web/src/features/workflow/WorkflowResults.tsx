@@ -1,7 +1,8 @@
-import { AlertTriangle, CheckCircle2, Clock, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, HelpCircle, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
 import { columnLabel, type ReviewResult, type StepRun, type TestResult, type Workflow } from '../../lib/workflow'
 import { AnsiText } from '../../components/AnsiText'
 import { Markdown } from '../../components/Markdown'
+import { FindingFollowups } from './FindingFollowups'
 import { FindingsList } from './FindingsList'
 
 const EFFECTIVE: Record<ReviewResult['effective'], { icon: LucideIcon; label: string; tone: string }> = {
@@ -10,6 +11,8 @@ const EFFECTIVE: Record<ReviewResult['effective'], { icon: LucideIcon; label: st
   invalid: { icon: AlertTriangle, label: 'Invalid', tone: 'text-warning' },
   stale: { icon: MinusCircle, label: 'Stale', tone: 'text-muted-foreground' },
 }
+
+const NEEDS_ANSWER = { icon: HelpCircle, label: 'Needs your answer', tone: 'text-warning' }
 
 const STEP_STATUS: Record<string, { icon: LucideIcon; tone: string }> = {
   running: { icon: Clock, tone: 'text-running' },
@@ -63,7 +66,7 @@ export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: P
           <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Reviews</h3>
           <ol className="flex flex-col gap-2">
             {workflow.reviews.map((r) => {
-              const e = EFFECTIVE[r.effective]
+              const e = r.questions.length > 0 && !r.answers ? NEEDS_ANSWER : EFFECTIVE[r.effective]
               return (
                 <li key={r.id} className="rounded-card border border-border p-2 text-[12px]">
                   <p className="flex items-center gap-2">
@@ -81,7 +84,9 @@ export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: P
                       ))}
                     </ul>
                   )}
-                  {r.findings.length > 0 && <FindingsList ticketId={workflow.ticketId} review={r} busy={busy} onMark={(id, v) => onMark(r.id, id, v)} />}
+                  <FindingsList ticketId={workflow.ticketId} review={r} busy={busy} onMark={(id, v) => onMark(r.id, id, v)} />
+                  <FindingFollowups followups={r.followups} threads={workflow.steps.find((s) => s.id === r.stepRunId)?.openFindings ?? []}
+                    answers={r.answers} />
                 </li>
               )
             })}

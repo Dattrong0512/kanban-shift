@@ -26,7 +26,13 @@ public sealed class WorkflowTests
             ? Array.Empty<object>()
             : [new { id = "F1", severity = "major", title = "Wrong password path missing", detail = "AC-2 is not handled." }],
         acceptanceCriteria = ac.Select(a => new { criterionId = a.Id, status = a.Status, evidence = "plan section 2" }).ToArray(),
+        previousFindings = verdict == "approved" ? Ids.Select(id => new { id, status = "resolved", note = "Handled now." }).ToArray() : [],
     };
+
+    /// <summary>App-assigned finding ids the fake agents answer; ids that are not open are ignored by KanbanShift.</summary>
+    private static readonly string[] Ids = ["F-1", "F-2", "F-3", "F-4", "F-5", "F-6"];
+
+    internal static readonly object[] Responses = [.. Ids.Select(id => new { id, status = "fixed", note = "Fixed." })];
 
     internal static readonly object Plan = new
     {
@@ -36,6 +42,7 @@ public sealed class WorkflowTests
             new { criterionId = "AC-1", approach = "Form posts to /login" },
             new { criterionId = "AC-2", approach = "Error banner on 401" },
         },
+        findingResponses = Responses,
     };
 
     internal static void Script(FakeAgent agent, params object[] responses) => agent.SetScenario(new
@@ -185,11 +192,11 @@ public sealed class WorkflowTests
         Assert.Equal(1, w.GetProperty("revision").GetInt32());
         // Ticking a finding is tracking only: it is stored per review and never changes the gate.
         var rejected = reviews[1].GetProperty("id").GetString();
-        var marked = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F1", new { resolved = true });
-        Assert.Equal(["F1"], marked.GetProperty("reviews")[1].GetProperty("resolved").EnumerateArray().Select(r => r.GetString()));
+        var marked = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F-1", new { resolved = true });
+        Assert.Equal(["F-1"], marked.GetProperty("reviews")[1].GetProperty("resolved").EnumerateArray().Select(r => r.GetString()));
         Assert.Equal("rejected", marked.GetProperty("reviews")[1].GetProperty("effective").GetString());
         await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F9", new { resolved = true }, HttpStatusCode.NotFound);
-        var unmarked = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F1", new { resolved = false });
+        var unmarked = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F-1", new { resolved = false });
         Assert.Empty(unmarked.GetProperty("reviews")[1].GetProperty("resolved").EnumerateArray());
 
         var secondPlan = w.GetProperty("steps").EnumerateArray().First(s => s.GetProperty("step").GetString() == "plan");

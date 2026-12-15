@@ -248,6 +248,16 @@ internal sealed class AgentMcpHandlers(
                         sb.AppendLine().Append("  ").AppendLine(f.Detail);
                     }
 
+                    foreach (var f in r.Followups)
+                    {
+                        sb.Append("- re-check ").Append(f.Id).Append(": ").Append(f.Status).Append(" — ").AppendLine(f.Note);
+                    }
+
+                    foreach (var a in r.Answers ?? [])
+                    {
+                        sb.Append("- user decision ").Append(a.FindingId).Append(": ").AppendLine(a.Answer);
+                    }
+
                     sb.AppendLine();
                 }
 

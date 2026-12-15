@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertOctagon, AlertTriangle, FileCode2, Info, Loader2, MessageSquareWarning, type LucideIcon } from 'lucide-react'
+import { AlertOctagon, AlertTriangle, FileCode2, HelpCircle, Info, Loader2, MessageSquareWarning, type LucideIcon } from 'lucide-react'
 import { Markdown } from '../../components/Markdown'
 import { ApiError } from '../../lib/api'
 import type { FileDiff } from '../../lib/git'
@@ -11,6 +11,7 @@ const SEVERITY: Record<ReviewFinding['severity'], { icon: LucideIcon; tone: stri
   major: { icon: AlertTriangle, tone: 'text-danger' },
   minor: { icon: MessageSquareWarning, tone: 'text-warning' },
   nit: { icon: Info, tone: 'text-muted-foreground' },
+  question: { icon: HelpCircle, tone: 'text-warning' },
 }
 
 interface Props {
@@ -41,6 +42,10 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
   }
 
   const resolvedCount = review.findings.filter((f) => review.resolved.includes(f.id)).length
+
+  if (review.findings.length === 0) {
+    return null
+  }
 
   return (
     <div className="mt-1">
