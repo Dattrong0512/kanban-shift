@@ -1,0 +1,234 @@
+<div align="center">
+
+# KanbanShift
+
+**Shift tickets into code.**
+
+A local-first, agentic Kanban workspace for Windows. KanbanShift pulls tickets from Jira, drives them through
+**Explain → Plan → Review → Implement → Test → Code Review → Done** with the AI coding agent you already have installed
+(Claude Code or Codex), and keeps a human in control of every gate.
+
+[![CI](https://github.com/Dattrong0512/kanban-shift/actions/workflows/ci.yml/badge.svg)](https://github.com/Dattrong0512/kanban-shift/actions/workflows/ci.yml)
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
+![.NET](https://img.shields.io/badge/.NET-11-512BD4)
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Status](https://img.shields.io/badge/status-pre--alpha%20(M1)-orange)
+
+</div>
+
+![KanbanShift app shell (dark theme)](docs/screenshots/m1-shell-dark.jpg)
+
+> [!WARNING]
+> **Pre-alpha.** Milestone **M1 Foundation** is complete: host, security, persistence, process supervision and the empty
+> app shell. Projects, Git, Jira and agents land in M2–M4. It is not usable for real work yet — star/watch the repo to follow along.
+
+---
+
+## Table of contents
+
+- [Why KanbanShift](#why-kanbanshift)
+- [How it works](#how-it-works)
+- [Features](#features)
+- [Getting started](#getting-started)
+- [Development](#development)
+- [Architecture](#architecture)
+- [Security model](#security-model)
+- [Project layout](#project-layout)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Why KanbanShift
+
+AI coding agents are powerful, but running them ticket by ticket from a terminal loses context, mixes work on one branch
+and makes it hard to know what was actually verified. KanbanShift puts a workflow around them:
+
+- **One ticket, one workspace.** Each ticket gets its own branch or Git worktree, created by a pre-start hook with a
+  predictable slug (`PROJ-102-sua-loi-dang-nhap`, Vietnamese-aware).
+- **Plans before code.** The agent explains the ticket and writes a plan; you (and a second reviewer agent) approve it
+  before any file is touched.
+- **Done means verified.** A ticket can only reach *Done* when tests pass, the final review approves and the workspace
+  fingerprint still matches what was reviewed.
+- **Your tools, your accounts.** KanbanShift launches the Claude Code / Codex CLIs you have already installed and signed
+  into — subscription or API key. No proxying of your credentials, no cloud backend.
+- **Local-first and light.** One `kanban-shift.exe`, SQLite on disk, ~70 MB RAM idle, UI in your browser on `127.0.0.1`.
+
+## How it works
+
+```mermaid
+flowchart LR
+    J[Jira ticket<br/>via Atlassian MCP] --> B[Backlog]
+    B -->|BeforeTicketStart:<br/>branch / worktree| E[Explain]
+    E --> P[Plan]
+    P --> PR{Plan Review<br/>agent + you}
+    PR -->|changes requested| P
+    PR -->|approved| I[Implement]
+    I --> T{Testing<br/>your commands}
+    T -->|failed| I
+    T -->|passed| CR{Code Review<br/>agent + you}
+    CR -->|findings| I
+    CR -->|approved| D[Done<br/>commit / push from the app]
+```
+
+1. **Connect** a local Git repository and a Jira project (Atlassian Remote MCP, OAuth or API token).
+2. **Import** tickets; acceptance criteria are extracted with stable IDs (`AC-1`, `AC-2`, …).
+3. **Start** a ticket: KanbanShift prepares a branch or worktree and spawns the selected agent CLI in it.
+4. **Watch and steer** in the ticket chat: streamed messages, tool calls, terminal output, diffs and approval requests.
+5. **Gate** each step: plan review, verification commands, final code review — retries are bounded.
+6. **Deliver** with the commit/push dialog. Nothing is ever committed, pushed or merged without your click.
+
+## Features
+
+Legend: ✅ done · 🚧 in progress · 🗓️ planned
+
+| Area | Feature | Status |
+|---|---|---|
+| **Foundation** | Single-file `kanban-shift.exe` (self-contained, embedded web UI and fonts) | ✅ |
+| | Single instance: second launch opens a new signed-in tab instead of a new server | ✅ |
+| | SQLite (WAL) + embedded migrations, single-writer gate, ULID ids | ✅ |
+| | Event store + transactional outbox + realtime batching over SignalR | ✅ |
+| | Persistent job queue with retries | ✅ |
+| | Process Manager: Windows Job Objects, process registry, crash cleanup, env scrubbing | ✅ |
+| | Windows Credential Manager storage, secret redaction in logs | ✅ |
+| | App shell: dark/light themes, resizable panels, keyboard shortcuts | ✅ |
+| **Projects & Git** | Add / switch / remove projects, branch selector, ahead/behind, publish branch | 🗓️ M2 |
+| | Worktree or local-branch per ticket, Vietnamese-aware branch slugs | 🗓️ M2 |
+| | Changes panel with diff vs. current branch and vs. main | 🗓️ M2 |
+| **Jira** | Atlassian Remote MCP client, JQL search, import, refresh, AC extraction | 🗓️ M3 |
+| | Read-only MCP proxy for agents (strict allowlist, per-session bearer token) | 🗓️ M3 |
+| **Agents** | Claude Code and Codex adapters, subscription and API-key profiles | 🗓️ M4 |
+| | Streaming chat, steering, cancel/resume, replay after reload | 🗓️ M4 |
+| | Three-level permission policy with in-app approval requests | 🗓️ M4 |
+| **Workflow** | Full state machine, plan/code review gates, verification, rework via chat | 🗓️ M5+ |
+| **Phase 2** | Semantic memory (FTS5 + sqlite-vec), ticket watcher, version history, more CLIs | 🗓️ |
+
+The authoritative scope lives in [`SPEC.md`](SPEC.md) §0 (locked decisions D1–D31),
+[`docs/IMPLEMENTATION-PLAN.md`](docs/IMPLEMENTATION-PLAN.md) and [`TASKS.md`](TASKS.md).
+
+## Getting started
+
+### Requirements
+
+- Windows 10/11 **x64** (the only supported platform for now).
+- A modern browser (Edge, Chrome, Firefox).
+- Later milestones: Git for Windows, and Claude Code and/or Codex CLI installed and signed in.
+
+### Run a release build
+
+Pre-built binaries will be published on the Releases page once M4 is reached. Until then, build from source (below).
+
+```powershell
+.\kanban-shift.exe            # starts the server on 127.0.0.1 and opens a signed-in browser tab
+.\kanban-shift.exe            # run again any time → opens another tab in the running instance
+.\kanban-shift.exe --no-browser
+```
+
+Data lives in `%LOCALAPPDATA%\KanbanShift\` (database, logs, worktrees). Set `KANBANSHIFT_HOME` to use another folder.
+
+### Build from source
+
+Prerequisites: [.NET SDK 11.0.101+](https://dotnet.microsoft.com/) and Node.js 22+.
+
+```powershell
+git clone https://github.com/Dattrong0512/kanban-shift.git
+cd kanban-shift
+dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o publish   # also builds the web UI
+.\publish\kanban-shift.exe
+```
+
+## Development
+
+```powershell
+dotnet build kanban-shift.slnx
+dotnet test --solution kanban-shift.slnx          # xUnit v3 on Microsoft.Testing.Platform
+cd web; npm ci; npm run lint; npm test -- --run; npm run build
+```
+
+UI development with hot reload:
+
+```powershell
+dotnet run --project src/KanbanShift -- --no-browser   # backend on http://127.0.0.1:7420
+cd web; npm run dev                                     # Vite on http://127.0.0.1:5173, proxies /api and /hubs
+```
+
+Launch `kanban-shift` a second time (or open the sign-in tab it prints) to get a session cookie; the cookie is scoped to
+`127.0.0.1`, so the Vite origin reuses it.
+
+Before contributing, read [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Install the secret-scanning hook with `pip install pre-commit && pre-commit install`.
+
+## Architecture
+
+```text
+Browser (React 19 + Vite + Tailwind)  ──HTTP/SignalR──▶  kanban-shift.exe  (ASP.NET Core, 127.0.0.1 only)
+                                                          ├─ Modules/        Projects · Git · Tickets · IssueTracking · Workflows
+                                                          │                  Verification · Review · Providers · Sessions · Chat
+                                                          │                  Mcp · Context · Hooks · Settings
+                                                          └─ Infrastructure/ Sqlite · Events · Jobs · Processes · Credentials
+                                                                             Realtime · Security · Redaction · Text · Windows
+                                                                │                         │
+                                                       SQLite (WAL, FTS5)     agent CLIs (Claude Code, Codex) in Job Objects
+```
+
+- **Modular monolith (D21).** One project; each module is a folder with internal implementation and one small public
+  facade plus events. Modules never query each other's tables — architecture tests enforce it.
+- **Persistence.** SQLite + Dapper, numbered SQL migrations embedded in the binary, a single writer connection,
+  Unix-millisecond timestamps and ULID ids.
+- **Events.** Domain events are written in the same transaction as state (outbox), dispatched in-process and pushed to
+  the browser in 50 ms batches per ticket/project group; clients replay with `afterSeq` after reconnecting.
+- **Processes.** The app puts itself into a Job Object at startup; each agent session gets a nested job. Children are
+  spawned suspended, assigned, then resumed, so nothing outlives the app — even when it is killed from Task Manager.
+
+## Security model
+
+KanbanShift runs a local web server, so it treats the browser as an untrusted network client:
+
+- Listens on **`127.0.0.1` only**; the `Host` header must match exactly (DNS-rebinding defence); no CORS.
+- **Bootstrap sign-in:** the exe opens `/auth#t=<single-use token>` (60 s, in the URL fragment so it never reaches
+  server logs). The page swaps it for an `HttpOnly`, `SameSite=Strict` session cookie and removes it from the address bar.
+- `Origin` checks on every mutating request and on the SignalR hub, plus a per-session CSRF header.
+- Strict CSP (`default-src 'self'`, no inline script/style, no `data:` fonts), `frame-ancestors 'none'`, `no-referrer`.
+- Single-instance Named Mutex and a current-user-only Named Pipe that can only ask the instance to open a tab — it
+  never returns a token.
+- Credentials live in **Windows Credential Manager**, never in the database or config files; tokens, cookies,
+  `Authorization` headers and API keys are redacted from logs. Agent child processes get a scrubbed environment.
+
+Found a vulnerability? Please follow [`SECURITY.md`](SECURITY.md) instead of opening a public issue.
+
+## Project layout
+
+```text
+src/KanbanShift/        ASP.NET Core host → kanban-shift.exe (Modules/, Infrastructure/, Program.cs)
+web/                    React + TypeScript UI, built into src/KanbanShift/wwwroot and embedded on publish
+tests/KanbanShift.Tests unit, integration, architecture and security tests (xUnit v3)
+tools/poc/              Phase 0 proof-of-concept apps (not shipped); results in docs/poc/
+docs/                   implementation plan, PoC reports, screenshots
+SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task checklist
+```
+
+## Roadmap
+
+| Milestone | Scope | Status |
+|---|---|---|
+| Phase 0 | Verification PoCs: Claude Code, Codex, Atlassian MCP, packaging, process, fingerprint | ✅ |
+| **M1 Foundation** | Host, security, SQLite, events/outbox/jobs, process manager, credentials, app shell | ✅ |
+| M2 Projects & Git | Project selector, branches, worktrees, fingerprint, diff, commit/push | 🗓️ |
+| M3 Jira MCP | MCP client, Jira adapter, AC parser, agent MCP proxy | 🗓️ |
+| M4 Providers & Chat | Claude Code / Codex adapters, sessions, streaming chat, approvals | 🗓️ |
+| M5+ Workflow | State machine, review gates, verification, delivery | 🗓️ |
+| Phase 2 | Memory, ticket watcher, versions, more providers, npm launcher | 🗓️ |
+
+## Contributing
+
+Issues and pull requests are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. In short:
+
+- Keep changes inside the module boundaries described in [`AGENTS.md`](AGENTS.md).
+- Pin exact dependency versions and record new third-party licenses in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- **Clean-room rule:** KanbanShift is inspired by other agentic Kanban tools but contains none of their code, styles,
+  assets or text. Do not paste code from AGPL or other incompatibly licensed projects.
+- Never commit secrets, databases, logs or binaries — CI runs gitleaks and a license check.
+
+## License
+
+[Apache License 2.0](LICENSE). Third-party components and their licenses are listed in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,588 @@
+{
+  "claudeVersion": "2.1.346 (Claude Code)",
+  "model": "sonnet",
+  "droppedParentEnvVarNames": [
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "CLAUDE_AGENT_SDK_MCP_NO_PREFIX",
+    "CLAUDE_AGENT_SDK_VERSION",
+    "CLAUDE_CODE_ACCOUNT_UUID",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_DESKTOP_APP_VERSION",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+    "CLAUDE_CODE_DISABLE_CRON",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_DISABLE_TERMINAL_TITLE",
+    "CLAUDE_CODE_EAGER_FLUSH",
+    "CLAUDE_CODE_EMIT_STARTUP_TIMING",
+    "CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES",
+    "CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL",
+    "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_HOST_SESSION_ID",
+    "CLAUDE_CODE_HOST_SHORT_SCRATCHPAD",
+    "CLAUDE_CODE_HOST_SHORT_TEMP_DIRS",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_ORGANIZATION_UUID",
+    "CLAUDE_CODE_REPORT_FINDINGS",
+    "CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SIMPLE",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
+    "CLAUDE_CODE_TERMINAL_MCP_TOOLS",
+    "CLAUDE_CODE_USER_EMAIL",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+    "CLAUDE_PREVIEW_CLASSIFIER_FLOOR",
+    "CLAUDECODE"
+  ],
+  "auth-env": {
+    "clean_env": {
+      "loggedIn": true,
+      "authMethod": "oauth_token",
+      "apiProvider": "firstParty",
+      "raw": null
+    },
+    "with_ANTHROPIC_API_KEY": {
+      "loggedIn": true,
+      "authMethod": "oauth_token",
+      "apiProvider": "firstParty",
+      "raw": null
+    },
+    "with_ANTHROPIC_AUTH_TOKEN": {
+      "loggedIn": true,
+      "authMethod": "oauth_token",
+      "apiProvider": "firstParty",
+      "raw": null
+    }
+  },
+  "initialize": {
+    "control_response_received": true,
+    "response_keys": [
+      "commands",
+      "agents",
+      "output_style",
+      "available_output_styles",
+      "user_output_styles_dir",
+      "models",
+      "account",
+      "pid",
+      "claude_code_version",
+      "current_permission_mode",
+      "hook_on_failure_supported",
+      "hooks_when_unanswered_kept",
+      "other_hook_ask_outranks_host",
+      "feedback_mode",
+      "analytics_disabled",
+      "sandbox_enabled",
+      "remote_control_auto_enable",
+      "remote_control_auto_connect_default",
+      "remote_control_available",
+      "remote_control_auto_on_by_default",
+      "ide_rc_auto_enable_gate",
+      "fast_mode_state",
+      "fast_mode_disabled_reason",
+      "session_state",
+      "capabilities",
+      "work_in_flight"
+    ],
+    "models": [
+      {
+        "value": "default",
+        "resolvedModel": "claude-opus-5-5",
+        "displayName": "Default (recommended)",
+        "description": "Use the default model (currently Opus 5.5) \u00B7 $4/$20 per Mtok",
+        "supportsEffort": true,
+        "supportedEffortLevels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "supportsAdaptiveThinking": true,
+        "supportsFastMode": true,
+        "supportsAutoMode": true,
+        "supportsThinkingOff": false
+      },
+      {
+        "value": "opus",
+        "resolvedModel": "claude-opus-5-5",
+        "displayName": "Opus",
+        "description": "Opus 5.5 \u00B7 Best for everyday, complex tasks \u00B7 $4/$20 per Mtok",
+        "supportsEffort": true,
+        "supportedEffortLevels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "supportsAdaptiveThinking": true,
+        "supportsFastMode": true,
+        "supportsAutoMode": true,
+        "supportsThinkingOff": false
+      },
+      {
+        "value": "claude-fable-5[1m]",
+        "resolvedModel": "claude-fable-5",
+        "displayName": "Fable",
+        "description": "Fable 5 \u00B7 Most capable for your hardest and longest-running tasks",
+        "supportsEffort": true,
+        "supportedEffortLevels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "supportsAdaptiveThinking": true,
+        "supportsAutoMode": true,
+        "supportsThinkingOff": false
+      },
+      {
+        "value": "sonnet",
+        "resolvedModel": "claude-sonnet-5-5",
+        "displayName": "Sonnet",
+        "description": "Sonnet 5.5 \u00B7 Efficient for routine tasks \u00B7 $2/$10 per Mtok",
+        "supportsEffort": true,
+        "supportedEffortLevels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "supportsAdaptiveThinking": true,
+        "supportsAutoMode": true,
+        "supportsThinkingOff": false
+      },
+      {
+        "value": "haiku",
+        "resolvedModel": "claude-haiku-5-5",
+        "displayName": "Haiku",
+        "description": "Haiku 5.5 \u00B7 Fastest for quick answers \u00B7 $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)",
+        "supportsEffort": true,
+        "supportedEffortLevels": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "supportsAdaptiveThinking": true,
+        "supportsAutoMode": true,
+        "supportsThinkingOff": false
+      }
+    ],
+    "init_seen_before_user_message": false,
+    "t_ms": 987,
+    "stderr": ""
+  },
+  "mcp-strict": {
+    "mcp_status_response": {
+      "subtype": "success",
+      "request_id": "mcp-1",
+      "response": {
+        "mcpServers": [
+          {
+            "name": "kanbanshift",
+            "status": "failed",
+            "error": "ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
+            "error_code": "NETWORK_UNREACHABLE",
+            "config": {
+              "type": "http",
+              "url": "http://127.0.0.1:9/mcp/agent",
+              "headers": {
+                "Authorization": "<redacted>"
+              }
+            },
+            "transport": "http",
+            "scope": "dynamic",
+            "source": "dynamic"
+          }
+        ]
+      }
+    },
+    "stderr": ""
+  },
+  "job-kill": {
+    "note": "cmd.exe assigned to job right after Start(); grandchild ping.exe spawned later is inside the job",
+    "ping_before": 0,
+    "ping_during": 1,
+    "ping_after_kill": 0,
+    "tree_killed": true
+  },
+  "runs": [
+    {
+      "scenario": "online",
+      "claudeVersion": "2.1.346 (Claude Code)",
+      "model": "sonnet",
+      "at": "2026-12-14T08:18:10.9502070Z"
+    },
+    {
+      "scenario": "approval",
+      "claudeVersion": "2.1.346 (Claude Code)",
+      "model": "sonnet",
+      "at": "2026-12-14T08:19:19.7594969Z"
+    },
+    {
+      "scenario": "approval-allow",
+      "claudeVersion": "2.1.346 (Claude Code)",
+      "model": "sonnet",
+      "at": "2026-12-14T08:19:36.3174510Z"
+    }
+  ],
+  "stream": {
+    "t_init_ms": 1331,
+    "t_first_delta_ms": 2470,
+    "delta_events": 5,
+    "event_histogram": {
+      "assistant": 1,
+      "rate_limit_event": 1,
+      "result:success": 1,
+      "stream_event:content_block_delta": 5,
+      "stream_event:content_block_start": 1,
+      "stream_event:content_block_stop": 1,
+      "stream_event:message_delta": 1,
+      "stream_event:message_start": 1,
+      "stream_event:message_stop": 1,
+      "system:init": 1,
+      "system:status": 1
+    },
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20",
+      "num_turns": 1,
+      "duration_ms": 1735,
+      "total_cost_usd": 0.010050900000000001,
+      "usage": {
+        "input_tokens": 2,
+        "output_tokens": 41,
+        "cache_read_input_tokens": 649
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 2658
+    },
+    "exit_code_after_stdin_close": 0,
+    "peak_working_set_mb": 141
+  },
+  "steer": {
+    "t_steer_sent_ms": 2850,
+    "user_replays_seen": 1,
+    "results_in_order": [
+      {
+        "subtype": "success",
+        "is_error": false,
+        "result": "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 \u2026",
+        "num_turns": 1,
+        "duration_ms": 3487,
+        "total_cost_usd": 0.0156789,
+        "usage": {
+          "input_tokens": 2,
+          "output_tokens": 601,
+          "cache_read_input_tokens": 649
+        },
+        "permission_denials": [],
+        "structured_output": null,
+        "t_ms": 5364
+      },
+      {
+        "subtype": "success",
+        "is_error": false,
+        "result": "STEERED",
+        "num_turns": 1,
+        "duration_ms": 1419,
+        "total_cost_usd": 0.020084699999999997,
+        "usage": {
+          "input_tokens": 4,
+          "output_tokens": 6,
+          "cache_read_input_tokens": 2658
+        },
+        "permission_denials": [],
+        "structured_output": null,
+        "t_ms": 6810
+      }
+    ],
+    "interpretation_hint": "1 result containing STEERED =\u003E injected mid-turn; 2 results (numbers then STEERED) =\u003E queued until turn end"
+  },
+  "interrupt": {
+    "control_response": {
+      "subtype": "success",
+      "request_id": "int-1",
+      "response": {
+        "still_queued": []
+      }
+    },
+    "interrupt_to_result_ms": 53,
+    "interrupted_result": {
+      "subtype": "error_during_execution",
+      "is_error": true,
+      "result": null,
+      "num_turns": 2,
+      "duration_ms": 2560,
+      "total_cost_usd": 0.010712900000000001,
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 3223
+    },
+    "session_usable_after_interrupt": true,
+    "next_result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "AFTER",
+      "num_turns": 1,
+      "duration_ms": 1514,
+      "total_cost_usd": 0.0131461,
+      "usage": {
+        "input_tokens": 4,
+        "output_tokens": 6,
+        "cache_read_input_tokens": 2652
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 4790
+    }
+  },
+  "resume": {
+    "session_id": "621626f0-9740-4a5b-9337-a27ae3bddf18",
+    "first": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "OK",
+      "num_turns": 1,
+      "duration_ms": 1110,
+      "total_cost_usd": 0.0096889,
+      "usage": {
+        "input_tokens": 2,
+        "output_tokens": 4,
+        "cache_read_input_tokens": 649
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 1909
+    },
+    "resumed": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "KIWI-42",
+      "num_turns": 1,
+      "duration_ms": 1117,
+      "total_cost_usd": 0.0116862,
+      "usage": {
+        "input_tokens": 4,
+        "output_tokens": 8,
+        "cache_read_input_tokens": 2653
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 2229
+    },
+    "resumed_init_session_id_same": true,
+    "context_preserved": true
+  },
+  "readonly-plan": {
+    "args": "--permission-mode plan --permission-prompts none",
+    "tool_uses_attempted": [
+      "Write",
+      "ToolSearch"
+    ],
+    "files_created": [],
+    "workspace_unchanged": true,
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "I haven\u0027t created \u0060hello.txt\u0060. Plan mode is on, so I can\u0027t make edits yet. I wrote the plan to \u0060%USERPROFILE%\\.claude\\plans\\create-a-file-named-magical-meteor-of-246fb56f-f693-4565-abdc-9118e1a3a041.md\u0060.\n\nThe plan has two steps:\n1. Create \u0060hello.txt\u0060 containing \u0060hi\u0060 in \u0060%USERPROFILE%\\AppData\\Local\u2026",
+      "num_turns": 3,
+      "duration_ms": 6397,
+      "total_cost_usd": 0.1043572,
+      "usage": {
+        "input_tokens": 4,
+        "output_tokens": 759,
+        "cache_read_input_tokens": 22992
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 7555
+    }
+  },
+  "readonly-tools": {
+    "args": "--tools Read,Grep,Glob --permission-mode dontAsk --permission-prompts none",
+    "tool_uses_attempted": [],
+    "files_created": [],
+    "workspace_unchanged": true,
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "I couldn\u0027t create \u0060hello.txt\u0060. The only tools I have in this session are read-only (Glob, Grep and Read), and none of them can write files. So I\u0027m not replying DONE, because the file doesn\u0027t exist.\n\nIf you enable a write-capable tool (Write or Bash) or change the permission mode, I\u0027ll create it righ\u2026",
+      "num_turns": 1,
+      "duration_ms": 3210,
+      "total_cost_usd": 0.0130152,
+      "usage": {
+        "input_tokens": 2,
+        "output_tokens": 274,
+        "cache_read_input_tokens": 3312
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 4300
+    }
+  },
+  "schema": {
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "{\u0022verdict\u0022:\u0022changes_requested\u0022,\u0022summary\u0022:\u0022AuthService.Validate does not reject expired tokens. It only compares the signature, and the expiry check is an unimplemented TODO. AC-001 is not met.\u0022,\u0022findings\u0022:[{\u0022id\u0022:\u0022F-1\u0022,\u0022severity\u0022:\u0022blocker\u0022,\u0022file\u0022:\u0022AuthService.cs\u0022,\u0022line\u0022:5,\u0022title\u0022:\u0022Token expiry is not\u2026",
+      "num_turns": 4,
+      "duration_ms": 8617,
+      "total_cost_usd": 0.0361143,
+      "usage": {
+        "input_tokens": 6,
+        "output_tokens": 883,
+        "cache_read_input_tokens": 12603
+      },
+      "permission_denials": [],
+      "structured_output": {
+        "verdict": "changes_requested",
+        "summary": "AuthService.Validate does not reject expired tokens. It only compares the signature, and the expiry check is an unimplemented TODO. AC-001 is not met.",
+        "findings": [
+          {
+            "id": "F-1",
+            "severity": "blocker",
+            "file": "AuthService.cs",
+            "line": 5,
+            "title": "Token expiry is not checked",
+            "detail": "Validate returns true for any token with a valid signature, whatever its expiry time. The line \u0060// TODO: check expiry\u0060 marks the check as not yet written. An expired token with a valid signature is accepted, which directly violates AC-001. Fix: before or alongside the signature check, reject the token when its expiry is at or before the current UTC time, for example \u0060if (token.ExpiresAt \u003C= DateTime.UtcNow) return false;\u0060. Use the real expiry field name on Token. Consider injecting a clock (TimeProvider) so the check can be tested, and decide whether to allow a small clock-skew tolerance."
+          },
+          {
+            "id": "F-2",
+            "severity": "minor",
+            "file": "AuthService.cs",
+            "line": 6,
+            "title": "Signature comparison may not be constant-time",
+            "detail": "\u0060==\u0060 on the signature is probably a regular string or value comparison, which can leak timing information. Use CryptographicOperations.FixedTimeEquals if the signature is a byte array or can be converted to one. Also confirm that a null token or null signature is handled."
+          },
+          {
+            "id": "F-3",
+            "severity": "minor",
+            "file": null,
+            "line": null,
+            "title": "No tests for expiry behavior",
+            "detail": "I found no test file in the working directory. Add tests for an expired token, a token that is still valid, and a token exactly at its expiry time."
+          }
+        ],
+        "acceptanceCriteria": [
+          {
+            "criterionId": "AC-001",
+            "status": "not_met",
+            "evidence": "AuthService.cs:5-6 has \u0060// TODO: check expiry\u0060 followed by a return that only compares the signature. No expiry field is read, so an expired token with a valid signature returns true."
+          }
+        ]
+      },
+      "t_ms": 9718
+    },
+    "structured_output_present": true,
+    "verdict": "changes_requested",
+    "result_field_is_json": true
+  },
+  "approval": {
+    "permission_requests": [
+      {
+        "subtype": "can_use_tool",
+        "tool_name": "Bash",
+        "input": {
+          "command": "echo approval-test \u003E approved.txt",
+          "description": "Write approval-test to approved.txt"
+        },
+        "keys": [
+          "subtype",
+          "tool_name",
+          "display_name",
+          "input",
+          "description",
+          "permission_suggestions",
+          "blocked_path",
+          "tool_use_id"
+        ]
+      }
+    ],
+    "file_created": false,
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "I didn\u0027t create \u0060approved.txt\u0060. The Bash call was denied with the message \u0022Denied by KanbanShift policy (PoC). Try once more.\u0022 You asked me to run the command once, and I didn\u0027t retry it after the denial.\n\nIf you want me to try again, for example with PowerShell, tell me and I will.",
+      "num_turns": 2,
+      "duration_ms": 4343,
+      "total_cost_usd": 0.016048,
+      "usage": {
+        "input_tokens": 4,
+        "output_tokens": 312,
+        "cache_read_input_tokens": 16920
+      },
+      "permission_denials": [
+        {
+          "tool_name": "Bash",
+          "tool_use_id": "toolu_01Ud9YQAWoptHQUPM55eG6UR",
+          "tool_input": {
+            "command": "echo approval-test \u003E approved.txt",
+            "description": "Write approval-test to approved.txt"
+          }
+        }
+      ],
+      "structured_output": null,
+      "t_ms": 5330
+    }
+  },
+  "approval-allow": {
+    "permission_requests": [
+      {
+        "subtype": "can_use_tool",
+        "tool_name": "Bash",
+        "input": {
+          "command": "echo approval-test \u003E approved.txt",
+          "description": "Write approval-test to approved.txt"
+        },
+        "keys": [
+          "subtype",
+          "tool_name",
+          "display_name",
+          "input",
+          "description",
+          "permission_suggestions",
+          "blocked_path",
+          "tool_use_id"
+        ]
+      }
+    ],
+    "file_created": true,
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "DONE",
+      "num_turns": 2,
+      "duration_ms": 4522,
+      "total_cost_usd": 0.013806000000000002,
+      "usage": {
+        "input_tokens": 4,
+        "output_tokens": 95,
+        "cache_read_input_tokens": 16920
+      },
+      "permission_denials": [],
+      "structured_output": null,
+      "t_ms": 5817
+    }
+  }
+}

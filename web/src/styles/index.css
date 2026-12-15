@@ -1,0 +1,104 @@
+@import 'tailwindcss';
+
+/* Design tokens — plan §17.1 (shadcn naming). Dark is the default; `.light` on <html> switches. */
+@custom-variant light (&:where(.light, .light *));
+
+:root {
+  --background: #09090b;
+  --surface: #18181b;
+  --card: #18181b;
+  --muted: #27272a;
+  --border: #27272a;
+  --foreground: #fafafa;
+  --muted-foreground: #a1a1aa;
+  --primary: #6366f1;
+  --primary-foreground: #ffffff;
+  --ring: #818cf8;
+  --status-success: #22c55e;
+  --status-danger: #ef4444;
+  --status-warning: #fbbf24;
+  --status-running: #22d3ee;
+
+  --layout-topbar: 44px;
+  --layout-sidebar: 216px;
+  --layout-sidebar-collapsed: 52px;
+  --layout-statusbar: 24px;
+  --layout-column: 280px;
+  color-scheme: dark;
+}
+
+.light {
+  --background: #ffffff;
+  --surface: #fafafa;
+  --card: #fafafa;
+  --muted: #f4f4f5;
+  --border: #e4e4e7;
+  --foreground: #09090b;
+  --muted-foreground: #52525b;
+  --primary: #4f46e5;
+  --primary-foreground: #ffffff;
+  --ring: #4f46e5;
+  --status-success: #15803d;
+  --status-danger: #b91c1c;
+  --status-warning: #b45309;
+  --status-running: #0e7490;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-success: var(--status-success);
+  --color-danger: var(--status-danger);
+  --color-warning: var(--status-warning);
+  --color-running: var(--status-running);
+
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  --radius-card: 6px;
+  --radius-badge: 4px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+  /* §17.4: visible indigo focus ring, never removed. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

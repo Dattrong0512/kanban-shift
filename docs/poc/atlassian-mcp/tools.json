@@ -1,0 +1,1158 @@
+{
+  "server": "atlassian-mcp-server 1.0.0",
+  "protocol": "2026-07-28",
+  "scopes_requested": [
+    "read:me",
+    "read:account",
+    "offline_access",
+    "read:jira:agent-interface",
+    "search:jira:agent-interface",
+    "read:confluence:agent-interface",
+    "search:confluence:agent-interface"
+  ],
+  "connect_ms": 55705,
+  "list_ms": 101,
+  "count": 19,
+  "tools": [
+    {
+      "name": "getAccessibleAtlassianResources",
+      "title": "Get accessible Atlassian resources",
+      "description": "Returns the cloudId(s) available to the current user. Not needed when the user gives a Jira or Confluence link: other tools accept the link\u0027s site hostname (e.g. example.atlassian.net) as cloudId.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "atlassianUserInfo",
+      "title": "Get Atlassian user info",
+      "description": "Returns the accountId of the current user",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getConfluenceContent",
+      "title": "Get Confluence content",
+      "description": "REQUIRED: Supply at least one content locator (content ID or URL).\nRead any Confluence content (page, blog, live doc, comment, whiteboard, embed, database, folder).\nmetadata.titleEmoji, when returned, is the title emoji as hex codepoints (e.g. 1f680); null means none is set.\n",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "contentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "Required when contentUrl is omitted. Numeric Confluence content ID, or a\nConfluence tiny link key (the encoded part\nfrom /wiki/x/ URLs, e.g. 4_sXAQ). Recognized Confluence content URLs are also\naccepted and converted to the content ID, but prefer contentUrl for URLs.\nOne of contentId or contentUrl is required.\n"
+          },
+          "contentUrl": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "Required when contentId is omitted. Full URL of the Confluence content.\nSupported: pages/live docs\n(/pages/{id}), blog URLs (/blog/{id}), whiteboards\n(/whiteboard/{id}), databases (/database/{id}), folders (/folder/{id}),\nembeds (/embed/{id}), and TinyUrl (/wiki/x/{key}). Prefer this for URLs copied from Confluence.\nOne of contentId or contentUrl is required.\n"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "ai_summary",
+              "outline",
+              "full"
+            ],
+            "description": "Response shape for document-style reads. summary = title \u002B excerpt \u002B counts\n(default, cheap). ai_summary = the generated AI summary when available, otherwise\nnull; it does not fall back to the standard excerpt. outline = heading tree (cheap,\nfor navigation). full = body in the requested format (use when intending to edit).\nNon-document content such as whiteboards, databases, folders, and embeds does not support detail;\ncontent_format is a separate representation selector for\nformats such as whiteboard svg/png, database csv, or embed url.\nFolders have no body: omit detail and content_format. Where the site supports\nfolder descriptions, a folder\u0027s description is returned as plain text in\nsummary.excerpt; no summary means the folder has none.\n"
+          },
+          "content_format": {
+            "type": "string",
+            "enum": [
+              "html",
+              "markdown",
+              "url",
+              "svg",
+              "png",
+              "csv",
+              "xml"
+            ],
+            "description": "Body format. Doc types: html (default) or markdown. Document HTML can contain\nsupported macro wrappers instead of content displayed in Confluence web. When\nvisible macro content is required, use resolveConfluenceContentMacros with the\nreturned numeric content ID and all=true; use discover if its full contract is\nneeded. Whiteboards support only svg and png: use svg to inspect content or\nprepare edits, or png for a screenshot. Never use html or markdown for a\nwhiteboard. PNG is read-only and returns a short-lived presigned URL in\nbody.value, not the image content. Databases: csv.\nURL-backed content such as embeds: url. For an embed or Smart Link, including a\nSmart Folder child, explicitly request content_format=url and omit detail to read\nthe destination URL in body.value. Then follow retrievalGuidance to read the target.\nOmitting content_format preserves the existing envelope-only embed read.\n"
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "If true, read the draft version instead of current. Only supported for\npages and blog posts.\n"
+          },
+          "access_link": {
+            "type": "string",
+            "description": "Optional HTTPS Confluence access-link URL for this request. Reuse the same link when reading or updating its content."
+          }
+        },
+        "required": [
+          "cloudId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "searchConfluence",
+      "title": "Search Confluence content",
+      "description": "Search Confluence content with CQL",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "cql": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "CQL query string (max 4096 chars). Examples:\n\u0060type = page AND space = \u0022DEV\u0022\u0060,\n\u0060title ~ \u0022onboarding\u0022 AND lastmodified \u003E \u00222025-01-01\u0022\u0060,\n\u0060creator = currentUser() AND type IN (page, blogpost) ORDER BY lastmodified DESC\u0060.\n"
+          },
+          "cqlcontext": {
+            "type": "string",
+            "description": "JSON-encoded execution context, e.g. {\u0022spaceKey\u0022:\u0022DEV\u0022}. Restricts the search to the supplied scope."
+          },
+          "expand": {
+            "type": "string",
+            "description": "Comma-separated list of content properties to expand on each result.\nCommon values: \u0060space\u0060, \u0060version\u0060, \u0060body.view\u0060, \u0060metadata.labels\u0060,\n\u0060ancestors\u0060. Use sparingly to avoid large responses.\n"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Max number of results to return per page (1-100). Defaults to 25."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque pagination cursor returned by a previous call. Omit to start from the first page."
+          }
+        },
+        "required": [
+          "cloudId",
+          "cql"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getJiraIssue",
+      "title": "Get Jira issue",
+      "description": "Get a Jira or JSM issue by key or ID. Use for one known issue; use searchJiraIssuesUsingJql to find or list many issues. Reports how many comments an issue has, not the comments themselves \u2014 for those use listJiraIssueComments. View \u0022evidence\u0022 also returns the issue\u0027s links to other issues.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, URL, or site prefix such as \u0022acme\u0022. If unknown, list accessible resources."
+          },
+          "issueIdOrKey": {
+            "type": "string",
+            "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+          },
+          "fields": {
+            "type": "array",
+            "items": {},
+            "description": "Custom Jira field IDs to fetch (e.g. [\u0022customfield_10010\u0022, \u0022customfield_10020\u0022]). Overrides the view\u0027s fetch strategy. For custom fields in normal use, prefer view: \u0022evidence\u0022, which fetches and maps them automatically. Use [\u0022*all\u0022] to fetch every field (expensive \u2014 prefer view: \u0022full\u0022 instead).\n"
+          },
+          "includeEditableFields": {
+            "type": "boolean",
+            "description": "When true, also return compact metadata for fields the authenticated user can edit on this issue, including type, allowed values, and operations. Omit unless preparing an edit: this makes an extra Jira REST call.\n"
+          },
+          "editableFieldIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "editableFieldIds[]"
+            },
+            "description": "Optional subset filter for editable metadata. When provided with includeEditableFields=true, only these Jira field IDs (for example \u0022summary\u0022 or \u0022customfield_10010\u0022) are returned.\n"
+          },
+          "includeAllowedValues": {
+            "type": "boolean",
+            "description": "Controls whether editableFields include allowedValues payloads. Defaults to true. When false, fields that have allowed values drop them and set allowedValuesOmitted=true. Fields with no allowed values keep allowedValues null.\n"
+          },
+          "allowedValuesLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Maximum allowedValues entries to keep per editable field when includeAllowedValues is true. An integer from 1 to 1000. Extra entries are dropped and marked with allowedValuesTruncated=true plus allowedValuesTotal.\n"
+          },
+          "fieldsByKeys": {
+            "type": "boolean",
+            "description": "When true, each entry in \u0060fields\u0060 is interpreted as a Jira field key (e.g. \u0022summary\u0022, \u0022description\u0022) instead of a field id. Matches the Jira REST \u0060fieldsByKeys\u0060 query parameter. Ignored when \u0060fields\u0060 is omitted (default field list uses ids).\n"
+          },
+          "expand": {
+            "type": "string",
+            "description": "Additional Jira expand tokens (comma-separated), e.g. \u0022renderedFields,changelog\u0022. Merged with any expand the server adds for custom-field mapping (e.g. \u0022names\u0022); duplicate tokens removed. Note \u0022changelog\u0022 here returns only the newest page, sorted newest-first, and it accepts startAt/maxResults then ignores them \u2014 so it cannot be paged and reports a longer history as complete. Use listJiraIssueChangelogs to read all of it (oldest-first); do not mix their orderings.\n"
+          },
+          "properties": {
+            "type": "array",
+            "items": {},
+            "description": "Issue entity property keys to return (Jira \u0060properties\u0060 query param, repeated per key). Omit unless you rely on app-specific issue properties.\n"
+          },
+          "failFast": {
+            "type": "boolean",
+            "description": "When true, forwards Jira\u0027s \u0060failFast\u0060 query flag for this GET. Omit for Jira default behavior.\n"
+          },
+          "responseContentFormat": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "description": "Format for rich-text bodies \u2014 description and environment, plus any comment bodies the view returns. Defaults to markdown. Set html to receive HTML, which is lossless, so you can pass it straight back to editJiraIssue/addOrEditJiraIssueComment with contentFormat: html. Bodies holding anything markdown cannot represent \u2014 inline media, panels, expands, layouts, statuses, @mentions, dates, emoji \u2014 are returned as HTML automatically, because markdown would drop those nodes or turn them into literal text on write-back. An explicit markdown request is overridden for those bodies, with a warning saying so; appliedContentFormat in the response reports the format you actually got.\n"
+          },
+          "actionSource": {
+            "type": "string",
+            "enum": [
+              "jira_mcp_card",
+              "model_tool_call"
+            ],
+            "description": "Optional invocation attribution. Jira MCP cards set jira_mcp_card; omit for model/tool-loop calls."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "evidence",
+              "full"
+            ],
+            "description": "Output view preset. Default: \u0022compact\u0022. Options: \u0022compact\u0022, \u0022evidence\u0022, \u0022full\u0022. compact = minimal fields for scanning; evidence = decision-relevant detail; full = complete response."
+          }
+        },
+        "required": [
+          "cloudId",
+          "issueIdOrKey"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "listJiraIssueComments",
+      "title": "Get issue comments",
+      "description": "Get a paginated list of comments for a Jira issue. Use this instead of getJiraIssue when an issue has many comments \u2014 getJiraIssue embeds at most 20 and cannot page them. Page with startAt until isLast is true; total is the full comment count. Each comment reports any visibility restriction on it and, on JSM, whether it is internal (jsdPublic: false) \u2014 check both before quoting or summarising a co\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, URL, or site prefix such as \u0022acme\u0022. If unknown, list accessible resources."
+          },
+          "issueIdOrKey": {
+            "type": "string",
+            "description": "Issue key (PROJ-123), numeric ID, or a Jira issue URL"
+          },
+          "startAt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Zero-based index of the first comment to return (for pagination). Defaults to 0.",
+            "default": 0
+          },
+          "maxResults": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum number of comments to return per page (1-100). Defaults to 100. Read total from the response for the full count. With view: \u0022full\u0022 the page is capped at 20, because a larger full-view page can exceed the client\u0027s token limit and fail the whole call; the response echoes the effective value.",
+            "default": 100
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "created",
+              "-created",
+              "\u002Bcreated"
+            ],
+            "description": "Order comments by created date \u2014 \u0022created\u0022/\u0022\u002Bcreated\u0022 (oldest first) or \u0022-created\u0022 (newest first)."
+          },
+          "expand": {
+            "type": "string",
+            "description": "Comma-separated list of extra data to include on each comment, e.g. \u0022renderedBody\u0022 (HTML-rendered body) or \u0022properties\u0022."
+          },
+          "responseContentFormat": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "description": "Format for comment bodies. Defaults to markdown. Set html to receive HTML, which is lossless, so a body can be passed straight back to addOrEditJiraIssueComment with contentFormat: html. Fetch as html before editing any comment, since markdown drops images, panels and expands and returns statuses/@mentions as literal text. A page holding any such comment is returned as HTML automatically. An explicit markdown request is overridden for those bodies, with a warning saying so; appliedContentFormat in the response reports the format you actually got.\n"
+          },
+          "reactionDetail": {
+            "type": "string",
+            "enum": [
+              "none",
+              "summary",
+              "users"
+            ],
+            "description": "Reaction enrichment level. \u0022none\u0022 (default) returns comments only, with no Reactions API call. \u0022summary\u0022 adds emoji counts and whether the current user reacted. \u0022users\u0022 also names who reacted \u2014 ask for it only when attribution is requested, since it costs an extra request per distinct emoji and reports when it could not expand every one.",
+            "default": "none"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "evidence",
+              "full"
+            ],
+            "description": "Output view preset. Default: \u0022compact\u0022. Options: \u0022compact\u0022, \u0022evidence\u0022, \u0022full\u0022. compact = minimal fields for scanning; evidence = decision-relevant detail; full = complete response."
+          }
+        },
+        "required": [
+          "cloudId",
+          "issueIdOrKey"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "searchJiraIssuesUsingJql",
+      "title": "Search Jira issues using JQL",
+      "description": "Search for Jira issues using JQL, with an optional approximate count. Use view: \u0022evidence\u0022 to fetch and map custom fields. Page with nextPageToken until isLast is true. For one known issue, use getJiraIssue. JQL only returns issues; inferring anything else from issue rows is silently incomplete. For the discussion of several issues add \u0022comment\u0022 to fields; for their recent status history add \u0022chan\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, URL, or site prefix such as \u0022acme\u0022. If unknown, list accessible resources."
+          },
+          "jql": {
+            "type": "string",
+            "description": "JQL query string e.g. \u0022project = PROJ AND status = \u0027In Progress\u0027\u0022, or across all projects \u0027text ~ \u0022PROJ-123\u0022 ORDER BY updated DESC\u0027. If the tool returns a repairHint, follow it and retry.\n"
+          },
+          "searchResultMode": {
+            "type": "string",
+            "enum": [
+              "issues",
+              "count",
+              "all"
+            ],
+            "description": "Default \u0022issues\u0022. Never count for normal search or if nextPageToken used. If total for same query is known, reuse it. Use \u0022count\u0022 only when no trusted count exists and either the user asks or a downstream step needs it. Use \u0022all\u0022 only if both count and issues required.\n"
+          },
+          "maxResults": {
+            "type": "number",
+            "description": "Maximum results to return (default 50, max 100)"
+          },
+          "fields": {
+            "type": "array",
+            "items": {},
+            "description": "Fields per issue (e.g. [\u0022summary\u0022, \u0022status\u0022, \u0022customfield_10010\u0022]). Omit for view defaults. Explicit fields remain view-filtered. Use evidence for parent, resolution date, descriptions, reporter details and fix-version names; full with minimal fields for data outside both presets, including issue links. Discover site-specific customfield_* IDs; custom field values map to issues[].fields.customFields. Explicit IDs avoid evidence\u0027s all-field fetch default."
+          },
+          "nextPageToken": {
+            "type": "string",
+            "description": "Pagination token from a previous response to fetch the next page"
+          },
+          "responseContentFormat": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "description": "Format for rich-text bodies (description, environment, comments) when the view returns them. Defaults to markdown; html is lossless for a later editJiraIssue. Issues holding anything markdown cannot represent (media, panels, expands, statuses, @mentions) are returned as HTML automatically, decided per issue. An explicit markdown request is overridden for those bodies, with a warning saying so; appliedContentFormat in the response reports the format you actually got.\n"
+          },
+          "actionSource": {
+            "type": "string",
+            "enum": [
+              "jira_mcp_card",
+              "model_tool_call"
+            ],
+            "description": "Optional invocation attribution. Jira MCP cards set jira_mcp_card; omit for model/tool-loop calls."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "evidence",
+              "full"
+            ],
+            "description": "Output view preset. Default: \u0022compact\u0022. Options: \u0022compact\u0022, \u0022evidence\u0022, \u0022full\u0022. compact = minimal fields for scanning; evidence = decision-relevant detail; full = complete response."
+          }
+        },
+        "required": [
+          "cloudId",
+          "jql"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getLoomObjectsContent",
+      "title": "Get Loom video or meeting content",
+      "description": "Read one or more known Loom objects by ARI, share URL, or embed URL. Supported objects currently include async videos and meeting recordings. Use listLoomObjects to find a recording when you do not know its ARI or URL. Use expand to request transcripts, agent briefs, action items, comments, attached links, or developer context logs. Each identifier gets its own status and result in request order.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "identifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "identifiers[]"
+            },
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "One to ten Loom ARIs, share URLs, or embed URLs to retrieve. Do not pass a bare video ID (the 32-character hex string); it is rejected. If you only have a video ID, send https://www.loom.com/share/{videoId}, or take the ari or url from listLoomObjects. Send at most five identifiers when expand includes transcript. Results preserve this request order and duplicates."
+          },
+          "expand": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "transcript",
+                "agentBrief",
+                "actionItems",
+                "comments",
+                "links",
+                "logs"
+              ]
+            },
+            "description": "Optional content components to include for each Loom recording. \u0022links\u0022 is every link attached to the video \u2014 manually set, a workspace default, or auto-detected. \u0022logs\u0022 is developer context logs (console, network, and desktop grounding rows merged into one paged sequence; bug-report and action-log recordings only)."
+          },
+          "resume": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "resume[]"
+            },
+            "description": "Opaque nextCursor values from prior component responses. Pass each value exactly as returned. Never write, edit or combine cursors. Include the matching component in expand."
+          }
+        },
+        "required": [
+          "cloudId",
+          "identifiers"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getGraphContext",
+      "title": "Get Teamwork Graph context",
+      "description": "Retrieves connected context from Teamwork Graph for any Atlassian entity. Returns all relationships and linked objects within one traversal \u2013 including cross-product and third-party connections. Use when the answer requires connections between entities, not just a single entity\u0027s fields.\n\nSupported entry points:\n\nJira: issues, projects, sprints, versions, comments\n\nConfluence: pages, blogposts, wh\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "objectType": {
+            "type": "string",
+            "enum": [
+              "AtlassianGoal",
+              "AtlassianGoalUpdate",
+              "AtlassianHomeComment",
+              "AtlassianHomeTag",
+              "AtlassianProject",
+              "AtlassianProjectUpdate",
+              "AtlassianTeam",
+              "AtlassianUser",
+              "CompassComponent",
+              "ConfluenceBlogPost",
+              "ConfluenceComment",
+              "ConfluenceDatabase",
+              "ConfluencePage",
+              "ConfluenceSpace",
+              "ConfluenceWhiteboard",
+              "ExternalCalendarEvent",
+              "ExternalConversation",
+              "ExternalDeployment",
+              "ExternalDesign",
+              "ExternalDocument",
+              "ExternalOrganisation",
+              "ExternalPosition",
+              "ExternalPullRequest",
+              "ExternalRepository",
+              "ExternalService",
+              "FocusFocusArea",
+              "JiraSpace",
+              "JiraSprint",
+              "JiraVersion",
+              "JiraWorkItem",
+              "JiraWorkItemComment",
+              "AssetsObject",
+              "LoomMeeting",
+              "LoomMeetingRecurrence",
+              "LoomVideo"
+            ],
+            "description": "Type of object to fetch context for."
+          },
+          "objectIdentifier": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Identifier for the object. It could be a key (e.g. ENG-1234), ID, ARI, or full URL; format depends on objectType."
+          },
+          "detailLevel": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "description": "\u0027summary\u0027 (counts/metadata) or \u0027full\u0027 (detailed content).",
+            "default": "summary"
+          },
+          "relationshipTypes": {
+            "type": "array",
+            "items": {},
+            "description": "Filter full results to specific relationship types to save tokens (e.g. \u0027jira-work-item-links-external-build\u0027 for Jira work items)."
+          },
+          "targetObjectTypes": {
+            "type": "array",
+            "items": {},
+            "description": "Filter results to only include relationships targeting specific object types (e.g. AtlassianUser, ConfluenceComment)."
+          },
+          "timeRange": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Optional time range to filter relationships by creation or update time."
+          },
+          "first": {
+            "type": "integer",
+            "maximum": 50,
+            "description": "Max number of related items to return.",
+            "default": 50
+          },
+          "after": {
+            "type": "string",
+            "description": "Pagination cursor for fetching the next page of results."
+          }
+        },
+        "required": [
+          "cloudId",
+          "objectType",
+          "objectIdentifier"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getGraphObject",
+      "title": "Get Teamwork Graph object",
+      "description": "Fetches the entire available data for one or more objects (Atlassian or third-party) using their ARIs or URLs. Use for the objects gathered from getGraphContext tool. Confluence pages and blog posts may include an optional authorityCategory, a bounded indication of content authority derived from Confluence content signals. Values are LOW, MEDIUM, HIGH, or VERY_HIGH. If absent, the category is unav\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "objects": {
+            "type": "array",
+            "items": {},
+            "description": "A list of object identifiers to hydrate. Supports both ARIs (e.g. \u0027ari:cloud:jira::issue/123\u0027) and full browser URLs (e.g. \u0027https://mysite.atlassian.net/browse/PROJ-1\u0027). At most 25 per call."
+          }
+        },
+        "required": [
+          "cloudId",
+          "objects"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getCollaborators",
+      "title": "Get collaborators (beta)",
+      "description": "(Beta) Find a person\u0027s strongest collaborators across Atlassian work, ranked by collaboration score. Omit accountId, name, and email to use the current user; otherwise supply accountId or resolve one person with name and/or email. Limit controls the number returned.\n\nThis tool is in beta and is not generally available. Usage is not billed during beta. Pricing details will be announced when the too\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "accountId": {
+            "type": "string",
+            "description": "Atlassian account ID to analyze"
+          },
+          "name": {
+            "type": "string",
+            "description": "Resolve the target user by display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Resolve the target user by email; combine with name to disambiguate"
+          },
+          "limit": {
+            "type": "string",
+            "description": "Maximum collaborators to return"
+          }
+        },
+        "required": [
+          "cloudId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getPeopleInfo",
+      "title": "Get a person (beta)",
+      "description": "(Beta) Get people\u2019s profiles and optional immediate reporting relationships. Provide cloudId and exactly one selector: identifier (an array of 1\u201310 Atlassian account IDs or IdentityUser ARIs), name, or email. Name and email each resolve one person; use name: \u0022me\u0022 for yourself. If a name is ambiguous, use the returned candidates to disambiguate with an account ID or exact email; do not guess. The p\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "identifier": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "identifier[]"
+            },
+            "description": "One or more Atlassian account IDs or IdentityUser ARIs (maximum 10). Cannot be combined with name or email."
+          },
+          "name": {
+            "type": "string",
+            "description": "Resolve target user by name, or \u0022me\u0022 for the current user. Ambiguous names require disambiguation."
+          },
+          "email": {
+            "type": "string",
+            "description": "Resolve target user by exact email, or \u0022me\u0022 for the current user."
+          },
+          "directReports": {
+            "type": "boolean",
+            "description": "Request direct reports alongside the profile. Can be combined with manager."
+          },
+          "manager": {
+            "type": "boolean",
+            "description": "Request the immediate manager alongside the profile. Can be combined with directReports."
+          }
+        },
+        "required": [
+          "cloudId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getWorkActivity",
+      "title": "Get work activity (beta)",
+      "description": "(Beta) Get authored or explicitly selected work activity for the current user, up to 10 people by identifiers, or one person by name or exact email. Defaults to the last seven days with counts and up to five summary items per section. Filter using activity, types, and time bounds; countsOnly omits previews.\n\nThis tool is in beta and is not generally available. Usage is not billed during beta. Pric\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "me",
+              "user"
+            ],
+            "description": "Work scope: \u0022me\u0022 by default; use \u0022user\u0022 with identifiers. Name/email selects \u0022user\u0022 when scope is omitted"
+          },
+          "identifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "identifiers[]"
+            },
+            "description": "User identifier: raw AAID, IdentityUser ARI, or gated IdentityThirdPartyUser ARI. Accepts at most 10 user identifiers per call."
+          },
+          "name": {
+            "type": "string",
+            "description": "Resolve one person by name using the same resolver as people.describe. Mutually exclusive with email and other person selectors. Ambiguous names return candidates without retrieving work. Omit scope or use user."
+          },
+          "email": {
+            "type": "string",
+            "description": "Resolve one person by exact, case-insensitive email using the same resolver as people.describe. Mutually exclusive with name and other person selectors. Omit scope or use user."
+          },
+          "actorIdentifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "actorIdentifiers[]"
+            },
+            "description": "Up to 25 pre-expanded identifiers for one logical actor hierarchy; this is not a batch."
+          },
+          "since": {
+            "type": "string",
+            "description": "How far back to look (default: 7d)"
+          },
+          "from": {
+            "type": "string",
+            "description": "Inclusive activity lower bound. YYYY-MM-DD means UTC; supply an ISO datetime with an explicit offset for a local calendar window."
+          },
+          "to": {
+            "type": "string",
+            "description": "Exclusive activity upper bound. YYYY-MM-DD means UTC; supply an ISO datetime with an explicit offset for a local calendar window."
+          },
+          "query": {
+            "type": "string",
+            "description": "Compatibility fuzzy topic input"
+          },
+          "search": {
+            "type": "string",
+            "description": "Compatibility fuzzy topic input"
+          },
+          "includeViewed": {
+            "type": "boolean",
+            "description": "Add private passive browsing counts/items for your own work; invalid when scope is user"
+          },
+          "countsOnly": {
+            "type": "boolean",
+            "description": "Return full-window counts without item previews or hydration"
+          },
+          "hydrate": {
+            "type": "string",
+            "enum": [
+              "full",
+              "summary",
+              "none"
+            ],
+            "description": "Item detail: summary (default), full product hydration, or none (IDs/tags only)"
+          },
+          "types": {
+            "type": "string",
+            "description": "Comma-separated section names: jira,pr,projects,goals,docs,calendar,videos,dev,comments. The alias meetings also selects calendar."
+          },
+          "activity": {
+            "type": "string",
+            "description": "Exact comma-separated activity selectors (default: authored): authored, reviewed, commented, updated, contributed, assigned, owned, mentioned, all. Event selectors: created (creator and creation date), resolved (current-assignee resolution cohort with actor evidence), merged (authored PR merge date). Selectors form a union; all retains legacy relationship semantics."
+          },
+          "itemsPerSection": {
+            "type": "string",
+            "description": "Maximum item previews returned and hydrated per section (default: 5)"
+          },
+          "ranked": {
+            "type": "boolean",
+            "description": "Order each returned section by heuristic importance before applying itemsPerSection"
+          },
+          "batchConcurrency": {
+            "type": "string",
+            "description": "Concurrent user work reads in an identifiers batch (default: 5, max: 20)"
+          },
+          "strict": {
+            "type": "boolean",
+            "description": "Fail an identifiers batch if any user work read fails"
+          },
+          "topic": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "topic[]"
+            },
+            "description": "topic"
+          }
+        },
+        "required": [
+          "cloudId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "getWorkPortfolio",
+      "title": "Get work portfolio (beta)",
+      "description": "(Beta) Returns native and inferred projects, owned goals, and focus areas for up to 10 root identifiers per call, including their immediate reports by default. Includes project ownership and contribution relationships, status, and updates.\n\nThis tool is in beta and is not generally available. Usage is not billed during beta. Pricing details will be announced when the tool becomes generally availab\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "full",
+              "compact"
+            ],
+            "description": "full keeps original output. compact shares coverageRef via data.coverage and evidenceRefs/representativeRef via data.evidence. Missing section failures/coverage reasons mean none; equal title/name, ari/id and record/representative URLs appear once. Refs are portfolio-local."
+          },
+          "identifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "identifiers[]"
+            },
+            "description": "Select 1\u201310 roots by account ID or IdentityUser ARI, returning a batch with one portfolio per root, including for a single entry. Use \u0022me\u0022 for yourself, including alongside other roots, or omit all selectors for a single current-user portfolio. Each also includes its immediate reports by default; do not add those reports as roots again. Use includeDirectReports=false for a flat batch. Cannot combine with name or email."
+          },
+          "name": {
+            "type": "string",
+            "description": "Resolve one person by name. If multiple people match, use the returned candidates to identify the intended person; ask the user if unclear, then retry with email set to the candidate\u0027s exact email, or identifiers set to [candidate.accountId]. Omit name from the retry request."
+          },
+          "email": {
+            "type": "string",
+            "description": "Resolve one person by exact email."
+          },
+          "includeDirectReports": {
+            "type": "boolean",
+            "description": "true returns the root AND each immediate report\u2019s work in this call. false returns only the selected root(s). Never includes grandchildren for a single root."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "projects",
+                "goals",
+                "focusAreas"
+              ]
+            },
+            "description": "Nonempty subset of projects, goals, focusAreas. Default: all three."
+          },
+          "projectRoles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "owner",
+                "contributor"
+              ]
+            },
+            "description": "Project relationships: owner and/or contributor. Default: both. Goals and focus areas are owned."
+          },
+          "includeInferredProjects": {
+            "type": "boolean",
+            "description": "Include active inferred projects with their linked evidence, independently of native project filters."
+          },
+          "atlasProjectStatus": {
+            "type": "string",
+            "enum": [
+              "active",
+              "on_track",
+              "at_risk",
+              "off_track",
+              "completed",
+              "pending",
+              "paused"
+            ],
+            "description": "Atlassian project filter; default in progress. Does not filter inferred-project health."
+          },
+          "goalStatus": {
+            "type": "string",
+            "enum": [
+              "active",
+              "on_track",
+              "at_risk",
+              "off_track",
+              "completed",
+              "pending",
+              "paused",
+              "cancelled"
+            ],
+            "description": "Omit for in-progress OR pending goals. An explicit status selects only that state; active excludes pending."
+          },
+          "focusAreaStatus": {
+            "type": "string",
+            "enum": [
+              "active",
+              "on_track",
+              "at_risk",
+              "off_track",
+              "completed",
+              "pending",
+              "paused"
+            ],
+            "description": "Omit for in-progress OR pending focus areas. An explicit status selects only that state; active excludes pending."
+          },
+          "includeLinks": {
+            "type": "boolean",
+            "description": "Include directly linked native goals/projects with separate relationship coverage."
+          },
+          "limitPerCollection": {
+            "type": "string",
+            "description": "Records per person per source collection, 1\u2013100. Atlassian and inferred projects have independent limits."
+          },
+          "reportLimit": {
+            "type": "string",
+            "description": "Maximum direct reports to query, 1\u2013100; omitted reports remain explicit in coverage."
+          }
+        },
+        "required": [
+          "cloudId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "discover",
+      "title": "Discover Atlassian Operations",
+      "description": "Find Atlassian operations that are not already in your tool list. Searches ~454 operations across Jira, Confluence, Compass, Bitbucket, Focus, Goals, Projects, Loom, Talent, Teams, Capacity-planning, Jira Align, Assets, JSM, Artifacts, Insights, Trello. Returns up to 5 matches with the exact name and inputs needed to call the matching execute-family tool (executeRead, executeWrite, or executeDestr\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What you want to do, as a verb plus the object and, if you know it, the product: \u0022transition a jira issue\u0022, \u0022list confluence spaces\u0022, \u0022get pull request comments\u0022. Naming the product scopes the searchAsk for one thing per call; for a goal spanning two products, call discover once per product. If nothing fits, re-query using the product\u0027s own noun (issue, page, space, repository, sprint) rather than a synonym."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "executeRead",
+      "title": "Execute Read-Only Atlassian Operation",
+      "description": "Run a read-only Atlassian operation by name across all Atlassian products.\nOnly use an operation name from discover results or one already in your tool list; never guess, assume, or invent a name \u2014 when unsure, call discover first.\nCopy input names exactly from the operation\u2019s discover result or tool schema. After an input validation error, correct the inputs using the error guidance before retryi\u2026",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Operation name to run. Only use an operation name from discover results or one already in your tool list; never guess, assume, or invent a name \u2014 when unsure, call discover first."
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Flat operation parameters. Prefer cloudId beside name and inputs; inputs.cloudId is a fallback."
+          },
+          "responseFields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 50,
+            "description": "Dot-notation fields to return, e.g. [\u0022key\u0022,\u0022fields.summary\u0022]. Filters response."
+          },
+          "view": {
+            "type": "string",
+            "description": "Named output view preset (e.g. \u0022compact\u0022, \u0022evidence\u0022, \u0022full\u0022). Only applies when the operation declares views. Overridden by responseFields if both are supplied."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "executeWrite",
+      "title": "Execute Write Atlassian Operation",
+      "description": "Run a write Atlassian operation by name (creates or updates data, non-destructive) across all Atlassian products.\nOnly use an operation name from discover results or one already in your tool list; never guess, assume, or invent a name \u2014 when unsure, call discover first.\nCopy input names exactly from the operation\u2019s discover result or tool schema. After an input validation error, correct the inputs\u2026",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Operation name to run. Only use an operation name from discover results or one already in your tool list; never guess, assume, or invent a name \u2014 when unsure, call discover first."
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Flat operation parameters. Prefer cloudId beside name and inputs; inputs.cloudId is a fallback."
+          },
+          "responseFields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 50,
+            "description": "Dot-notation fields to return, e.g. [\u0022key\u0022,\u0022fields.summary\u0022]. Filters response."
+          },
+          "view": {
+            "type": "string",
+            "description": "Named output view preset (e.g. \u0022compact\u0022, \u0022evidence\u0022, \u0022full\u0022). Only applies when the operation declares views. Overridden by responseFields if both are supplied."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "executeDestructive",
+      "title": "Execute Destructive Atlassian Operation",
+      "description": "Run a destructive Atlassian operation by name (deletes or irreversibly changes data) across all Atlassian products.\nOnly use an operation name from discover results or one already in your tool list; never guess, assume, or invent a name \u2014 when unsure, call discover first.\nCopy input names exactly from the operation\u2019s discover result or tool schema. After an input validation error, correct the inpu\u2026",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Operation name to run. Only use an operation name from discover results or one already in your tool list; never guess, assume, or invent a name \u2014 when unsure, call discover first."
+          },
+          "inputs": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Flat operation parameters. Prefer cloudId beside name and inputs; inputs.cloudId is a fallback."
+          },
+          "responseFields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 50,
+            "description": "Dot-notation fields to return, e.g. [\u0022key\u0022,\u0022fields.summary\u0022]. Filters response."
+          },
+          "view": {
+            "type": "string",
+            "description": "Named output view preset (e.g. \u0022compact\u0022, \u0022evidence\u0022, \u0022full\u0022). Only applies when the operation declares views. Overridden by responseFields if both are supplied."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "search",
+      "title": "Rovo Search",
+      "description": "Semantically search Jira, Confluence, and connected third-party content using Rovo Search. ALWAYS use this tool to search for Jira and Confluence content unless CQL or JQL is specified. The utilisation of this tool may consume up to 10 Rovo Credits. If the user or organization does not have any Rovo Credits available, the tool call will fail.",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cloudId": {
+            "type": "string",
+            "description": "Atlassian site UUID, hostname, or URL. If unknown, list accessible resources."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "The search query. Put exact identifiers such as issue keys or error codes in double quotes (e.g. \u0022PROJ-123\u0022 rollback). Quoted text must match exactly, so leave ordinary words and phrases unquoted."
+          },
+          "targetApp": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "JIRA",
+              "CONFLUENCE",
+              "THIRD_PARTY"
+            ],
+            "description": "Filter results by product. ALL searches everything. JIRA returns only Jira issues/boards/projects. CONFLUENCE returns only Confluence pages/blogs/spaces. THIRD_PARTY returns content from ready connected external sources."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 30,
+            "default": 10
+          }
+        },
+        "required": [
+          "cloudId",
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    }
+  ],
+  "rate_limit_headers_seen": [
+    {
+      "status": 401,
+      "host": "mcp.atlassian.com"
+    },
+    {
+      "status": 200,
+      "host": "mcp.atlassian.com"
+    },
+    {
+      "status": 200,
+      "host": "auth.atlassian.com"
+    },
+    {
+      "status": 201,
+      "host": "auth.atlassian.com"
+    },
+    {
+      "status": 200,
+      "host": "auth.atlassian.com",
+      "X-Ratelimit-Nearlimit": "false"
+    },
+    {
+      "status": 200,
+      "host": "mcp.atlassian.com",
+      "X-Ratelimit-Limit": "100",
+      "X-Ratelimit-Remaining": "99",
+      "X-Ratelimit-Reset": "1797238307"
+    },
+    {
+      "status": 200,
+      "host": "mcp.atlassian.com",
+      "X-Ratelimit-Limit": "100",
+      "X-Ratelimit-Remaining": "98",
+      "X-Ratelimit-Reset": "1797238307"
+    }
+  ]
+}

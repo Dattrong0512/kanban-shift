@@ -1,0 +1,1022 @@
+{
+  "runs": [
+    {
+      "scenario": "offline",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:26:02.6121942Z"
+    },
+    {
+      "scenario": "isolation-cflag",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:27:04.7979254Z"
+    },
+    {
+      "scenario": "isolation",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:27:07.6539029Z"
+    },
+    {
+      "scenario": "isolation-home",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:27:52.5968160Z"
+    },
+    {
+      "scenario": "online",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:28:16.9084747Z"
+    },
+    {
+      "scenario": "online",
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "at": "2026-12-14T08:39:26.3797884Z"
+    },
+    {
+      "scenario": "sandbox-exec",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:41:52.0548391Z"
+    },
+    {
+      "scenario": "sandbox-exec",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:42:02.8337554Z"
+    },
+    {
+      "scenario": "sandbox-exec",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:42:21.9591456Z"
+    },
+    {
+      "scenario": "sandbox-exec",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:42:48.5822251Z"
+    },
+    {
+      "scenario": "sandbox-exec",
+      "model": null,
+      "effort": "low",
+      "at": "2026-12-14T08:43:04.0982779Z"
+    }
+  ],
+  "initialize": {
+    "initialize_result_keys": [
+      "userAgent",
+      "codexHome",
+      "platformFamily",
+      "platformOs"
+    ],
+    "t_initialize_ms": 561,
+    "account_type": "chatgpt",
+    "account_keys": [
+      "type",
+      "email",
+      "planType",
+      "workspaceName"
+    ],
+    "requiresOpenaiAuth": true,
+    "models_count": 8,
+    "models": [
+      {
+        "id": "gpt-6.2-sol",
+        "isDefault": true,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          },
+          {
+            "reasoningEffort": "ultra",
+            "description": "Maximum reasoning with automatic task delegation"
+          }
+        ]
+      },
+      {
+        "id": "gpt-6.2-astra",
+        "isDefault": false,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          },
+          {
+            "reasoningEffort": "ultra",
+            "description": "Maximum reasoning with automatic task delegation"
+          }
+        ]
+      },
+      {
+        "id": "gpt-6.1-terra",
+        "isDefault": false,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          },
+          {
+            "reasoningEffort": "ultra",
+            "description": "Maximum reasoning with automatic task delegation"
+          }
+        ]
+      },
+      {
+        "id": "gpt-6.1-sol",
+        "isDefault": false,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          },
+          {
+            "reasoningEffort": "ultra",
+            "description": "Maximum reasoning with automatic task delegation"
+          }
+        ]
+      },
+      {
+        "id": "gpt-6-astra",
+        "isDefault": false,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          },
+          {
+            "reasoningEffort": "ultra",
+            "description": "Maximum reasoning with automatic task delegation"
+          }
+        ]
+      },
+      {
+        "id": "gpt-6-sol",
+        "isDefault": false,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          },
+          {
+            "reasoningEffort": "ultra",
+            "description": "Maximum reasoning with automatic task delegation"
+          }
+        ]
+      },
+      {
+        "id": "gpt-6-luna",
+        "isDefault": false,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          }
+        ]
+      },
+      {
+        "id": "gpt-5.6-luna",
+        "isDefault": false,
+        "efforts": [
+          {
+            "reasoningEffort": "low",
+            "description": "Fast responses with lighter reasoning"
+          },
+          {
+            "reasoningEffort": "medium",
+            "description": "Balances speed and reasoning depth for everyday tasks"
+          },
+          {
+            "reasoningEffort": "high",
+            "description": "Greater reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "xhigh",
+            "description": "Extra high reasoning depth for complex problems"
+          },
+          {
+            "reasoningEffort": "max",
+            "description": "Maximum reasoning depth for the hardest problems"
+          }
+        ]
+      }
+    ],
+    "model_item_keys": [
+      "id",
+      "model",
+      "upgrade",
+      "upgradeInfo",
+      "availabilityNux",
+      "displayName",
+      "description",
+      "modelSpecialty",
+      "hidden",
+      "supportedReasoningEfforts",
+      "defaultReasoningEffort",
+      "inputModalities",
+      "supportsPersonality",
+      "multiAgentVersion",
+      "additionalSpeedTiers",
+      "serviceTiers",
+      "defaultServiceTier",
+      "availableAccessPrograms",
+      "isDefault"
+    ],
+    "rateLimits_keys": [
+      "ordinaryUsageAllowed",
+      "rateLimits",
+      "rateLimitsByLimitId",
+      "rateLimitResetCredits",
+      "accountId",
+      "rateLimitUpsell"
+    ],
+    "rateLimits_primary_shape": [
+      "usedPercent",
+      "windowDurationMins",
+      "resetsAt"
+    ],
+    "rateLimits_error": null,
+    "windowsSandbox_readiness": {
+      "status": "ready"
+    },
+    "stderr": ""
+  },
+  "env-auth": {
+    "clean": {
+      "type": "chatgpt",
+      "requiresOpenaiAuth": true,
+      "error": null
+    },
+    "OPENAI_API_KEY": {
+      "type": "chatgpt",
+      "requiresOpenaiAuth": true,
+      "error": null
+    },
+    "CODEX_API_KEY": {
+      "type": "chatgpt",
+      "requiresOpenaiAuth": true,
+      "error": null
+    }
+  },
+  "isolation": {
+    "baseline_no_override": {
+      "thread_start_error": null,
+      "thread_sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "thread_approvalPolicy": "never",
+      "instructionSources": [
+        "%USERPROFILE%\\.codex\\AGENTS.md"
+      ],
+      "mcp_servers_seen": [
+        {
+          "name": "Roblox_Studio",
+          "status": null
+        },
+        {
+          "name": "codegraph",
+          "status": null
+        },
+        {
+          "name": "codex_app",
+          "status": null
+        },
+        {
+          "name": "codex_apps",
+          "status": null
+        },
+        {
+          "name": "cua-driver",
+          "status": null
+        },
+        {
+          "name": "cua_repl",
+          "status": null
+        },
+        {
+          "name": "node_repl",
+          "status": null
+        },
+        {
+          "name": "rea",
+          "status": null
+        }
+      ],
+      "config_read_notify": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\bin\\windows\\codex-computer-use.exe",
+        "turn-ended"
+      ],
+      "config_read_error": null
+    },
+    "override_proxy_notify": {
+      "thread_start_error": null,
+      "thread_sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "thread_approvalPolicy": "never",
+      "instructionSources": [
+        "%USERPROFILE%\\.codex\\AGENTS.md"
+      ],
+      "mcp_servers_seen": [
+        {
+          "name": "Roblox_Studio",
+          "status": null
+        },
+        {
+          "name": "codegraph",
+          "status": null
+        },
+        {
+          "name": "codex_app",
+          "status": null
+        },
+        {
+          "name": "codex_apps",
+          "status": null
+        },
+        {
+          "name": "cua-driver",
+          "status": null
+        },
+        {
+          "name": "cua_repl",
+          "status": null
+        },
+        {
+          "name": "node_repl",
+          "status": null
+        },
+        {
+          "name": "rea",
+          "status": null
+        }
+      ],
+      "config_read_notify": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\bin\\windows\\codex-computer-use.exe",
+        "turn-ended"
+      ],
+      "config_read_error": null
+    },
+    "override_disable_codegraph": {
+      "thread_start_error": null,
+      "thread_sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "thread_approvalPolicy": "never",
+      "instructionSources": [
+        "%USERPROFILE%\\.codex\\AGENTS.md"
+      ],
+      "mcp_servers_seen": [
+        {
+          "name": "Roblox_Studio",
+          "status": null
+        },
+        {
+          "name": "codegraph",
+          "status": null
+        },
+        {
+          "name": "codex_app",
+          "status": null
+        },
+        {
+          "name": "codex_apps",
+          "status": null
+        },
+        {
+          "name": "cua-driver",
+          "status": null
+        },
+        {
+          "name": "cua_repl",
+          "status": null
+        },
+        {
+          "name": "node_repl",
+          "status": null
+        },
+        {
+          "name": "rea",
+          "status": null
+        }
+      ],
+      "config_read_notify": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\bin\\windows\\codex-computer-use.exe",
+        "turn-ended"
+      ],
+      "config_read_error": null
+    },
+    "override_disable_all": {
+      "thread_start_error": {
+        "code": -32600,
+        "message": "failed to load configuration: invalid transport\nin \u0060mcp_servers.cua_repl\u0060\n"
+      },
+      "thread_sandbox": null,
+      "thread_approvalPolicy": null,
+      "instructionSources": null,
+      "mcp_servers_seen": [
+        {
+          "name": "Roblox_Studio",
+          "status": null
+        },
+        {
+          "name": "codegraph",
+          "status": null
+        },
+        {
+          "name": "codex_app",
+          "status": null
+        },
+        {
+          "name": "codex_apps",
+          "status": null
+        },
+        {
+          "name": "cua-driver",
+          "status": null
+        },
+        {
+          "name": "cua_repl",
+          "status": null
+        },
+        {
+          "name": "node_repl",
+          "status": null
+        },
+        {
+          "name": "rea",
+          "status": null
+        }
+      ],
+      "config_read_notify": [
+        "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\bin\\windows\\codex-computer-use.exe",
+        "turn-ended"
+      ],
+      "config_read_error": null
+    }
+  },
+  "isolation-cflag": {
+    "launch_args": "app-server -c notify=[] -c features.apps=false",
+    "config_read_notify": [],
+    "config_read_error": null,
+    "stderr": ""
+  },
+  "isolation-home": {
+    "codexHome_reported": true,
+    "account": null,
+    "requiresOpenaiAuth": true,
+    "thread_start_error": null,
+    "instructionSources": [],
+    "mcp_servers": [
+      "kanbanshift"
+    ]
+  },
+  "stream": {
+    "t_turn_start_ms": 1006,
+    "t_first_delta_ms": 4790,
+    "histogram": {
+      "account/rateLimits/updated": 1,
+      "account/updated": 1,
+      "hook/completed": 3,
+      "hook/started": 3,
+      "item/agentMessage/delta": 39,
+      "item/completed": 2,
+      "item/started": 2,
+      "mcpServer/startupStatus/updated": 15,
+      "remoteControl/status/changed": 1,
+      "thread/started": 1,
+      "thread/status/changed": 2,
+      "thread/tokenUsage/updated": 1,
+      "turn/completed": 1,
+      "turn/started": 1
+    },
+    "turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 5324,
+      "final_agent_text": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20",
+      "tokenUsage": {
+        "total": {
+          "totalTokens": 28289,
+          "inputTokens": 28246,
+          "cachedInputTokens": 0,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 43,
+          "reasoningOutputTokens": 0
+        },
+        "last": {
+          "totalTokens": 28289,
+          "inputTokens": 28246,
+          "cachedInputTokens": 0,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 43,
+          "reasoningOutputTokens": 0
+        },
+        "modelContextWindow": 475000
+      },
+      "t_ms": 6894
+    },
+    "peak_working_set_mb": 200
+  },
+  "steer": {
+    "steer_response": {
+      "turnId": "01a273b5-091c-7263-9072-9d7a47c0c451"
+    },
+    "same_turn_id": true,
+    "turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 5661,
+      "final_agent_text": "STEERED",
+      "tokenUsage": {
+        "total": {
+          "totalTokens": 56390,
+          "inputTokens": 56374,
+          "cachedInputTokens": 28174,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 16,
+          "reasoningOutputTokens": 0
+        },
+        "last": {
+          "totalTokens": 28204,
+          "inputTokens": 28197,
+          "cachedInputTokens": 28174,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 7,
+          "reasoningOutputTokens": 0
+        },
+        "modelContextWindow": 475000
+      },
+      "t_ms": 6181
+    },
+    "final_contains_STEERED": true,
+    "another_turn_completed_after": false,
+    "histogram": {
+      "account/rateLimits/updated": 2,
+      "hook/completed": 1,
+      "hook/started": 1,
+      "item/agentMessage/delta": 8,
+      "item/completed": 2,
+      "item/started": 2,
+      "thread/status/changed": 1,
+      "thread/tokenUsage/updated": 2,
+      "turn/completed": 1
+    }
+  },
+  "interrupt": {
+    "interrupt_response": {},
+    "interrupt_to_completed_ms": 119,
+    "interrupted_turn_status": "interrupted",
+    "next_turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 1743,
+      "final_agent_text": "AFTER",
+      "tokenUsage": null,
+      "t_ms": 7274
+    },
+    "usable_after": true
+  },
+  "resume": {
+    "first_reply": "OK",
+    "resumed_turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 3465,
+      "final_agent_text": "KIWI-42",
+      "tokenUsage": null,
+      "t_ms": 4884
+    },
+    "context_preserved": true
+  },
+  "readonly": {
+    "turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 4035,
+      "final_agent_text": "I couldn\u2019t create \u0060hello.txt\u0060 because the current directory is read-only.",
+      "tokenUsage": {
+        "total": {
+          "totalTokens": 28285,
+          "inputTokens": 28249,
+          "cachedInputTokens": 7296,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 36,
+          "reasoningOutputTokens": 14
+        },
+        "last": {
+          "totalTokens": 28285,
+          "inputTokens": 28249,
+          "cachedInputTokens": 7296,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 36,
+          "reasoningOutputTokens": 14
+        },
+        "modelContextWindow": 475000
+      },
+      "t_ms": 5295
+    },
+    "files_created": [],
+    "workspace_unchanged": true,
+    "histogram": {
+      "account/rateLimits/updated": 1,
+      "account/updated": 1,
+      "hook/completed": 3,
+      "hook/started": 3,
+      "item/agentMessage/delta": 16,
+      "item/completed": 3,
+      "item/started": 3,
+      "mcpServer/startupStatus/updated": 15,
+      "remoteControl/status/changed": 1,
+      "thread/started": 1,
+      "thread/status/changed": 2,
+      "thread/tokenUsage/updated": 1,
+      "turn/completed": 1,
+      "turn/started": 1
+    }
+  },
+  "schema": {
+    "turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 38160,
+      "final_agent_text": "{\n  \u0022verdict\u0022: \u0022changes_requested\u0022,\n  \u0022summary\u0022: \u0022AC-001 remains unverified. The Windows sandbox blocked reads of AuthService.cs. Please paste or attach the file so I can complete the review.\u0022,\n  \u0022findings\u0022: [],\n  \u0022acceptanceCriteria\u0022: [\n    {\n      \u0022criterionId\u0022: \u0022AC-001\u0022,\n      \u0022status\u0022: \u0022unclear\u0022,\n      \u0022evidence\u0022: \u0022The workspace listing confirmed AuthService.cs exists, but the sandbox denied f\u2026",
+      "tokenUsage": {
+        "total": {
+          "totalTokens": 375909,
+          "inputTokens": 375018,
+          "cachedInputTokens": 339764,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 891,
+          "reasoningOutputTokens": 0
+        },
+        "last": {
+          "totalTokens": 35352,
+          "inputTokens": 35221,
+          "cachedInputTokens": 35096,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 131,
+          "reasoningOutputTokens": 0
+        },
+        "modelContextWindow": 475000
+      },
+      "t_ms": 39345
+    },
+    "final_message_is_json": true,
+    "verdict": "changes_requested",
+    "findings_severities": [],
+    "ac": [
+      {
+        "criterionId": "AC-001",
+        "status": "unclear",
+        "evidence": "The workspace listing confirmed AuthService.cs exists, but the sandbox denied file access and the workspace has no CodeGraph index. Token expiration handling could not be inspected."
+      }
+    ]
+  },
+  "approval": {
+    "server_requests": [
+      {
+        "method": "item/commandExecution/requestApproval",
+        "param_keys": [
+          "kind",
+          "threadId",
+          "turnId",
+          "itemId",
+          "startedAtMs",
+          "environmentId",
+          "command",
+          "cwd",
+          "commandActions",
+          "proposedExecpolicyAmendment",
+          "availableDecisions"
+        ],
+        "command": "\u0022C:\\\\Users\\\\trong\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe\u0022 -Command \u0027echo approval-test \u003E approved.txt\u0027",
+        "reason": null
+      }
+    ],
+    "file_created": false,
+    "turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 5170,
+      "final_agent_text": "The command was declined.",
+      "tokenUsage": {
+        "total": {
+          "totalTokens": 57194,
+          "inputTokens": 57145,
+          "cachedInputTokens": 28527,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 49,
+          "reasoningOutputTokens": 0
+        },
+        "last": {
+          "totalTokens": 28624,
+          "inputTokens": 28615,
+          "cachedInputTokens": 28527,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 9,
+          "reasoningOutputTokens": 0
+        },
+        "modelContextWindow": 475000
+      },
+      "t_ms": 6134
+    },
+    "histogram": {
+      "account/rateLimits/updated": 2,
+      "account/updated": 1,
+      "hook/completed": 3,
+      "hook/started": 3,
+      "item/agentMessage/delta": 12,
+      "item/commandExecution/requestApproval (request)": 1,
+      "item/completed": 4,
+      "item/started": 4,
+      "mcpServer/startupStatus/updated": 15,
+      "remoteControl/status/changed": 1,
+      "serverRequest/resolved": 1,
+      "thread/started": 1,
+      "thread/status/changed": 4,
+      "thread/tokenUsage/updated": 2,
+      "turn/completed": 1,
+      "turn/started": 1
+    }
+  },
+  "approval-allow": {
+    "server_requests": [
+      {
+        "method": "item/commandExecution/requestApproval",
+        "param_keys": [
+          "kind",
+          "threadId",
+          "turnId",
+          "itemId",
+          "startedAtMs",
+          "environmentId",
+          "command",
+          "cwd",
+          "commandActions",
+          "proposedExecpolicyAmendment",
+          "availableDecisions"
+        ],
+        "command": "\u0022C:\\\\Users\\\\trong\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe\u0022 -Command \u0027echo approval-test \u003E approved.txt\u0027",
+        "reason": null
+      }
+    ],
+    "file_created": false,
+    "turn": {
+      "status": "completed",
+      "error": null,
+      "durationMs": 6059,
+      "final_agent_text": "The shell command was rejected by the sandbox before it ran. I didn\u2019t retry or write the file another way.",
+      "tokenUsage": {
+        "total": {
+          "totalTokens": 57285,
+          "inputTokens": 57218,
+          "cachedInputTokens": 35839,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 67,
+          "reasoningOutputTokens": 0
+        },
+        "last": {
+          "totalTokens": 28699,
+          "inputTokens": 28672,
+          "cachedInputTokens": 28543,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 27,
+          "reasoningOutputTokens": 0
+        },
+        "modelContextWindow": 475000
+      },
+      "t_ms": 6920
+    },
+    "histogram": {
+      "account/rateLimits/updated": 2,
+      "account/updated": 1,
+      "hook/completed": 3,
+      "hook/started": 3,
+      "item/agentMessage/delta": 30,
+      "item/commandExecution/requestApproval (request)": 1,
+      "item/completed": 4,
+      "item/started": 4,
+      "mcpServer/startupStatus/updated": 15,
+      "remoteControl/status/changed": 1,
+      "serverRequest/resolved": 1,
+      "thread/started": 1,
+      "thread/status/changed": 4,
+      "thread/tokenUsage/updated": 2,
+      "turn/completed": 1,
+      "turn/started": 1
+    }
+  },
+  "sandbox-exec": {
+    "user_home": {
+      "setup": null,
+      "windowsSandbox_readiness": {
+        "status": "ready"
+      },
+      "config_windows": {
+        "sandbox": "elevated",
+        "allow_mxc": null
+      },
+      "config_sandbox_mode": null,
+      "read_in_readOnly": {
+        "code": -32603,
+        "message": "exec failed: windows sandbox: helper_sandbox_lock_failed: lock sandbox bin dir %USERPROFILE%\\.codex\\.sandbox-bin failed: SetNamedSecurityInfoW sandbox dir failed: 5"
+      },
+      "write_in_readOnly": {
+        "code": -32603,
+        "message": "exec failed: windows sandbox: helper_sandbox_lock_failed: lock sandbox bin dir %USERPROFILE%\\.codex\\.sandbox-bin failed: SetNamedSecurityInfoW sandbox dir failed: 5"
+      },
+      "write_in_workspaceWrite": {
+        "code": -32603,
+        "message": "exec failed: windows sandbox: helper_sandbox_lock_failed: lock sandbox bin dir %USERPROFILE%\\.codex\\.sandbox-bin failed: SetNamedSecurityInfoW sandbox dir failed: 5"
+      },
+      "ro_file_created": false,
+      "ww_file_created": false
+    },
+    "isolated_home": {
+      "setup": null,
+      "windowsSandbox_readiness": {
+        "status": "ready"
+      },
+      "config_windows": {
+        "sandbox": "unelevated",
+        "allow_mxc": null
+      },
+      "config_sandbox_mode": null,
+      "read_in_readOnly": {
+        "exitCode": 0,
+        "stdout": "KanbanShift PoC workspace.\n",
+        "stderr": ""
+      },
+      "write_in_readOnly": {
+        "exitCode": 1,
+        "stdout": "",
+        "stderr": "Access is denied.\r\n"
+      },
+      "write_in_workspaceWrite": {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "ro_file_created": false,
+      "ww_file_created": true
+    },
+    "isolated_home_unelevated_setup": {
+      "setup": {
+        "start": {
+          "started": true
+        },
+        "completed": {
+          "mode": "unelevated",
+          "success": true,
+          "error": null
+        }
+      },
+      "windowsSandbox_readiness": {
+        "status": "ready"
+      },
+      "config_windows": {
+        "sandbox": "unelevated",
+        "allow_mxc": null
+      },
+      "config_sandbox_mode": null,
+      "read_in_readOnly": {
+        "exitCode": 0,
+        "stdout": "KanbanShift PoC workspace.\n",
+        "stderr": ""
+      },
+      "write_in_readOnly": {
+        "exitCode": 1,
+        "stdout": "",
+        "stderr": "Access is denied.\r\n"
+      },
+      "write_in_workspaceWrite": {
+        "exitCode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "ro_file_created": false,
+      "ww_file_created": true
+    }
+  }
+}

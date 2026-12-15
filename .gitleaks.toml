@@ -1,0 +1,13 @@
+# gitleaks config: default rules + allowlist for deliberately fake secrets used to test redaction.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials in redaction tests and PoC fixtures"
+paths = [
+  '''tests/KanbanShift\.Tests/RedactorTests\.cs''',
+  '''tests/fixtures/''',
+]
+regexes = [
+  '''sk-ant-poc-dummy-not-a-real-key''',
+]

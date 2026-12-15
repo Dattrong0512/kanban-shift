@@ -1,0 +1,135 @@
+using System.Net;
+using System.Reflection;
+using KanbanShift.Infrastructure.Credentials;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Jobs;
+using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Realtime;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Sqlite;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace KanbanShift.Infrastructure.Hosting;
+
+public sealed record KanbanShiftHostOptions(AppPaths Paths, int Port, InstanceIdentity Identity, Action<string>? BrowserOpener = null,
+    bool RunPipeServer = true, TimeProvider? Time = null);
+
+/// <summary>Composition root shared by Program and integration tests.</summary>
+public static class KanbanShiftHost
+{
+    public static WebApplication Build(KanbanShiftHostOptions options, string[]? args = null)
+    {
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            Args = args ?? [],
+            ContentRootPath = AppContext.BaseDirectory,
+            EnvironmentName = Environments.Production,
+        });
+        builder.Logging.ClearProviders();
+        builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Logging.AddFilter("KanbanShift", LogLevel.Information);
+
+        // D12: loopback only, never a wildcard bind address, no CORS.
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, options.Port));
+
+        var s = builder.Services;
+        s.AddSingleton(options.Paths);
+        s.AddSingleton(options.Identity);
+        s.AddSingleton(options.Time ?? TimeProvider.System);
+        s.AddSingleton<SecretRedactor>();
+        s.AddSingleton(_ => new SqliteDatabase(options.Paths.Database));
+        s.AddSingleton<MigrationRunner>();
+        s.AddSingleton<OutboxSignal>();
+        s.AddSingleton<EventStore>();
+        s.AddSingleton<JobSignal>();
+        s.AddSingleton<JobQueue>();
+        s.AddSingleton<ProcessRegistry>();
+        s.AddSingleton<ProcessLauncher>();
+        s.AddSingleton(_ => new CredentialStore());
+        s.AddSingleton<LocalEndpoint>();
+        s.AddSingleton<BootstrapTokens>();
+        s.AddSingleton<SessionStore>();
+        s.AddSingleton(sp => new BrowserLauncher(sp.GetRequiredService<BootstrapTokens>(), sp.GetRequiredService<LocalEndpoint>(), options.BrowserOpener));
+        s.AddSingleton<AppInfo>();
+
+        s.AddSignalR(o => { o.MaximumReceiveMessageSize = 64 * 1024; o.EnableDetailedErrors = false; });
+        s.AddSingleton<RealtimeBatcher>();
+        s.AddHostedService(sp => sp.GetRequiredService<RealtimeBatcher>());
+        s.AddSingleton<IEventHandler, RealtimeEventForwarder>();
+        s.AddHostedService<OutboxDispatcher>();
+        s.AddHostedService<JobWorker>();
+        s.AddHostedService<SystemStatusPublisher>();
+        if (options.RunPipeServer) s.AddHostedService<InstancePipeServer>();
+
+        var app = builder.Build();
+
+        app.Lifetime.ApplicationStarted.Register(() =>
+        {
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+            app.Services.GetRequiredService<LocalEndpoint>().SetPort(new Uri(address).Port);
+        });
+
+        app.UseMiddleware<LocalSecurityMiddleware>();
+        app.UseWebSockets();
+
+        var spa = EmbeddedSpa();
+        app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = spa });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = spa,
+            OnPrepareResponse = ctx =>
+            {
+                if (ctx.Context.Request.Path.StartsWithSegments("/assets", StringComparison.Ordinal))
+                    ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            },
+        });
+
+        app.MapHub<AppHub>("/hubs/app");
+        ApiEndpoints.Map(app);
+
+        // SPA fallback for client-side routes (never for /api or /hubs).
+        app.MapFallback(async ctx =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/hubs") || !HttpMethods.IsGet(ctx.Request.Method))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            var index = spa.GetFileInfo("index.html");
+            if (!index.Exists) { ctx.Response.StatusCode = StatusCodes.Status404NotFound; await ctx.Response.WriteAsync("UI not built.").ConfigureAwait(false); return; }
+            ctx.Response.ContentType = "text/html; charset=utf-8";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            await using var stream = index.CreateReadStream();
+            await stream.CopyToAsync(ctx.Response.Body).ConfigureAwait(false);
+        });
+
+        return app;
+    }
+
+    private static IFileProvider EmbeddedSpa()
+    {
+        try { return new ManifestEmbeddedFileProvider(Assembly.GetExecutingAssembly(), "wwwroot"); }
+        catch (InvalidOperationException) { return new NullFileProvider(); } // UI not built (backend-only dev/test)
+    }
+
+    /// <summary>Startup steps that must finish before serving (plan §19): migrations, process registry recovery.</summary>
+    public static async Task InitializeAsync(WebApplication app, CancellationToken ct = default)
+    {
+        var sp = app.Services;
+        var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Startup");
+        var applied = await sp.GetRequiredService<MigrationRunner>().MigrateAsync(ct: ct).ConfigureAwait(false);
+        if (applied.Count > 0) log.LogInformation("Applied migrations: {Versions}", string.Join(", ", applied));
+        var orphans = await sp.GetRequiredService<ProcessRegistry>().RecoverAsync(ct).ConfigureAwait(false);
+        if (orphans.Count > 0) log.LogInformation("Process registry recovery: {Count} stale entries resolved.", orphans.Count);
+    }
+}

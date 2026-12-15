@@ -1,0 +1,65 @@
+using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Sqlite;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace KanbanShift.Infrastructure.Hosting;
+
+public sealed record ExchangeRequest(string? Token);
+
+internal static class ApiEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        var auth = app.MapGroup("/api/auth");
+
+        // POST /api/auth/exchange { token } → session cookie + CSRF token (D12). Single-use, 60 s.
+        auth.MapPost("/exchange", (ExchangeRequest body, HttpContext ctx, BootstrapTokens tokens, SessionStore sessions, InstanceIdentity identity) =>
+        {
+            if (!tokens.TryConsume(body.Token)) return Results.Json(new { error = "invalid or expired token" }, statusCode: StatusCodes.Status401Unauthorized);
+            var (id, session) = sessions.Create();
+            ctx.Response.Cookies.Append(identity.CookieName, id, new CookieOptions
+            {
+                HttpOnly = true,
+                SameSite = SameSiteMode.Strict,
+                Path = "/",
+                Secure = false, // plain http on loopback
+                IsEssential = true,
+            });
+            return Results.Ok(new { csrfToken = session.CsrfToken });
+        });
+
+        // GET /api/auth/session → lets a reloaded page recover its CSRF token (same-origin only; no CORS).
+        auth.MapGet("/session", (HttpContext ctx) =>
+            ctx.Items.TryGetValue(typeof(BrowserSession), out var s) && s is BrowserSession session
+                ? Results.Ok(new { authenticated = true, csrfToken = session.CsrfToken })
+                : Results.Ok(new { authenticated = false }));
+
+        auth.MapPost("/logout", (HttpContext ctx, SessionStore sessions, InstanceIdentity identity) =>
+        {
+            sessions.Remove(ctx.Request.Cookies[identity.CookieName]);
+            ctx.Response.Cookies.Delete(identity.CookieName, new CookieOptions { Path = "/", SameSite = SameSiteMode.Strict, HttpOnly = true });
+            return Results.NoContent();
+        });
+
+        app.MapGet("/api/system/info", async (AppInfo info, SqliteDatabase db) =>
+        {
+            await using var c = await db.OpenReadAsync().ConfigureAwait(false);
+            await using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT sqlite_version(), (SELECT COALESCE(MAX(version), 0) FROM schema_migrations)";
+            await using var r = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+            await r.ReadAsync().ConfigureAwait(false);
+            var status = info.Snapshot();
+            return Results.Ok(new
+            {
+                version = AppInfo.Version,
+                startedAt = status.StartedAt,
+                workingSetMb = status.WorkingSetMb,
+                sqlite = r.GetString(0),
+                schemaVersion = r.GetInt64(1),
+                dataRoot = info.Paths.Root,
+            });
+        });
+    }
+}

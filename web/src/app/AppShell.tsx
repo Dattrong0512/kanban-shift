@@ -1,0 +1,201 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  ChevronsLeft,
+  ChevronsRight,
+  FolderGit2,
+  KanbanSquare,
+  LogOut,
+  Moon,
+  PanelRightClose,
+  PanelRightOpen,
+  Settings,
+  Sun,
+  Ticket,
+  Wifi,
+  WifiOff,
+  type LucideIcon,
+} from 'lucide-react'
+import { Board } from '../features/board/Board'
+import { ResizeHandle } from '../components/ResizeHandle'
+import type { ConnectionStatus, SystemStatus } from '../lib/realtime'
+import { applyTheme, loadTheme, type Theme } from '../lib/theme'
+
+export const PANEL = { min: 320, max: 760, initial: 440 } as const
+
+type View = 'board' | 'tickets' | 'projects' | 'settings'
+const NAV: { id: View; label: string; icon: LucideIcon }[] = [
+  { id: 'board', label: 'Board', icon: KanbanSquare },
+  { id: 'tickets', label: 'Jira tickets', icon: Ticket },
+  { id: 'projects', label: 'Projects', icon: FolderGit2 },
+  { id: 'settings', label: 'Settings', icon: Settings },
+]
+
+interface Props {
+  connection: ConnectionStatus
+  system: SystemStatus | null
+  onLogout?: () => void
+}
+
+function isTyping(target: EventTarget | null) {
+  const el = target as HTMLElement | null
+  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
+}
+
+export function AppShell({ connection, system, onLogout }: Props) {
+  const [view, setView] = useState<View>('board')
+  const [collapsed, setCollapsed] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(true)
+  const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
+  const [theme, setTheme] = useState<Theme>(loadTheme)
+
+  useEffect(() => applyTheme(theme), [theme])
+
+  // §17.4: `[` collapses, `]` expands the sidebar.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return
+      if (e.key === '[') setCollapsed(true)
+      else if (e.key === ']') setCollapsed(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const current = NAV.find((n) => n.id === view)!
+
+  return (
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)_var(--layout-statusbar)]">
+      {/* Top bar */}
+      <header className="flex items-center gap-3 border-b border-border bg-surface px-3">
+        <img src="/favicon.svg" alt="" className="size-5" />
+        <span className="text-[14px] font-semibold">KanbanShift</span>
+        <span className="text-muted-foreground" aria-hidden="true">
+          /
+        </span>
+        <span className="text-muted-foreground">No project selected</span>
+        <div className="ml-auto flex items-center gap-1">
+          <IconButton
+            label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            icon={theme === 'dark' ? Sun : Moon}
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          />
+          <IconButton
+            label={panelOpen ? 'Close right panel' : 'Open right panel'}
+            icon={panelOpen ? PanelRightClose : PanelRightOpen}
+            onClick={() => setPanelOpen(!panelOpen)}
+          />
+          {onLogout && <IconButton label="Sign out" icon={LogOut} onClick={onLogout} />}
+        </div>
+      </header>
+
+      <div className="flex min-h-0">
+        {/* Left sidebar */}
+        <nav
+          aria-label="Main"
+          className={`flex shrink-0 flex-col border-r border-border bg-surface py-2 transition-[width] duration-150 ${
+            collapsed ? 'w-[var(--layout-sidebar-collapsed)]' : 'w-[var(--layout-sidebar)]'
+          }`}
+        >
+          <ul className="flex flex-1 flex-col gap-0.5 px-2">
+            {NAV.map(({ id, label, icon: Icon }) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => setView(id)}
+                  aria-current={view === id ? 'page' : undefined}
+                  title={collapsed ? label : undefined}
+                  aria-label={collapsed ? label : undefined}
+                  className={`flex h-8 w-full items-center gap-2 rounded-card px-2 text-left transition-colors duration-150 ${
+                    view === id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                  } ${collapsed ? 'justify-center' : ''}`}
+                >
+                  <Icon aria-hidden="true" className="size-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{label}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="px-2">
+            <IconButton
+              label={collapsed ? 'Expand sidebar ( ] )' : 'Collapse sidebar ( [ )'}
+              icon={collapsed ? ChevronsRight : ChevronsLeft}
+              onClick={() => setCollapsed(!collapsed)}
+            />
+          </div>
+        </nav>
+
+        {/* Main */}
+        <main className="min-w-0 flex-1" aria-label={current.label}>
+          {view === 'board' ? <Board /> : <Placeholder title={current.label} />}
+        </main>
+
+        {/* Right panel */}
+        {panelOpen && (
+          <>
+            <ResizeHandle label="Resize right panel" value={panelWidth} min={PANEL.min} max={PANEL.max} onChange={setPanelWidth} />
+            <aside
+              aria-label="Ticket panel"
+              ref={(el) => {
+                // Width via CSSOM (allowed by CSP style-src 'self'; inline style attributes are not needed).
+                if (el) el.style.width = `${panelWidth}px`
+              }}
+              className="flex shrink-0 flex-col border-l border-border bg-surface"
+            >
+              <div className="flex h-9 items-center border-b border-border px-3 text-[13px] font-semibold">Ticket</div>
+              <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
+                Select a ticket to see its chat, plan, changes and results.
+              </div>
+            </aside>
+          </>
+        )}
+      </div>
+
+      {/* Status bar */}
+      <footer className="flex items-center gap-4 border-t border-border bg-surface px-3 text-[12px] text-muted-foreground">
+        <ConnectionIndicator status={connection} />
+        {system && (
+          <>
+            <span>Agents: {system.activeAgents}</span>
+            <span>Queue: {system.queueLength}</span>
+            <span className="font-mono">RAM {system.workingSetMb.toFixed(0)} MB</span>
+            <span className="ml-auto font-mono">v{system.version}</span>
+          </>
+        )}
+      </footer>
+    </div>
+  )
+}
+
+function ConnectionIndicator({ status }: { status: ConnectionStatus }) {
+  const ok = status === 'connected'
+  const Icon = ok ? Wifi : WifiOff
+  const text = { connected: 'Connected', connecting: 'Connecting…', reconnecting: 'Reconnecting…', disconnected: 'Disconnected', unauthorized: 'Signed out' }[status]
+  return (
+    <span role="status" className={`inline-flex items-center gap-1 ${ok ? 'text-success' : 'text-warning'}`}>
+      <Icon aria-hidden="true" className="size-3.5" />
+      {text}
+    </span>
+  )
+}
+
+function IconButton({ label, icon: Icon, onClick }: { label: string; icon: LucideIcon; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="inline-flex size-8 items-center justify-center rounded-card text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+    >
+      <Icon aria-hidden="true" className="size-4" />
+    </button>
+  )
+}
+
+function Placeholder({ title }: { title: string }): ReactNode {
+  return (
+    <div className="flex h-full items-center justify-center text-muted-foreground">
+      <p>{title} — coming in a later milestone.</p>
+    </div>
+  )
+}

@@ -1,0 +1,24 @@
+# Third-party notices
+
+KanbanShift is licensed under Apache-2.0. It includes or depends on the following third-party components. Exact versions are pinned in `Directory.Packages.props` and `web/package-lock.json`.
+
+## Bundled in `kanban-shift.exe`
+| Component | License |
+|---|---|
+| .NET runtime & ASP.NET Core | MIT |
+| Microsoft.Data.Sqlite, SQLitePCLRaw (`e_sqlite3`) | MIT / Apache-2.0 |
+| SQLite | Public Domain |
+| Dapper | Apache-2.0 |
+| React, React DOM | MIT |
+| @microsoft/signalr | MIT |
+| lucide-react | ISC |
+| Tailwind CSS | MIT |
+| @fontsource/ibm-plex-sans, @fontsource/jetbrains-mono (font files) | OFL-1.1 |
+| Transitive npm deps of @microsoft/signalr (fetch-cookie, tough-cookie, ws, eventsource, …) | Unlicense / BSD-3-Clause / MIT |
+| sqlite-vec (Phase 2, extracted on demand) | MIT OR Apache-2.0 |
+
+Full license texts are reproduced in the release package under `licenses/`.
+
+## Build & test only (not shipped)
+Vite, TypeScript, ESLint, typescript-eslint, Vitest, jsdom, Testing Library, xUnit v3 — MIT / Apache-2.0 / BSD.
+The npm production license check runs in CI (`license-checker-rseidelsohn --onlyAllow …`).

@@ -1,0 +1,171 @@
+{
+  "git": "git version 2.50.1.windows.1",
+  "correctness": {
+    "cleanEqualsHeadTree": true,
+    "cases": [
+      {
+        "case": "modify tracked",
+        "changed": true,
+        "expectedChange": true,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "delete tracked",
+        "changed": true,
+        "expectedChange": true,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "add untracked",
+        "changed": true,
+        "expectedChange": true,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "ignored file (bin/, *.log)",
+        "changed": false,
+        "expectedChange": false,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "rename",
+        "changed": true,
+        "expectedChange": true,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "case-only rename Foo.cs\u2192foo.cs (core.ignorecase)",
+        "changed": false,
+        "expectedChange": null,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "empty directory",
+        "changed": false,
+        "expectedChange": false,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "CRLF instead of LF (autocrlf=false)",
+        "changed": true,
+        "expectedChange": true,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "same content rewritten (mtime only)",
+        "changed": false,
+        "expectedChange": false,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      },
+      {
+        "case": "staged change in REAL index only, then reverted on disk",
+        "changed": false,
+        "expectedChange": false,
+        "revertRestores": true,
+        "realIndexUntouched": false,
+        "ok": true
+      },
+      {
+        "case": "binary modify",
+        "changed": true,
+        "expectedChange": true,
+        "revertRestores": true,
+        "realIndexUntouched": true,
+        "ok": true
+      }
+    ],
+    "autocrlfTrue_CRLFworkingCopy_sameAsBase": true,
+    "worktree": {
+      "cleanEqualsMain": true,
+      "changeDetected": true,
+      "mainUnaffected": true,
+      "tmpIndexLivesIn": "correct/.git/worktrees/correct-wt"
+    },
+    "concurrency": {
+      "parallel": 8,
+      "allEqual": true,
+      "errors": []
+    },
+    "looseObjectsWrittenFor20NewFiles": 22,
+    "leftoverTmpIndexFiles": []
+  },
+  "perf_2000": {
+    "files": 2000,
+    "ignoredFiles": 2000,
+    "initialCommitS": 14.8,
+    "readTree_clean": {
+      "medianMs": 4184,
+      "allMs": [
+        4170,
+        4393,
+        4184
+      ]
+    },
+    "copyIndex_clean": {
+      "medianMs": 421,
+      "allMs": [
+        421,
+        538,
+        413
+      ]
+    },
+    "persistent_first": {
+      "medianMs": 400,
+      "allMs": [
+        400
+      ]
+    },
+    "persistent_clean": {
+      "medianMs": 441,
+      "allMs": [
+        380,
+        441,
+        467
+      ]
+    },
+    "readTree_10edits": {
+      "medianMs": 5546,
+      "allMs": [
+        5546,
+        5720,
+        3715
+      ]
+    },
+    "copyIndex_10edits": {
+      "medianMs": 344,
+      "allMs": [
+        344,
+        334,
+        554
+      ]
+    },
+    "persistent_10edits": {
+      "medianMs": 546,
+      "allMs": [
+        681,
+        546,
+        524
+      ]
+    },
+    "strategiesAgreeOnCleanTree": true,
+    "gitStatusMs": 379
+  }
+}

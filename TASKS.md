@@ -1,0 +1,113 @@
+# KanbanShift — Tasks (DRAFT)
+
+> Checklist công việc. Thứ tự milestone (M1–M12), dependency và acceptance criteria: [`docs/IMPLEMENTATION-PLAN.md`](docs/IMPLEMENTATION-PLAN.md) mục 25–27. Quyết định tham chiếu: `SPEC.md` mục 0 (D1–D30).
+>
+> Platform: **Windows x64 only** (D2).
+
+## Phase 0 — Verification PoCs (trước khi chốt plan)
+
+Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `docs/poc/<name>.md` và mục Technical Risks (plan mục 28).
+
+- [x] **PoC-Claude** (D4, D5, D8, D11) — xong ([báo cáo](docs/poc/claude-code.md)): Claude Code headless `stream-json` in/out — streaming, live steering qua stdin, `--resume`, cancel, read-only mode (Ask/Review), approval request, structured output cho review schema, status/login/logout chính thức, hành vi khi có/không có `ANTHROPIC_API_KEY`.
+- [x] **PoC-Codex** (D4, D5, D8, D11) — xong ([báo cáo](docs/poc/codex.md)); còn xác nhận end-to-end trong `CODEX_HOME` riêng sau khi đăng nhập: `codex app-server` JSON-RPC — thread/turn, interrupt, approval, sandbox read-only, `--output-schema` hoặc tương đương, `codex login status`, hành vi với `OPENAI_API_KEY`.
+- [x] **PoC-AtlassianMCP** (D13): C# MCP SDK + Streamable HTTP tới `https://mcp.atlassian.com/v2/mcp` — OAuth 2.1 / API token, danh sách tools, search JQL, pagination, `updated` timestamp cho watcher, Confluence search/page fetch, rate limits; Claude Code/Codex kết nối MCP Proxy loopback với bearer token, `--strict-mcp-config` và cơ chế tương đương ở Codex (D14).
+  - Báo cáo: [docs/poc/atlassian-mcp.md](docs/poc/atlassian-mcp.md). Còn theo dõi ở M-Jira: refresh token khi hết hạn, luồng API token (Basic), xác nhận write scope bị từ chối khi gọi ghi (không thử trong PoC).
+- [x] **PoC-Packaging** (D2): .NET 11 self-contained single-file `win-x64` + React static assets embedded + Microsoft.Data.Sqlite (WAL, FTS5) + SignalR; đo kích thước binary, RAM idle, thời gian khởi động. (sqlite-vec để Phase 2 nhưng kiểm tra sớm khả năng extract/load extension.)
+  - Báo cáo: [docs/poc/packaging.md](docs/poc/packaging.md). Chọn: không nén, không R2R (107 MB exe, ~47 MB gzip, khởi động ~0.43s, idle ~60 MB). Còn: chạy thử trên máy sạch, SmartScreen/code signing (trước M12); cột FTS5 `VietFold` cho tiếng Việt không dấu (M8).
+- [x] **PoC-Process** (D9): Job Object `KILL_ON_JOB_CLOSE` (app-level job từ khởi động + nested job theo session; kiểm tra race spawn/assign) + async stdio + kill process tree + Process Registry (PID + start time) + crash cleanup.
+  - Báo cáo: [docs/poc/process.md](docs/poc/process.md). Chốt: app job + session job; `StartSuspended` → assign → `Resume` (.NET 11); `KillOnParentExit`, `InheritedHandles = []`; registry `(pid, creation time)`; CTRL_BREAK cho test/hook. Còn: hành vi khi không có console (M12).
+- [ ] Giữ chỗ tên package `kanban-shift` trên npm (còn trống tại 2026-12-14).
+- [x] **PoC-Fingerprint** (D6): tree hash qua index tạm — độ chính xác (rename/delete/untracked/ignored) và hiệu năng trên repo lớn.
+  - Báo cáo: [docs/poc/fingerprint.md](docs/poc/fingerprint.md). Chốt: copy index thật làm index tạm (nhanh hơn 4–10 lần `read-tree`), coalesce 1/workspace, không tự bật fsmonitor, cảnh báo untracked lớn. Còn: submodule/symlink/LFS/sparse checkout (M2).
+- [x] Xác minh chính sách subscription Anthropic/OpenAI cho ứng dụng bên thứ ba (D5).
+  - Báo cáo: [docs/poc/subscription-policy.md](docs/poc/subscription-policy.md). Phù hợp D5; mặc định thận trọng cho profile Subscription; R17.
+
+## Phase 1 — Core MVP
+
+### Foundation
+- [x] Repository skeleton theo D21 (1 project, Modules/ + Infrastructure/, web/, tests/, docs/), `.gitignore` (mục 17), secret scanning pre-commit/CI.
+- [x] Architecture tests cho ranh giới module; SQL migration runner (`schema_migrations`).
+- [x] License (D19): `LICENSE` Apache-2.0, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md` + `CLAUDE.md`/`AGENTS.md` với luật clean-room Kandev, CI license check NuGet/npm.
+- [ ] Packaging (D31): csproj single-file (không nén, không R2R, không trim), MSBuild target build Vite, embedded frontend + fonts, pin version + SHA-256 native deps, license check, không commit binaries.
+- [x] `VietFold` dùng chung (D29) + định dạng branch slug tách riêng; test tiếng Việt có dấu/không dấu.
+- [x] Host: ASP.NET Core trên `127.0.0.1`, embedded frontend, app data dir `%LOCALAPPDATA%\KanbanShift\` (D29), startup sequence (mục 15), kiểm tra `LongPathsEnabled`.
+- [x] Local security (D12): bootstrap token → cookie, Host/Origin validation, antiforgery, CSP/headers, Named Mutex + Named Pipe.
+- [x] SQLite: migrations, WAL, transactional outbox, persistent job queue, event store, execution logs.
+- [x] Windows Credential Manager wrapper.
+- [x] Process Manager (D9): app job lúc khởi động, session job, spawn `StartSuspended` → assign → `Resume`, `KillOnParentExit`, `InheritedHandles = []`, stdio `PipeReader`, env scrubbing (D4), Process Registry `(pid, creation time)`, CTRL_BREAK cho verification/hook.
+
+### Projects & Git
+- [ ] Project selector: Add (chọn folder, nhận diện Git) / Switch / Remove (không xóa source).
+- [ ] Git Manager: branch list, switch, upstream/ahead/behind, fetch theo yêu cầu, Publish Branch (`push -u`, không force).
+- [ ] Workspace fingerprint (D6): copy index → `add -A` → `write-tree`, fallback `read-tree HEAD`, coalesce 1/workspace, cảnh báo untracked > 50 MB; filesystem watcher có debounce; test submodule/symlink/LFS/sparse checkout.
+- [ ] Changes panel: staged/unstaged/untracked, diff Current Branch và Main (merge-base).
+- [ ] BeforeTicketStart hook: dialog, branch naming (slug D29: `đ`, NFD, 50 ký tự, `check-ref-format`), Worktree tại `wt\<projectShortId>\<TICKET-ID>` + `core.longpaths`, Local Branch, remote tùy chọn, Reuse existing.
+- [ ] Cảnh báo repo nằm trong OneDrive/Dropbox khi Add Project.
+
+### Jira (MCP-first, D13)
+- [ ] Shared MCP Client (C# MCP SDK, Streamable HTTP, OAuth/API token).
+- [ ] `IIssueTrackerAdapter` + `JiraMcpAdapter`: connect/test, select project, search/filter, ticket details, AC, comments, linked issues, import, refresh.
+- [ ] KanbanShift MCP Proxy (D14): endpoint `/mcp/agent` trên loopback, bearer token theo session, allowlist read-only, log/redact/cache/source reference; sinh MCP config tạm + strict mode khi spawn agent.
+- [ ] Write-back lên Jira chỉ qua UI, có xác nhận người dùng.
+- [ ] AC extraction (D30): cấu hình nguồn AC theo project (custom field / heading), parser xác định, ID `AC-<n>` ổn định theo hash qua versions; Explain đề xuất khi thiếu → `AwaitingUser` → người dùng xác nhận; chặn Plan khi chưa có AC.
+
+### Providers & Sessions
+- [ ] Provider adapter: Claude Code, Codex — capability declaration, detect install/login status, Subscription / API Key profile.
+- [ ] Subscription safeguards (D5): không có nút đăng nhập trong app (chỉ mở terminal chạy lệnh login chính thức), tối đa 1 session/provider subscription mặc định, hiển thị quota, dừng khi rate limit, Codex `clientInfo` attribution, `Blocked(ProviderPolicy)`.
+- [ ] Permission policy 3 tầng (D15): allowlist/denylist theo project, map sang CLI permission flags, Approval Request UI (once/ticket/project/deny).
+- [ ] Normalized agent event model + `seq` (D18): adapter mapping, delta flush 1s/4KB, SignalR batching 50ms theo group ticket/project, replay `afterSeq`.
+- [ ] Agent session: start, stream, steer, cancel, resume, persist messages/tool calls, partial flag, Interrupted khi restart.
+
+### Workflow
+- [ ] State machine: Backlog → Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, transitions qua Workflow Engine (kể cả drag-and-drop).
+- [ ] Explain/Plan artifacts (D16): lưu SQLite có version + hash, plan approved immutable, plan editor UI, MCP Proxy tools `kanbanshift_get_plan`/`kanbanshift_get_ticket_context`, Export plan to repo.
+- [ ] Concurrency (D17): global limits, persistent `Queued` queue + Run next, workspace writer lease, one session per ticket, repo lock cho Local Branch.
+- [ ] Verification module (D10): cấu hình lệnh, đề xuất + duyệt, chạy, Passed/Failed/Blocked.
+- [ ] Review (D11): schema, read-only, Plan gate, Final Code Review gate, findings, retry limits.
+- [ ] Context injection (D24): step brief builder có token budget, delimiter untrusted data, delta khi resume/steer, lưu brief artifact; MCP Proxy tools `kanbanshift_get_findings`/`kanbanshift_get_test_output`.
+- [ ] `learnings[]` trong structured output mỗi step + persist learning candidates (evidence, provenance, project scope, version) (D22). Chưa xử lý pipeline.
+- [ ] Chat-driven rework (D8) và manual edit detection (D7).
+- [ ] Revision/fingerprint gating trước Done; bỏ qua completion event cũ.
+- [ ] Git delivery (D26): Commit dialog (chọn file, message template, chạy pre-commit hook), Push (không force), Copy PR description, delivery status trên card, Remove worktree có guard.
+
+### UI (D3, `ui-ux-pro-max`)
+- [x] Design system: tokens dark/light, status colors + icon, typography, density.
+- [x] Shell: top bar, left sidebar, resizable right sidebar, status bar.
+- [ ] Kanban board (dnd-kit), ticket card.
+- [ ] Ticket chat (Kandev-inspired): streaming, markdown sanitize, tool calls, terminal output, diff, mode selector, approvals, findings, session selector, scroll persistence.
+- [ ] Provider settings, Jira/MCP settings, project settings.
+
+### Test infrastructure (D20)
+- [ ] `fake-agent.exe` (stream-json + app-server JSON-RPC, kịch bản YAML) và fake MCP server.
+- [ ] E2E workflow tests với fake agent + repo Git tạm.
+- [ ] Contract tests từ transcript CLI thật đã redact; CLI version compatibility matrix.
+- [ ] Playwright E2E với backend fake agent; Vitest cho frontend logic.
+- [ ] Live smoke tests opt-in.
+
+### Release
+- [ ] Windows build + test pipeline (GitHub Actions), single-file `kanban-shift.exe`, GitHub Release.
+- [ ] **Clean-machine smoke test trước Release 0.1 (D31, bắt buộc):** Windows x64 sạch không .NET/Node — SmartScreen/Mark-of-the-Web, antivirus (Defender), lỗi giải nén native (TEMP, DLL thiếu/khóa, hash sai), SQLite/FTS5/sqlite-vec; checklist `docs/release/smoke-test.md`.
+- [ ] Security integration tests (D12), crash recovery tests (D9).
+- [ ] Checklist release: kiểm tra lại chính sách subscription Anthropic/OpenAI ([subscription-policy.md](docs/poc/subscription-policy.md)).
+
+## Phase 2 — Complete MVP
+
+- [ ] **PoC-Embedding** (D22): Model2Vec `potion-multilingual-128m` trong C# (native lookup + pooling hoặc ONNX Runtime), tokenizer compatibility, INT8, chất lượng retrieval Việt/Anh/cross-language/thuật ngữ, dedup, cold-start, throughput, RAM peak/idle, disk size, license; baseline Multilingual-E5-small INT8.
+- [ ] Embedding providers: Local (mặc định, tải theo yêu cầu, pin revision + SHA-256, lazy load/unload), OpenAI-compatible, None; fallback FTS5, không fallback sang paid API.
+- [ ] Memory pipeline: normalize → hash → exact dup → semantic candidates → link/version; provenance; zero LLM call bổ sung.
+- [ ] FTS5 hai cột (`body` gốc + `body_folded` qua `VietFold`), normalize cả query và nội dung; test Việt có dấu/không dấu.
+- [ ] sqlite-vec lazy-load theo connection cần vector, kiểm SHA-256, `EnableExtensions(false)` sau khi load.
+- [ ] Hybrid search: FTS5 + sqlite-vec + RRF, metadata/project/version filtering, context budget.
+- [ ] Memory UI: verify, merge, edit, archive.
+- [ ] Ticket Watcher: scheduler chung, interval cấu hình (mặc định 5 phút), modes Disabled/Notify Only/Auto Update, change detection.
+- [ ] Ticket Version History: snapshots, versions, code diff/doc diff, compare versions UI.
+- [ ] Automatic code/doc update khi requirements đổi, theo guardrails D23: phân loại theo field, comment allowlist/`[REQ]`, auto chỉ đến Plan Review → AwaitingUser → Approve & Implement, debounce 15 phút, giới hạn auto-run/ngày, xếp hàng khi đang bận.
+- [ ] Hook Engine (D25): Global + Repository Hooks, provider-agnostic, order Global → Repository, override/disable, dedup per event, repo hook suggestions + Trust theo content hash (definition + script), blocking/non-blocking, env làm sạch, execution history; đủ 14 hook events.
+- [ ] Project-specific Skills, MCP Servers (qua MCP Proxy D14).
+- [ ] Gemini CLI, OpenCode adapters.
+- [ ] npm launcher (`npx kanban-shift@latest`).
+- [ ] README theo phong cách Kandev + screenshots/GIF thật.
+
+## Deferred (D2)
+
+- Linux, macOS, Windows ARM64, cross-platform process management/credential storage/CI.

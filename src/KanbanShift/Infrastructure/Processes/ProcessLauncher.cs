@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Windows;
+
+namespace KanbanShift.Infrastructure.Processes;
+
+public sealed record ProcessSpec(
+    string FileName,
+    IReadOnlyList<string> Arguments,
+    string WorkingDirectory,
+    string Kind,
+    IReadOnlyDictionary<string, string>? InjectEnvironment = null,
+    bool RedirectStdin = true,
+    bool NewProcessGroup = false,
+    string? SessionId = null,
+    string? WorkspaceId = null);
+
+/// <summary>A child process running inside its own session job. Disposing kills the whole tree.</summary>
+public sealed class ManagedProcess : IAsyncDisposable
+{
+    internal ManagedProcess(Process process, JobObject job, string registryId, ProcessSpec spec, ProcessRegistry registry)
+    {
+        Process = process;
+        Job = job;
+        RegistryId = registryId;
+        Spec = spec;
+        _registry = registry;
+    }
+
+    private readonly ProcessRegistry _registry;
+    private int _finished;
+    private volatile bool _killRequested;
+
+    internal void OnExited() => _ = FinishAsync(_killRequested ? "killed" : "exited");
+
+    public Process Process { get; }
+    public JobObject Job { get; }
+    public string RegistryId { get; }
+    public ProcessSpec Spec { get; }
+    public int Pid => Process.Id;
+
+    /// <summary>
+    /// Graceful stop for Ctrl+C-aware children (test runners, hooks): CTRL_BREAK to the process group, wait, then kill the job.
+    /// Agents use their protocol interrupt instead (PoC-Process F3).
+    /// </summary>
+    public async Task StopAsync(TimeSpan grace, CancellationToken ct = default)
+    {
+        if (Process.HasExited) { await FinishAsync("exited").ConfigureAwait(false); return; }
+        if (Spec.NewProcessGroup) Kernel32.GenerateConsoleCtrlEvent(Kernel32.CTRL_BREAK_EVENT, (uint)Process.Id);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(grace);
+        try { await Process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { /* grace elapsed */ }
+        await KillAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Kill the whole tree immediately.</summary>
+    public async Task KillAsync()
+    {
+        _killRequested = !Process.HasExited;
+        Job.Terminate();
+        try { await Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch (TimeoutException) { }
+        await FinishAsync(_killRequested ? "killed" : "exited").ConfigureAwait(false);
+    }
+
+    internal async Task FinishAsync(string status)
+    {
+        if (Interlocked.Exchange(ref _finished, 1) == 1) return;
+        int? exitCode = Process.HasExited ? Process.ExitCode : null;
+        await _registry.MarkEndedAsync(RegistryId, status, exitCode).ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!Process.HasExited) await KillAsync().ConfigureAwait(false);
+        else await FinishAsync("exited").ConfigureAwait(false);
+        Job.Dispose();
+        Process.Dispose();
+    }
+}
+
+/// <summary>
+/// D9 spawn sequence (PoC-Process): StartSuspended → assign session job → Resume. KillOnParentExit as a second layer,
+/// no handle inheritance besides stdio, allowlisted environment, registered in the Process Registry.
+/// </summary>
+public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor redactor)
+{
+    public async Task<ManagedProcess> StartAsync(ProcessSpec spec, CancellationToken ct = default)
+    {
+        var psi = new ProcessStartInfo(spec.FileName)
+        {
+            WorkingDirectory = spec.WorkingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = spec.RedirectStdin,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+            StartSuspended = true,
+            KillOnParentExit = true,
+            InheritedHandles = [],
+            CreateNewProcessGroup = spec.NewProcessGroup,
+        };
+        foreach (var a in spec.Arguments) psi.ArgumentList.Add(a);
+        psi.Environment.Clear();
+        foreach (var (k, v) in ChildEnvironment.Build(spec.InjectEnvironment)) psi.Environment[k] = v;
+
+        var job = new JobObject();
+        Process? p = null;
+        try
+        {
+            p = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {spec.FileName}.");
+            job.Assign(p.SafeHandle);
+            var startTicks = ProcessInfo.CreationTimeUtcTicks(p.Id) ?? throw new InvalidOperationException("Process vanished before resume.");
+            var commandLine = redactor.Redact(string.Join(' ', new[] { spec.FileName }.Concat(spec.Arguments.Select(Quote))));
+            var id = await registry.RegisterAsync(spec.Kind, p.Id, startTicks, commandLine, spec.SessionId, spec.WorkspaceId, ct).ConfigureAwait(false);
+            var managed = new ManagedProcess(p, job, id, spec, registry);
+            p.EnableRaisingEvents = true;
+            p.Exited += (_, _) => managed.OnExited();
+            p.SafeHandle.Resume();
+            return managed;
+        }
+        catch
+        {
+            job.Terminate();
+            job.Dispose();
+            p?.Dispose();
+            throw;
+        }
+    }
+
+    private static string Quote(string a) => a.Contains(' ', StringComparison.Ordinal) ? $"\"{a}\"" : a;
+}

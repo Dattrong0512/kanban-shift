@@ -1,0 +1,231 @@
+using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Jobs;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace KanbanShift.Tests;
+
+public class MigrationTests
+{
+    [Fact]
+    public async Task Migrations_are_idempotent_and_enable_wal()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var first = await runner.MigrateAsync();
+        var second = await runner.MigrateAsync();
+        Assert.Contains(1, first);
+        Assert.Empty(second);
+
+        await using var c = await t.Db.OpenReadAsync();
+        Assert.Equal("wal", await c.ExecuteScalarAsync<string>("PRAGMA journal_mode"));
+        Assert.Equal(1, await c.ExecuteScalarAsync<long>("PRAGMA foreign_keys"));
+        foreach (var table in new[] { "events", "outbox", "jobs", "processes", "execution_logs", "schema_migrations" })
+            Assert.Equal(1, await c.ExecuteScalarAsync<long>("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=@table", new { table }));
+    }
+
+    [Fact]
+    public async Task Modified_applied_migration_stops_startup()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var original = MigrationRunner.LoadEmbedded();
+        await runner.MigrateAsync(original);
+        var tampered = original.Select(m => m.Version == 1 ? m with { Checksum = MigrationRunner.Checksum(m.Sql + "-- edited\n") } : m).ToList();
+        await Assert.ThrowsAsync<MigrationChecksumException>(() => runner.MigrateAsync(tampered));
+    }
+
+    [Fact]
+    public async Task Failed_migration_rolls_back_and_is_not_recorded()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var bad = new Migration(9001, "broken", "CREATE TABLE ok_part(x INTEGER); THIS IS NOT SQL;", "x");
+        await Assert.ThrowsAnyAsync<Exception>(() => runner.MigrateAsync([bad]));
+        await using var c = await t.Db.OpenReadAsync();
+        Assert.Equal(0, await c.ExecuteScalarAsync<long>("SELECT count(*) FROM sqlite_master WHERE name='ok_part'"));
+        Assert.Equal(0, await c.ExecuteScalarAsync<long>("SELECT count(*) FROM schema_migrations WHERE version=9001"));
+    }
+
+    [Fact]
+    public async Task Embedded_migrations_are_numbered_without_gaps()
+    {
+        var versions = MigrationRunner.LoadEmbedded().Select(m => m.Version).ToList();
+        Assert.Equal(Enumerable.Range(1, versions.Count), versions);
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Writer_gate_serializes_concurrent_writes()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await Task.WhenAll(Enumerable.Range(0, 200).Select(i => t.Db.WriteAsync((c, tx) =>
+            c.ExecuteAsync("INSERT INTO execution_logs(scope, level, message, at) VALUES ('t', 'info', @m, 0)", new { m = $"m{i}" }, tx))));
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal(200, await r.ExecuteScalarAsync<long>("SELECT count(*) FROM execution_logs"));
+    }
+}
+
+public class OutboxTests
+{
+    private sealed class Recorder(Func<EventEnvelope, Task>? onHandle = null) : IEventHandler
+    {
+        public List<EventEnvelope> Seen { get; } = [];
+        public bool CanHandle(string eventType) => eventType.StartsWith("Test", StringComparison.Ordinal);
+        public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
+        {
+            if (onHandle is not null) await onHandle(envelope);
+            Seen.Add(envelope);
+        }
+    }
+
+    private static OutboxDispatcher Dispatcher(SqliteDatabase db, params IEventHandler[] handlers) =>
+        new(db, new OutboxSignal(), handlers, new SecretRedactor(), NullLogger<OutboxDispatcher>.Instance);
+
+    [Fact]
+    public async Task Event_written_with_state_is_delivered_once()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var rec = new Recorder();
+        var e = EventEnvelope.Create("TestHappened", new { n = 1 }, projectId: "P1");
+        await t.Db.WriteAsync((c, tx) => EventStore.AppendAsync(c, tx, e));
+
+        var d = Dispatcher(t.Db, rec);
+        Assert.Equal(1, await d.DispatchPendingAsync(default));
+        Assert.Equal(0, await d.DispatchPendingAsync(default));
+        var seen = Assert.Single(rec.Seen);
+        Assert.Equal(e.Id, seen.Id);
+        Assert.Equal(1, seen.Payload.GetProperty("n").GetInt32());
+    }
+
+    [Fact]
+    public async Task Rolled_back_transaction_leaves_no_event()
+    {
+        await using var t = await TestDb.CreateAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => t.Db.WriteAsync(async (c, tx) =>
+        {
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestLost", new { }));
+            throw new InvalidOperationException("business rule failed");
+        }));
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT count(*) FROM events"));
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT count(*) FROM outbox"));
+    }
+
+    [Fact]
+    public async Task Failing_handler_keeps_order_then_dead_letters()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var failing = new Recorder(e => e.Type == "TestBad" ? throw new InvalidOperationException("boom token=sk-ant-api03-SECRETSECRET") : Task.CompletedTask);
+        await t.Db.WriteAsync(async (c, tx) =>
+        {
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestBad", new { }));
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestGood", new { }));
+        });
+        var d = Dispatcher(t.Db, failing);
+        for (var i = 0; i < OutboxDispatcher.MaxAttempts - 1; i++)
+        {
+            Assert.Equal(0, await d.DispatchPendingAsync(default));
+            Assert.Empty(failing.Seen); // TestGood must wait behind TestBad
+        }
+        Assert.Equal(2, await d.DispatchPendingAsync(default)); // TestBad dead-lettered, TestGood delivered
+        Assert.Equal("TestGood", Assert.Single(failing.Seen).Type);
+
+        await using var r = await t.Db.OpenReadAsync();
+        var err = await r.ExecuteScalarAsync<string>("SELECT last_error FROM outbox ORDER BY id LIMIT 1");
+        Assert.StartsWith("DEAD:", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRETSECRET", err, StringComparison.Ordinal);
+    }
+}
+
+public class JobQueueTests
+{
+    private static readonly DateTimeOffset T0 = DateTimeOffset.FromUnixTimeMilliseconds(1_765_700_000_000);
+
+    [Fact]
+    public async Task Dedupe_key_allows_one_active_job()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var q = new JobQueue(t.Db, new JobSignal(), new ManualTime(T0));
+        Assert.NotNull(await q.EnqueueAsync("k", new { a = 1 }, dedupeKey: "ticket:1"));
+        Assert.Null(await q.EnqueueAsync("k", new { a = 2 }, dedupeKey: "ticket:1"));
+        var job = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
+        Assert.NotNull(job);
+        await q.CompleteAsync(job!.Id, default);
+        Assert.NotNull(await q.EnqueueAsync("k", new { a = 3 }, dedupeKey: "ticket:1")); // finished → key free again
+    }
+
+    [Fact]
+    public async Task Failure_backs_off_then_fails_permanently()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var time = new ManualTime(T0);
+        var q = new JobQueue(t.Db, new JobSignal(), time);
+        await q.EnqueueAsync("k", new { }, maxAttempts: 2);
+
+        var j1 = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
+        await q.FailAsync(j1!, "e1", default);
+        Assert.Null(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default)); // backoff 2s not elapsed
+        time.Advance(JobQueue.Backoff(1));
+        var j2 = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
+        Assert.Equal(2, j2!.Attempts);
+        await q.FailAsync(j2, "e2", default);
+        time.Advance(TimeSpan.FromHours(1));
+        Assert.Null(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
+
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal("failed", await r.ExecuteScalarAsync<string>("SELECT status FROM jobs"));
+    }
+
+    [Fact]
+    public async Task Running_jobs_from_a_crashed_process_are_recovered()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var q = new JobQueue(t.Db, new JobSignal(), new ManualTime(T0));
+        await q.EnqueueAsync("k", new { });
+        Assert.NotNull(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
+        Assert.Equal(1, await q.RecoverAbandonedAsync());
+        Assert.NotNull(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
+    }
+
+    [Fact]
+    public void Backoff_doubles_and_is_capped() 
+    {
+        Assert.Equal(TimeSpan.FromSeconds(2), JobQueue.Backoff(1));
+        Assert.Equal(TimeSpan.FromSeconds(8), JobQueue.Backoff(3));
+        Assert.Equal(JobQueue.MaxBackoff, JobQueue.Backoff(50));
+    }
+
+    private sealed class CountingHandler : IJobHandler
+    {
+        public string Kind => "count";
+        public int Calls;
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task HandleAsync(Job job, CancellationToken ct)
+        {
+            Assert.Equal(7, job.Payload<JsonElement>().GetProperty("n").GetInt32());
+            if (Interlocked.Increment(ref Calls) == 1) Done.SetResult();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Worker_runs_handler_and_marks_success()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var signal = new JobSignal();
+        var q = new JobQueue(t.Db, signal, TimeProvider.System);
+        var h = new CountingHandler();
+        var worker = new JobWorker(q, signal, [h], new SecretRedactor(), NullLogger<JobWorker>.Instance);
+        await worker.StartAsync(default);
+        await q.EnqueueAsync("count", new { n = 7 });
+        await h.Done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(200);
+        await worker.StopAsync(default);
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal("succeeded", await r.ExecuteScalarAsync<string>("SELECT status FROM jobs"));
+    }
+}
