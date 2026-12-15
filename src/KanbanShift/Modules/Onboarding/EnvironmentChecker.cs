@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Onboarding.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
@@ -13,7 +14,7 @@ public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
     {
         var gitTask = git.DetectAsync(ct);
         var providersTask = providers.DetectAsync(ct);
-        var checks = new List<EnvironmentCheck> { Platform(), LongPaths() };
+        var checks = new List<EnvironmentCheck> { Platform(), Sqlite(), LongPaths() };
 
         var g = await gitTask.ConfigureAwait(false);
         checks.Add(g.Installed
@@ -37,6 +38,20 @@ public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
         return ok
             ? new EnvironmentCheck("platform", "Windows x64", CheckState.Ok, "Supported", detail)
             : new EnvironmentCheck("platform", "Windows x64", CheckState.Error, "Unsupported", detail, "KanbanShift currently supports Windows x64 only.");
+    }
+
+    private static EnvironmentCheck Sqlite()
+    {
+        var probe = SqliteProbe.Run();
+        if (!probe.Ok)
+        {
+            return new EnvironmentCheck("sqlite", "SQLite", CheckState.Error, "Native library failed to load", probe.Error,
+                "Check that %TEMP% is writable and antivirus did not quarantine e_sqlite3.dll, or set DOTNET_BUNDLE_EXTRACT_BASE_DIR to a writable folder.");
+        }
+
+        return probe.Fts5
+            ? new EnvironmentCheck("sqlite", "SQLite", CheckState.Ok, "Loaded, FTS5 available", probe.Version)
+            : new EnvironmentCheck("sqlite", "SQLite", CheckState.Error, "FTS5 unavailable", probe.Version, "This build of KanbanShift is broken; download it again.");
     }
 
     private static EnvironmentCheck LongPaths()

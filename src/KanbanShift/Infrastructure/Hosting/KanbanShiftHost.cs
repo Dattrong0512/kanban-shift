@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using KanbanShift.Infrastructure.Credentials;
+using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Jobs;
 using KanbanShift.Infrastructure.Processes;
@@ -39,6 +40,7 @@ public static class KanbanShiftHost
         builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Logging.AddFilter("KanbanShift", LogLevel.Information);
+        builder.Services.AddSingleton<ILoggerProvider, FileLoggerProvider>();
 
         // D12: loopback only, never a wildcard bind address, no CORS.
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, options.Port));

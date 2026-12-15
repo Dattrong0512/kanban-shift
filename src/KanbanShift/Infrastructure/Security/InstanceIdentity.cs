@@ -61,7 +61,16 @@ public sealed class SingleInstance : IDisposable
     {
         if (_owned)
         {
-            _mutex.ReleaseMutex();
+            try
+            {
+                _mutex.ReleaseMutex();
+            }
+            catch (ApplicationException)
+            {
+                // Program.Main resumes on a pool thread after its awaits, not the thread that acquired the mutex.
+                // Windows releases it when the process exits; the next start takes over (AbandonedMutexException).
+            }
+
             _owned = false;
         }
         _mutex.Dispose();

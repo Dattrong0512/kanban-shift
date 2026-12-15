@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.WorkflowTests;
 
 namespace KanbanShift.Tests;
@@ -197,6 +198,26 @@ public sealed class VerificationTests
         w = await WaitForTestAsync(env, "aborted");
         Assert.Equal("testing/interrupted", State(w));
         Assert.Equal("cancelled", w.GetProperty("steps")[0].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Test_run_cut_short_by_an_app_restart_is_aborted_and_never_counts_as_passed()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await AddCommandAsync(env, "long", "ping -n 120 127.0.0.1 >nul");
+        Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
+        await StartAsync(env);
+        await WaitForTestAsync(env, "running");
+
+        // Crash recovery (D9): what a restart sees for a test run that was still going.
+        await env.Ctx.F.App.Services.GetRequiredService<KanbanShift.Modules.Workflow.WorkflowEngine>().StartAsync(CancellationToken.None);
+
+        var w = await GetAsync(env);
+        Assert.Equal(("testing/interrupted", "appRestarted"), (State(w), w.GetProperty("reason").GetString()));
+        var test = w.GetProperty("tests")[0];
+        Assert.Equal("aborted", test.GetProperty("status").GetString());
+        Assert.Contains("closed while the tests ran", test.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Contains("retry", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
     }
 
     [Fact]

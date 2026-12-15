@@ -114,7 +114,8 @@ public class ProjectsTests
         using var res = await SendAsync(f, HttpMethod.Get, "/api/onboarding");
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
         var ids = body.GetProperty("checks").EnumerateArray().Select(c => c.GetProperty("id").GetString()).ToList();
-        Assert.Equal(["platform", "longpaths", "git", "claude", "codex"], ids);
+        Assert.Equal(["platform", "sqlite", "longpaths", "git", "claude", "codex"], ids);
+        Assert.Equal("ok", body.GetProperty("checks")[1].GetProperty("state").GetString(), ignoreCase: true);
         Assert.Equal("ok", body.GetProperty("checks")[0].GetProperty("state").GetString(), ignoreCase: true);
         var pending = body.GetProperty("pendingProject");
         Assert.Equal(repo, pending.GetProperty("repoRoot").GetString(), ignoreCase: true);

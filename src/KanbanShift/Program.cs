@@ -7,9 +7,11 @@ using System.Text;
 using KanbanShift;
 using KanbanShift.Cli;
 using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Security;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
 try
@@ -57,21 +59,47 @@ if (!instance.IsPrimary)
 }
 
 var paths = AppPaths.Default();
-paths.EnsureCreated();
 
 // D9: put ourselves in an app-level job first, so every child/grandchild dies with us.
-using var appJob = new JobObject();
+// Deliberately never disposed: closing the handle (KILL_ON_JOB_CLOSE) would kill this process before Main returns
+// its exit code. Windows closes it when the process exits, which still kills every child.
+var appJob = new JobObject();
 appJob.AssignCurrentProcess();
 
-var config = AppConfig.Load(paths.ConfigFile);
-var port = PortIsFree(config.PreferredPort) ? config.PreferredPort : 0;
-var launch = new LaunchContext();
-launch.SuggestProject(cli.ProjectPath);
+WebApplication? app = null;
+try
+{
+    paths.EnsureCreated();
+    var config = AppConfig.Load(paths.ConfigFile);
+    var port = PortIsFree(config.PreferredPort) ? config.PreferredPort : 0;
+    var launch = new LaunchContext();
+    launch.SuggestProject(cli.ProjectPath);
 
-await using var app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch), args);
-await KanbanShiftHost.InitializeAsync(app);
-await app.StartAsync();
+    app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch), args);
+    await KanbanShiftHost.InitializeAsync(app);
+    await app.StartAsync();
+}
+catch (Exception ex)
+{
+    // D31: a failed start (native library, data folder, database) gets a clear message, never a silent crash.
+    var report = StartupFailure.Describe(ex, paths);
+    var details = StartupFailure.WriteDetails(ex, paths, TimeProvider.System);
+    Console.Error.WriteLine(report.Message);
+    Console.Error.WriteLine(report.Hint);
+    if (details is not null)
+    {
+        Console.Error.WriteLine($"Details: {details}");
+    }
 
+    if (app is not null)
+    {
+        await app.DisposeAsync();
+    }
+
+    return CliCommands.ExitProblem;
+}
+
+await using var running = app;
 var endpoint = app.Services.GetRequiredService<LocalEndpoint>();
 Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (data: {paths.Root})");
 Console.WriteLine("Stop with Ctrl+C or `kanban-shift stop`.");
@@ -85,6 +113,7 @@ else
 }
 
 await app.WaitForShutdownAsync();
+GC.KeepAlive(appJob);
 return CliCommands.ExitOk;
 
 static bool PortIsFree(int port)
