@@ -76,7 +76,9 @@ try
         "$hash  $file"
     }
 
-    $sums | Out-File -Encoding ascii (Join-Path $OutDir 'SHA256SUMS.txt')
+    # LF line endings and plain ASCII, so `sha256sum -c` (Git Bash, Linux) and Get-FileHash both work.
+    $sumsPath = Join-Path (Resolve-Path $OutDir) 'SHA256SUMS.txt'
+    [IO.File]::WriteAllText($sumsPath, (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
     $sums | ForEach-Object { Write-Host $_ }
     Get-ChildItem $OutDir | ForEach-Object { Write-Host ("{0,-40} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
 }
