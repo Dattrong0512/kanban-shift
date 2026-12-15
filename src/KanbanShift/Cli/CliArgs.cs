@@ -78,7 +78,7 @@ public sealed record CliArgs(CliCommand Command, string? ProjectPath, bool NoBro
           kanban-shift                 Start (or reuse) the local server and open the dashboard
           kanban-shift .               Open the dashboard and offer to add the Git repository in this folder
           kanban-shift <path>          Same, for another folder
-          kanban-shift doctor          Check Windows, Git, Claude Code, Codex and long-path support
+          kanban-shift doctor          Check Windows, SQLite, Git, Claude Code, Codex and long paths
           kanban-shift status          Show whether the background server is running
           kanban-shift stop            Stop the background server safely (agents and child processes included)
           kanban-shift update          Check GitHub Releases for a newer version and show how to update

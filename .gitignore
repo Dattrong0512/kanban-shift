@@ -87,3 +87,7 @@ graphify-out/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# release packaging output (tools/release/package.ps1)
+/out/
+/dist/
