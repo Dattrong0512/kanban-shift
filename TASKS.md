@@ -37,12 +37,12 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] Process Manager (D9): app job lúc khởi động, session job, spawn `StartSuspended` → assign → `Resume`, `KillOnParentExit`, `InheritedHandles = []`, stdio `PipeReader`, env scrubbing (D4), Process Registry `(pid, creation time)`, CTRL_BREAK cho verification/hook.
 
 ### Projects & Git
-- [ ] Project selector: Add (chọn folder, nhận diện Git) / Switch / Remove (không xóa source).
+- [x] Project selector: Add (chọn folder, nhận diện Git) / Switch / Remove (không xóa source).
 - [ ] Git Manager: branch list, switch, upstream/ahead/behind, fetch theo yêu cầu, Publish Branch (`push -u`, không force).
 - [ ] Workspace fingerprint (D6): copy index → `add -A` → `write-tree`, fallback `read-tree HEAD`, coalesce 1/workspace, cảnh báo untracked > 50 MB; filesystem watcher có debounce; test submodule/symlink/LFS/sparse checkout.
 - [ ] Changes panel: staged/unstaged/untracked, diff Current Branch và Main (merge-base).
 - [ ] BeforeTicketStart hook: dialog, branch naming (slug D29: `đ`, NFD, 50 ký tự, `check-ref-format`), Worktree tại `wt\<projectShortId>\<TICKET-ID>` + `core.longpaths`, Local Branch, remote tùy chọn, Reuse existing.
-- [ ] Cảnh báo repo nằm trong OneDrive/Dropbox khi Add Project.
+- [x] Cảnh báo repo nằm trong OneDrive/Dropbox khi Add Project.
 
 ### Jira (MCP-first, D13)
 - [ ] Shared MCP Client (C# MCP SDK, Streamable HTTP, OAuth/API token).
@@ -105,7 +105,8 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [ ] Hook Engine (D25): Global + Repository Hooks, provider-agnostic, order Global → Repository, override/disable, dedup per event, repo hook suggestions + Trust theo content hash (definition + script), blocking/non-blocking, env làm sạch, execution history; đủ 14 hook events.
 - [ ] Project-specific Skills, MCP Servers (qua MCP Proxy D14).
 - [ ] Gemini CLI, OpenCode adapters.
-- [ ] npm launcher (`npx kanban-shift@latest`).
+- [x] npm launcher (`npx kanban-shift@latest`) — `packaging/npm`; publish khi có tag + `NPM_TOKEN`.
+- [x] WinGet manifest (`Dattrong0512.KanbanShift`, portable) + release workflow; CLI `doctor`/`status`/`stop`/`update`/`.`; onboarding screen.
 - [ ] README theo phong cách Kandev + screenshots/GIF thật.
 
 ## Deferred (D2)

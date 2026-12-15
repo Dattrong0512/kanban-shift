@@ -3,6 +3,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   FolderGit2,
+  GitBranch,
   KanbanSquare,
   LogOut,
   Moon,
@@ -16,6 +17,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Board } from '../features/board/Board'
+import { ProjectsView } from '../features/projects/ProjectsView'
+import type { Project } from '../lib/types'
 import { ResizeHandle } from '../components/ResizeHandle'
 import type { ConnectionStatus, SystemStatus } from '../lib/realtime'
 import { applyTheme, loadTheme, type Theme } from '../lib/theme'
@@ -33,6 +36,11 @@ const NAV: { id: View; label: string; icon: LucideIcon }[] = [
 interface Props {
   connection: ConnectionStatus
   system: SystemStatus | null
+  projects?: Project[]
+  currentProject?: Project | null
+  onSelectProject?: (id: string) => void
+  onAddProject?: () => void
+  onRemoveProject?: (id: string) => Promise<void>
   onLogout?: () => void
 }
 
@@ -41,7 +49,16 @@ function isTyping(target: EventTarget | null) {
   return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
 }
 
-export function AppShell({ connection, system, onLogout }: Props) {
+export function AppShell({
+  connection,
+  system,
+  projects = [],
+  currentProject = null,
+  onSelectProject,
+  onAddProject,
+  onRemoveProject,
+  onLogout,
+}: Props) {
   const [view, setView] = useState<View>('board')
   const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
@@ -72,7 +89,37 @@ export function AppShell({ connection, system, onLogout }: Props) {
         <span className="text-muted-foreground" aria-hidden="true">
           /
         </span>
-        <span className="text-muted-foreground">No project selected</span>
+        {projects.length > 0 ? (
+          <>
+            <label htmlFor="project-select" className="sr-only">
+              Project
+            </label>
+            <select
+              id="project-select"
+              value={currentProject?.id ?? ''}
+              onChange={(e) => {
+                if (e.target.value === '__add') onAddProject?.()
+                else onSelectProject?.(e.target.value)
+              }}
+              className="h-7 max-w-[240px] rounded-card border border-border bg-background px-2 text-[13px]"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value="__add">+ Add project…</option>
+            </select>
+            {currentProject?.currentBranch && (
+              <span className="inline-flex items-center gap-1 font-mono text-[12px] text-muted-foreground" title="Current branch">
+                <GitBranch aria-hidden="true" className="size-3.5" />
+                {currentProject.currentBranch}
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="text-muted-foreground">No project selected</span>
+        )}
         <div className="ml-auto flex items-center gap-1">
           <IconButton
             label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -126,7 +173,18 @@ export function AppShell({ connection, system, onLogout }: Props) {
 
         {/* Main */}
         <main className="min-w-0 flex-1" aria-label={current.label}>
-          {view === 'board' ? <Board /> : <Placeholder title={current.label} />}
+          {view === 'board' ? (
+            <Board />
+          ) : view === 'projects' ? (
+            <ProjectsView
+              projects={projects}
+              currentId={currentProject?.id ?? null}
+              onAdd={() => onAddProject?.()}
+              onRemove={(id) => onRemoveProject?.(id) ?? Promise.resolve()}
+            />
+          ) : (
+            <Placeholder title={current.label} />
+          )}
         </main>
 
         {/* Right panel */}

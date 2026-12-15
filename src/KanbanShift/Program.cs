@@ -1,23 +1,48 @@
-// kanban-shift.exe — composition root and startup sequence (plan §19, SPEC §15):
-// single instance → app data dir → app Job Object → build host → migrations + process recovery → Kestrel 127.0.0.1 → browser.
+// kanban-shift.exe — CLI entry, composition root and startup sequence (plan §19, SPEC §15):
+// parse CLI → single instance → app data dir → app Job Object → build host → migrations + process recovery
+// → Kestrel 127.0.0.1 → browser.
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
+using KanbanShift;
+using KanbanShift.Cli;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Security;
 using Microsoft.Extensions.DependencyInjection;
 
-var noBrowser = args.Contains("--no-browser");
+try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { /* no console attached */ }
+
+var cli = CliArgs.Parse(args, Environment.CurrentDirectory);
 var identity = new InstanceIdentity();
+
+switch (cli.Command)
+{
+    case CliCommand.Help:
+        if (cli.Error is not null) Console.Error.WriteLine(cli.Error + Environment.NewLine);
+        Console.WriteLine(CliArgs.HelpText);
+        return cli.Error is null ? CliCommands.ExitOk : CliCommands.ExitUsage;
+    case CliCommand.Version:
+        Console.WriteLine(AppInfo.Version);
+        return CliCommands.ExitOk;
+    case CliCommand.Doctor:
+        return await CliCommands.DoctorAsync(Console.Out, identity);
+    case CliCommand.Status:
+        return await CliCommands.StatusAsync(Console.Out, identity);
+    case CliCommand.Stop:
+        return await CliCommands.StopAsync(Console.Out, identity);
+    case CliCommand.Update:
+        return await CliCommands.UpdateAsync(Console.Out);
+}
 
 using var instance = SingleInstance.Acquire(identity);
 if (!instance.IsPrimary)
 {
-    // Second launch: ask the running instance to open a new tab, then exit (D12).
-    var ok = await InstancePipeClient.SendOpenBrowserAsync(identity, TimeSpan.FromSeconds(5));
+    // Already running: ask it to open a new tab (and suggest the folder, if one was given), then exit (D12).
+    var ok = await InstancePipeClient.SendOpenBrowserAsync(identity, TimeSpan.FromSeconds(5), cli.ProjectPath);
     Console.WriteLine(ok ? "KanbanShift is already running — opened a new browser tab." : "KanbanShift is already running but did not respond.");
-    return ok ? 0 : 1;
+    return ok ? CliCommands.ExitOk : CliCommands.ExitProblem;
 }
 
 var paths = AppPaths.Default();
@@ -29,18 +54,21 @@ appJob.AssignCurrentProcess();
 
 var config = AppConfig.Load(paths.ConfigFile);
 var port = PortIsFree(config.PreferredPort) ? config.PreferredPort : 0;
+var launch = new LaunchContext();
+launch.SuggestProject(cli.ProjectPath);
 
-await using var app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity), args);
+await using var app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch), args);
 await KanbanShiftHost.InitializeAsync(app);
 await app.StartAsync();
 
 var endpoint = app.Services.GetRequiredService<LocalEndpoint>();
 Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (data: {paths.Root})");
-if (!noBrowser) app.Services.GetRequiredService<BrowserLauncher>().OpenNewSession();
-else Console.WriteLine("Browser not opened (--no-browser). Launch kanban-shift.exe again to open a tab.");
+Console.WriteLine("Stop with Ctrl+C or `kanban-shift stop`.");
+if (!cli.NoBrowser) app.Services.GetRequiredService<BrowserLauncher>().OpenNewSession();
+else Console.WriteLine("Browser not opened (--no-browser). Run kanban-shift again to open a tab.");
 
 await app.WaitForShutdownAsync();
-return 0;
+return CliCommands.ExitOk;
 
 static bool PortIsFree(int port)
 {

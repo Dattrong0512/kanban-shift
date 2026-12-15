@@ -91,7 +91,10 @@ Legend: ✅ done · 🚧 in progress · 🗓️ planned
 | | Process Manager: Windows Job Objects, process registry, crash cleanup, env scrubbing | ✅ |
 | | Windows Credential Manager storage, secret redaction in logs | ✅ |
 | | App shell: dark/light themes, resizable panels, keyboard shortcuts | ✅ |
-| **Projects & Git** | Add / switch / remove projects, branch selector, ahead/behind, publish branch | 🗓️ M2 |
+| **Onboarding & CLI** | Environment check, `kanban-shift .` repository detection, `doctor` / `status` / `stop` / `update` | ✅ |
+| | Install via npx launcher, WinGet manifest or portable EXE (release pipeline) | ✅ |
+| **Projects & Git** | Add / switch / remove projects (Git detection, OneDrive/Dropbox warning) | ✅ |
+| | Branch selector, ahead/behind, fetch, publish branch | 🗓️ M2 |
 | | Worktree or local-branch per ticket, Vietnamese-aware branch slugs | 🗓️ M2 |
 | | Changes panel with diff vs. current branch and vs. main | 🗓️ M2 |
 | **Jira** | Atlassian Remote MCP client, JQL search, import, refresh, AC extraction | 🗓️ M3 |
@@ -109,21 +112,64 @@ The authoritative scope lives in [`SPEC.md`](SPEC.md) §0 (locked decisions D1�
 
 ### Requirements
 
-- Windows 10/11 **x64** (the only supported platform for now).
-- A modern browser (Edge, Chrome, Firefox).
-- Later milestones: Git for Windows, and Claude Code and/or Codex CLI installed and signed in.
+- Windows 10/11 **x64** (the only supported platform for now) and a modern browser.
+- [Git for Windows](https://git-scm.com/download/win), plus Claude Code and/or Codex CLI installed and signed in
+  (needed from M4 on — `kanban-shift doctor` tells you what is missing).
 
-### Run a release build
+### Install — pick one
 
-Pre-built binaries will be published on the Releases page once M4 is reached. Until then, build from source (below).
+> [!NOTE]
+> The first public release is not published yet. Until then, use [Build from source](#build-from-source); the commands
+> below work as soon as a `v*` tag is released.
+
+**1. npx — recommended for developers** (no clone, no build, no .NET):
 
 ```powershell
-.\kanban-shift.exe            # starts the server on 127.0.0.1 and opens a signed-in browser tab
-.\kanban-shift.exe            # run again any time → opens another tab in the running instance
-.\kanban-shift.exe --no-browser
+npx kanban-shift@latest
 ```
 
-Data lives in `%LOCALAPPDATA%\KanbanShift\` (database, logs, worktrees). Set `KANBANSHIFT_HOME` to use another folder.
+The npm package is a tiny launcher: it downloads the matching `kanban-shift.exe` once into
+`%LOCALAPPDATA%\KanbanShift\bin\<version>\` and verifies its SHA-256 against the checksum shipped in the npm package.
+
+**2. WinGet** (no Node.js; updates through Windows Package Manager):
+
+```powershell
+winget install Dattrong0512.KanbanShift
+kanban-shift
+```
+
+**3. Portable EXE** — download `kanban-shift-<version>-win-x64.exe` from
+[GitHub Releases](https://github.com/Dattrong0512/kanban-shift/releases), check it against `SHA256SUMS.txt`, then
+double-click it or run `.\kanban-shift.exe`.
+
+### Open your repository directly
+
+```powershell
+cd my-project
+npx kanban-shift@latest .
+```
+
+KanbanShift detects the Git repository you are in (even from a subfolder), offers to add it as a project and opens the
+dashboard. If KanbanShift is already running, the command just opens a new tab with that suggestion.
+
+![Onboarding: environment check, connections and project detection](docs/screenshots/onboarding.jpg)
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `kanban-shift` | Start (or reuse) the local server and open the dashboard |
+| `kanban-shift .` / `kanban-shift <path>` | Open the dashboard and offer to add that Git repository |
+| `kanban-shift doctor` | Check Windows x64, long-path support, Git, Claude Code and Codex, with fix hints |
+| `kanban-shift status` | Show whether the background server is running (URL, PID, memory, data folder) |
+| `kanban-shift stop` | Stop the server safely — agent processes are cleaned up with it |
+| `kanban-shift update` | Check GitHub Releases and print the right update command for npx / WinGet / portable |
+| `kanban-shift --version` | Print the version |
+| `kanban-shift --help` | Show help |
+| `--no-browser` | Start without opening a tab |
+
+Exit codes: `0` ok · `1` problem · `2` usage error · `3` not running. Data lives in `%LOCALAPPDATA%\KanbanShift\`
+(database, logs, worktrees); set `KANBANSHIFT_HOME` to use another folder.
 
 ### Build from source
 
@@ -156,6 +202,13 @@ Launch `kanban-shift` a second time (or open the sign-in tab it prints) to get a
 
 Before contributing, read [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 Install the secret-scanning hook with `pip install pre-commit && pre-commit install`.
+
+### Releasing
+
+Push a tag `vX.Y.Z` (or `vX.Y.Z-beta.1` for a prerelease). The `release` workflow tests everything, publishes the
+portable EXE + `SHA256SUMS.txt` + WinGet manifests to GitHub Releases, publishes the npm launcher when the
+`NPM_TOKEN` secret is set, and opens the WinGet pull request when `WINGET_TOKEN` is set
+(see [`packaging/winget/README.md`](packaging/winget/README.md)).
 
 ## Architecture
 
@@ -201,6 +254,8 @@ Found a vulnerability? Please follow [`SECURITY.md`](SECURITY.md) instead of ope
 src/KanbanShift/        ASP.NET Core host → kanban-shift.exe (Modules/, Infrastructure/, Program.cs)
 web/                    React + TypeScript UI, built into src/KanbanShift/wwwroot and embedded on publish
 tests/KanbanShift.Tests unit, integration, architecture and security tests (xUnit v3)
+packaging/npm           `npx kanban-shift` launcher (downloads + verifies the exe)
+packaging/winget        WinGet manifest templates rendered by the release workflow
 tools/poc/              Phase 0 proof-of-concept apps (not shipped); results in docs/poc/
 docs/                   implementation plan, PoC reports, screenshots
 SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task checklist
@@ -212,11 +267,11 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 |---|---|---|
 | Phase 0 | Verification PoCs: Claude Code, Codex, Atlassian MCP, packaging, process, fingerprint | ✅ |
 | **M1 Foundation** | Host, security, SQLite, events/outbox/jobs, process manager, credentials, app shell | ✅ |
-| M2 Projects & Git | Project selector, branches, worktrees, fingerprint, diff, commit/push | 🗓️ |
+| M2 Projects & Git | Project selector ✅ · branches, worktrees, fingerprint, diff, commit/push | 🚧 |
 | M3 Jira MCP | MCP client, Jira adapter, AC parser, agent MCP proxy | 🗓️ |
 | M4 Providers & Chat | Claude Code / Codex adapters, sessions, streaming chat, approvals | 🗓️ |
 | M5+ Workflow | State machine, review gates, verification, delivery | 🗓️ |
-| Phase 2 | Memory, ticket watcher, versions, more providers, npm launcher | 🗓️ |
+| Phase 2 | Memory, ticket watcher, versions, more providers | 🗓️ |
 
 ## Contributing
 

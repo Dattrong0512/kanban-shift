@@ -1,16 +1,19 @@
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using KanbanShift.Infrastructure.Hosting;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Infrastructure.Security;
 
 /// <summary>
-/// Named pipe used by a second launch to ask the running instance to open a new browser tab (D12).
-/// Current-user only (PipeOptions.CurrentUserOnly); one command (`open-browser`); never returns a token.
+/// Named pipe used by later launches / CLI commands to talk to the running instance (D12).
+/// Current-user only (PipeOptions.CurrentUserOnly). Commands: `open-browser` (optional projectPath), `status`, `stop`.
+/// It never returns a token, cookie or anything that grants access to the web UI.
 /// </summary>
-public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLauncher browser, ILogger<InstancePipeServer> logger) : BackgroundService
+public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLauncher browser, LaunchContext launch, AppInfo info,
+    LocalEndpoint endpoint, IHostApplicationLifetime lifetime, ILogger<InstancePipeServer> logger) : BackgroundService
 {
     public const int MaxRequestBytes = 1024;
 
@@ -49,24 +52,52 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
             read += n;
             if (Array.IndexOf(buffer, (byte)'\n', 0, read) >= 0) break;
         }
-        string? command = null;
+        string? command = null, projectPath = null;
         try
         {
             using var doc = JsonDocument.Parse(buffer.AsMemory(0, read).ToArray().AsSpan().TrimEnd((byte)'\n').ToArray());
-            command = doc.RootElement.TryGetProperty("command", out var c) ? c.GetString() : null;
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                command = doc.RootElement.TryGetProperty("command", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+                projectPath = doc.RootElement.TryGetProperty("projectPath", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            }
         }
         catch (JsonException) { }
 
-        if (command != "open-browser") return """{"ok":false,"error":"unsupported command"}""";
-        browser.OpenNewSession();
-        return """{"ok":true}""";
+        switch (command)
+        {
+            case "open-browser":
+                launch.SuggestProject(projectPath);
+                browser.OpenNewSession();
+                return """{"ok":true}""";
+            case "status":
+                var snap = info.Snapshot();
+                return JsonSerializer.Serialize(new
+                {
+                    ok = true, version = snap.Version, pid = Environment.ProcessId, url = endpoint.Origin, startedAt = snap.StartedAt,
+                    workingSetMb = snap.WorkingSetMb, dataRoot = info.Paths.Root,
+                });
+            case "stop":
+                logger.LogInformation("Stop requested over the instance pipe.");
+                _ = Task.Delay(200, CancellationToken.None).ContinueWith(_ => lifetime.StopApplication(), TaskScheduler.Default);
+                return """{"ok":true}""";
+            default:
+                return """{"ok":false,"error":"unsupported command"}""";
+        }
     }
 }
 
 public static class InstancePipeClient
 {
     /// <returns>true when the running instance accepted the request.</returns>
-    public static async Task<bool> SendOpenBrowserAsync(InstanceIdentity identity, TimeSpan timeout)
+    public static async Task<bool> SendOpenBrowserAsync(InstanceIdentity identity, TimeSpan timeout, string? projectPath = null)
+    {
+        using var doc = await SendAsync(identity, new { command = "open-browser", projectPath }, timeout).ConfigureAwait(false);
+        return IsOk(doc);
+    }
+
+    /// <summary>Sends one command; returns the parsed reply or null when no instance answered.</summary>
+    public static async Task<JsonDocument?> SendAsync(InstanceIdentity identity, object request, TimeSpan timeout)
     {
         try
         {
@@ -74,15 +105,20 @@ public static class InstancePipeClient
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var cts = new CancellationTokenSource(timeout);
             await client.ConnectAsync(cts.Token).ConfigureAwait(false);
-            await client.WriteAsync("""{"command":"open-browser"}"""u8.ToArray().Concat("\n"u8.ToArray()).ToArray(), cts.Token).ConfigureAwait(false);
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n");
+            if (bytes.Length > InstancePipeServer.MaxRequestBytes) return null;
+            await client.WriteAsync(bytes, cts.Token).ConfigureAwait(false);
             await client.FlushAsync(cts.Token).ConfigureAwait(false);
             using var reader = new StreamReader(client, Encoding.UTF8);
             var line = await reader.ReadLineAsync(cts.Token).ConfigureAwait(false);
-            return line?.Contains("\"ok\":true", StringComparison.Ordinal) == true;
+            return line is null ? null : JsonDocument.Parse(line);
         }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException or UnauthorizedAccessException or JsonException)
         {
-            return false;
+            return null;
         }
     }
+
+    public static bool IsOk(JsonDocument? doc) =>
+        doc is not null && doc.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True;
 }

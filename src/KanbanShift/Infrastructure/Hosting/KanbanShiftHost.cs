@@ -21,7 +21,7 @@ using Microsoft.Extensions.Logging;
 namespace KanbanShift.Infrastructure.Hosting;
 
 public sealed record KanbanShiftHostOptions(AppPaths Paths, int Port, InstanceIdentity Identity, Action<string>? BrowserOpener = null,
-    bool RunPipeServer = true, TimeProvider? Time = null);
+    bool RunPipeServer = true, TimeProvider? Time = null, IReadOnlyList<IAppModule>? Modules = null, LaunchContext? Launch = null);
 
 /// <summary>Composition root shared by Program and integration tests.</summary>
 public static class KanbanShiftHost
@@ -61,7 +61,12 @@ public static class KanbanShiftHost
         s.AddSingleton<SessionStore>();
         s.AddSingleton(sp => new BrowserLauncher(sp.GetRequiredService<BootstrapTokens>(), sp.GetRequiredService<LocalEndpoint>(), options.BrowserOpener));
         s.AddSingleton<AppInfo>();
+        s.AddSingleton(options.Launch ?? new LaunchContext());
+        var modules = options.Modules ?? [];
+        foreach (var m in modules) m.ConfigureServices(s);
 
+        // API JSON: camelCase enums as strings ("ok", "claudeCode") for the UI.
+        s.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
         s.AddSignalR(o => { o.MaximumReceiveMessageSize = 64 * 1024; o.EnableDetailedErrors = false; });
         s.AddSingleton<RealtimeBatcher>();
         s.AddHostedService(sp => sp.GetRequiredService<RealtimeBatcher>());
@@ -96,6 +101,8 @@ public static class KanbanShiftHost
 
         app.MapHub<AppHub>("/hubs/app");
         ApiEndpoints.Map(app);
+        var api = app.MapGroup("/api");
+        foreach (var m in modules) m.MapEndpoints(api);
 
         // SPA fallback for client-side routes (never for /api or /hubs).
         app.MapFallback(async ctx =>

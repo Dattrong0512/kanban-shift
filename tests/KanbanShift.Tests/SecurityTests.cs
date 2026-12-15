@@ -19,12 +19,14 @@ public sealed class HostFixture : IAsyncDisposable
     public ManualTime Time { get; } = new(DateTimeOffset.UtcNow);
     public InstanceIdentity Identity { get; } = new("test-" + Guid.NewGuid().ToString("N")[..10]);
     public List<string> OpenedUrls { get; } = [];
+    public LaunchContext Launch { get; } = new();
     public string Origin => App.Services.GetRequiredService<LocalEndpoint>().Origin;
 
     public static async Task<HostFixture> StartAsync()
     {
         var f = new HostFixture();
-        f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) f.OpenedUrls.Add(url); }, Time: f.Time));
+        f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) f.OpenedUrls.Add(url); }, Time: f.Time,
+            Modules: AppModules.All(), Launch: f.Launch));
         f._dir.AppPaths.EnsureCreated();
         await KanbanShiftHost.InitializeAsync(f.App);
         await f.App.StartAsync();
@@ -166,7 +168,7 @@ public class SecurityTests
         info.Headers.Add("Cookie", cookie);
         using var infoRes = await c.SendAsync(info);
         Assert.Equal(HttpStatusCode.OK, infoRes.StatusCode);
-        Assert.Equal(1, (await infoRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("schemaVersion").GetInt64());
+        Assert.Equal(2, (await infoRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("schemaVersion").GetInt64());
 
         using var noCsrf = await c.SendAsync(f.Post("/api/auth/logout", cookie: cookie));
         Assert.Equal(HttpStatusCode.Forbidden, noCsrf.StatusCode);

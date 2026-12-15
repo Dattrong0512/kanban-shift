@@ -1,11 +1,28 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
+import { Onboarding } from '../features/onboarding/Onboarding'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
+import { getOnboarding, listProjects, markProjectOpened, removeProject } from '../lib/projects'
 import { Realtime, useConnectionStatus, useSystemStatus } from '../lib/realtime'
+import type { OnboardingState, Project } from '../lib/types'
+
+const CURRENT_KEY = 'kanbanshift.currentProject'
+
+function readCurrent() {
+  try {
+    return localStorage.getItem(CURRENT_KEY)
+  } catch {
+    return null
+  }
+}
 
 export function App() {
   const [auth, setAuth] = useState<AuthState | 'loading' | 'error'>('loading')
+  const [projects, setProjects] = useState<Project[] | null>(null)
+  const [initial, setInitial] = useState<OnboardingState | null>(null)
+  const [screen, setScreen] = useState<'onboarding' | 'workspace'>('workspace')
+  const [currentId, setCurrentId] = useState<string | null>(readCurrent)
 
   useEffect(() => {
     let cancelled = false
@@ -17,25 +34,85 @@ export function App() {
     }
   }, [])
 
-  // One hub connection while signed in; constructing it has no side effects, start/stop happen in the effect.
+  // After sign-in: projects + onboarding state decide the first screen.
+  useEffect(() => {
+    if (auth !== 'authenticated') return undefined
+    let cancelled = false
+    Promise.all([listProjects(), getOnboarding()])
+      .then(([list, onboarding]) => {
+        if (cancelled) return
+        setProjects(list)
+        setInitial(onboarding)
+        const suggestion = onboarding.pendingProject
+        if (suggestion?.alreadyAdded && suggestion.existingProjectId) setCurrentId(suggestion.existingProjectId)
+        setScreen(list.length === 0 || (suggestion?.repoRoot && !suggestion.alreadyAdded) ? 'onboarding' : 'workspace')
+      })
+      .catch(() => !cancelled && setAuth('error'))
+    return () => {
+      cancelled = true
+    }
+  }, [auth])
+
+  useEffect(() => {
+    try {
+      if (currentId) localStorage.setItem(CURRENT_KEY, currentId)
+    } catch {
+      /* storage disabled */
+    }
+  }, [currentId])
+
   const rt = useMemo(() => (auth === 'authenticated' ? new Realtime() : null), [auth])
   useEffect(() => {
     if (!rt) return undefined
     void rt.start()
     return () => void rt.stop()
   }, [rt])
-
   const connection = useConnectionStatus(rt)
   const system = useSystemStatus(rt)
 
-  if (auth === 'loading') return <div className="flex h-full items-center justify-center text-muted-foreground">Loading…</div>
-  if (auth === 'error')
-    return <div className="flex h-full items-center justify-center text-danger">Cannot reach the KanbanShift server.</div>
+  const loadInitial = useCallback(() => (initial ? Promise.resolve(initial) : getOnboarding()), [initial])
+
+  const current = projects?.find((p) => p.id === currentId) ?? projects?.[0] ?? null
+
+  const selectProject = (id: string) => {
+    setCurrentId(id)
+    void markProjectOpened(id).catch(() => undefined)
+  }
+
+  if (auth === 'loading' || (auth === 'authenticated' && projects === null))
+    return <div className="flex h-full items-center justify-center text-muted-foreground">Loading…</div>
+  if (auth === 'error') return <div className="flex h-full items-center justify-center text-danger">Cannot reach the KanbanShift server.</div>
   if (auth === 'unauthenticated' || connection === 'unauthorized') return <SignInRequired />
+
+  if (screen === 'onboarding')
+    return (
+      <Onboarding
+        projects={projects ?? []}
+        load={loadInitial}
+        onProjectAdded={(p) => {
+          setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
+          setCurrentId(p.id)
+        }}
+        onLaunch={() => setScreen('workspace')}
+      />
+    )
+
   return (
     <AppShell
       connection={connection}
       system={system}
+      projects={projects ?? []}
+      currentProject={current}
+      onSelectProject={selectProject}
+      onAddProject={() => {
+        setInitial(null)
+        setScreen('onboarding')
+      }}
+      onRemoveProject={async (id) => {
+        await removeProject(id)
+        setProjects((list) => (list ?? []).filter((p) => p.id !== id))
+        if (currentId === id) setCurrentId(null)
+      }}
       onLogout={() => void logout().finally(() => setAuth('unauthenticated'))}
     />
   )

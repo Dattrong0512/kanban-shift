@@ -1,0 +1,13 @@
+using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Modules.Git;
+using KanbanShift.Modules.Onboarding;
+using KanbanShift.Modules.Projects;
+using KanbanShift.Modules.Providers;
+
+namespace KanbanShift;
+
+/// <summary>The feature modules of kanban-shift.exe (D21), in registration order.</summary>
+public static class AppModules
+{
+    public static IReadOnlyList<IAppModule> All() => [new GitModule(), new ProvidersModule(), new ProjectsModule(), new OnboardingModule()];
+}
