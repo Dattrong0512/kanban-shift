@@ -40,6 +40,7 @@ internal sealed partial class WorkflowEngine(
     ITickets tickets,
     IProjectsFacade projects,
     IWorkspaces workspaces,
+    KanbanShift.Modules.Memory.Contracts.IMemory memory,
     ISessions sessions,
     IWorkspaceLeases leases,
     VerificationCommands verification,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronsLeft,
+  BookOpen,
   GitCompare,
   MessageSquare,
   Workflow as WorkflowIcon,
@@ -19,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Board } from '../features/board/Board'
+import { MemoryView } from '../features/memory/MemoryView'
 import { useWorkflowCards } from '../features/board/useWorkflowCards'
 import { announcement } from '../features/board/announce'
 import { ApiError } from '../lib/api'
@@ -42,10 +44,11 @@ import { applyTheme, loadTheme, type Theme } from '../lib/theme'
 
 export const PANEL = { min: 320, max: 760, initial: 440 } as const
 
-type View = 'board' | 'tickets' | 'projects' | 'settings'
+type View = 'board' | 'tickets' | 'projects' | 'settings' | 'memory'
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: 'Board', icon: KanbanSquare },
   { id: 'tickets', label: 'Jira tickets', icon: Ticket },
+  { id: 'memory', label: 'Memory', icon: BookOpen },
   { id: 'projects', label: 'Projects', icon: FolderGit2 },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
@@ -330,6 +333,8 @@ export function AppShell({
               </div>
             ) : view === 'tickets' ? (
               <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
+            ) : view === 'memory' ? (
+              projectId ? <MemoryView key={projectId} projectId={projectId} /> : <p className="p-4">Select a project to see its memory.</p>
             ) : view === 'projects' ? (
               <ProjectsView
                 projects={projects}

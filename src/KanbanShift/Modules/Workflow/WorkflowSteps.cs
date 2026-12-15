@@ -4,6 +4,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Memory.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
@@ -126,6 +127,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         {
             OpenFindings = openFindings,
             Decisions = decisions,
+            Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description).ConfigureAwait(false),
         });
         string? fingerprint = null;
         if (step is Column.PlanReview or Column.CodeReview)
@@ -246,6 +248,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var turnStatus = p.TryGetProperty("status", out var ts) ? ts.GetString() : null;
         var isError = p.TryGetProperty("isError", out var ie) && ie.ValueKind == JsonValueKind.True;
         StepOutcome result;
+        Learning[] learnings = [];
         if (turnStatus == "interrupted")
         {
             result = new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The step was interrupted.");
@@ -269,12 +272,43 @@ internal sealed partial class WorkflowEngine : IEventHandler
         {
             var structured = p.TryGetProperty("structured", out var st) && st.ValueKind == JsonValueKind.Object ? JsonNode.Parse(st.GetRawText()) : null;
             result = await JudgeAsync(stepRun, step, structured).ConfigureAwait(false);
+            if (structured?["learnings"] is JsonArray items)
+            {
+                learnings = ReadLearnings(items);
+            }
         }
 
         // End the step's session first: the next step starts a new session on the same ticket (one active session per ticket, D17).
         // Its SessionChanged(completed) is handled after this event, when the run is already closed.
         await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
-        await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result).ConfigureAwait(false);
+        await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result, learnings, (int)stepRun.Ticket_Version).ConfigureAwait(false);
+    }
+
+    private Learning[] ReadLearnings(JsonArray items)
+    {
+        var result = new List<Learning>();
+        foreach (var item in items.Take(5))
+        {
+            try
+            {
+                if (item?.Deserialize<Learning>(EventEnvelope.Json) is
+                    {
+                        Content.Length: > 0 and <= 2000, Type.Length: > 0 and <= 60,
+                        Evidence.Length: > 0 and <= 1000, Files.Count: <= 20
+                    } l && l.Files.All(f => f is { Length: <= 300 })
+                    && !string.IsNullOrWhiteSpace(l.Content) && !string.IsNullOrWhiteSpace(l.Evidence))
+                {
+                    result.Add(new Learning(redactor.Redact(l.Type), redactor.Redact(l.Content), redactor.Redact(l.Evidence),
+                        [.. l.Files.Select(redactor.Redact)]));
+                }
+            }
+            catch (JsonException)
+            {
+                // Ignore malformed optional suggestions without invalidating the step.
+            }
+        }
+
+        return result.ToArray();
     }
 
     private async Task OnTicketVersionAsync(EventEnvelope envelope, CancellationToken ct)
@@ -543,7 +577,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             }, tx)));
 
     /// <summary>Closes the step run and feeds the outcome to the state machine (a completion of an old revision only marks the run superseded).</summary>
-    private async Task CompleteAsync(string ticketId, Column step, int revision, string? runId, StepOutcome outcome)
+    private async Task CompleteAsync(string ticketId, Column step, int revision, string? runId, StepOutcome outcome, Learning[]? learnings = null, int version = 0)
     {
         try
         {
@@ -567,7 +601,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                     OutcomeKind.Interrupted => "interrupted",
                     _ => "failed",
                 };
-                await c.ExecuteAsync(new CommandDefinition(
+                var updated = await c.ExecuteAsync(new CommandDefinition(
                     """
                     UPDATE step_runs SET status = @status, outcome_code = @code, outcome_detail = @detail, ended_at = @now
                     WHERE id = @runId AND status = 'running'
@@ -579,6 +613,11 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         detail = outcome.Detail,
                         now = Now(),
                     }, tx)).ConfigureAwait(false);
+                if (updated == 1 && status == "succeeded" && learnings is { Length: > 0 })
+                {
+                    await EventStore.AppendAsync(c, tx, EventEnvelope.Create(MemoryEvents.Proposed,
+                        new { runId, version, revision, items = learnings }, row.Project_Id, ticketId, at: time.GetUtcNow())).ConfigureAwait(false);
+                }
             }, default).ConfigureAwait(false);
         }
         catch (WorkflowException ex)

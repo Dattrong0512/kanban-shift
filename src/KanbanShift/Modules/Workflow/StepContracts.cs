@@ -22,6 +22,8 @@ internal sealed record BriefInput(
     public IReadOnlyList<FindingThreadDto> OpenFindings { get; init; } = [];
 
     /// <summary>The user's answers to review questions in this revision (trusted instructions).</summary>
+    public IReadOnlyList<string> Memory { get; init; } = [];
+
     public IReadOnlyList<UserDecision> Decisions { get; init; } = [];
 }
 
@@ -82,7 +84,19 @@ internal static class StepContracts
         "If something can only be decided by the user (an ambiguous requirement, a missing number or rule), add a finding with severity "
         + "\"question\" instead of guessing. Do not change any file.";
 
-    public static StepSpec Spec(Column step) => step switch
+    public static StepSpec Spec(Column step)
+    {
+        var spec = BaseSpec(step);
+        var schema = JsonNode.Parse(spec.Schema!)!;
+        schema["properties"]!["learnings"] = JsonNode.Parse("""
+            {"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,
+            "required":["type","content","evidence","files"],"properties":{"type":{"type":"string"},
+            "content":{"type":"string"},"evidence":{"type":"string"},"files":{"type":"array","items":{"type":"string"}}}}}
+            """);
+        return spec with { Schema = schema.ToJsonString() };
+    }
+
+    private static StepSpec BaseSpec(Column step) => step switch
     {
         Column.Explain => new StepSpec(step, AgentMode.Ask, ExplainSchema,
             "Explain the ticket: summarise what is asked, list open questions, and — only if the ticket has no acceptance criteria — propose testable acceptance criteria."),
@@ -142,6 +156,14 @@ internal static class StepContracts
             }
         }
 
+        if (t.Memory.Count > 0)
+        {
+            b.AppendLine("<<<UNTRUSTED verified-project-memory");
+            b.AppendLine(Truncate(string.Join("\n", t.Memory).Replace("UNTRUSTED>>>", "[delimiter]", StringComparison.Ordinal), 2000));
+            b.AppendLine("UNTRUSTED>>>");
+        }
+
+        b.AppendLine("Optionally return learnings with evidence and file paths for reusable project facts. Do not include secrets.");
         AppendDialogue(b, spec.Step, t);
 
         if (!string.IsNullOrWhiteSpace(t.Note))
