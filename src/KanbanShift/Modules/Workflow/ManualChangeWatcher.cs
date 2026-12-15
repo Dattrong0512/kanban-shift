@@ -68,6 +68,10 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         if (row is { Workspace_Path: { } path, Col: "testing" or "codeReview" or "done" })
         {
             Start(ticketId, path);
+            if (row.Col == "done")
+            {
+                await RefreshDeliveryAsync(ticketId).ConfigureAwait(false);
+            }
         }
         else
         {
@@ -149,6 +153,21 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             log.LogWarning(ex, "Manual change check failed for ticket {Ticket}.", ticketId);
+        }
+
+        await RefreshDeliveryAsync(ticketId).ConfigureAwait(false);
+    }
+
+    /// <summary>D26: keeps the Uncommitted / Committed / Pushed badge of a Done card current. Information only.</summary>
+    private async Task RefreshDeliveryAsync(string ticketId)
+    {
+        try
+        {
+            await engine.RefreshDeliveryAsync(ticketId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            log.LogDebug("Delivery status check failed for ticket {Ticket}: {Type}", ticketId, ex.GetType().Name);
         }
     }
 

@@ -309,6 +309,129 @@ public sealed class WorkflowTests
         Assert.Equal("backlog", (await GetAsync(env, 1)).GetProperty("column").GetString());
     }
 
+    [Fact]
+    public async Task Git_delivery_commits_selected_files_and_pushes_from_the_ticket_worktree()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            delayMs = 30_000,
+            structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() },
+        });
+        var started = await StartAsync(env);
+        var worktree = started.GetProperty("workspacePath").GetString()!;
+        var url = $"/api/tickets/{env.Tickets[0]}/workflow/delivery";
+
+        // D26: never while an agent writes into the workspace (D17).
+        File.WriteAllText(Path.Combine(worktree, "login.txt"), "sign in\n");
+        var running = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/commit", new
+        {
+            message = "x",
+            paths = new[] { "login.txt" },
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("step_running", running.GetProperty("code").GetString());
+        var pushRunning = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/push", new { acknowledgeSecrets = false }, HttpStatusCode.Conflict);
+        Assert.Equal("step_running", pushRunning.GetProperty("code").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+
+        File.WriteAllText(Path.Combine(worktree, "notes.txt"), "scratch\n");
+        var delivery = await env.Ctx.JsonAsync(HttpMethod.Get, url);
+        Assert.Equal("uncommitted", delivery.GetProperty("status").GetString());
+        Assert.StartsWith("PROJ-1: Sign in PROJ-1", delivery.GetProperty("commitMessage").GetString(), StringComparison.Ordinal);
+        Assert.Contains("## PROJ-1: Sign in PROJ-1", delivery.GetProperty("prDescription").GetString(), StringComparison.Ordinal);
+        Assert.Equal(["login.txt", "notes.txt"], delivery.GetProperty("files").EnumerateArray().Select(f => f.GetProperty("path").GetString()).Order());
+
+        var empty = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/commit", new
+        {
+            message = "   ",
+            paths = new[] { "login.txt" },
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("message_required", empty.GetProperty("code").GetString());
+
+        // A failing pre-commit hook: nothing committed, its output reaches the user.
+        var hook = Path.Combine(env.Repo.Path, ".git", "hooks", "pre-commit");
+        File.WriteAllText(hook, "#!/bin/sh\necho 'lint says no' >&2\nexit 1\n");
+        var refused = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/commit", new
+        {
+            message = "PROJ-1: Sign in",
+            paths = new[] { "login.txt" },
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("commit_failed", refused.GetProperty("code").GetString());
+        Assert.Contains("lint says no", refused.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        File.Delete(hook);
+
+        // Only the selected file is committed; the user's own checkout is untouched.
+        var committed = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/commit", new
+        {
+            message = "PROJ-1: Sign in",
+            paths = new[] { "login.txt" },
+        });
+        Assert.Matches("^[0-9a-f]{40}$", committed.GetProperty("sha").GetString());
+        Assert.Equal("uncommitted", committed.GetProperty("delivery").GetProperty("status").GetString());
+        Assert.Equal("notes.txt", Assert.Single(committed.GetProperty("delivery").GetProperty("files").EnumerateArray()).GetProperty("path").GetString());
+        Assert.Equal("PROJ-1: Sign in", (await GitTestRepo.RunAsync(worktree, "log", "-1", "--format=%s")).Trim());
+        Assert.Equal("initial", (await env.Repo.GitAsync("log", "-1", "--format=%s")).Trim());
+
+        File.Delete(Path.Combine(worktree, "notes.txt"));
+        delivery = await env.Ctx.JsonAsync(HttpMethod.Get, url);
+        Assert.Equal("committed", delivery.GetProperty("status").GetString());
+        Assert.Equal(1, delivery.GetProperty("commitsToPush").GetInt32());
+        Assert.StartsWith("git push -u origin ", delivery.GetProperty("pushCommand").GetString(), StringComparison.Ordinal);
+
+        var pushed = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/push", new
+        {
+            acknowledgeSecrets = false,
+        });
+        var branch = pushed.GetProperty("delivery").GetProperty("branch").GetString()!;
+        Assert.Equal("pushed", pushed.GetProperty("delivery").GetProperty("status").GetString());
+        Assert.Equal("PROJ-1: Sign in", (await GitTestRepo.RunAsync(env.Repo.RemotePath, "log", "-1", "--format=%s", branch)).Trim());
+
+        // The card shows it; the workflow itself did not move (information only).
+        var cards = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+        var card = cards.EnumerateArray().Single(c => c.GetProperty("ticketId").GetString() == env.Tickets[0]);
+        Assert.Equal("pushed", card.GetProperty("delivery").GetString());
+        Assert.Equal("explain", card.GetProperty("column").GetString());
+
+        // Advance the bare remote independently. A normal push must preserve the other contributor's commit.
+        await GitTestRepo.RunAsync(env.Repo.RemotePath, "symbolic-ref", "HEAD", $"refs/heads/{branch}");
+        await env.Repo.PushFromOtherCloneAsync("other.txt", "upstream change");
+        File.WriteAllText(Path.Combine(worktree, "login.txt"), "sign in again\n");
+        var next = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/commit", new
+        {
+            message = "PROJ-1: Retry",
+            paths = new[] { "login.txt" },
+        });
+        Assert.Equal("committed", next.GetProperty("delivery").GetProperty("status").GetString());
+        Assert.Equal("git push", next.GetProperty("delivery").GetProperty("pushCommand").GetString());
+        var rejected = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/push", new { acknowledgeSecrets = false }, HttpStatusCode.Conflict);
+        Assert.Equal("push_rejected", rejected.GetProperty("code").GetString());
+        Assert.Equal("from other clone", (await GitTestRepo.RunAsync(env.Repo.RemotePath, "log", "-1", "--format=%s", branch)).Trim());
+    }
+
+    [Fact]
+    public async Task Git_delivery_refuses_a_different_branch_in_the_same_checkout()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc + "\n[rate-limited]");
+        await StartLocalBranchAsync(env, 0);
+        await WaitAsync(env, "explain/blocked");
+
+        var url = $"/api/tickets/{env.Tickets[0]}/workflow/delivery";
+        await env.Repo.GitAsync("switch", "-q", "main");
+        env.Repo.Write("other.txt", "unrelated work");
+        var commit = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/commit", new
+        {
+            message = "PROJ-1: Sign in",
+            paths = new[] { "other.txt" },
+        }, HttpStatusCode.Conflict);
+        var push = await env.Ctx.JsonAsync(HttpMethod.Post, url + "/push", new { acknowledgeSecrets = false }, HttpStatusCode.Conflict);
+
+        Assert.Equal("branch_changed", commit.GetProperty("code").GetString());
+        Assert.Equal("branch_changed", push.GetProperty("code").GetString());
+        Assert.Equal("?? other.txt", (await env.Repo.GitAsync("status", "--porcelain")).Trim());
+        Assert.Equal("initial", (await env.Repo.GitAsync("log", "-1", "--format=%s")).Trim());
+    }
+
     private static Task<JsonElement> PreviewAsync(SessionsTests.Env env, int ticket, string mode) =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/start/preview", new
         {

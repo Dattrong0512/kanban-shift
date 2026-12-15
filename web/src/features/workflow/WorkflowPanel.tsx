@@ -27,6 +27,7 @@ import { ReviewQuestions } from './ReviewQuestions'
 import { VerificationSettings } from './VerificationSettings'
 import { PermissionSettings } from './PermissionSettings'
 import { WorkflowResults } from './WorkflowResults'
+import { DeliveryPanel } from './DeliveryPanel'
 
 export const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
 
@@ -178,6 +179,9 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
             />
           )}
           <WorkflowResults workflow={workflow} busy={busy} onMark={(reviewId, findingId, resolved) => void run(() => markFinding(ticketId, reviewId, findingId, resolved))} />
+          {workflow.workspacePath && (
+            <DeliveryPanel ticketId={ticketId} refreshKey={`${workflow.revision}:${workflow.column}:${workflow.substate}`} />
+          )}
         </>
       )}
     </div>

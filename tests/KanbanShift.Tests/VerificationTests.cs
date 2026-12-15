@@ -38,6 +38,24 @@ public sealed class VerificationTests
     private static Task<JsonElement> ActionAsync(SessionsTests.Env env, string action) =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/{action}");
 
+    private static async Task<string?> PollAsync(Func<Task<string?>> read)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        string? value = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            value = await read();
+            if (value is not null)
+            {
+                return value;
+            }
+
+            await Task.Delay(150);
+        }
+
+        return value;
+    }
+
     private static async Task<JsonElement> WaitForTestAsync(SessionsTests.Env env, string status)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
@@ -110,6 +128,15 @@ public sealed class VerificationTests
         Assert.Equal(("done", "idle", "passed", "passed", "claudeCode"), (card.GetProperty("column").GetString(), card.GetProperty("substate").GetString(),
             card.GetProperty("lastTest").GetString(), card.GetProperty("lastCodeReview").GetString(), card.GetProperty("codeProvider").GetString()));
         Assert.StartsWith("PROJ-1", card.GetProperty("branch").GetString(), StringComparison.Ordinal);
+
+        // D26: entering Done checks the workspace; the agent's file is not committed for the user.
+        var delivery = await PollAsync(async () =>
+        {
+            var list = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+            var d = list[0].GetProperty("delivery");
+            return d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+        });
+        Assert.Equal("uncommitted", delivery);
 
         // KanbanShift, not the agent, ran the commands: no agent spawn has them.
         Assert.DoesNotContain(env.Claude.Log(), e => e.ToJsonString().Contains("exit /b 3", StringComparison.Ordinal));

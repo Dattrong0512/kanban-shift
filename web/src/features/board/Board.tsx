@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import type { TicketCard } from '../../lib/jira'
 import { COLUMNS, columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../../lib/workflow'
+import { DeliveryChip } from '../workflow/DeliveryChip'
 import { WorkflowBadge } from '../workflow/WorkflowBadge'
 
 interface Props {
@@ -290,10 +291,11 @@ function TicketCardView({
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" /> {reason}
           </span>
         )}
-        <span className="flex items-center gap-2 text-[12px] text-muted-foreground">
+        <span className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
           {column !== 'backlog' && <MiniSteps index={stepIndex} substate={substate} />}
           {workflow?.lastTest && <TestChip status={workflow.lastTest} />}
           {workflow?.lastCodeReview && <ReviewChip effective={workflow.lastCodeReview} />}
+          {column === 'done' && workflow?.delivery && <DeliveryChip status={workflow.delivery} />}
           <span className="ml-auto shrink-0">{relativeTime(workflow?.updatedAt ?? ticket.lastActivityAt)}</span>
         </span>
       </button>

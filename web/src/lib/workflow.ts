@@ -268,7 +268,46 @@ export interface WorkflowCard {
   lastTest: TestResult['status'] | null
   lastCodeReview: ReviewResult['effective'] | null
   updatedAt: number
+  /** D26 Git delivery status (information only); null = not checked or nothing to deliver. */
+  delivery?: DeliveryStatus | null
 }
+
+export type DeliveryStatus = 'uncommitted' | 'committed' | 'pushed'
+
+export interface DeliveryFile {
+  path: string
+  kind: 'staged' | 'unstaged' | 'untracked' | 'conflicted'
+}
+
+/** D26: commit/push from the ticket's own workspace; the message and PR description are deterministic (no LLM). */
+export interface Delivery {
+  status: DeliveryStatus | null
+  workspacePath: string
+  branch: string | null
+  files: DeliveryFile[]
+  upstream: string | null
+  commitsToPush: number
+  pushCommand: string | null
+  secretWarnings: string[]
+  pushProblem: string | null
+  stepRunning: boolean
+  commitMessage: string
+  prDescription: string
+}
+
+export interface DeliveryResult {
+  delivery: Delivery
+  sha: string | null
+  output: string
+}
+
+export const getDelivery = (ticketId: string) => api<Delivery>(`${base(ticketId)}/delivery`)
+
+export const commitDelivery = (ticketId: string, message: string, paths: string[]) =>
+  api<DeliveryResult>(`${base(ticketId)}/delivery/commit`, { method: 'POST', body: { message, paths } })
+
+export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean) =>
+  api<DeliveryResult>(`${base(ticketId)}/delivery/push`, { method: 'POST', body: { acknowledgeSecrets } })
 
 export const listWorkflowCards = (projectId: string) => api<WorkflowCard[]>(`/api/projects/${encodeURIComponent(projectId)}/workflows`)
 

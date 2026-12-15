@@ -1,0 +1,397 @@
+using System.Globalization;
+using System.Text;
+using Dapper;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
+
+namespace KanbanShift.Modules.Workflow;
+
+/// <summary>
+/// D26 Git delivery from the ticket's own workspace (worktree or Local Branch): Commit the selected files with a deterministic
+/// message, Push without force, Copy PR description. Done means Verified, never committed or pushed; the delivery status on the
+/// card is information only and never moves the workflow.
+/// </summary>
+internal sealed partial class WorkflowEngine
+{
+    private const int SummaryLimit = 300;
+
+    private sealed record DeliveryState(string? Status, WorkingTreeStatus Tree, PublishPreview? Push, string? PushProblem);
+
+    public async Task<DeliveryDto> GetDeliveryAsync(string ticketId, CancellationToken ct = default)
+    {
+        var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
+        return await BuildDeliveryAsync(row, path, ct).ConfigureAwait(false);
+    }
+
+    public Task<DeliveryResultDto> CommitDeliveryAsync(string ticketId, DeliveryCommitRequest body, CancellationToken ct = default) =>
+        RunDeliveryAsync(ticketId, "committing", async path =>
+        {
+            var result = await workspaces.CommitAsync(path, body.Message ?? "", body.Paths ?? [], ct).ConfigureAwait(false);
+            return (result.Sha, result.HookOutput);
+        }, ct);
+
+    public Task<DeliveryResultDto> PushDeliveryAsync(string ticketId, bool acknowledgeSecrets, CancellationToken ct = default) =>
+        RunDeliveryAsync(ticketId, "pushing", async path =>
+        {
+            var result = await workspaces.PushAsync(path, acknowledgeSecrets, ct).ConfigureAwait(false);
+            return (null, result.Output);
+        }, ct);
+
+    private async Task<DeliveryResultDto> RunDeliveryAsync(string ticketId, string operation,
+        Func<string, Task<(string? Sha, string Output)>> action, CancellationToken ct)
+    {
+        // Match StartTicketAsync's lock order. Another Local Branch start can switch a Done ticket's checkout.
+        var (initial, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
+        var repo = initial.Workspace_Mode == "localBranch" ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1)) : null;
+        if (repo is not null)
+        {
+            await repo.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        try
+        {
+            // Share the workflow command lock so a step cannot start between the running check and Git.
+            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
+                RequireNoRunningStep(row, operation);
+                await TicketTreeAsync(row, path, ct).ConfigureAwait(false);
+                var result = await DeliveryGitAsync(() => action(path)).ConfigureAwait(false);
+                var delivery = await BuildDeliveryAsync(row, path, ct).ConfigureAwait(false);
+                return new DeliveryResultDto(delivery, result.Sha, redactor.Redact(result.Output));
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        finally
+        {
+            repo?.Release();
+        }
+    }
+
+    /// <summary>Re-checks the delivery status of a Done ticket (entering Done, files changed); quiet when there is nothing to check.</summary>
+    internal async Task RefreshDeliveryAsync(string ticketId, CancellationToken ct = default)
+    {
+        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        if (row is not { Col: "done", Workspace_Path: { } path } || !Directory.Exists(path))
+        {
+            return;
+        }
+
+        await RefreshDeliveryStateAsync(row, path, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(Row Row, string Path)> DeliveryWorkspaceAsync(string ticketId, CancellationToken ct)
+    {
+        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_started", "This ticket has not been started.");
+        if (row.Workspace_Path is not { } path || !Directory.Exists(path))
+        {
+            throw new WorkflowException("no_workspace", "The ticket has no workspace.");
+        }
+
+        return (row, path);
+    }
+
+    private static void RequireNoRunningStep(Row row, string what)
+    {
+        if (row.Substate == "running")
+        {
+            throw new WorkflowException("step_running", $"A step is running in this workspace. Wait for it to finish, or stop it, before {what}.");
+        }
+    }
+
+    private async Task<T> DeliveryGitAsync<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (WorkspaceException ex)
+        {
+            throw new WorkflowException(ex.Code, redactor.Redact(ex.Message), ex.Detail is null ? null : redactor.Redact(ex.Detail));
+        }
+    }
+
+    private async Task<DeliveryDto> BuildDeliveryAsync(Row row, string path, CancellationToken ct)
+    {
+        var state = await RefreshDeliveryStateAsync(row, path, ct).ConfigureAwait(false);
+
+        var ticket = await tickets.GetAsync(row.Ticket_Id, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
+        var workflow = await GetAsync(row.Ticket_Id, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
+        var files = state.Tree.Files
+            .GroupBy(f => f.Path, StringComparer.Ordinal)
+            .Select(g => new DeliveryFileDto(g.Key, KindName(g.First().Kind)))
+            .ToList();
+
+        return new DeliveryDto(state.Status, path, state.Tree.Branch, files, state.Tree.Upstream, state.Push?.CommitsToPush ?? 0, state.Push?.Command,
+            state.Push?.SecretWarnings ?? [], state.PushProblem, workflow.Substate == Substate.Running, redactor.Redact(CommitMessage(ticket, workflow.Plan)),
+            redactor.Redact(PrDescription(ticket, workflow)));
+    }
+
+    private async Task<WorkingTreeStatus> TicketTreeAsync(Row row, string path, CancellationToken ct)
+    {
+        var tree = await DeliveryGitAsync(() => workspaces.StatusAsync(path, ct)).ConfigureAwait(false);
+        if (!string.Equals(tree.Branch, row.Branch, StringComparison.Ordinal))
+        {
+            throw new WorkflowException("branch_changed", $"Check out the ticket branch {row.Branch} in this workspace and refresh Git delivery.");
+        }
+
+        return tree;
+    }
+
+    private async Task<DeliveryState> RefreshDeliveryStateAsync(Row row, string path, CancellationToken ct)
+    {
+        // An earlier watcher read must not overwrite the status returned by a later commit or push.
+        var gate = _locks.GetOrAdd("delivery:" + row.Ticket_Id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var tree = await TicketTreeAsync(row, path, ct).ConfigureAwait(false);
+            var state = await ReadDeliveryStateAsync(tree, path, ct).ConfigureAwait(false);
+            await SaveDeliveryStatusAsync(row, state.Status, ct).ConfigureAwait(false);
+            return state;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>uncommitted (files changed) → committed (commits the remote does not have) → pushed (nothing left to push).</summary>
+    private async Task<DeliveryState> ReadDeliveryStateAsync(WorkingTreeStatus tree, string path, CancellationToken ct)
+    {
+        PublishPreview? push = null;
+        string? problem = null;
+        var noRemote = false;
+        if (tree.Branch is null)
+        {
+            problem = "Check out a branch before pushing.";
+        }
+        else if (!tree.HasCommits)
+        {
+            problem = "Make a first commit before pushing.";
+        }
+        else
+        {
+            try
+            {
+                push = await workspaces.PublishPreviewAsync(path, ct).ConfigureAwait(false);
+            }
+            catch (WorkspaceException ex)
+            {
+                problem = redactor.Redact(ex.Message);
+                noRemote = ex.Code == "no_remote";
+            }
+        }
+
+        string? status;
+        if (tree.Files.Count > 0)
+        {
+            status = "uncommitted";
+        }
+        else if (push is null)
+        {
+            status = noRemote ? "committed" : null;
+        }
+        else if (push.CommitsToPush > 0)
+        {
+            status = "committed";
+        }
+        else
+        {
+            status = push.HasUpstream ? "pushed" : null;
+        }
+
+        return new DeliveryState(status, tree, push, problem);
+    }
+
+    private async Task SaveDeliveryStatusAsync(Row row, string? status, CancellationToken ct)
+    {
+        var changed = await db.WriteAsync(async (c, tx) =>
+        {
+            var n = await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE ticket_workflow SET delivery = @status WHERE ticket_id = @ticketId AND delivery IS NOT @status", new
+                {
+                    status,
+                    ticketId = row.Ticket_Id,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (n == 0)
+            {
+                return false;
+            }
+
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(WorkflowEvents.DeliveryChanged, new
+            {
+                ticketId = row.Ticket_Id,
+                delivery = status,
+            }, row.Project_Id, row.Ticket_Id, at: time.GetUtcNow()), ct).ConfigureAwait(false);
+            return true;
+        }, ct).ConfigureAwait(false);
+
+        if (changed)
+        {
+            outbox.Notify();
+        }
+    }
+
+    private static string KindName(FileChangeKind kind) => kind switch
+    {
+        FileChangeKind.Staged => "staged",
+        FileChangeKind.Unstaged => "unstaged",
+        FileChangeKind.Untracked => "untracked",
+        _ => "conflicted",
+    };
+
+    /// <summary><c>KEY: Title</c>, then the plan's first paragraph (D26: deterministic, no LLM; the user edits it before committing).</summary>
+    internal static string CommitMessage(TicketDetailDto ticket, PlanDto? plan)
+    {
+        var header = $"{ticket.IssueKey}: {ticket.Title.Trim()}";
+        var summary = PlanSummary(plan?.Markdown);
+        return summary is null ? header : header + "\n\n" + summary;
+    }
+
+    /// <summary>First prose paragraph of the plan (headings, lists and code skipped), cut at a word boundary.</summary>
+    internal static string? PlanSummary(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return null;
+        }
+
+        var lines = new List<string>();
+        var inCode = false;
+        foreach (var raw in markdown.Replace("\r", "", StringComparison.Ordinal).Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("```", StringComparison.Ordinal))
+            {
+                inCode = !inCode;
+                if (lines.Count > 0)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            if (inCode)
+            {
+                continue;
+            }
+
+            var prose = line.Length > 0 && !line.StartsWith('#') && !line.StartsWith('-') && !line.StartsWith('*') && !line.StartsWith('>')
+                && !line.StartsWith('|') && !(line.Length > 1 && char.IsDigit(line[0]) && line.Contains(". ", StringComparison.Ordinal));
+            if (prose)
+            {
+                lines.Add(line);
+            }
+            else if (lines.Count > 0)
+            {
+                break;
+            }
+        }
+
+        if (lines.Count == 0)
+        {
+            return null;
+        }
+
+        var text = string.Join(' ', lines);
+        if (text.Length <= SummaryLimit)
+        {
+            return text;
+        }
+
+        var cut = text.LastIndexOf(' ', SummaryLimit - 1);
+        if (cut <= SummaryLimit / 2)
+        {
+            cut = char.IsHighSurrogate(text[SummaryLimit - 2]) ? SummaryLimit - 2 : SummaryLimit - 1;
+        }
+
+        return text[..cut].TrimEnd() + "…";
+    }
+
+    /// <summary>Copy PR description (D26): Markdown from the ticket, AC status, plan, latest test run and code review.</summary>
+    internal static string PrDescription(TicketDetailDto ticket, WorkflowDto workflow)
+    {
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"## {ticket.IssueKey}: {ticket.Title.Trim()}\n\n");
+        if (!string.IsNullOrEmpty(ticket.JiraUrl))
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"Jira: {ticket.JiraUrl}\n\n");
+        }
+
+        var review = workflow.Reviews.Where(r => r.Kind == "code").MaxBy(r => r.CreatedAt);
+        if (workflow.AcceptanceCriteria is { Items.Count: > 0 } ac)
+        {
+            var results = review?.AcceptanceCriteria.ToDictionary(a => a.CriterionId, a => a.Status, StringComparer.Ordinal)
+                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            sb.Append("### Acceptance criteria\n\n");
+            foreach (var item in ac.Items)
+            {
+                var status = results.GetValueOrDefault(item.Key);
+                var box = status == "met" ? "x" : " ";
+                var suffix = status is null or "met" ? "" : $" ({status})";
+                sb.Append(CultureInfo.InvariantCulture, $"- [{box}] **{item.Key}** {item.Text.Trim()}{suffix}\n");
+            }
+
+            sb.Append('\n');
+        }
+
+        if (PlanSummary(workflow.Plan?.Markdown) is { } summary)
+        {
+            sb.Append("### Summary\n\n").Append(summary).Append("\n\n");
+        }
+
+        if (workflow.Plan is { } plan)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"<details><summary>Plan (v{plan.Version})</summary>\n\n{plan.Markdown.Trim()}\n\n</details>\n\n");
+        }
+
+        var test = workflow.Tests.MaxBy(t => t.StartedAt);
+        if (test is not null)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"### Tests\n\nLatest run: **{test.Status}**\n\n");
+            foreach (var command in test.Commands)
+            {
+                var outcome = command.TimedOut ? "timed out" : command.ExitCode == 0 ? "passed" : $"failed (exit {command.ExitCode})";
+                var seconds = (command.DurationMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
+                sb.Append(CultureInfo.InvariantCulture, $"- `{command.Command}`: {outcome}, {seconds} s{(command.Required ? "" : " (optional)")}\n");
+            }
+
+            sb.Append('\n');
+        }
+
+        if (review is not null)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"### Code review\n\nVerdict: **{review.Effective}**");
+            if (!string.IsNullOrWhiteSpace(review.Summary))
+            {
+                sb.Append(CultureInfo.InvariantCulture, $": {review.Summary.Trim()}");
+            }
+
+            sb.Append('\n');
+            if (review.Findings.Count > 0)
+            {
+                sb.Append('\n');
+                foreach (var f in review.Findings)
+                {
+                    var where = f.File is null ? "" : f.Line is { } line ? $" (`{f.File}:{line}`)" : $" (`{f.File}`)";
+                    var resolved = review.Resolved.Contains(f.Id) ? " (resolved)" : "";
+                    sb.Append(CultureInfo.InvariantCulture, $"- **{f.Severity}** {f.Title.Trim()}{where}{resolved}\n");
+                }
+            }
+
+            sb.Append('\n');
+        }
+
+        sb.Append("_Prepared with KanbanShift. Nothing was committed or pushed automatically._\n");
+        return sb.ToString();
+    }
+}

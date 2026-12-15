@@ -186,15 +186,21 @@ public sealed record StartTicketRequest(
     ProviderKind? ReviewProvider,
     string? ReviewProfileId);
 
-public sealed class WorkflowException(string code, string message) : Exception(message)
+public sealed class WorkflowException(string code, string message, string? detail = null) : Exception(message)
 {
     public string Code { get; } = code;
+
+    /// <summary>Extra output for the user (e.g. what a failing pre-commit hook printed), already redacted.</summary>
+    public string? Detail { get; } = detail;
 }
 
 public static class WorkflowEvents
 {
     /// <summary>{ticketId, column, substate, reason, revision} on the project and ticket groups; the Tickets module mirrors the column.</summary>
     public const string Changed = "WorkflowChanged";
+
+    /// <summary>{ticketId, delivery} when the Git delivery status of a ticket's workspace changes (D26, information only).</summary>
+    public const string DeliveryChanged = "WorkflowDeliveryChanged";
 }
 
 /// <summary>Public facade of the Workflow module (M5).</summary>
@@ -209,7 +215,39 @@ public sealed record WorkflowCardDto(
     ProviderKind? CodeProvider,
     string? LastTest,
     string? LastCodeReview,
-    long UpdatedAt);
+    long UpdatedAt)
+{
+    /// <summary>D26 Git delivery status: uncommitted, committed, pushed, or null (not checked / nothing to deliver).</summary>
+    public string? Delivery { get; init; }
+}
+
+/// <summary>A changed file of the ticket's workspace; <paramref name="Kind"/> is staged, unstaged, untracked or conflicted.</summary>
+public sealed record DeliveryFileDto(string Path, string Kind);
+
+/// <summary>
+/// D26 Git delivery of a ticket's workspace: what can be committed, what Push would do, and the deterministic commit message and
+/// PR description (no LLM). Commit and Push are always the user's click.
+/// </summary>
+public sealed record DeliveryDto(
+    string? Status,
+    string WorkspacePath,
+    string? Branch,
+    IReadOnlyList<DeliveryFileDto> Files,
+    string? Upstream,
+    int CommitsToPush,
+    string? PushCommand,
+    IReadOnlyList<string> SecretWarnings,
+    string? PushProblem,
+    bool StepRunning,
+    string CommitMessage,
+    string PrDescription);
+
+public sealed record DeliveryCommitRequest(string? Message, IReadOnlyList<string>? Paths);
+
+public sealed record DeliveryPushRequest(bool AcknowledgeSecrets);
+
+/// <summary>Result of Commit or Push: the new delivery state plus the commit sha and what git/hooks printed.</summary>
+public sealed record DeliveryResultDto(DeliveryDto Delivery, string? Sha, string Output);
 
 public sealed record FindingMarkRequest(bool Resolved);
 

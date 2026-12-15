@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { listWorkflowCards, type WorkflowCard } from '../../lib/workflow'
 
-const EVENTS = ['WorkflowChanged'] as const
+const EVENTS = ['WorkflowChanged', 'WorkflowDeliveryChanged'] as const
 
-/** Workflow summaries of every card in the project, keyed by ticket id; reloaded on WorkflowChanged. */
+/** Workflow summaries of every card in the project, keyed by ticket id; reloaded on WorkflowChanged and WorkflowDeliveryChanged. */
 export function useWorkflowCards(projectId: string | null, rt: Realtime | null): Map<string, WorkflowCard> {
   const [cards, setCards] = useState<Map<string, WorkflowCard>>(() => new Map())
   const latest = useRef(0)

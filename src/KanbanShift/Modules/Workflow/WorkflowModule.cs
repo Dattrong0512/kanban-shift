@@ -65,6 +65,12 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.StartTicketAsync(ticketId, body, ct)));
         g.MapPost("/start/preview", (string ticketId, StartPreviewRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.PreviewStartAsync(ticketId, body, ct)));
+        g.MapGet("/delivery", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.GetDeliveryAsync(ticketId, ct)));
+        g.MapPost("/delivery/commit", (string ticketId, DeliveryCommitRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.CommitDeliveryAsync(ticketId, body, ct)));
+        g.MapPost("/delivery/push", (string ticketId, DeliveryPushRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.PushDeliveryAsync(ticketId, body.AcknowledgeSecrets, ct)));
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
         g.MapPost("/answer", (string ticketId, AnswerReviewRequest body, WorkflowEngine engine, CancellationToken ct) =>
@@ -99,13 +105,15 @@ public sealed class WorkflowModule : IAppModule
             var status = ex.Code switch
             {
                 "not_found" => StatusCodes.Status404NotFound,
-                "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" => StatusCodes.Status400BadRequest,
+                "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
+                    or "nothing_selected" => StatusCodes.Status400BadRequest,
                 _ => StatusCodes.Status409Conflict,
             };
             return Results.Json(new
             {
                 error = ex.Message,
                 code = ex.Code,
+                detail = ex.Detail,
             }, statusCode: status);
         }
     }

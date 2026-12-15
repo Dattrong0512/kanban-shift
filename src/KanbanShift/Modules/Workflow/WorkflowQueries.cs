@@ -135,7 +135,7 @@ internal sealed partial class WorkflowEngine
     }
 
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,
-        string? Last_Test, string? Last_Review, long Updated_At);
+        string? Last_Test, string? Last_Review, long Updated_At, string? Delivery);
 
     public async Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default)
     {
@@ -146,14 +146,17 @@ internal sealed partial class WorkflowEngine
                 (SELECT t.status FROM test_results t WHERE t.ticket_id = w.ticket_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS last_test,
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
-                w.updated_at
+                w.updated_at, w.delivery
             FROM ticket_workflow w WHERE w.project_id = @projectId
             """, new
             {
                 projectId,
             }, cancellationToken: ct)).ConfigureAwait(false);
         return [.. rows.Select(r => new WorkflowCardDto(r.Ticket_Id, ColumnOf(r.Col), SubstateOf(r.Substate), r.Reason, (int)r.Revision, r.Branch,
-            KindOf(r.Code_Provider), r.Last_Test, r.Last_Review, r.Updated_At))];
+            KindOf(r.Code_Provider), r.Last_Test, r.Last_Review, r.Updated_At)
+        {
+            Delivery = r.Delivery,
+        })];
     }
 
     private RetryBudgetDto Budget(WorkflowState s) =>
