@@ -44,6 +44,16 @@ const codex: ProviderStatus = {
 }
 
 describe('ProvidersSettings', () => {
+  it('keeps experimental CLIs blocked even when the plan flag exists', async () => {
+    const probe = { name: 'Gemini CLI', version: '0.73.0', installed: true, jsonEvents: true, planMode: true, blockedReason: 'Isolation unverified.' }
+    vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(json(url.endsWith('check-additional') ? [probe] : []))))
+    render(<ProvidersSettings />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Check additional CLIs' }))
+    expect(await screen.findByText('Gemini CLI 0.73.0')).toBeInTheDocument()
+    expect(screen.getByText(/Blocked · Isolation unverified/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+  })
+
   it('shows status as icon + text, the unverified version and install hints', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json([claude, codex]))))
     render(<ProvidersSettings />)

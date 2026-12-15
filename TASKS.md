@@ -105,7 +105,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [ ] Auto Update — có debounce 15 phút, giới hạn theo ngày, bỏ qua workspace bận, chỉ lập plan đến Plan Review, chờ Approve & Implement. Còn phân loại comment theo account ID hoặc [REQ].
 - [x] Hook Engine — 14 sự kiện, Global → Repository, ghi đè theo tên, gợi ý từ repo, duyệt theo hash định nghĩa và script một lệnh, lịch sử. Xem [giới hạn lệnh và cấu hình](docs/automation.md).
 - [x] Project Skills — nhập SKILL.md theo bước/provider. Project MCP Servers qua MCP Proxy, chỉ cấp từng tool read-only đã duyệt.
-- [ ] Gemini CLI, OpenCode adapters.
+- [ ] Gemini CLI 0.73.0 và OpenCode 1.19.6 — đã kiểm tra CLI thật và thêm Settings để đọc capability. Còn adapter phiên và kiểm chứng cách ly, quyền read-only, MCP.
 - [x] npm launcher (`npx kanban-shift@latest`) — `packaging/npm`; publish khi có tag + `NPM_TOKEN`.
 - [x] WinGet manifest (`Dattrong0512.KanbanShift`, portable) + release workflow; CLI `doctor`/`status`/`stop`/`update`/`.`; onboarding screen.
 - [ ] README theo phong cách Kandev + screenshots/GIF thật.

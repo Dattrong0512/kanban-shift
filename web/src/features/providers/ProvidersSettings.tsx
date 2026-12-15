@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
-import { ApiError } from '../../lib/api'
+import { api, ApiError } from '../../lib/api'
 import {
   addProfile,
   deleteProfile,
@@ -66,6 +66,7 @@ export function ProvidersSettings({ realtime = null }: { realtime?: Realtime | n
         )}
         {!providers && !failure && <p className="text-muted-foreground">Loading providers…</p>}
         {providers?.map((p) => <ProviderCard key={p.kind} provider={p} onChange={replace} onReload={load} />)}
+        <AdditionalProviders />
       </div>
     </div>
   )
@@ -350,5 +351,52 @@ function Profiles({
         </form>
       )}
     </div>
+  )
+}
+
+interface Readiness {
+  name: string
+  installed: boolean
+  version: string | null
+  jsonEvents: boolean
+  planMode: boolean
+  blockedReason: string
+}
+
+function AdditionalProviders() {
+  const [checks, setChecks] = useState<Readiness[]>([])
+  const [checking, setChecking] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const check = async () => {
+    setChecking(true)
+    setFailed(false)
+    setChecks([])
+    try {
+      setChecks(await api<Readiness[]>('/api/providers/check-additional', { method: 'POST' }))
+    } catch {
+      setFailed(true)
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return (
+    <section aria-label="Additional CLI checks" className="flex flex-col gap-2 rounded-card border border-border p-4">
+      <h2 className="font-semibold">Gemini CLI and OpenCode</h2>
+      <p>Check installed versions and command flags. This runs help commands outside the project. Ticket sessions remain blocked.</p>
+      <button className={secondaryButton + ' self-start'} disabled={checking} onClick={() => void check()}>
+        <RefreshCw size={14} /> {checking ? 'Checking…' : 'Check additional CLIs'}
+      </button>
+      {failed && <p role="alert">Could not check additional CLIs.</p>}
+      <div aria-live="polite">
+        {checks.map((entry) => (
+          <div key={entry.name} className="mt-2">
+            <strong>{entry.name} {entry.version}</strong>
+            {entry.installed && <p>JSON events {entry.jsonEvents ? 'detected' : 'unknown'} · Read-only plan flag {entry.planMode ? 'detected' : 'unknown'}</p>}
+            <p><AlertTriangle className="inline text-warning" size={14} /> Blocked · {entry.blockedReason}</p>
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }

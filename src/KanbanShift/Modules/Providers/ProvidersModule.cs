@@ -20,6 +20,7 @@ public sealed class ProvidersModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<ProvidersFacade>();
+        services.AddSingleton<AdditionalCli>();
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
@@ -29,6 +30,7 @@ public sealed class ProvidersModule : IAppModule
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
         var g = api.MapGroup("/providers");
+        g.MapPost("/check-additional", (AdditionalCli probes, CancellationToken ct) => probes.CheckAsync(ct));
         g.MapGet("", (ProviderService s, CancellationToken ct) => Run(() => s.ListAsync(ct)));
         g.MapPost("/{kind}/refresh", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, k => s.RefreshAsync(k, ct)));
         g.MapPut("/{kind}/path", (string kind, ProviderPathRequest body, ProviderService s, CancellationToken ct) =>

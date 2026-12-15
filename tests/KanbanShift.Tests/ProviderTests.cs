@@ -12,6 +12,44 @@ namespace KanbanShift.Tests;
 /// <summary>M4a: detection, login state, models, profiles and login commands against the fake CLIs.</summary>
 public sealed class ProviderTests
 {
+    [Fact]
+    public void Additional_cli_flags_do_not_grant_ticket_access()
+    {
+        var gemini = AdditionalCli.Evaluate("gemini", "0.73.0", "--prompt --output-format stream-json --approval-mode plan (read-only)", true);
+        Assert.True(gemini.JsonEvents);
+        Assert.True(gemini.PlanMode);
+        Assert.Contains("unverified", gemini.BlockedReason, StringComparison.Ordinal);
+        var openCode = AdditionalCli.Evaluate("opencode", "1.19.6", "--format json --agent --pure", true);
+        Assert.True(openCode.JsonEvents);
+        Assert.False(openCode.PlanMode);
+        Assert.Contains("read-only", openCode.BlockedReason, StringComparison.Ordinal);
+        Assert.False(AdditionalCli.Evaluate("gemini", null, "", false).Installed);
+        Assert.False(AdditionalCli.Evaluate("opencode", "1.0.0", "--format text", true).JsonEvents);
+    }
+
+    [Fact]
+    public async Task Additional_cli_endpoint_reports_both_tools_without_enabling_login()
+    {
+        var (ctx, _) = await SetupAsync();
+        await using var owned = ctx;
+        var list = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
+        Assert.Equal("Gemini CLI", list[0].GetProperty("name").GetString());
+        Assert.Equal("OpenCode", list[1].GetProperty("name").GetString());
+        if (Environment.GetEnvironmentVariable("KANBANSHIFT_CLI_PROBE") == "1")
+        {
+            Assert.True(list[0].GetProperty("planMode").GetBoolean());
+            Assert.All(list.EnumerateArray(), row =>
+            {
+                Assert.True(row.GetProperty("installed").GetBoolean());
+                Assert.True(row.GetProperty("jsonEvents").GetBoolean());
+                Assert.NotNull(row.GetProperty("version").GetString());
+            });
+        }
+
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/gemini/login", expected: HttpStatusCode.NotFound);
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/opencode/login", expected: HttpStatusCode.NotFound);
+    }
+
     internal sealed class CapturingTerminal : ITerminalLauncher
     {
         public List<(string Title, string Exe, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env)> Opened { get; } = [];
