@@ -1,0 +1,88 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using KanbanShift.Modules.Providers.Contracts;
+
+namespace KanbanShift.Tests;
+
+/// <summary>A private copy of the fake claude.exe / codex.exe with its own state, scenario and invocation log.</summary>
+public sealed class FakeAgent : IDisposable
+{
+    private FakeAgent(ProviderKind kind, string dir)
+    {
+        Kind = kind;
+        Dir = dir;
+    }
+
+    public ProviderKind Kind { get; }
+    public string Dir { get; }
+    public string Exe => Path.Combine(Dir, Kind == ProviderKind.ClaudeCode ? "claude.exe" : "codex.exe");
+
+    public static FakeAgent Create(ProviderKind kind, object? state = null)
+    {
+        var name = kind == ProviderKind.ClaudeCode ? "Claude" : "Codex";
+        var config = AppContext.BaseDirectory.Contains(@"\Release\", StringComparison.OrdinalIgnoreCase) ? "Release" : "Debug";
+        var source = Path.Combine(RepoRoot(), "tests", "FakeAgents", name, "bin", config, "net11.0-windows");
+        if (!Directory.Exists(source))
+        {
+            throw new InvalidOperationException($"Fake agent not built: {source}");
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "ks-fake-" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(dir);
+        foreach (var file in Directory.GetFiles(source))
+        {
+            File.Copy(file, Path.Combine(dir, Path.GetFileName(file)));
+        }
+
+        var agent = new FakeAgent(kind, dir);
+        if (state is not null)
+        {
+            agent.SetState(state);
+        }
+
+        return agent;
+    }
+
+    public void SetState(object state) => File.WriteAllText(Path.Combine(Dir, "fake-state.json"), JsonSerializer.Serialize(state));
+
+    public void SetScenario(object scenario) => File.WriteAllText(Path.Combine(Dir, "fake-scenario.json"), JsonSerializer.Serialize(scenario));
+
+    /// <summary>Every invocation: args, environment variable NAMES, CODEX_HOME and cwd.</summary>
+    public IReadOnlyList<JsonObject> Log()
+    {
+        var path = Path.Combine(Dir, "fake-log.jsonl");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        return [.. File.ReadAllLines(path).Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)!.AsObject())];
+    }
+
+    public static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "kanban-shift.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(Dir, true);
+        }
+        catch (IOException)
+        {
+            // A fake process may still be exiting; the temp folder is cleaned up by the OS later.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Same as above.
+        }
+    }
+}

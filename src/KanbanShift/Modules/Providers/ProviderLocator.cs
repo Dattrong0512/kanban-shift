@@ -1,0 +1,91 @@
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Diagnostics;
+using KanbanShift.Modules.Providers.Contracts;
+
+namespace KanbanShift.Modules.Providers;
+
+/// <summary>Static facts per provider: names, verified versions (D20), login commands, isolated homes.</summary>
+internal static class ProviderCatalog
+{
+    public const string ClaudeVerifiedVersion = "2.1.346";
+    public const string CodexVerifiedVersion = "0.175.0";
+
+    public static readonly ProviderKind[] All = [ProviderKind.ClaudeCode, ProviderKind.Codex];
+
+    public static string DisplayName(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "Claude Code" : "Codex";
+
+    public static string Command(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "claude" : "codex";
+
+    public static string VerifiedVersion(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? ClaudeVerifiedVersion : CodexVerifiedVersion;
+
+    public static string InstallHint(ProviderKind kind) =>
+        kind == ProviderKind.ClaudeCode ? "npm install -g @anthropic-ai/claude-code" : "npm install -g @openai/codex";
+
+    public static string Db(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "claudeCode" : "codex";
+
+    public static ProviderKind FromDb(string value) => value == "codex" ? ProviderKind.Codex : ProviderKind.ClaudeCode;
+
+    /// <summary>PoC-Codex F6: Codex always runs with KanbanShift's own CODEX_HOME so user hooks, skills and MCP servers never leak in.</summary>
+    public static string CodexHome(AppPaths paths) => Path.Combine(paths.Providers, "codex");
+
+    public static string LoginCommand(ProviderKind kind, AppPaths paths) =>
+        kind == ProviderKind.ClaudeCode
+            ? "claude auth login"
+            : $"$env:CODEX_HOME=\"{CodexHome(paths)}\"; codex login";
+
+    public static bool TryParse(string value, out ProviderKind kind) => Enum.TryParse(value, ignoreCase: true, out kind) && Enum.IsDefined(kind);
+}
+
+/// <summary>Finds the user's own installed CLI (PoC-Claude F1, PoC-Codex F1): override → PATH → well-known locations.</summary>
+internal static class ProviderLocator
+{
+    public static string? Find(ProviderKind kind, string? overridePath)
+    {
+        if (!string.IsNullOrWhiteSpace(overridePath))
+        {
+            return File.Exists(overridePath) ? Path.GetFullPath(overridePath) : null;
+        }
+
+        return kind == ProviderKind.ClaudeCode ? FindClaude() : FindCodex();
+    }
+
+    private static string? FindClaude()
+    {
+        var onPath = CommandProbe.Find("claude");
+        if (onPath is not null)
+        {
+            return onPath;
+        }
+
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "claude.exe");
+        return File.Exists(local) ? local : null;
+    }
+
+    /// <summary>The npm shim (codex.cmd) is resolved to the native codex.exe so no Node process sits in between.</summary>
+    private static string? FindCodex()
+    {
+        var onPath = CommandProbe.Find("codex");
+        if (onPath is null)
+        {
+            return null;
+        }
+
+        if (onPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return onPath;
+        }
+
+        return NativeBesideShim(Path.GetDirectoryName(onPath)!) ?? onPath;
+    }
+
+    internal static string? NativeBesideShim(string shimDirectory)
+    {
+        const string Vendor = @"vendor\x86_64-pc-windows-msvc\bin\codex.exe";
+        string[] candidates =
+        [
+            Path.Combine(shimDirectory, @"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64", Vendor),
+            Path.Combine(shimDirectory, @"node_modules\@openai\codex-win32-x64", Vendor),
+        ];
+        return candidates.FirstOrDefault(File.Exists);
+    }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -18,6 +18,7 @@ import {
 import { Board } from '../features/board/Board'
 import { ProjectsView } from '../features/projects/ProjectsView'
 import { JiraView } from '../features/jira/JiraView'
+import { ProvidersSettings } from '../features/providers/ProvidersSettings'
 import { TicketPanel } from '../features/tickets/TicketPanel'
 import { useTickets } from '../features/tickets/useTickets'
 import type { Project } from '../lib/types'
@@ -204,7 +205,7 @@ export function AppShell({
               onRemove={(id) => onRemoveProject?.(id) ?? Promise.resolve()}
             />
           ) : (
-            <Placeholder title={current.label} />
+            <ProvidersSettings realtime={realtime} />
           )}
         </main>
 
@@ -295,13 +296,5 @@ function IconButton({ label, icon: Icon, onClick }: { label: string; icon: Lucid
     >
       <Icon aria-hidden="true" className="size-4" />
     </button>
-  )
-}
-
-function Placeholder({ title }: { title: string }): ReactNode {
-  return (
-    <div className="flex h-full items-center justify-center text-muted-foreground">
-      <p>{title} — coming in a later milestone.</p>
-    </div>
   )
 }

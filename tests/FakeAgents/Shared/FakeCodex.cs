@@ -1,0 +1,300 @@
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+
+namespace FakeAgents;
+
+/// <summary>
+/// Codex double: <c>--version</c> and <c>app-server</c> JSON-RPC (initialize, account/read, model/list,
+/// windowsSandbox/readiness, thread/start|resume, turn/start|steer|interrupt, command approvals) as in PoC-Codex.
+/// </summary>
+internal static class FakeCodex
+{
+    public static async Task<int> RunAsync(string[] args)
+    {
+        if (args.Contains("--version"))
+        {
+            Console.WriteLine("codex-cli " + (FakeIo.Setting("version") ?? "0.175.0"));
+            return 0;
+        }
+
+        if (args.Length == 0 || args[0] != "app-server")
+        {
+            Console.Error.WriteLine("fake codex: unsupported arguments");
+            return 2;
+        }
+
+        await new Server().RunAsync().ConfigureAwait(false);
+        return 0;
+    }
+
+    private sealed class Server
+    {
+        private readonly ChannelReader<JsonObject> _input = FakeIo.StartReader();
+        private readonly Queue<JsonObject> _pending = new();
+        private string? _threadId;
+        private string? _developerInstructions;
+        private int _serverRequest;
+
+        public async Task RunAsync()
+        {
+            while (true)
+            {
+                var msg = _pending.Count > 0 ? _pending.Dequeue() : await ReadAsync().ConfigureAwait(false);
+                if (msg is null)
+                {
+                    return;
+                }
+
+                var method = msg["method"]?.GetValue<string>();
+                var id = msg["id"]?.DeepClone();
+                if (method is null || id is null)
+                {
+                    continue;
+                }
+
+                await HandleAsync(method, id, msg["params"] as JsonObject).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<JsonObject?> ReadAsync()
+        {
+            while (await _input.WaitToReadAsync().ConfigureAwait(false))
+            {
+                if (_input.TryRead(out var msg))
+                {
+                    return msg;
+                }
+            }
+
+            return null;
+        }
+
+        private async Task HandleAsync(string method, JsonNode id, JsonObject? p)
+        {
+            switch (method)
+            {
+                case "initialize":
+                    Reply(id, new JsonObject { ["userAgent"] = "fake-codex/0.175.0", ["codexHome"] = Environment.GetEnvironmentVariable("CODEX_HOME") });
+                    break;
+                case "account/read":
+                    Reply(id, FakeIo.Flag("loggedIn", true)
+                        ? new JsonObject { ["account"] = new JsonObject { ["type"] = "chatgpt", ["email"] = "dev@example.com", ["planType"] = "plus" } }
+                        : new JsonObject { ["account"] = null, ["requiresOpenaiAuth"] = true });
+                    break;
+                case "model/list":
+                    Reply(id, new JsonObject
+                    {
+                        ["data"] = new JsonArray(
+                            new JsonObject { ["id"] = "gpt-6.2-sol", ["displayName"] = "GPT-6.2 Sol", ["isDefault"] = true },
+                            new JsonObject { ["id"] = "gpt-6.2-mini", ["displayName"] = "GPT-6.2 Mini", ["isDefault"] = false }),
+                    });
+                    break;
+                case "windowsSandbox/readiness":
+                    Reply(id, new JsonObject { ["status"] = FakeIo.Setting("sandbox") ?? "ready" });
+                    break;
+                case "account/rateLimits/read":
+                    Reply(id, new JsonObject { ["rateLimits"] = new JsonObject { ["primary"] = new JsonObject { ["usedPercent"] = 12, ["windowDurationMins"] = 300 } } });
+                    break;
+                case "thread/start":
+                case "thread/resume":
+                    _threadId = p?["threadId"]?.GetValue<string>() ?? Guid.NewGuid().ToString();
+                    _developerInstructions = p?["developerInstructions"]?.GetValue<string>();
+                    Reply(id, new JsonObject
+                    {
+                        ["thread"] = new JsonObject { ["id"] = _threadId },
+                        ["model"] = p?["model"]?.GetValue<string>(),
+                        ["sandbox"] = new JsonObject { ["type"] = p?["sandbox"]?.GetValue<string>() },
+                    });
+                    break;
+                case "turn/start":
+                    await TurnAsync(id, p).ConfigureAwait(false);
+                    break;
+                default:
+                    FakeIo.Send(new JsonObject { ["id"] = id, ["error"] = new JsonObject { ["code"] = -32601, ["message"] = "unknown method " + method } });
+                    break;
+            }
+        }
+
+        private async Task TurnAsync(JsonNode id, JsonObject? p)
+        {
+            var prompt = string.Join("\n", (p?["input"] as JsonArray ?? []).OfType<JsonObject>().Select(i => i["text"]?.GetValue<string>() ?? ""));
+            var scenario = FakeIo.Scenario((_developerInstructions ?? "") + "\n" + prompt);
+            var turnId = Guid.NewGuid().ToString();
+            Reply(id, new JsonObject { ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = "inProgress" } });
+            Notify("turn/started", new JsonObject { ["threadId"] = _threadId, ["turn"] = new JsonObject { ["id"] = turnId } });
+
+            var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
+            if (FakeIo.Directive(prompt, "approval") is { } command)
+            {
+                var decision = await AskApprovalAsync(turnId, command).ConfigureAwait(false);
+                if (decision is null)
+                {
+                    Completed(turnId, "interrupted", "");
+                    return;
+                }
+
+                var accepted = decision is "accept" or "acceptForSession";
+                if (accepted)
+                {
+                    var itemId = "exec-" + Guid.NewGuid().ToString("N")[..8];
+                    Notify("item/started", new JsonObject
+                    {
+                        ["threadId"] = _threadId,
+                        ["turnId"] = turnId,
+                        ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = itemId, ["command"] = command, ["status"] = "inProgress" },
+                    });
+                    Notify("item/completed", new JsonObject
+                    {
+                        ["threadId"] = _threadId,
+                        ["turnId"] = turnId,
+                        ["item"] = new JsonObject
+                        {
+                            ["type"] = "commandExecution",
+                            ["id"] = itemId,
+                            ["command"] = command,
+                            ["status"] = "completed",
+                            ["aggregatedOutput"] = "ok",
+                            ["exitCode"] = 0,
+                        },
+                    });
+                }
+
+                reply = accepted ? "ran " + command : "denied " + command;
+            }
+
+            FakeIo.WriteFiles(scenario);
+            var slow = prompt.Contains("[slow]", StringComparison.Ordinal);
+            var messageId = "msg_" + Guid.NewGuid().ToString("N")[..10];
+            var sent = new System.Text.StringBuilder();
+            var text = slow ? string.Concat(Enumerable.Repeat(reply + " ", 30)) : reply;
+            foreach (var chunk in FakeIo.Chunks(text, slow ? 8 : 16))
+            {
+                if (slow)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    var control = Control(turnId);
+                    if (control == "interrupt")
+                    {
+                        Completed(turnId, "interrupted", sent.ToString(), messageId);
+                        return;
+                    }
+
+                    if (control is { } steer && steer.StartsWith("steer:", StringComparison.Ordinal))
+                    {
+                        // Steering lands in the running turn: the final answer reflects it.
+                        sent.Clear();
+                        sent.Append("STEERED: ").Append(steer["steer:".Length..]);
+                        Delta(turnId, messageId, sent.ToString());
+                        Completed(turnId, "completed", sent.ToString(), messageId);
+                        return;
+                    }
+                }
+
+                sent.Append(chunk);
+                Delta(turnId, messageId, chunk);
+            }
+
+            var final = scenario?["structured"] is { } structured ? structured.ToJsonString() : sent.ToString();
+            Notify("thread/tokenUsage/updated", new JsonObject
+            {
+                ["threadId"] = _threadId,
+                ["turnId"] = turnId,
+                ["tokenUsage"] = new JsonObject
+                {
+                    ["total"] = new JsonObject { ["inputTokens"] = 100, ["outputTokens"] = final.Length / 4, ["cachedInputTokens"] = 0 },
+                    ["last"] = new JsonObject { ["inputTokens"] = 100, ["outputTokens"] = final.Length / 4, ["cachedInputTokens"] = 0 },
+                },
+            });
+            Completed(turnId, "completed", final, messageId);
+        }
+
+        /// <summary>Handles turn/interrupt and turn/steer that arrive while streaming; other requests wait.</summary>
+        private string? Control(string turnId)
+        {
+            while (_input.TryRead(out var msg))
+            {
+                var method = msg["method"]?.GetValue<string>();
+                var id = msg["id"]?.DeepClone();
+                if (method == "turn/interrupt" && id is not null)
+                {
+                    Reply(id, []);
+                    return "interrupt";
+                }
+
+                if (method == "turn/steer" && id is not null)
+                {
+                    Reply(id, new JsonObject { ["turnId"] = turnId });
+                    var text = string.Join("\n", (msg["params"]?["input"] as JsonArray ?? []).OfType<JsonObject>().Select(i => i["text"]?.GetValue<string>() ?? ""));
+                    return "steer:" + text;
+                }
+
+                _pending.Enqueue(msg);
+            }
+
+            return null;
+        }
+
+        private async Task<string?> AskApprovalAsync(string turnId, string command)
+        {
+            var requestId = _serverRequest++;
+            FakeIo.Send(new JsonObject
+            {
+                ["method"] = "item/commandExecution/requestApproval",
+                ["id"] = requestId,
+                ["params"] = new JsonObject
+                {
+                    ["kind"] = "command",
+                    ["threadId"] = _threadId,
+                    ["turnId"] = turnId,
+                    ["itemId"] = "exec-" + requestId,
+                    ["command"] = command,
+                    ["cwd"] = Environment.CurrentDirectory,
+                    ["availableDecisions"] = new JsonArray("accept", "acceptForSession", "decline", "cancel"),
+                },
+            });
+            while (await ReadAsync().ConfigureAwait(false) is { } msg)
+            {
+                if (msg["method"] is null && msg["id"] is JsonValue v && v.TryGetValue<int>(out var rid) && rid == requestId)
+                {
+                    return msg["result"]?["decision"]?.GetValue<string>() ?? "decline";
+                }
+
+                if (msg["method"]?.GetValue<string>() == "turn/interrupt" && msg["id"] is { } iid)
+                {
+                    Reply(iid.DeepClone(), []);
+                    return null;
+                }
+
+                _pending.Enqueue(msg);
+            }
+
+            return null;
+        }
+
+        private void Delta(string turnId, string itemId, string delta) =>
+            Notify("item/agentMessage/delta", new JsonObject { ["threadId"] = _threadId, ["turnId"] = turnId, ["itemId"] = itemId, ["delta"] = delta });
+
+        private void Completed(string turnId, string status, string text, string? itemId = null)
+        {
+            if (itemId is not null)
+            {
+                Notify("item/completed", new JsonObject
+                {
+                    ["threadId"] = _threadId,
+                    ["turnId"] = turnId,
+                    ["item"] = new JsonObject { ["type"] = "agentMessage", ["id"] = itemId, ["text"] = text },
+                });
+            }
+
+            Notify("turn/completed", new JsonObject
+            {
+                ["threadId"] = _threadId,
+                ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = status, ["error"] = null },
+            });
+        }
+
+        private static void Reply(JsonNode id, JsonObject result) => FakeIo.Send(new JsonObject { ["id"] = id, ["result"] = result });
+
+        private static void Notify(string method, JsonObject p) => FakeIo.Send(new JsonObject { ["method"] = method, ["params"] = p });
+    }
+}

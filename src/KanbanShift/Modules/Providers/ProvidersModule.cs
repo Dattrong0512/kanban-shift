@@ -1,16 +1,104 @@
 using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace KanbanShift.Modules.Providers;
 
+public sealed record ProviderPathRequest(string? Path);
+
+public sealed record AddProfileRequest(string? Name, ProfileAuthMode? AuthMode, string? ApiKey, string? DefaultModel);
+
+public sealed record UpdateProfileRequest(string? DefaultModel, bool? IsDefault);
+
 public sealed class ProvidersModule : IAppModule
 {
-    public void ConfigureServices(IServiceCollection services) => services.AddSingleton<ProvidersFacade>();
+    public void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<ProvidersFacade>();
+        services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
+        services.AddSingleton<ProviderService>();
+        services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
+    }
 
-    public void MapEndpoints(IEndpointRouteBuilder api) =>
-        api.MapGet("/providers", async (ProvidersFacade providers, CancellationToken ct) => Results.Ok(await providers.DetectAsync(ct).ConfigureAwait(false)));
+    public void MapEndpoints(IEndpointRouteBuilder api)
+    {
+        var g = api.MapGroup("/providers");
+        g.MapGet("", (ProviderService s, CancellationToken ct) => Run(() => s.ListAsync(ct)));
+        g.MapPost("/{kind}/refresh", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, k => s.RefreshAsync(k, ct)));
+        g.MapPut("/{kind}/path", (string kind, ProviderPathRequest body, ProviderService s, CancellationToken ct) =>
+            WithKind(kind, k => s.SetPathAsync(k, body.Path, ct)));
+        g.MapPost("/{kind}/login", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, async k =>
+        {
+            await s.OpenLoginAsync(k, ct).ConfigureAwait(false);
+            return new
+            {
+                opened = true,
+            };
+        }));
+        g.MapPost("/{kind}/profiles", (string kind, AddProfileRequest body, ProviderService s, CancellationToken ct) =>
+            WithKind(kind, k => s.AddProfileAsync(k, body.Name, body.AuthMode ?? ProfileAuthMode.Subscription, body.ApiKey, body.DefaultModel, ct)));
+
+        var profiles = api.MapGroup("/provider-profiles");
+        profiles.MapPut("/{id}", async (string id, UpdateProfileRequest body, ProviderService s, CancellationToken ct) =>
+        {
+            try
+            {
+                return await s.UpdateProfileAsync(id, body.DefaultModel, body.IsDefault, ct).ConfigureAwait(false) is { } p ? Results.Ok(p) : NotFound();
+            }
+            catch (ProviderException ex)
+            {
+                return Error(ex);
+            }
+        });
+        profiles.MapDelete("/{id}", async (string id, ProviderService s, CancellationToken ct) =>
+        {
+            try
+            {
+                return await s.DeleteProfileAsync(id, ct).ConfigureAwait(false) ? Results.NoContent() : NotFound();
+            }
+            catch (ProviderException ex)
+            {
+                return Error(ex);
+            }
+        });
+    }
+
+    private static Task<IResult> WithKind<T>(string kind, Func<ProviderKind, Task<T>> action)
+    {
+        if (!ProviderCatalog.TryParse(kind, out var k))
+        {
+            return Task.FromResult(NotFound());
+        }
+
+        return Run(() => action(k));
+    }
+
+    private static async Task<IResult> Run<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return Results.Ok(await action().ConfigureAwait(false));
+        }
+        catch (ProviderException ex)
+        {
+            return Error(ex);
+        }
+    }
+
+    private static IResult NotFound() => Results.Json(new
+    {
+        error = "Not found.",
+        code = "not_found",
+    }, statusCode: StatusCodes.Status404NotFound);
+
+    private static IResult Error(ProviderException ex) => Results.Json(new
+    {
+        error = ex.Message,
+        code = ex.Code,
+    }, statusCode: ex.Code is "not_installed" or "default_profile" or "duplicate" ? StatusCodes.Status409Conflict : StatusCodes.Status400BadRequest);
 }

@@ -1,0 +1,591 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Dapper;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Credentials;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Providers.Codex;
+using KanbanShift.Modules.Providers.Contracts;
+using Microsoft.Extensions.Logging;
+
+namespace KanbanShift.Modules.Providers;
+
+/// <summary>
+/// Detection, login state and profiles (D4, D5). Login state comes from the CLIs' own commands (claude auth status,
+/// codex app-server account/read) run with the allowlisted environment; credential files are never read.
+/// </summary>
+internal sealed partial class ProviderService(
+    SqliteDatabase db,
+    OutboxSignal outbox,
+    ProcessLauncher launcher,
+    CredentialStore credentials,
+    ITerminalLauncher terminal,
+    AppPaths paths,
+    SecretRedactor redactor,
+    TimeProvider time,
+    ILogger<ProviderService> log) : IProviderRegistry, IDisposable
+{
+    public const string ApiKeyKind = "provider-key";
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status";
+    private const string ProfileColumns = "id, provider_kind, name, auth_mode, credential_ref, default_model, is_default";
+
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+
+    private sealed record ProviderRow(
+        string Kind,
+        string? Executable_Path,
+        string? Path_Override,
+        string? Version,
+        long? Detected_At,
+        string Auth_State,
+        string? Auth_Method,
+        string? Auth_Plan,
+        string? Auth_Account,
+        string? Auth_Detail,
+        long? Auth_Checked_At,
+        string Models_Json,
+        string? Sandbox_Status);
+
+    private sealed record ProfileRow(string Id, string Provider_Kind, string Name, string Auth_Mode, string? Credential_Ref, string? Default_Model,
+        long Is_Default);
+
+    private sealed record Detection(string? Path, string? Version, AuthState Auth, string? Method, string? Plan, string? Account, string? Detail,
+        IReadOnlyList<ModelDto> Models, string? Sandbox);
+
+    // ---------------------------------------------------------------- queries
+
+    public async Task<IReadOnlyList<ProviderStatusDto>> ListAsync(CancellationToken ct = default)
+    {
+        await EnsureProfilesAsync(ct).ConfigureAwait(false);
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var rows = (await c.QueryAsync<ProviderRow>(new CommandDefinition("SELECT " + ProviderColumns + " FROM providers", cancellationToken: ct)).ConfigureAwait(false))
+            .ToDictionary(r => r.Kind);
+        var profiles = (await c.QueryAsync<ProfileRow>(new CommandDefinition("SELECT " + ProfileColumns + " FROM provider_profiles ORDER BY created_at", cancellationToken: ct))
+            .ConfigureAwait(false)).ToList();
+        return [.. ProviderCatalog.All.Select(k => ToDto(k, rows.GetValueOrDefault(ProviderCatalog.Db(k)), profiles))];
+    }
+
+    public async Task<ProviderStatusDto> GetAsync(ProviderKind kind, CancellationToken ct = default) =>
+        (await ListAsync(ct).ConfigureAwait(false)).Single(p => p.Kind == kind);
+
+    // ---------------------------------------------------------------- detection
+
+    public async Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var current = await ReadRowAsync(kind, ct).ConfigureAwait(false);
+            var path = ProviderLocator.Find(kind, current?.Path_Override);
+            var detection = path is null
+                ? new Detection(null, null, AuthState.Unknown, null, null, null,
+                    current?.Path_Override is null ? "Not installed." : "The configured executable does not exist.", [], null)
+                : kind == ProviderKind.ClaudeCode
+                    ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
+                    : await DetectCodexAsync(path, ct).ConfigureAwait(false);
+            await SaveDetectionAsync(kind, detection, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+
+        return await GetAsync(kind, ct).ConfigureAwait(false);
+    }
+
+    private async Task<Detection> DetectClaudeAsync(string exe, CancellationToken ct)
+    {
+        var cwd = Path.GetTempPath();
+        var version = await RunAsync(exe, ["--version"], cwd, null, ct).ConfigureAwait(false);
+        var ver = ParseVersion(version.Stdout);
+        var status = await RunAsync(exe, ["auth", "status"], cwd, null, ct).ConfigureAwait(false);
+        AuthState auth;
+        string? method = null;
+        string? plan = null;
+        string? account = null;
+        string? detail = null;
+        try
+        {
+            var json = JsonNode.Parse(status.Stdout.Trim()) as JsonObject;
+            var loggedIn = json?["loggedIn"]?.GetValue<bool>() == true;
+            auth = loggedIn ? AuthState.LoggedIn : AuthState.LoggedOut;
+            method = json?["authMethod"]?.GetValue<string>();
+            plan = json?["subscriptionType"]?.GetValue<string>();
+            account = json?["email"]?.GetValue<string>();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            auth = AuthState.Unknown;
+            detail = status.TimedOut ? "claude auth status timed out." : "Could not read claude auth status.";
+        }
+
+        var models = await ClaudeModelsAsync(exe, cwd, ct).ConfigureAwait(false);
+        return new Detection(exe, ver, auth, method, plan, account, detail, models, null);
+    }
+
+    /// <summary>PoC-Claude F5: the initialize control request lists models without calling a model.</summary>
+    private async Task<IReadOnlyList<ModelDto>> ClaudeModelsAsync(string exe, string cwd, CancellationToken ct)
+    {
+        try
+        {
+            await using var p = await launcher.StartAsync(new ProcessSpec(exe,
+                ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", ""], cwd, "probe"), ct)
+                .ConfigureAwait(false);
+            await p.Process.StandardInput.WriteLineAsync("""{"type":"control_request","request_id":"ks-init","request":{"subtype":"initialize"}}""")
+                .ConfigureAwait(false);
+            await p.Process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(ProbeTimeout);
+            while (await p.Process.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false) is { } line)
+            {
+                if (!line.Contains("\"control_response\"", StringComparison.Ordinal) || !line.Contains("ks-init", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var models = JsonNode.Parse(line)?["response"]?["response"]?["models"] as JsonArray ?? [];
+                var list = models.OfType<JsonObject>()
+                    .Select((m, i) => new ModelDto(m["value"]?.GetValue<string>() ?? "", m["displayName"]?.GetValue<string>() ?? m["value"]?.GetValue<string>() ?? "",
+                        i == 0))
+                    .Where(m => m.Id.Length > 0)
+                    .ToList();
+                p.Process.StandardInput.Close();
+                return list;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException or InvalidOperationException
+                                       or System.ComponentModel.Win32Exception)
+        {
+            log.LogInformation("Claude Code initialize probe failed: {Type}", ex.GetType().Name);
+        }
+
+        return [];
+    }
+
+    private async Task<Detection> DetectCodexAsync(string exe, CancellationToken ct)
+    {
+        var home = EnsureCodexHome();
+        var cwd = Path.GetTempPath();
+        var version = await RunAsync(exe, ["--version"], cwd, new Dictionary<string, string> { ["CODEX_HOME"] = home }, ct).ConfigureAwait(false);
+        var ver = ParseVersion(version.Stdout);
+        try
+        {
+            await using var rpc = await CodexRpc.StartAsync(launcher, exe, home, cwd, null, null, ct).ConfigureAwait(false);
+            await rpc.InitializeAsync(ct).ConfigureAwait(false);
+            var account = await rpc.RequestAsync("account/read", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
+            var models = await rpc.RequestAsync("model/list", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
+            string? sandbox = null;
+            try
+            {
+                var readiness = await rpc.RequestAsync("windowsSandbox/readiness", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
+                sandbox = readiness?["status"]?.GetValue<string>();
+            }
+            catch (CodexRpcException)
+            {
+                sandbox = "unknown";
+            }
+
+            var acc = account?["account"] as JsonObject;
+            var list = (models?["data"] as JsonArray ?? []).OfType<JsonObject>()
+                .Select(m => new ModelDto(m["id"]?.GetValue<string>() ?? m["model"]?.GetValue<string>() ?? "",
+                    m["displayName"]?.GetValue<string>() ?? m["id"]?.GetValue<string>() ?? "", m["isDefault"]?.GetValue<bool>() == true))
+                .Where(m => m.Id.Length > 0)
+                .ToList();
+            return new Detection(exe, ver, acc is null ? AuthState.LoggedOut : AuthState.LoggedIn, acc?["type"]?.GetValue<string>(),
+                acc?["planType"]?.GetValue<string>(), acc?["email"]?.GetValue<string>(),
+                acc is null ? "Not signed in for KanbanShift's isolated Codex home." : null, list, sandbox);
+        }
+        catch (Exception ex) when (ex is CodexRpcException or TimeoutException or IOException or InvalidOperationException
+                                       or System.ComponentModel.Win32Exception)
+        {
+            log.LogWarning("Codex app-server probe failed: {Message}", redactor.Redact(ex.Message));
+            return new Detection(exe, ver, AuthState.Unknown, null, null, null, "codex app-server did not answer: " + redactor.Redact(ex.Message), [],
+                null);
+        }
+    }
+
+    /// <summary>PoC-Codex F6/F7: notify off and the unelevated Windows sandbox (otherwise sandboxing silently fails open).</summary>
+    public string EnsureCodexHome()
+    {
+        var home = ProviderCatalog.CodexHome(paths);
+        Directory.CreateDirectory(home);
+        var config = Path.Combine(home, "config.toml");
+        const string Content = """
+            # Generated by KanbanShift — rewritten on every start. Do not edit.
+            # KanbanShift runs Codex in this isolated home so your own hooks, skills and MCP servers never reach its sessions.
+            notify = []
+
+            [windows]
+            sandbox = "unelevated"
+
+            """;
+        if (!File.Exists(config) || File.ReadAllText(config) != Content)
+        {
+            File.WriteAllText(config, Content);
+        }
+
+        return home;
+    }
+
+    private Task<CommandOutput> RunAsync(string exe, string[] args, string cwd, IReadOnlyDictionary<string, string>? env, CancellationToken ct) =>
+        launcher.RunToEndAsync(new ProcessSpec(exe, args, cwd, "probe", env), ProbeTimeout, ct);
+
+    private async Task SaveDetectionAsync(ProviderKind kind, Detection d, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO providers(kind, executable_path, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail,
+                                      auth_checked_at, models_json, sandbox_status)
+                VALUES (@kind, @path, @version, @at, @state, @method, @plan, @account, @detail, @at, @models, @sandbox)
+                ON CONFLICT(kind) DO UPDATE SET executable_path = excluded.executable_path, version = excluded.version,
+                    detected_at = excluded.detected_at, auth_state = excluded.auth_state, auth_method = excluded.auth_method,
+                    auth_plan = excluded.auth_plan, auth_account = excluded.auth_account, auth_detail = excluded.auth_detail,
+                    auth_checked_at = excluded.auth_checked_at, models_json = excluded.models_json, sandbox_status = excluded.sandbox_status
+                """, new
+                {
+                    kind = ProviderCatalog.Db(kind),
+                    path = d.Path,
+                    version = d.Version,
+                    at = now.ToUnixTimeMilliseconds(),
+                    state = StateDb(d.Auth),
+                    method = d.Method,
+                    plan = d.Plan,
+                    account = d.Account,
+                    detail = d.Detail,
+                    models = JsonSerializer.Serialize(d.Models, Json),
+                    sandbox = d.Sandbox,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
+            {
+                kind = ProviderCatalog.Db(kind),
+            }, at: now), ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        outbox.Notify();
+    }
+
+    public async Task MarkAuthExpiredAsync(ProviderKind kind, string detail, CancellationToken ct = default)
+    {
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE providers SET auth_state = 'expired', auth_detail = @detail, auth_checked_at = @at WHERE kind = @kind", new
+                {
+                    kind = ProviderCatalog.Db(kind),
+                    detail = redactor.Redact(detail),
+                    at = time.GetUtcNow().ToUnixTimeMilliseconds(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
+            {
+                kind = ProviderCatalog.Db(kind),
+            }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        outbox.Notify();
+    }
+
+    // ---------------------------------------------------------------- settings & login
+
+    public async Task<ProviderStatusDto> SetPathAsync(ProviderKind kind, string? path, CancellationToken ct = default)
+    {
+        string? normalized = null;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            try
+            {
+                normalized = Path.GetFullPath(path.Trim().Trim('"'));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                throw new ProviderException("invalid_path", "That is not a valid Windows path.");
+            }
+
+            if (!File.Exists(normalized) || !normalized.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ProviderException("invalid_path", "Choose the provider's .exe file.");
+            }
+        }
+
+        await db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO providers(kind, path_override) VALUES (@kind, @path)
+            ON CONFLICT(kind) DO UPDATE SET path_override = excluded.path_override
+            """, new
+            {
+                kind = ProviderCatalog.Db(kind),
+                path = normalized,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false), ct).ConfigureAwait(false);
+        return await RefreshAsync(kind, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>D5: opens a console running the provider's official login command; KanbanShift never sees the credentials.</summary>
+    public async Task OpenLoginAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        var status = await GetAsync(kind, ct).ConfigureAwait(false);
+        if (!status.Installed || status.ExecutablePath is null)
+        {
+            throw new ProviderException("not_installed", $"{status.DisplayName} is not installed. {status.InstallHint}");
+        }
+
+        if (kind == ProviderKind.ClaudeCode)
+        {
+            terminal.Open("Claude Code login", status.ExecutablePath, ["auth", "login"]);
+        }
+        else
+        {
+            terminal.Open("Codex login (KanbanShift)", status.ExecutablePath, ["login"], new Dictionary<string, string> { ["CODEX_HOME"] = EnsureCodexHome() });
+        }
+    }
+
+    // ---------------------------------------------------------------- profiles
+
+    public async Task<ProfileDto> AddProfileAsync(ProviderKind kind, string? name, ProfileAuthMode mode, string? apiKey, string? defaultModel,
+        CancellationToken ct = default)
+    {
+        name = (name ?? "").Trim();
+        if (name.Length is 0 or > 60)
+        {
+            throw new ProviderException("invalid_name", "Give the profile a name (up to 60 characters).");
+        }
+
+        if (mode == ProfileAuthMode.ApiKey)
+        {
+            if (kind == ProviderKind.Codex)
+            {
+                // PoC-Codex #2: an API key in the environment does not switch the Codex account.
+                throw new ProviderException("unsupported", "Codex uses its own login. Sign in with an API key via `codex login --with-api-key` in KanbanShift's Codex home.");
+            }
+
+            apiKey = apiKey?.Trim();
+            if (string.IsNullOrEmpty(apiKey) || apiKey.Length > 400 || apiKey.Any(char.IsWhiteSpace))
+            {
+                throw new ProviderException("invalid_key", "Paste the API key for this profile.");
+            }
+        }
+
+        await EnsureProfilesAsync(ct).ConfigureAwait(false);
+        var id = Ulid.NewUlid(time.GetUtcNow());
+        string? reference = null;
+        if (mode == ProfileAuthMode.ApiKey)
+        {
+            redactor.Register(apiKey);
+            credentials.Write(ApiKeyKind, id, apiKey!);
+            reference = credentials.Target(ApiKeyKind, id);
+        }
+
+        try
+        {
+            await db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO provider_profiles(id, provider_kind, name, auth_mode, credential_ref, default_model, is_default, created_at)
+                VALUES (@id, @kind, @name, @mode, @reference, @model, 0, @at)
+                """, new
+                {
+                    id,
+                    kind = ProviderCatalog.Db(kind),
+                    name,
+                    mode = mode == ProfileAuthMode.ApiKey ? "apiKey" : "subscription",
+                    reference,
+                    model = string.IsNullOrWhiteSpace(defaultModel) ? null : defaultModel.Trim(),
+                    at = time.GetUtcNow().ToUnixTimeMilliseconds(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            credentials.Delete(ApiKeyKind, id);
+            throw new ProviderException("duplicate", "A profile with this name already exists.");
+        }
+
+        return (await GetAsync(kind, ct).ConfigureAwait(false)).Profiles.Single(p => p.Id == id);
+    }
+
+    public async Task<ProfileDto?> UpdateProfileAsync(string id, string? defaultModel, bool? makeDefault, CancellationToken ct = default)
+    {
+        var row = await ReadProfileAsync(id, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            return null;
+        }
+
+        await db.WriteAsync(async (c, tx) =>
+        {
+            if (defaultModel is not null)
+            {
+                await c.ExecuteAsync(new CommandDefinition("UPDATE provider_profiles SET default_model = @model WHERE id = @id", new
+                {
+                    id,
+                    model = defaultModel.Trim().Length == 0 ? null : defaultModel.Trim(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            }
+
+            if (makeDefault == true)
+            {
+                await c.ExecuteAsync(new CommandDefinition("UPDATE provider_profiles SET is_default = 0 WHERE provider_kind = @kind", new
+                {
+                    kind = row.Provider_Kind,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition("UPDATE provider_profiles SET is_default = 1 WHERE id = @id", new
+                {
+                    id,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            }
+        }, ct).ConfigureAwait(false);
+        return (await GetAsync(ProviderCatalog.FromDb(row.Provider_Kind), ct).ConfigureAwait(false)).Profiles.Single(p => p.Id == id);
+    }
+
+    public async Task<bool> DeleteProfileAsync(string id, CancellationToken ct = default)
+    {
+        var row = await ReadProfileAsync(id, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            return false;
+        }
+
+        if (row.Is_Default == 1)
+        {
+            throw new ProviderException("default_profile", "Make another profile the default before removing this one.");
+        }
+
+        await db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition("DELETE FROM provider_profiles WHERE id = @id", new
+        {
+            id,
+        }, tx, cancellationToken: ct)).ConfigureAwait(false), ct).ConfigureAwait(false);
+        credentials.Delete(ApiKeyKind, id);
+        return true;
+    }
+
+    public async Task<ResolvedProfile> ResolveAsync(ProviderKind kind, string? profileId, CancellationToken ct = default)
+    {
+        await EnsureProfilesAsync(ct).ConfigureAwait(false);
+        var status = await GetAsync(kind, ct).ConfigureAwait(false);
+        if (status.ExecutablePath is null)
+        {
+            status = await RefreshAsync(kind, ct).ConfigureAwait(false);
+        }
+
+        if (!status.Installed || status.ExecutablePath is null)
+        {
+            throw new ProviderException("not_installed", $"{status.DisplayName} is not installed. {status.InstallHint}");
+        }
+
+        var profile = profileId is null ? status.Profiles.Single(p => p.IsDefault) : status.Profiles.FirstOrDefault(p => p.Id == profileId)
+            ?? throw new ProviderException("unknown_profile", "That provider profile no longer exists.");
+        string? key = null;
+        if (profile.AuthMode == ProfileAuthMode.ApiKey)
+        {
+            key = credentials.Read(ApiKeyKind, profile.Id) ?? throw new ProviderException("missing_key", "The API key of this profile is missing. Add it again.");
+            redactor.Register(key);
+        }
+
+        var model = profile.DefaultModel ?? status.Models.FirstOrDefault(m => m.IsDefault)?.Id ?? (status.Models.Count > 0 ? status.Models[0].Id : null);
+        return new ResolvedProfile(kind, status.ExecutablePath, profile.Id, profile.AuthMode, key, model,
+            kind == ProviderKind.Codex ? EnsureCodexHome() : null);
+    }
+
+    public void Dispose() => _refreshGate.Dispose();
+
+    // ---------------------------------------------------------------- internals
+
+    /// <summary>Every provider always has a default "Subscription" profile (the CLI's own login).</summary>
+    private Task EnsureProfilesAsync(CancellationToken ct) =>
+        db.WriteAsync(async (c, tx) =>
+        {
+            foreach (var kind in ProviderCatalog.All)
+            {
+                var exists = await c.ExecuteScalarAsync<long>(new CommandDefinition(
+                    "SELECT COUNT(*) FROM provider_profiles WHERE provider_kind = @kind", new
+                    {
+                        kind = ProviderCatalog.Db(kind),
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (exists == 0)
+                {
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        INSERT INTO provider_profiles(id, provider_kind, name, auth_mode, is_default, created_at)
+                        VALUES (@id, @kind, 'Subscription', 'subscription', 1, @at)
+                        """, new
+                        {
+                            id = Ulid.NewUlid(time.GetUtcNow()),
+                            kind = ProviderCatalog.Db(kind),
+                            at = time.GetUtcNow().ToUnixTimeMilliseconds(),
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                }
+            }
+        }, ct);
+
+    private async Task<ProviderRow?> ReadRowAsync(ProviderKind kind, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QuerySingleOrDefaultAsync<ProviderRow>(new CommandDefinition("SELECT " + ProviderColumns + " FROM providers WHERE kind = @kind", new
+        {
+            kind = ProviderCatalog.Db(kind),
+        }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
+    private async Task<ProfileRow?> ReadProfileAsync(string id, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QuerySingleOrDefaultAsync<ProfileRow>(new CommandDefinition("SELECT " + ProfileColumns + " FROM provider_profiles WHERE id = @id", new
+        {
+            id,
+        }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
+    private ProviderStatusDto ToDto(ProviderKind kind, ProviderRow? row, List<ProfileRow> profiles)
+    {
+        var verified = ProviderCatalog.VerifiedVersion(kind);
+        var models = row is null ? [] : JsonSerializer.Deserialize<List<ModelDto>>(row.Models_Json, Json) ?? [];
+        return new ProviderStatusDto(
+            kind,
+            ProviderCatalog.DisplayName(kind),
+            row?.Executable_Path is not null,
+            row?.Executable_Path,
+            row?.Path_Override is not null,
+            row?.Version,
+            verified,
+            row?.Version == verified,
+            new ProviderAuthDto(StateOf(row?.Auth_State), row?.Auth_Method, row?.Auth_Plan, row?.Auth_Account, row?.Auth_Detail, row?.Auth_Checked_At),
+            models,
+            [.. profiles.Where(p => p.Provider_Kind == ProviderCatalog.Db(kind)).Select(p => new ProfileDto(
+                p.Id,
+                kind,
+                p.Name,
+                p.Auth_Mode == "apiKey" ? ProfileAuthMode.ApiKey : ProfileAuthMode.Subscription,
+                p.Credential_Ref is not null,
+                p.Default_Model,
+                p.Is_Default == 1))],
+            ProviderCatalog.LoginCommand(kind, paths),
+            ProviderCatalog.InstallHint(kind),
+            row?.Sandbox_Status,
+            row?.Detected_At);
+    }
+
+    private static AuthState StateOf(string? value) => value switch
+    {
+        "loggedIn" => AuthState.LoggedIn,
+        "loggedOut" => AuthState.LoggedOut,
+        "expired" => AuthState.Expired,
+        _ => AuthState.Unknown,
+    };
+
+    private static string StateDb(AuthState state) => state switch
+    {
+        AuthState.LoggedIn => "loggedIn",
+        AuthState.LoggedOut => "loggedOut",
+        AuthState.Expired => "expired",
+        _ => "unknown",
+    };
+
+    private static string? ParseVersion(string output) => VersionRegex().Match(output) is { Success: true } m ? m.Value : null;
+
+    [GeneratedRegex(@"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")]
+    private static partial Regex VersionRegex();
+}

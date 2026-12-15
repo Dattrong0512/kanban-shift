@@ -4,5 +4,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/KanbanShift.Tests/KanbanShift.Tests.csproj" />
+    <Project Path="tests/FakeAgents/Claude/FakeClaude.csproj" />
+    <Project Path="tests/FakeAgents/Codex/FakeCodex.csproj" />
   </Folder>
 </Solution>

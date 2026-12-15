@@ -15,6 +15,8 @@ public sealed record ProcessSpec(
     string? SessionId = null,
     string? WorkspaceId = null);
 
+public sealed record CommandOutput(int? ExitCode, string Stdout, string Stderr, bool TimedOut);
+
 /// <summary>A child process running inside its own session job. Disposing kills the whole tree.</summary>
 public sealed class ManagedProcess : IAsyncDisposable
 {
@@ -165,6 +167,26 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             job.Dispose();
             p?.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>Runs a short command to completion (version/auth probes) inside a job, killing it after <paramref name="timeout"/>.</summary>
+    public async Task<CommandOutput> RunToEndAsync(ProcessSpec spec, TimeSpan timeout, CancellationToken ct = default)
+    {
+        await using var p = await StartAsync(spec with { RedirectStdin = false }, ct).ConfigureAwait(false);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        var stdout = p.Process.StandardOutput.ReadToEndAsync(cts.Token);
+        var stderr = p.Process.StandardError.ReadToEndAsync(cts.Token);
+        try
+        {
+            await p.Process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            return new CommandOutput(p.Process.ExitCode, await stdout.ConfigureAwait(false), await stderr.ConfigureAwait(false), false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            await p.KillAsync().ConfigureAwait(false);
+            return new CommandOutput(null, "", "", true);
         }
     }
 

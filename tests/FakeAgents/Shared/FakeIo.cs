@@ -1,0 +1,163 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+
+namespace FakeAgents;
+
+/// <summary>
+/// Files next to the fake executable control and record its behaviour (tests copy the fake into a private folder):
+/// <c>fake-state.json</c> (login, sandbox), <c>fake-scenario.json</c> (scripted replies), <c>fake-log.jsonl</c> (invocations).
+/// </summary>
+internal static class FakeIo
+{
+    private static readonly Lock WriteLock = new();
+    private static readonly Stream Stdout = Console.OpenStandardOutput();
+
+    public static string Dir => AppContext.BaseDirectory;
+
+    public static JsonObject State()
+    {
+        var path = Path.Combine(Dir, "fake-state.json");
+        return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))!.AsObject() : [];
+    }
+
+    public static bool Flag(string name, bool fallback)
+    {
+        return State()[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+    }
+
+    public static string? Setting(string name)
+    {
+        return State()[name]?.GetValue<string>();
+    }
+
+    /// <summary>Records argv and the names (never values) of the environment variables the fake received.</summary>
+    public static void LogInvocation(string[] args)
+    {
+        var env = Environment.GetEnvironmentVariables().Keys.Cast<string>().Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var entry = new JsonObject
+        {
+            ["args"] = new JsonArray([.. args.Select(a => (JsonNode)JsonValue.Create(a)!)]),
+            ["env"] = new JsonArray([.. env.Select(e => (JsonNode)JsonValue.Create(e)!)]),
+            ["codexHome"] = Environment.GetEnvironmentVariable("CODEX_HOME"),
+            ["cwd"] = Environment.CurrentDirectory,
+        };
+        lock (WriteLock)
+        {
+            File.AppendAllText(Path.Combine(Dir, "fake-log.jsonl"), entry.ToJsonString() + "\n");
+        }
+    }
+
+    public static void Send(JsonNode message)
+    {
+        var bytes = Encoding.UTF8.GetBytes(message.ToJsonString() + "\n");
+        lock (WriteLock)
+        {
+            Stdout.Write(bytes);
+            Stdout.Flush();
+        }
+    }
+
+    /// <summary>Reads stdin lines on a background thread so turns can be interrupted while streaming.</summary>
+    public static ChannelReader<JsonObject> StartReader()
+    {
+        var channel = Channel.CreateUnbounded<JsonObject>();
+        var thread = new Thread(() =>
+        {
+            using var reader = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8);
+            while (reader.ReadLine() is { } line)
+            {
+                if (line.Trim().Length == 0)
+                {
+                    continue;
+                }
+
+                if (JsonNode.Parse(line) is JsonObject obj)
+                {
+                    channel.Writer.TryWrite(obj);
+                }
+            }
+
+            channel.Writer.TryComplete();
+        })
+        {
+            IsBackground = true,
+        };
+        thread.Start();
+        return channel.Reader;
+    }
+
+    /// <summary>The first scripted response whose "match" text occurs in the prompt.</summary>
+    public static JsonObject? Scenario(string prompt)
+    {
+        var path = Path.Combine(Dir, "fake-scenario.json");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        if (root["responses"] is not JsonArray responses)
+        {
+            return null;
+        }
+
+        foreach (var r in responses.OfType<JsonObject>())
+        {
+            var match = r["match"]?.GetValue<string>() ?? "";
+            if (prompt.Contains(match, StringComparison.Ordinal))
+            {
+                return r;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Applies a scenario "writeFiles" map relative to the working directory (simulates code edits).</summary>
+    public static void WriteFiles(JsonObject? scenario)
+    {
+        if (scenario?["writeFiles"] is not JsonObject files)
+        {
+            return;
+        }
+
+        foreach (var (name, content) in files)
+        {
+            var full = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, name));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, content?.GetValue<string>() ?? "");
+        }
+    }
+
+    /// <summary>Text between "[name:" and "]" in the prompt, if present.</summary>
+    public static string? Directive(string prompt, string name)
+    {
+        var start = prompt.IndexOf("[" + name + ":", StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        start += name.Length + 2;
+        var end = prompt.IndexOf(']', start);
+        return end < 0 ? null : prompt[start..end];
+    }
+
+    public static IEnumerable<string> Chunks(string text, int size)
+    {
+        for (var i = 0; i < text.Length; i += size)
+        {
+            yield return text.Substring(i, Math.Min(size, text.Length - i));
+        }
+    }
+
+    public static string? ArgValue(string[] args, string name)
+    {
+        var i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    public static JsonNode? ToNode(object? value) => value is null ? null : JsonSerializer.SerializeToNode(value);
+}

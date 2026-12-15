@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test double for the real codex CLI (built as codex.exe). Speaks the same stdio protocol as the PoC transcripts. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>codex</AssemblyName>
+    <RootNamespace>FakeAgents</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CA1303;CA1305;CA1307;CA1310;CA1515;CA1031;CA2007</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\*.cs" />
+  </ItemGroup>
+</Project>

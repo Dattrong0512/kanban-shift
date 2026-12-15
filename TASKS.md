@@ -53,7 +53,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [ ] AC extraction (D30) — **xong phần parser + ID**: cấu hình nguồn AC theo project (custom field / heading), parser xác định, ID `AC-<n>` ổn định theo hash qua versions; **còn (M5)**: Explain đề xuất khi thiếu → `AwaitingUser` → người dùng xác nhận; chặn Plan khi chưa có AC.
 
 ### Providers & Sessions
-- [ ] Provider adapter: Claude Code, Codex — capability declaration, detect install/login status, Subscription / API Key profile.
+- [ ] Provider adapter: Claude Code, Codex — capability declaration, detect install/login status, Subscription / API Key profile. — **xong M4a** (detect version/login/models/sandbox, CODEX_HOME riêng, profile + API key trong Credential Manager, fake `claude.exe`/`codex.exe` cho test); còn session adapter (M4b).
 - [ ] Subscription safeguards (D5): không có nút đăng nhập trong app (chỉ mở terminal chạy lệnh login chính thức), tối đa 1 session/provider subscription mặc định, hiển thị quota, dừng khi rate limit, Codex `clientInfo` attribution, `Blocked(ProviderPolicy)`.
 - [ ] Permission policy 3 tầng (D15): allowlist/denylist theo project, map sang CLI permission flags, Approval Request UI (once/ticket/project/deny).
 - [ ] Normalized agent event model + `seq` (D18): adapter mapping, delta flush 1s/4KB, SignalR batching 50ms theo group ticket/project, replay `afterSeq`.
@@ -76,7 +76,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] Shell: top bar, left sidebar, resizable right sidebar, status bar.
 - [ ] Kanban board (dnd-kit), ticket card.
 - [ ] Ticket chat (Kandev-inspired): streaming, markdown sanitize, tool calls, terminal output, diff, mode selector, approvals, findings, session selector, scroll persistence.
-- [ ] Provider settings, Jira/MCP settings, project settings.
+- [ ] Provider settings, Jira/MCP settings, project settings. — **Provider settings xong** (Settings → Providers).
 
 ### Test infrastructure (D20)
 - [ ] `fake-agent.exe` (stream-json + app-server JSON-RPC, kịch bản YAML) và fake MCP server.
