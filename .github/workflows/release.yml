@@ -65,6 +65,9 @@ jobs:
           ./tools/release/package.ps1 -Version "${{ steps.v.outputs.version }}" -OutDir dist
           $sha = (Get-FileHash "dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Algorithm SHA256).Hash.ToLower()
           "SHA256=$sha" >> $env:GITHUB_ENV
+      - name: Performance budget
+        shell: pwsh
+        run: ./tools/release/measure.ps1 -Exe "dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Report dist/perf.json
       - name: WinGet manifests
         shell: pwsh
         run: |
