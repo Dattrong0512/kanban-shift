@@ -13,6 +13,8 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | React, React DOM | MIT |
 | @microsoft/signalr | MIT |
 | lucide-react | ISC |
+| @dnd-kit/core, @dnd-kit/accessibility, @dnd-kit/utilities | MIT |
+| tslib (dependency of @dnd-kit) | 0BSD |
 | Tailwind CSS | MIT |
 | @fontsource/ibm-plex-sans, @fontsource/jetbrains-mono (font files) | OFL-1.1 |
 | Transitive npm deps of @microsoft/signalr (fetch-cookie, tough-cookie, ws, eventsource, …) | Unlicense / BSD-3-Clause / MIT |

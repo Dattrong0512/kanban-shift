@@ -67,7 +67,7 @@ describe('Board', () => {
     expect(screen.getByText('3 AC')).toBeInTheDocument()
     expect(screen.getByText('No AC')).toBeInTheDocument()
     expect(screen.getByText('v2')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'PROJ-1 Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: /^PROJ-1 Sign in/ }))
     expect(onSelect).toHaveBeenCalledWith('t1')
   })
 })

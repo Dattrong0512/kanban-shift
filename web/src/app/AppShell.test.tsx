@@ -10,7 +10,7 @@ describe('AppShell', () => {
   it('renders every workflow column and the status bar', () => {
     render(<AppShell connection="connected" system={system} />)
     for (const c of COLUMNS) expect(screen.getByRole('heading', { name: c.label })).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('Connected')
+    expect(screen.getByRole('status', { name: 'Connection' })).toHaveTextContent('Connected')
     expect(screen.getByText('RAM 61 MB')).toBeInTheDocument()
   })
 
@@ -38,7 +38,7 @@ describe('AppShell', () => {
 
   it('shows a non-colour cue when disconnected', () => {
     render(<AppShell connection="reconnecting" system={null} />)
-    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting')
+    expect(screen.getByRole('status', { name: 'Connection' })).toHaveTextContent('Reconnecting')
   })
 })
 

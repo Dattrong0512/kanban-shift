@@ -149,6 +149,19 @@ public static class WorkflowEvents
 }
 
 /// <summary>Public facade of the Workflow module (M5).</summary>
+/// <summary>§17.3: what a board card shows about the ticket's workflow (one query per project, not per card).</summary>
+public sealed record WorkflowCardDto(
+    string TicketId,
+    Column Column,
+    Substate Substate,
+    string? Reason,
+    int Revision,
+    string? Branch,
+    ProviderKind? CodeProvider,
+    string? LastTest,
+    string? LastCodeReview,
+    long UpdatedAt);
+
 public interface IWorkflow
 {
     Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -16,6 +16,9 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Board } from '../features/board/Board'
+import { useWorkflowCards } from '../features/board/useWorkflowCards'
+import { ApiError } from '../lib/api'
+import { dragTicket, type Column } from '../lib/workflow'
 import { ProjectsView } from '../features/projects/ProjectsView'
 import { JiraView } from '../features/jira/JiraView'
 import { ProvidersSettings } from '../features/providers/ProvidersSettings'
@@ -78,19 +81,46 @@ export function AppShell({
   const [panelTab, setPanelTab] = useState<'changes' | 'ticket' | 'workflow' | 'chat'>('changes')
   const git = useGitStatus(currentProject?.id ?? null, realtime)
   const board = useTickets(currentProject?.id ?? null, realtime)
+  const workflows = useWorkflowCards(currentProject?.id ?? null, realtime)
+  const [boardError, setBoardError] = useState<string | null>(null)
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const selectedTicketId = selection && selection.projectId === currentProject?.id ? selection.ticketId : null
   const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
 
-  const openTicket = (ticketId: string) => {
-    if (!currentProject) {
-      return
-    }
+  const projectId = currentProject?.id ?? null
 
-    setSelection({ projectId: currentProject.id, ticketId })
-    setPanelTab('ticket')
-    setPanelOpen(true)
-  }
+  const openTicketTab = useCallback(
+    (ticketId: string, tab: 'ticket' | 'workflow' | 'chat') => {
+      if (!projectId) {
+        return
+      }
+
+      setSelection({ projectId, ticketId })
+      setPanelTab(tab)
+      setPanelOpen(true)
+    },
+    [projectId],
+  )
+
+  const openTicket = useCallback((ticketId: string) => openTicketTab(ticketId, 'ticket'), [openTicketTab])
+  const openChat = useCallback((ticketId: string) => openTicketTab(ticketId, 'chat'), [openTicketTab])
+
+  // Drag-and-drop and "Move to…" both go through the workflow engine; it refuses forward moves (Testing/Code Review are never skipped).
+  const moveTicket = useCallback(
+    (ticketId: string, target: Column) => {
+      const from = workflows.get(ticketId)?.column ?? 'backlog'
+
+      if (from === 'backlog') {
+        // Starting needs the workspace and agent choices (BeforeTicketStart).
+        openTicketTab(ticketId, 'workflow')
+        return
+      }
+
+      setBoardError(null)
+      dragTicket(ticketId, target).catch((e: unknown) => setBoardError(e instanceof ApiError ? e.message : 'Could not move the ticket.'))
+    },
+    [workflows, openTicketTab],
+  )
 
   useEffect(() => applyTheme(theme), [theme])
 
@@ -196,7 +226,26 @@ export function AppShell({
         {/* Main */}
         <main className="min-w-0 flex-1" aria-label={current.label}>
           {view === 'board' ? (
-            <Board tickets={board.tickets} selectedId={selectedTicketId} onSelect={openTicket} />
+            <div className="flex h-full min-h-0 flex-col">
+              {boardError && (
+                <p role="alert" className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12px] text-danger">
+                  {boardError}
+                  <button type="button" onClick={() => setBoardError(null)} className="ml-auto text-muted-foreground hover:text-foreground">
+                    Dismiss
+                  </button>
+                </p>
+              )}
+              <div className="min-h-0 flex-1">
+                <Board
+                  tickets={board.tickets}
+                  workflows={workflows}
+                  selectedId={selectedTicketId}
+                  onSelect={openTicket}
+                  onOpenChat={openChat}
+                  onMove={moveTicket}
+                />
+              </div>
+            </div>
           ) : view === 'tickets' ? (
             <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
           ) : view === 'projects' ? (
@@ -284,7 +333,7 @@ function ConnectionIndicator({ status }: { status: ConnectionStatus }) {
   const Icon = ok ? Wifi : WifiOff
   const text = { connected: 'Connected', connecting: 'Connecting…', reconnecting: 'Reconnecting…', disconnected: 'Disconnected', unauthorized: 'Signed out' }[status]
   return (
-    <span role="status" className={`inline-flex items-center gap-1 ${ok ? 'text-success' : 'text-warning'}`}>
+    <span role="status" aria-label="Connection" className={`inline-flex items-center gap-1 ${ok ? 'text-success' : 'text-warning'}`}>
       <Icon aria-hidden="true" className="size-3.5" />
       {text}
     </span>

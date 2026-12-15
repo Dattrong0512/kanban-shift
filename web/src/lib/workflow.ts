@@ -188,3 +188,29 @@ export const editPlan = (ticketId: string, markdown: string) => api<Workflow>(`$
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 
 export const dragTicket = (ticketId: string, column: Column) => api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: { column } })
+
+/** §17.3: the workflow part of a board card. */
+export interface WorkflowCard {
+  ticketId: string
+  column: Column
+  substate: Substate
+  reason: string | null
+  revision: number
+  branch: string | null
+  codeProvider: ProviderKind | null
+  lastTest: TestResult['status'] | null
+  lastCodeReview: ReviewResult['effective'] | null
+  updatedAt: number
+}
+
+export const listWorkflowCards = (projectId: string) => api<WorkflowCard[]>(`/api/projects/${encodeURIComponent(projectId)}/workflows`)
+
+/** Columns a card may be moved to by hand (the server re-checks): back to an earlier step, or Testing to re-run tests (D7). */
+export function moveTargets(column: Column, substate: Substate | null): Column[] {
+  const index = COLUMNS.findIndex((c) => c.id === column)
+  const back = COLUMNS.slice(0, Math.max(index, 0)).map((c) => c.id)
+  const retest = (column === 'testing' || column === 'codeReview' || column === 'done') && substate !== 'running'
+  // Code Review only ever follows a fresh test run (D27), so re-checking goes through Testing.
+  const backward = back.filter((c) => c !== 'testing' && c !== 'codeReview')
+  return retest ? [...backward, 'testing'] : back
+}

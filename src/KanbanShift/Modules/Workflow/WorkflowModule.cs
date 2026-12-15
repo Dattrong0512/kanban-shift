@@ -53,6 +53,9 @@ public sealed class WorkflowModule : IAppModule
         api.MapDelete("/verification-commands/{id}", async (string id, VerificationCommands commands, CancellationToken ct) =>
             await commands.RemoveAsync(id, ct).ConfigureAwait(false) ? Results.NoContent() : CommandNotFound());
 
+        api.MapGet("/projects/{projectId}/workflows", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
+            Results.Ok(await engine.ListCardsAsync(projectId, ct).ConfigureAwait(false)));
+
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
         g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
