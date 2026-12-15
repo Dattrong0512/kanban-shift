@@ -264,14 +264,21 @@ internal sealed class GitDiffService
 
     private static string? FindRenameSource(string nameStatus, string path)
     {
+        // `-z` records are STATUS\0PATH\0 or, for renames/copies, STATUS\0OLD\0NEW\0; a path starting with "R" is not a status.
         var parts = nameStatus.Split('\0');
+        var i = 0;
 
-        for (var i = 0; i + 2 < parts.Length; i++)
+        while (i < parts.Length && parts[i].Length > 0)
         {
-            if (parts[i].Length > 0 && parts[i][0] == 'R' && parts[i + 2] == path)
+            var status = parts[i];
+            var pair = status[0] is 'R' or 'C';
+
+            if (pair && i + 2 < parts.Length && status[0] == 'R' && parts[i + 2] == path)
             {
                 return parts[i + 1];
             }
+
+            i += pair ? 3 : 2;
         }
 
         return null;

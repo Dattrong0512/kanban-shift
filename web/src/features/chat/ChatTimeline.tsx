@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, CheckCircle2, Clock, Hand, Info, Loader2, ShieldCheck, ShieldX, Wrench, XCircle } from 'lucide-react'
 import { isActive, type SessionDetail } from '../../lib/sessions'
 import { timeline, toolSummary, type ApprovalItem, type ToolItem } from './chatState'
+import { AnsiText } from '../../components/AnsiText'
 import { Markdown } from '../../components/Markdown'
 
 interface Props {
@@ -110,7 +111,7 @@ function ToolRow({ item, live }: { item: ToolItem; live: boolean }) {
           )}
         </summary>
         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-border px-2 py-1 font-mono text-[12px] text-muted-foreground">
-          {item.output ?? 'No output.'}
+          {item.output ? <AnsiText text={item.output} /> : 'No output.'}
         </pre>
       </details>
     </li>

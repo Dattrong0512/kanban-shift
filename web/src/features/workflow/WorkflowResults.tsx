@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Clock, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
 import { columnLabel, type ReviewResult, type StepRun, type TestResult, type Workflow } from '../../lib/workflow'
+import { AnsiText } from '../../components/AnsiText'
 import { Markdown } from '../../components/Markdown'
 
 const EFFECTIVE: Record<ReviewResult['effective'], { icon: LucideIcon; label: string; tone: string }> = {
@@ -156,7 +157,7 @@ function TestRun({ test }: { test: TestResult }) {
                   </summary>
                   <p className="mt-1 truncate font-mono text-muted-foreground">{c.command}</p>
                   <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-card bg-muted p-2 font-mono text-[11px]">
-                    {c.output || '(no output)'}
+                    {c.output ? <AnsiText text={c.output} /> : '(no output)'}
                   </pre>
                 </details>
               </li>

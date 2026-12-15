@@ -62,7 +62,7 @@ Toàn bộ quyết định thiết kế đã chốt nằm ở SPEC mục 0. Bả
 | Dapper | Hỗ trợ (reflection) | Không trimming/AOT | — |
 | `ModelContextProtocol` C# SDK | Client + server Streamable HTTP | ✅ `ModelContextProtocol.Core` 2.4.1: `ClientOAuthOptions` (DCR + PKCE + `ITokenCache`) chạy với Atlassian ([báo cáo](poc/atlassian-mcp.md)) | PoC-AtlassianMCP |
 | Windows Job Object + .NET 11 Process API | P/Invoke (job) + managed (spawn) | ✅ Race đã giải quyết bằng `StartSuspended` → assign → `SafeProcessHandle.Resume()`; `KillOnParentExit`, `InheritedHandles` (API mới .NET 11); `Process.Signal` chỉ có SIGKILL trên Windows → CTRL_BREAK qua `GenerateConsoleCtrlEvent` ([báo cáo](poc/process.md)) | PoC-Process ✅ |
-| Monaco Editor, xterm.js | Bundle local | Monaco worker phải tự host (CSP `worker-src 'self' blob:`) | M6 |
+| ~~Monaco Editor, xterm.js~~ | **Không dùng (M6)** | Cả hai chèn `<style>` lúc chạy, không hỗ trợ CSP nonce → buộc `style-src 'unsafe-inline'`. Chọn giữ CSP chặt (D12): diff side-by-side/unified tự render từ patch, output test qua bộ đọc ANSI riêng (màu → token theme) | M6 ✅ |
 | Claude Code CLI | stream-json in/out, resume, permission, MCP config | Format thay đổi nhanh → contract tests + version matrix | PoC-Claude |
 | Codex CLI | `codex app-server` JSON-RPC | Đánh dấu thử nghiệm ở một số công cụ → kiểm tra ổn định | PoC-Codex |
 | Go | **Không dùng** | Chỉ xem xét lại khi có bằng chứng C# không làm được (vd PTY phức tạp) | — |
@@ -637,7 +637,7 @@ Cấu trúc (lấy cảm hứng cách trình bày của các developer tool, **k
 | **M3 Jira MCP** | McpHub + OAuth/API token, JiraMcpAdapter (search, import, refresh), AC parser + ID ổn định, Jira page UI, FakeMcp |
 | **M4 Providers, Sessions & Chat** | Detection/profiles/auth commands, ClaudeCode + Codex adapters, normalized events + persistence + SignalR replay, permission policy + approvals, MCP Proxy, queue/lease, ticket chat UI, fake-agent + contract tests |
 | **M5 Workflow Engine** | State machine + commands, plans (D16), brief builder (D24), Verification module, Review + gates, retry budgets, chat-driven rework, manual edit detection, crash recovery flows, drag-and-drop → commands |
-| **M6 UI completion** | Ticket card đầy đủ, Plan/Results tabs, findings UI, Monaco diff/editor, xterm output, keyboard nav, light mode, accessibility pass |
+| **M6 UI completion** | Ticket card đầy đủ, Plan/Results tabs, findings UI, diff side-by-side + output ANSI (không Monaco/xterm, giữ CSP chặt), keyboard nav, light mode, accessibility pass |
 | **M7 Release 0.1** | Hardening, security & crash tests, performance budget, release pipeline, internal README tạm |
 
 ### Phase 2 — Complete MVP

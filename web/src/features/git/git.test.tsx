@@ -56,7 +56,7 @@ describe('DiffView', () => {
     expect(screen.getByText('old')).toBeInTheDocument()
     expect(screen.getByText('new')).toBeInTheDocument()
     expect(screen.getByText('−')).toBeInTheDocument()
-    expect(screen.getByText('diff --git a/a.txt b/a.txt').parentElement).toHaveClass('hidden')
+    expect(screen.queryByText(/diff --git/)).not.toBeInTheDocument()
   })
 
   it('explains binary and too-large files', () => {

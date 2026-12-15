@@ -75,6 +75,20 @@ public class GitDiffTests
     }
 
     [Fact]
+    public async Task File_diff_is_not_confused_by_a_renamed_path_starting_with_r()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        await repo.GitAsync("mv", "README.md", "READ.md");
+        repo.Write("src/app.txt", "one\nTWO\nthree\n");
+        var diff = new GitDiffService();
+
+        var edited = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "src/app.txt");
+        Assert.Null(edited.OldPath);
+        Assert.Contains("+TWO", edited.Patch, StringComparison.Ordinal);
+        Assert.Equal("README.md", (await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "READ.md")).OldPath);
+    }
+
+    [Fact]
     public async Task Repository_without_commits_diffs_against_the_empty_tree()
     {
         using var dir = new TempDir();
