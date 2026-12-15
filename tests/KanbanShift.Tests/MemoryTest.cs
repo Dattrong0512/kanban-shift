@@ -81,7 +81,8 @@ public sealed class MemoryTest
         var id = items[0].GetProperty("id").GetString();
         var targetId = items[1].GetProperty("id").GetString();
         await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId = "other" }, HttpStatusCode.Conflict);
-        await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId }, HttpStatusCode.NoContent);
+        await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId, targetRevision = 2 }, HttpStatusCode.Conflict);
+        await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId, targetRevision = 1 }, HttpStatusCode.NoContent);
         var list = await env.Ctx.JsonAsync(HttpMethod.Get, path);
         Assert.Equal(targetId, Assert.Single(list.EnumerateArray()).GetProperty("id").GetString());
     }

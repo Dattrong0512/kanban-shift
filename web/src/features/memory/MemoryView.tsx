@@ -31,6 +31,20 @@ export function MemoryView({ projectId }: { projectId: string }) {
   const [editing, setEditing] = useState<Entry | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [related, setRelated] = useState<{ key: string; matches: Entry[] } | null>(null)
+  const findRelated = async (entry: Entry) => {
+    setBusy(true)
+    setError('')
+    setRelated(null)
+    try {
+      const matches = await api<Entry[]>(path + '/' + entry.id + '/related?revision=' + entry.revision)
+      setRelated({ key: entry.id + '/' + entry.revision, matches })
+    } catch {
+      setError('Could not find related entries.')
+    } finally {
+      setBusy(false)
+    }
+  }
   const [version, setVersion] = useState(0)
   const refresh = useCallback(() => setVersion((v) => v + 1), [])
   useEffect(() => {
@@ -50,11 +64,12 @@ export function MemoryView({ projectId }: { projectId: string }) {
     }
   }, [path, query, version])
 
-  const change = async (action: string, entry?: Entry | null, targetId?: string) => {
+  const change = async (action: string, entry?: Entry | null, target?: Entry) => {
     setBusy(true)
     setError('')
     try {
-      await api(path, { method: 'POST', body: { action, id: entry?.id, revision: entry?.revision ?? 0, body: draft.trim(), targetId } })
+      setRelated(null)
+      await api(path, { method: 'POST', body: { action, id: entry?.id, revision: entry?.revision ?? 0, body: draft.trim(), targetId: target?.id, targetRevision: target?.revision } })
       if (action === 'add' || action === 'edit') {
         setEditing(null)
         setDraft('')
@@ -111,11 +126,14 @@ export function MemoryView({ projectId }: { projectId: string }) {
                   setDraft(entry.body)
                 }}><PencilLine size={14} />Edit</button>
                 {entry.state !== 'archived' && <button className={button} onClick={() => void change('archive', entry)}><Archive size={14} />Archive</button>}
+                {entry.state === 'verified' && <button className={button} onClick={() => void findRelated(entry)}>
+                  <Search size={14} />Find similar
+                </button>}
                 <label className={button}><GitMerge size={14} />
                   <select aria-label="Merge into" className="max-w-44 bg-background" value="" onChange={(e) => {
                     const target = entries.find((m) => m.id === e.target.value)
                     if (target && window.confirm('Archive this entry and transfer its sources to “' + target.body + '”?')) {
-                      void change('merge', entry, target.id)
+                      void change('merge', entry, target)
                     }
                   }}>
                     <option value="">Merge into…</option>
@@ -123,6 +141,17 @@ export function MemoryView({ projectId }: { projectId: string }) {
                   </select>
                 </label>
               </fieldset>
+              {related?.key === entry.id + '/' + entry.revision && <div className="rounded-card bg-muted p-2">
+                <p role="status">{related.matches.length ? 'Similar verified entries' : 'No suggestions. Check embedding settings or verify more entries.'}</p>
+                {related.matches.map((target) => <div className="mt-2 flex items-center justify-between gap-2" key={target.id}>
+                  <p className="break-words">{target.body}</p>
+                  <button disabled={busy} className={button} onClick={() => {
+                    if (window.confirm('Archive this entry and transfer its sources to “' + target.body + '”?')) {
+                      void change('merge', entry, target)
+                    }
+                  }}><GitMerge size={14} />Merge into this</button>
+                </div>)}
+              </div>}
             </article>
           )
         })}

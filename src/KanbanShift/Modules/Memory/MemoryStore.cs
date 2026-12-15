@@ -111,6 +111,7 @@ internal sealed partial class MemoryStore(MemoryVectors vectors, SqliteDatabase 
                 project,
                 change.Id,
                 change.Revision,
+                change.TargetRevision,
                 target = change.Action == "merge" ? change.TargetId : null,
                 state,
                 now,
@@ -119,7 +120,7 @@ internal sealed partial class MemoryStore(MemoryVectors vectors, SqliteDatabase 
                 folded = VietFold.Fold(body),
             };
             if (change.Action == "merge" && await c.ExecuteScalarAsync<int>(new CommandDefinition(
-                "SELECT COUNT(*) FROM memories WHERE project_id=@project AND id=@target AND id<>@Id AND state<>'archived'",
+                "SELECT COUNT(*) FROM memories WHERE project_id=@project AND id=@target AND id<>@Id AND state<>'archived' AND (@TargetRevision IS NULL OR revision=@TargetRevision)",
                 args, tx, cancellationToken: ct)).ConfigureAwait(false) == 0)
             {
                 return false;
@@ -182,6 +183,22 @@ internal sealed partial class MemoryStore(MemoryVectors vectors, SqliteDatabase 
 
         var semantic = await vectors.FindAsync(project, query!, ct).ConfigureAwait(false);
         return Fuse(lexical, semantic);
+    }
+
+    internal async Task<List<MemoryItem>> RelatedAsync(string project, string id, int revision, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var text = await c.ExecuteScalarAsync<string>(new CommandDefinition("""
+            SELECT body FROM memories WHERE project_id=@project AND id=@id AND revision=@revision
+              AND state='verified' AND merged_into IS NULL
+            """, new { project, id, revision }, cancellationToken: ct)).ConfigureAwait(false);
+        if (text is null)
+        {
+            return [];
+        }
+
+        var nearest = await vectors.FindAsync(project, text, ct).ConfigureAwait(false);
+        return [.. nearest.Where(m => m.Id != id).Take(3)];
     }
 
     internal static List<MemoryItem> Fuse(List<MemoryItem> lexical, List<MemoryItem> semantic)

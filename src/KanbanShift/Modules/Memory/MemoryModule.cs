@@ -40,6 +40,8 @@ public sealed class MemoryModule : IAppModule
                 return Results.Json(new { error = "Embedding setup failed. Check the endpoint, disk space and download integrity." }, statusCode: 400);
             }
         });
+        group.MapGet("/{id}/related", async (string projectId, string id, int revision, MemoryStore store, CancellationToken ct) =>
+            Results.Ok(await store.RelatedAsync(projectId, id, revision, ct).ConfigureAwait(false)));
         group.MapGet("", async (string projectId, string? q, MemoryStore store, CancellationToken ct) =>
             Results.Ok(await store.ListAsync(projectId, q, false, ct).ConfigureAwait(false)));
         group.MapPost("", async (string projectId, MemoryChange change, MemoryStore store, IProjectsFacade projects, CancellationToken ct) =>
@@ -56,7 +58,7 @@ public sealed class MemoryModule : IAppModule
     }
 }
 
-internal sealed record MemoryChange(string Action, string? Id, int Revision, string? Body, string? TargetId);
+internal sealed record MemoryChange(string Action, string? Id, int Revision, string? Body, string? TargetId, int? TargetRevision = null);
 
 internal sealed class MemoryItem
 {

@@ -95,7 +95,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 
 - [ ] [PoC-Embedding](docs/poc/memory.md) — Model2Vec F32, so sánh tokenizer và thử INT8. Còn benchmark E5, RAM và đánh giá tập lớn.
 - [x] Embeddings theo project. Mặc định chỉ FTS đến khi chọn tải Model2Vec hoặc bật API tương thích OpenAI. Key lưu trong Windows Credential Manager, không tự chuyển sang API trả phí.
-- [ ] Memory pipeline đã có hash, dedup chính xác, version, nguồn, xác minh thủ công. Còn gợi ý liên kết semantic.
+- [x] Memory pipeline — hash, dedup, version, nguồn và xác minh. Find similar gợi ý tối đa ba mục verified cùng project, xác nhận và kiểm tra revision trước khi gộp.
 - [x] Tìm kiếm FTS5 trên nội dung gốc và VietFold. Chỉ đưa mục đã xác minh vào brief theo ngân sách.
 - [x] sqlite-vec 0.1.9 nhúng, kiểm SHA-256 lúc build và khi nạp trên kết nối đọc riêng, tắt quyền load extension sau khi nạp.
 - [x] Hybrid search ghép FTS5 và sqlite-vec bằng RRF, chỉ đưa nội dung đã xác minh của project và đúng hash vào brief giới hạn.
