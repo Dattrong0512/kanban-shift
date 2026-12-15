@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { ApiError } from '../../lib/api'
 import {
@@ -157,6 +158,14 @@ function ProviderCard({ provider: p, onChange, onReload }: { provider: ProviderS
               <>
                 <dt className="text-muted-foreground">Sandbox</dt>
                 <dd>{p.sandboxStatus}</dd>
+              </>
+            )}
+            {p.quota && (
+              <>
+                <dt className="text-muted-foreground">Usage</dt>
+                <dd>
+                  <QuotaMeter quota={p.quota} />
+                </dd>
               </>
             )}
           </dl>

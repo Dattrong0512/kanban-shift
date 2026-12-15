@@ -274,13 +274,14 @@ internal sealed class CodexAgent : IAgentSession
                 });
                 break;
             case "account/rateLimits/updated":
-                Emit(new AgentEvent(AgentEventKind.Usage)
+                if (ProviderSignals.FromCodex(p?["rateLimits"], DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } quota)
                 {
-                    Usage = new JsonObject
+                    Emit(new AgentEvent(AgentEventKind.Quota)
                     {
-                        ["rateLimits"] = p?["rateLimits"]?.DeepClone(),
-                    },
-                });
+                        Quota = quota,
+                    });
+                }
+
                 break;
             case "turn/completed":
                 HandleTurnCompleted(p?["turn"] as JsonObject);
@@ -374,9 +375,7 @@ internal sealed class CodexAgent : IAgentSession
             Structured = structured,
             IsError = status == "failed",
             Text = message,
-            Code = status != "failed" ? null : Str(error?["codexErrorInfo"]) == "unauthorized" || ClaudeCodeAgent.LooksLikeAuthFailure(message)
-                ? "auth_expired"
-                : "agent_error",
+            Code = status != "failed" ? null : ProviderSignals.Classify(message, ProviderSignals.CodexErrorCode(error?["codexErrorInfo"])),
         });
     }
 

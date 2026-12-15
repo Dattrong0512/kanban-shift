@@ -940,6 +940,14 @@ internal sealed partial class SessionManager(
                     usage = RedactJson(e.Usage),
                 }, persist: true, default).ConfigureAwait(false);
                 break;
+            case AgentEventKind.Quota when e.Quota is { } quota:
+                await providers.ReportQuotaAsync(live.Kind, quota).ConfigureAwait(false);
+                await EmitAsync(live, "quota", new
+                {
+                    provider = live.Kind,
+                    quota,
+                }, persist: false, default).ConfigureAwait(false);
+                break;
             case AgentEventKind.TurnCompleted:
                 await OnTurnCompletedAsync(live, e).ConfigureAwait(false);
                 break;
@@ -1195,6 +1203,21 @@ internal sealed partial class SessionManager(
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
             live.StopDetail = "The provider sign-in expired. Sign in again from Settings → Providers, then send a message to continue.";
+            _ = Task.Run(() => DisposeAgentAsync(live));
+            return;
+        }
+
+        if (e.Code is "rate_limited" or "provider_policy")
+        {
+            // D5: a usage limit or a refusal by the provider stops the session and waits for the user. Never retried,
+            // never switched to API billing behind the user's back; queued messages stay queued.
+            live.StopStatus = SessionStatus.Failed;
+            live.StopCode = e.Code;
+            live.StopDetail = e.Code == "rate_limited"
+                ? "The provider's usage limit was reached. KanbanShift does not retry on its own: send a message after the limit resets, "
+                  + "or use an API key profile (Settings → Providers) if you prefer."
+                : "The provider refused requests from this account. Check the provider's usage policy. KanbanShift does not switch to "
+                  + "API billing for you; you can choose an API key profile in Settings → Providers.";
             _ = Task.Run(() => DisposeAgentAsync(live));
             return;
         }

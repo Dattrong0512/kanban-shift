@@ -123,6 +123,39 @@ internal static class FakeCodex
             Reply(id, new JsonObject { ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = "inProgress" } });
             Notify("turn/started", new JsonObject { ["threadId"] = _threadId, ["turn"] = new JsonObject { ["id"] = turnId } });
 
+            // Quota report as recorded in PoC-Codex; [rate-limited] = the 5h window is used up and the turn fails.
+            var limited = ((_developerInstructions ?? "") + prompt).Contains("[rate-limited]", StringComparison.Ordinal);
+            if (limited || prompt.Contains("[quota]", StringComparison.Ordinal))
+            {
+                var resets = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
+                Notify("account/rateLimits/updated", new JsonObject
+                {
+                    ["rateLimits"] = new JsonObject
+                    {
+                        ["limitId"] = "codex",
+                        ["primary"] = new JsonObject { ["usedPercent"] = limited ? 100 : 6, ["windowDurationMins"] = 300, ["resetsAt"] = resets },
+                        ["secondary"] = new JsonObject { ["usedPercent"] = 17, ["windowDurationMins"] = 10080, ["resetsAt"] = resets + 86400 },
+                        ["planType"] = "plus",
+                        ["rateLimitReachedType"] = limited ? "primary" : null,
+                    },
+                });
+            }
+
+            if (limited)
+            {
+                Notify("turn/completed", new JsonObject
+                {
+                    ["threadId"] = _threadId,
+                    ["turn"] = new JsonObject
+                    {
+                        ["id"] = turnId,
+                        ["status"] = "failed",
+                        ["error"] = new JsonObject { ["message"] = "You've hit your usage limit.", ["codexErrorInfo"] = "usageLimitExceeded" },
+                    },
+                });
+                return;
+            }
+
             var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
             if (FakeIo.Directive(prompt, "approval") is { } command)
             {

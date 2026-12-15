@@ -46,6 +46,8 @@ const REASON: Record<string, string> = {
   retryBudgetExhausted: 'Retry limit reached',
   stepFailed: 'Step failed',
   providerUnavailable: 'Agent unavailable',
+  rateLimited: 'Usage limit',
+  providerPolicy: 'Provider refused',
   ticketBusy: 'Session busy',
   noVerificationCommands: 'No test commands',
   verificationError: 'Tests could not run',

@@ -20,6 +20,22 @@ export interface ProviderProfile {
   isDefault: boolean
 }
 
+export interface QuotaWindow {
+  name: string
+  usedPercent: number
+  resetsAt: number | null
+  limited: boolean
+}
+
+export interface ProviderQuota {
+  windows: QuotaWindow[]
+  limited: boolean
+  resetsAt: number | null
+  usingOverage: boolean
+  plan: string | null
+  updatedAt: number
+}
+
 export interface ProviderStatus {
   kind: ProviderKind
   displayName: string
@@ -43,6 +59,8 @@ export interface ProviderStatus {
   installHint: string
   sandboxStatus: string | null
   detectedAt: number | null
+  /** D5: subscription quota as last reported by the CLI (null until a session reported it). */
+  quota?: ProviderQuota | null
 }
 
 export const listProviders = () => api<ProviderStatus[]>('/api/providers')

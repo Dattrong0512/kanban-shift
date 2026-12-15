@@ -36,7 +36,17 @@ public sealed record ProviderStatusDto(
     string LoginCommand,
     string InstallHint,
     string? SandboxStatus,
-    long? DetectedAt);
+    long? DetectedAt,
+    ProviderQuotaDto? Quota = null);
+
+/// <summary>One usage window of a subscription (e.g. 5h, 7d); <see cref="ResetsAt"/> in Unix ms.</summary>
+public sealed record QuotaWindowDto(string Name, double UsedPercent, long? ResetsAt, bool Limited);
+
+/// <summary>
+/// D5: subscription quota as last reported by the CLI (Claude <c>rate_limit_event</c>, Codex <c>account/rateLimits</c>).
+/// <see cref="Limited"/> = the provider is refusing requests until <see cref="ResetsAt"/>.
+/// </summary>
+public sealed record ProviderQuotaDto(IReadOnlyList<QuotaWindowDto> Windows, bool Limited, long? ResetsAt, bool UsingOverage, string? Plan, long UpdatedAt);
 
 /// <summary>Everything a session needs to spawn a provider with a profile (the API key never leaves the backend).</summary>
 public sealed record ResolvedProfile(
@@ -60,6 +70,9 @@ public interface IProviderRegistry
 
     /// <summary>A running session saw an authentication failure: show Re-login until the next successful check.</summary>
     Task MarkAuthExpiredAsync(ProviderKind kind, string detail, CancellationToken ct = default);
+
+    /// <summary>A running session reported the subscription quota; kept so Settings and the chat can show it.</summary>
+    Task ReportQuotaAsync(ProviderKind kind, ProviderQuotaDto quota, CancellationToken ct = default);
 }
 
 public sealed class ProviderException(string code, string message) : Exception(message)

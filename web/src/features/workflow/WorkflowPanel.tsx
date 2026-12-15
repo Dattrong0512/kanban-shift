@@ -35,6 +35,9 @@ const REASON_TEXT: Record<string, string> = {
   retryBudgetExhausted: 'The retry limit for this revision is reached. Change code or scope to start a new revision.',
   stepFailed: 'The step failed.',
   providerUnavailable: 'The agent is not available. Check Settings → Providers.',
+  rateLimited: "The provider's usage limit was reached. KanbanShift does not retry on its own: retry after the limit resets (see Settings → Providers).",
+  providerPolicy:
+    'The provider refused requests from this account. Check its usage policy. KanbanShift never switches to API billing for you; choose an API key profile in Settings → Providers if you want to, then retry.',
   ticketBusy: 'Another agent session is active on this ticket. End it in the Chat tab, then retry.',
   noVerificationCommands: 'No approved verification commands. Approve or add one below, then retry.',
   verificationError: 'A verification command could not run or timed out.',

@@ -254,8 +254,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
         {
             var code = p.TryGetProperty("code", out var cd) ? cd.GetString() : null;
             var message = p.TryGetProperty("message", out var m) ? m.GetString() : null;
-            result = new StepOutcome(OutcomeKind.Failed, code == "auth_expired" ? WorkflowReasons.ProviderUnavailable : WorkflowReasons.StepFailed,
-                message ?? "The agent reported an error.");
+            result = code switch
+            {
+                "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable, message ?? "The provider sign-in expired."),
+                "rate_limited" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited,
+                    "The provider's usage limit was reached. Retry the step after the limit resets (it is not retried automatically)."),
+                "provider_policy" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ProviderPolicy,
+                    "The provider refused requests from this account. Check its usage policy; to continue on API billing, choose an "
+                    + "API key profile in Settings → Providers and retry."),
+                _ => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.StepFailed, message ?? "The agent reported an error."),
+            };
         }
         else
         {

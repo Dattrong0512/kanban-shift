@@ -44,6 +44,9 @@ public enum AgentEventKind
     ToolCompleted,
     ApprovalRequested,
     Usage,
+
+    /// <summary>Subscription quota update (<see cref="AgentEvent.Quota"/>).</summary>
+    Quota,
     TurnCompleted,
     Error,
     /// <summary>The provider process ended (no more events).</summary>
@@ -69,6 +72,7 @@ public sealed record AgentEvent(AgentEventKind Kind)
 
     public JsonNode? Structured { get; init; }
     public JsonNode? Usage { get; init; }
+    public ProviderQuotaDto? Quota { get; init; }
 
     /// <summary>Error/TurnCompleted: machine code such as auth_expired, auth_source_mismatch, process_exited.</summary>
     public string? Code { get; init; }

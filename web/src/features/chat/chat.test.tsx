@@ -211,6 +211,28 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(posted).toContain('/api/sessions/s1/approvals/r1 {"decision":"deny"}'))
   })
 
+  it('shows the provider quota in the header and the latest streamed report over the saved one (D5)', async () => {
+    const saved = { windows: [{ name: '5h', usedPercent: 10, resetsAt: null, limited: false }], limited: false, resetsAt: null, usingOverage: false, plan: null, updatedAt: 1 }
+    const live = detail({
+      session: session({ status: 'idle' }),
+      events: [ev(2, 'quota', { provider: 'claudeCode', quota: { ...saved, windows: [{ name: '5h', usedPercent: 64, resetsAt: null, limited: false }] } })],
+    })
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/providers') {
+        return Promise.resolve(json([{ ...claude, quota: saved }]))
+      }
+
+      if (url === '/api/tickets/t1/sessions') {
+        return Promise.resolve(json([live.session]))
+      }
+
+      return Promise.resolve(json(live))
+    }))
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    expect(await screen.findByLabelText('5h window 64% used')).toBeInTheDocument()
+  })
+
   it('remembers an allow for the ticket or the project when the policy can', async () => {
     const posted: string[] = []
     const awaiting = detail({

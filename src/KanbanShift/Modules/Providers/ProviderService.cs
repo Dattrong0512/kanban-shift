@@ -33,7 +33,7 @@ internal sealed partial class ProviderService(
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status";
+    private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status, quota_json";
     private const string ProfileColumns = "id, provider_kind, name, auth_mode, credential_ref, default_model, is_default";
 
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
@@ -51,7 +51,8 @@ internal sealed partial class ProviderService(
         string? Auth_Detail,
         long? Auth_Checked_At,
         string Models_Json,
-        string? Sandbox_Status);
+        string? Sandbox_Status,
+        string? Quota_Json);
 
     private sealed record ProfileRow(string Id, string Provider_Kind, string Name, string Auth_Mode, string? Credential_Ref, string? Default_Model,
         long Is_Default);
@@ -290,6 +291,38 @@ internal sealed partial class ProviderService(
             }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
+    }
+
+    public async Task ReportQuotaAsync(ProviderKind kind, ProviderQuotaDto quota, CancellationToken ct = default)
+    {
+        var previous = (await ReadRowAsync(kind, ct).ConfigureAwait(false))?.Quota_Json is { } json
+            ? JsonSerializer.Deserialize<ProviderQuotaDto>(json, Json)
+            : null;
+
+        // Only tell the UI when something visible changed (limit state or a whole percent), not on every report.
+        var visible = previous is null
+            || previous.Limited != quota.Limited
+            || previous.UsingOverage != quota.UsingOverage
+            || !previous.Windows.Select(w => (w.Name, Math.Round(w.UsedPercent))).SequenceEqual(quota.Windows.Select(w => (w.Name, Math.Round(w.UsedPercent))));
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition("UPDATE providers SET quota_json = @quota WHERE kind = @kind", new
+            {
+                kind = ProviderCatalog.Db(kind),
+                quota = JsonSerializer.Serialize(quota, Json),
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (visible)
+            {
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
+                {
+                    kind = ProviderCatalog.Db(kind),
+                }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
+            }
+        }, ct).ConfigureAwait(false);
+        if (visible)
+        {
+            outbox.Notify();
+        }
     }
 
     // ---------------------------------------------------------------- settings & login
@@ -565,7 +598,8 @@ internal sealed partial class ProviderService(
             ProviderCatalog.LoginCommand(kind, paths),
             ProviderCatalog.InstallHint(kind),
             row?.Sandbox_Status,
-            row?.Detected_At);
+            row?.Detected_At,
+            row?.Quota_Json is null ? null : JsonSerializer.Deserialize<ProviderQuotaDto>(row.Quota_Json, Json));
     }
 
     private static AuthState StateOf(string? value) => value switch

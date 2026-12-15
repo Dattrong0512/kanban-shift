@@ -336,13 +336,14 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 HandlePermission(Str(msg["request_id"]) ?? "", (JsonObject)msg["request"]!);
                 break;
             case "rate_limit_event":
-                Emit(new AgentEvent(AgentEventKind.Usage)
+                if (ProviderSignals.FromClaude(msg["rate_limit_info"], DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } quota)
                 {
-                    Usage = new JsonObject
+                    Emit(new AgentEvent(AgentEventKind.Quota)
                     {
-                        ["rateLimit"] = msg["rate_limit_info"]?.DeepClone(),
-                    },
-                });
+                        Quota = quota,
+                    });
+                }
+
                 break;
             case "result":
                 HandleResult(msg);
@@ -465,7 +466,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         else if (isError)
         {
             status = "failed";
-            code = LooksLikeAuthFailure(text) ? "auth_expired" : "agent_error";
+            code = ProviderSignals.Classify(text);
         }
         else
         {
@@ -489,11 +490,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         });
     }
 
-    internal static bool LooksLikeAuthFailure(string? text) =>
-        text is not null && (text.Contains("OAuth", StringComparison.OrdinalIgnoreCase)
-                             || text.Contains("/login", StringComparison.OrdinalIgnoreCase)
-                             || text.Contains("authentication_error", StringComparison.OrdinalIgnoreCase)
-                             || text.Contains("Invalid API key", StringComparison.OrdinalIgnoreCase));
+    internal static bool LooksLikeAuthFailure(string? text) => ProviderSignals.LooksLikeAuthFailure(text);
 
     private void Emit(AgentEvent e) => _events.Writer.TryWrite(e);
 

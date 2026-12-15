@@ -14,7 +14,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { ApiError } from '../../lib/api'
-import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { listProviders, type ProviderKind, type ProviderQuota, type ProviderStatus } from '../../lib/providers'
+import { QuotaMeter } from '../../components/QuotaMeter'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { columnLabel, getWorkflow, workflowAction, type Workflow } from '../../lib/workflow'
 import {
@@ -258,6 +259,9 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }
 
   const usableProviders = (providers ?? []).filter(usable)
+  // D5: the latest quota report streamed in this session, else the last one the provider saved.
+  const liveQuota = chat?.detail.events.findLast((e) => e.type === 'quota')?.data.quota as ProviderQuota | undefined
+  const quota = session ? (liveQuota ?? providers?.find((p) => p.kind === session.provider)?.quota ?? null) : null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -269,6 +273,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             {session.model && <span className="font-mono"> · {session.model}</span>}
             <span> · {SESSION_MODE[session.mode] ?? session.mode}</span>
           </span>
+          {quota && <QuotaMeter quota={quota} compact />}
           {sessions.length > 1 && (
             <label className="flex items-center gap-1 text-muted-foreground">
               <span className="sr-only">Session</span>

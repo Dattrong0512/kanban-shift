@@ -6,7 +6,7 @@ namespace FakeAgents;
 /// <summary>
 /// Claude Code double: <c>--version</c>, <c>auth status</c>, and <c>-p --input-format stream-json</c> sessions with
 /// stream events, tool use, <c>can_use_tool</c> approvals, interrupt, structured output and auth errors (PoC-Claude).
-/// Prompt directives: [slow], [tool], [approval:command], [auth-expired]; fake-scenario.json adds scripted replies.
+/// Prompt directives: [slow], [tool], [approval:command], [auth-expired], [quota], [rate-limited]; fake-scenario.json adds scripted replies.
 /// </summary>
 internal static class FakeClaude
 {
@@ -142,6 +142,36 @@ internal static class FakeClaude
             if (prompt.Contains("[auth-expired]", StringComparison.Ordinal))
             {
                 Result("success", true, "OAuth session expired and could not be refreshed", null);
+                return;
+            }
+
+            // Quota report as in PoC-Claude F12; [rate-limited] = the 5h window is used up and the turn fails.
+            // Also read from the system prompt, so a workflow step (whose brief carries the ticket text) can hit the limit.
+            var limited = (system + prompt).Contains("[rate-limited]", StringComparison.Ordinal);
+            if (limited || prompt.Contains("[quota]", StringComparison.Ordinal))
+            {
+                var resets = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
+                FakeIo.Send(new JsonObject
+                {
+                    ["type"] = "rate_limit_event",
+                    ["rate_limit_info"] = new JsonObject
+                    {
+                        ["status"] = limited ? "rejected" : "allowed",
+                        ["resetsAt"] = resets,
+                        ["rateLimitType"] = "five_hour",
+                        ["isUsingOverage"] = false,
+                        ["unifiedWindows"] = new JsonObject
+                        {
+                            ["five_hour"] = new JsonObject { ["utilization"] = limited ? 1.0 : 0.39, ["resetsAt"] = resets, ["status"] = limited ? "rejected" : "allowed" },
+                            ["seven_day"] = new JsonObject { ["utilization"] = 0.31, ["resetsAt"] = resets + 86400, ["status"] = "allowed" },
+                        },
+                    },
+                });
+            }
+
+            if (limited)
+            {
+                Result("success", true, "You've hit your usage limit · resets 5pm", null);
                 return;
             }
 

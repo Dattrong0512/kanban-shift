@@ -307,6 +307,40 @@ public sealed class SessionsTests
         Assert.Equal("deny", Assert.Single(rules.GetProperty("rules").EnumerateArray()).GetProperty("decision").GetString());
     }
 
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    public async Task Quota_is_shown_and_a_usage_limit_stops_the_session_without_retrying(string provider)
+    {
+        await using var env = await SetupAsync();
+
+        var id = (await StartAsync(env, provider, "How full is it? [quota]")).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, id, "idle");
+        var quota = await ProviderQuotaAsync(env, provider);
+        Assert.False(quota.GetProperty("limited").GetBoolean());
+        Assert.Equal(["5h", "7d"], quota.GetProperty("windows").EnumerateArray().Select(w => w.GetProperty("name").GetString()));
+
+        // D5: the limit stops the session and waits for the user; nothing is retried.
+        await SendAsync(env, id, "Keep going [rate-limited]");
+        var detail = await WaitStatusAsync(env, id, "failed");
+        Assert.Equal("rate_limited", detail.GetProperty("session").GetProperty("statusCode").GetString());
+        Assert.Contains("does not retry", detail.GetProperty("session").GetProperty("statusDetail").GetString(), StringComparison.Ordinal);
+        quota = await ProviderQuotaAsync(env, provider);
+        Assert.True(quota.GetProperty("limited").GetBoolean());
+        Assert.True(quota.GetProperty("resetsAt").GetInt64() > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+        await Task.Delay(1000);
+        detail = await DetailAsync(env, id);
+        Assert.Equal("failed", Status(detail));
+        Assert.Equal(2, Events(detail, "turnCompleted").Count());
+    }
+
+    private static async Task<JsonElement> ProviderQuotaAsync(Env env, string provider)
+    {
+        var list = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        return list.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == provider).GetProperty("quota");
+    }
+
     private static Task<JsonElement> SendAsync(Env env, string sessionId, string text) =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/messages", new
         {

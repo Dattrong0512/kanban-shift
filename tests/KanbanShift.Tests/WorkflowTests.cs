@@ -255,6 +255,22 @@ public sealed class WorkflowTests
     }
 
     [Fact]
+    public async Task A_usage_limit_blocks_the_step_until_the_user_retries()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc + "\n[rate-limited]");
+
+        await StartAsync(env);
+        var w = await WaitAsync(env, "explain/blocked");
+
+        // D5: blocked with its own reason, never retried by KanbanShift, Retry is the user's call.
+        Assert.Equal("rateLimited", w.GetProperty("reason").GetString());
+        Assert.Contains("not retried automatically", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Contains("retry", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+        await Task.Delay(1000);
+        Assert.Equal("explain/blocked", State(await GetAsync(env)));
+    }
+
+    [Fact]
     public async Task Jira_change_during_implement_waits_for_the_step_then_replans_after_continue()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);

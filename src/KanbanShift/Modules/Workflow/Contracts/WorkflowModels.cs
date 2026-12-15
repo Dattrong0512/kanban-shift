@@ -35,6 +35,12 @@ public static class WorkflowReasons
     public const string RetryBudgetExhausted = "retryBudgetExhausted";
     public const string StepFailed = "stepFailed";
     public const string ProviderUnavailable = "providerUnavailable";
+
+    /// <summary>D5: the subscription's usage limit was reached; the user retries after the reset.</summary>
+    public const string RateLimited = "rateLimited";
+
+    /// <summary>D5: the provider refused the account (policy); never switched to API billing automatically.</summary>
+    public const string ProviderPolicy = "providerPolicy";
     public const string TicketBusy = "ticketBusy";
     public const string NoVerificationCommands = "noVerificationCommands";
     public const string VerificationError = "verificationError";
