@@ -5,7 +5,7 @@ import type { ProviderKind } from './providers'
 export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'
 export type WorkspaceMode = 'worktree' | 'localBranch'
-export type WorkflowAction = 'start' | 'cancel' | 'retry' | 'continue' | 'confirmAc' | 'runTests' | 'changeCode' | 'changeScope'
+export type WorkflowAction = 'start' | 'cancel' | 'retry' | 'continue' | 'confirmAc' | 'runTests' | 'changeCode' | 'changeScope' | 'answer'
 
 export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
@@ -34,6 +34,45 @@ export interface StepRun {
   outcomeDetail: string | null
   startedAt: number
   endedAt: number | null
+  /** Plan/Implement: findings to answer. Reviews: findings re-checked, with the producer's response. */
+  openFindings: FindingThread[]
+  findingResponses: FindingResponse[]
+}
+
+/** D11 review dialogue: the producer's answer to one finding. */
+export interface FindingResponse {
+  id: string
+  status: 'fixed' | 'wont_fix'
+  note: string
+}
+
+export interface FindingThread {
+  finding: ReviewFinding
+  response: FindingResponse | null
+}
+
+/** The reviewer's re-check of an earlier finding. */
+export interface FindingFollowup {
+  id: string
+  status: 'resolved' | 'still_open' | 'accepted'
+  note: string
+  severity: ReviewFinding['severity']
+  title: string
+  detail: string
+  file: string | null
+  line: number | null
+}
+
+/** Something only the user can decide: a reviewer question, or the agents disagreeing on a finding. */
+export interface ReviewQuestion {
+  id: string
+  kind: 'question' | 'disagreement'
+  text: string
+}
+
+export interface ReviewAnswer {
+  findingId: string
+  answer: string
 }
 
 export interface AcItem {
@@ -63,7 +102,7 @@ export interface Plan {
 
 export interface ReviewFinding {
   id: string
-  severity: 'blocker' | 'major' | 'minor' | 'nit'
+  severity: 'blocker' | 'major' | 'minor' | 'nit' | 'question'
   file: string | null
   line: number | null
   title: string
@@ -84,6 +123,10 @@ export interface ReviewResult {
   gateProblems: string[]
   createdAt: number
   resolved: string[]
+  followups: FindingFollowup[]
+  questions: ReviewQuestion[]
+  answers: ReviewAnswer[] | null
+  stepRunId: string | null
 }
 
 export interface TestCommandResult {
@@ -162,6 +205,10 @@ const base = (ticketId: string) => `/api/tickets/${encodeURIComponent(ticketId)}
 export const getWorkflow = (ticketId: string) => api<Workflow>(base(ticketId))
 
 export const startTicket = (ticketId: string, body: StartTicketBody) => api<Workflow>(`${base(ticketId)}/start`, { method: 'POST', body })
+
+/** D11: answer every open review question; the producing step runs again with the answers. */
+export const answerReview = (ticketId: string, answers: ReviewAnswer[]) =>
+  api<Workflow>(`${base(ticketId)}/answer`, { method: 'POST', body: { answers } })
 
 export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`${base(ticketId)}/confirm-ac`, { method: 'POST', body: { items } })
 

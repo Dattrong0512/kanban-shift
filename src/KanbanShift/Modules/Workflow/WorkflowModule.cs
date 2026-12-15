@@ -63,6 +63,8 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.StartTicketAsync(ticketId, body, ct)));
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
+        g.MapPost("/answer", (string ticketId, AnswerReviewRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.AnswerAsync(ticketId, body.Answers, ct)));
         g.MapPut("/reviews/{reviewId}/findings/{findingId}", (string ticketId, string reviewId, string findingId, FindingMarkRequest body,
             WorkflowEngine engine, CancellationToken ct) => Run(() => engine.MarkFindingAsync(ticketId, reviewId, findingId, body.Resolved, ct)));
         g.MapGet("/diff", (string ticketId, string? path, WorkflowEngine engine, CancellationToken ct) =>
@@ -93,7 +95,7 @@ public sealed class WorkflowModule : IAppModule
             var status = ex.Code switch
             {
                 "not_found" => StatusCodes.Status404NotFound,
-                "invalid" or "invalid_ac" or "invalid_message" or "unknown_action" => StatusCodes.Status400BadRequest,
+                "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" => StatusCodes.Status400BadRequest,
                 _ => StatusCodes.Status409Conflict,
             };
             return Results.Json(new

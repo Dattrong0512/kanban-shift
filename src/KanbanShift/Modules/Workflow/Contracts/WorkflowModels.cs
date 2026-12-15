@@ -43,6 +43,7 @@ public static class WorkflowReasons
     public const string TestEvidenceStale = "testEvidenceStale";
     public const string ReviewInvalid = "reviewInvalid";
     public const string TicketChanged = "ticketChanged";
+    public const string ReviewQuestion = "reviewQuestion";
     public const string Cancelled = "cancelled";
     public const string AppRestarted = "appRestarted";
 }
@@ -65,7 +66,30 @@ public sealed record StepRunDto(
     string? OutcomeCode,
     string? OutcomeDetail,
     long StartedAt,
-    long? EndedAt);
+    long? EndedAt)
+{
+    /// <summary>Findings this run had to answer (Plan/Implement) or re-check (reviews), with the producer's response when known.</summary>
+    public IReadOnlyList<FindingThreadDto> OpenFindings { get; init; } = [];
+
+    /// <summary>Plan/Implement: the producer's answer per finding id (fixed / wont_fix).</summary>
+    public IReadOnlyList<FindingResponseDto> FindingResponses { get; init; } = [];
+}
+
+/// <summary>Producer → reviewer: what happened to one finding. Status: fixed | wont_fix.</summary>
+public sealed record FindingResponseDto(string Id, string Status, string Note);
+
+/// <summary>Reviewer → gate: the re-check of an earlier finding. Status: resolved | still_open | accepted. Carries the finding so it stays readable.</summary>
+public sealed record FindingFollowupDto(string Id, string Status, string Note, string Severity, string Title, string Detail, string? File, int? Line);
+
+/// <summary>An open finding and the producer's latest response to it.</summary>
+public sealed record FindingThreadDto(ReviewFindingDto Finding, FindingResponseDto? Response);
+
+/// <summary>Something only the user can decide: a reviewer question, or the two agents disagreeing on a finding.</summary>
+public sealed record ReviewQuestionDto(string Id, string Kind, string Text);
+
+public sealed record ReviewAnswerDto(string FindingId, string Answer);
+
+public sealed record AnswerReviewRequest(IReadOnlyList<ReviewAnswerDto>? Answers);
 
 public sealed record AcItemDto(string Key, string Text);
 
@@ -96,6 +120,18 @@ public sealed record ReviewResultDto(
 {
     /// <summary>Finding ids the user ticked as resolved. Tracking only: never changes the gate (D11).</summary>
     public IReadOnlyList<string> Resolved { get; init; } = [];
+
+    /// <summary>The reviewer's re-check of the previous review's open findings.</summary>
+    public IReadOnlyList<FindingFollowupDto> Followups { get; init; } = [];
+
+    /// <summary>Questions for the user; while unanswered the ticket waits (reason reviewQuestion).</summary>
+    public IReadOnlyList<ReviewQuestionDto> Questions { get; init; } = [];
+
+    /// <summary>The user's answers, null until answered.</summary>
+    public IReadOnlyList<ReviewAnswerDto>? Answers { get; init; }
+
+    /// <summary>The review's step run (its openFindings carry the producer's responses the reviewer re-checked).</summary>
+    public string? StepRunId { get; init; }
 }
 
 public sealed record VerificationCommandDto(string Id, string Name, string Command, string Cwd, int TimeoutSeconds, bool Required, string Source,

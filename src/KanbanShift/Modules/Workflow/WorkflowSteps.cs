@@ -17,9 +17,13 @@ namespace KanbanShift.Modules.Workflow;
 internal sealed partial class WorkflowEngine : IEventHandler
 {
     private sealed record StepRow(string Id, string Ticket_Id, string Step, long Attempt, long Revision, long Ticket_Version, long? Plan_Version,
-        string Status, string? Session_Id, string? Fingerprint_Start);
+        string Status, string? Session_Id, string? Fingerprint_Start, string Open_Findings_Json)
+    {
+        public List<FindingThreadDto> OpenFindings => Threads(Open_Findings_Json);
+    }
 
-    private const string StepColumns = "id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, fingerprint_start";
+    private const string StepColumns =
+        "id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, fingerprint_start, open_findings_json";
 
     private async Task RunEffectsAsync(string ticketId, int revision, IReadOnlyList<WorkflowEffect> effects)
     {
@@ -116,8 +120,13 @@ internal sealed partial class WorkflowEngine : IEventHandler
             Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, "approved").ConfigureAwait(false),
             _ => null,
         };
+        var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var brief = StepContracts.Brief(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
-            ac?.Items ?? [], ac?.Source == "jira", plan, note));
+            ac?.Items ?? [], ac?.Source == "jira", plan, note)
+        {
+            OpenFindings = openFindings,
+            Decisions = decisions,
+        });
         string? fingerprint = null;
         if (step is Column.PlanReview or Column.CodeReview)
         {
@@ -138,8 +147,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
                     }, tx)).ConfigureAwait(false);
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, brief, note, fingerprint_start, started_at)
-                    VALUES (@id, @ticketId, @step, @attempt, @revision, @ticketVersion, @planVersion, 'running', @brief, @note, @fingerprint, @now)
+                    INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, brief, note, fingerprint_start,
+                        open_findings_json, started_at)
+                    VALUES (@id, @ticketId, @step, @attempt, @revision, @ticketVersion, @planVersion, 'running', @brief, @note, @fingerprint, @open, @now)
                     """, new
                     {
                         id = runId,
@@ -152,6 +162,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         brief,
                         note,
                         fingerprint,
+                        open = StepContracts.Json(openFindings),
                         now = Now(),
                     }, tx)).ConfigureAwait(false);
             }).ConfigureAwait(false);
@@ -341,6 +352,11 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The plan did not match the schema.");
                     }
 
+                    if (await CheckResponsesAsync(run, output) is { } invalid)
+                    {
+                        return invalid;
+                    }
+
                     await SavePlanAsync(run, plan).ConfigureAwait(false);
                     return new StepOutcome(OutcomeKind.Passed);
                 }
@@ -349,10 +365,30 @@ internal sealed partial class WorkflowEngine : IEventHandler
             case Column.CodeReview:
                 return await JudgeReviewAsync(run, step, output).ConfigureAwait(false);
             case Column.Implement:
-                return new StepOutcome(OutcomeKind.Passed);
+                return await CheckResponsesAsync(run, output) ?? new StepOutcome(OutcomeKind.Passed);
             default:
                 return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed, "Unexpected step.");
         }
+    }
+
+    /// <summary>D11 dialogue: a producer must answer every open blocker/major finding. Stores the answers; returns an Invalid outcome when it did not.</summary>
+    private async Task<StepOutcome?> CheckResponsesAsync(StepRow run, JsonNode? output)
+    {
+        var responses = ReviewDialogue.ParseResponses(output);
+        if (responses is null)
+        {
+            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "findingResponses did not match the schema.");
+        }
+
+        var missing = ReviewDialogue.MissingResponses(run.OpenFindings, responses);
+        if (missing.Count > 0)
+        {
+            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput,
+                $"Answer every blocker and major finding in findingResponses (fixed or wont_fix with the reason). Missing: {string.Join(", ", missing)}.");
+        }
+
+        await SaveResponsesAsync(run.Id, responses).ConfigureAwait(false);
+        return null;
     }
 
     private async Task SavePlanAsync(StepRow run, StepContracts.PlanOutput plan)
@@ -391,6 +427,17 @@ internal sealed partial class WorkflowEngine : IEventHandler
     private async Task<StepOutcome> JudgeReviewAsync(StepRow run, Column step, JsonNode? output)
     {
         var review = StepContracts.ParseReview(output);
+        var recheck = run.OpenFindings;
+        var followups = ReviewDialogue.ParseFollowups(output, recheck);
+        if (review is not null && followups is not null)
+        {
+            review = review with { Findings = ReviewDialogue.Renumber(review.Findings, await LastFindingNumberAsync(run.Ticket_Id).ConfigureAwait(false)) };
+        }
+        else
+        {
+            review = null;
+        }
+
         var row = await ReadRowAsync(run.Ticket_Id, default).ConfigureAwait(false);
         var fingerprintEnd = row?.Workspace_Path is { } path ? await TryFingerprintAsync(path).ConfigureAwait(false) : null;
         var kind = step == Column.PlanReview ? "plan" : "code";
@@ -402,6 +449,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
         var ac = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true).ConfigureAwait(false);
         var problems = StepContracts.ReviewGate(review, ac?.Items ?? []);
+        problems.AddRange(ReviewDialogue.RecheckProblems(recheck, followups!));
+        var questions = ReviewDialogue.Questions(review.Findings, recheck, followups!);
 
         // D11: the review only counts if nothing changed while it ran and it reviewed the current plan / ticket version.
         if (run.Fingerprint_Start is null || fingerprintEnd is null || run.Fingerprint_Start != fingerprintEnd)
@@ -429,8 +478,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
             }
         }
 
+        if (questions.Count > 0)
+        {
+            // Only the user can settle these: wait for the answers instead of spending a retry loop on a guess.
+            await SaveReviewAsync(run, kind, review, "rejected", problems, output, fingerprintEnd, followups, questions).ConfigureAwait(false);
+            return new StepOutcome(OutcomeKind.NeedsAnswer, WorkflowReasons.ReviewQuestion,
+                "The review needs your answer: " + string.Join(" ", questions.Select(q => $"{q.Id}: {q.Text}")));
+        }
+
         var passed = problems.Count == 0;
-        await SaveReviewAsync(run, kind, review, passed ? "passed" : "rejected", problems, output, fingerprintEnd).ConfigureAwait(false);
+        await SaveReviewAsync(run, kind, review, passed ? "passed" : "rejected", problems, output, fingerprintEnd, followups).ConfigureAwait(false);
         if (passed && step == Column.PlanReview)
         {
             await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
@@ -443,17 +500,17 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         return passed ? new StepOutcome(OutcomeKind.Passed, null, review.Summary)
-            : new StepOutcome(OutcomeKind.Rejected, "changesRequested", StepContracts.Feedback(review, problems));
+            : new StepOutcome(OutcomeKind.Rejected, "changesRequested", StepContracts.Feedback(review.Summary, problems));
     }
 
     private Task<int> SaveReviewAsync(StepRow run, string kind, StepContracts.ReviewOutput? review, string effective, IReadOnlyList<string> problems,
-        JsonNode? raw, string? fingerprintEnd) =>
+        JsonNode? raw, string? fingerprintEnd, IReadOnlyList<FindingFollowupDto>? followups = null, IReadOnlyList<ReviewQuestionDto>? questions = null) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO review_results(id, step_run_id, ticket_id, kind, revision, ticket_version, plan_version, fingerprint_start, fingerprint_end,
-                ai_verdict, effective, summary, findings_json, ac_json, gate_problems_json, raw_json, created_at)
+                ai_verdict, effective, summary, findings_json, ac_json, gate_problems_json, raw_json, followups_json, questions_json, created_at)
             VALUES (@id, @run, @ticketId, @kind, @revision, @ticketVersion, @planVersion, @fpStart, @fpEnd, @verdict, @effective, @summary,
-                @findings, @ac, @problems, @raw, @now)
+                @findings, @ac, @problems, @raw, @followups, @questions, @now)
             """, new
             {
                 id = Ulid.NewUlid(time.GetUtcNow()),
@@ -472,6 +529,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 ac = StepContracts.Json(review?.Ac ?? []),
                 problems = StepContracts.Json(problems),
                 raw = raw?.ToJsonString(),
+                followups = StepContracts.Json(followups ?? []),
+                questions = StepContracts.Json(questions ?? []),
                 now = Now(),
             }, tx)));
 
@@ -493,6 +552,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 {
                     OutcomeKind.Passed => "succeeded",
                     OutcomeKind.NeedsAcConfirmation => "succeeded",
+                    OutcomeKind.NeedsAnswer => "rejected",
                     OutcomeKind.Rejected => "rejected",
                     OutcomeKind.Invalid => "failed",
                     OutcomeKind.Blocked => "blocked",

@@ -10,7 +10,8 @@ namespace KanbanShift.Modules.Workflow;
 internal sealed partial class WorkflowEngine
 {
     private sealed record StepListRow(string Id, string Step, long Attempt, long Revision, long Ticket_Version, long? Plan_Version, string Status,
-        string? Session_Id, string? Note, string? Outcome_Code, string? Outcome_Detail, long Started_At, long? Ended_At);
+        string? Session_Id, string? Note, string? Outcome_Code, string? Outcome_Detail, long Started_At, long? Ended_At, string Open_Findings_Json,
+        string? Finding_Responses_Json);
 
     private sealed record AcRow(long Ticket_Version, string Source, string Status, string Items_Json);
 
@@ -24,7 +25,8 @@ internal sealed partial class WorkflowEngine
         long Duration_Ms, string Output);
 
     private sealed record ReviewRow(string Id, string Kind, long Revision, long Ticket_Version, long? Plan_Version, string? Ai_Verdict, string Effective,
-        string? Summary, string Findings_Json, string Ac_Json, string Gate_Problems_Json, long Created_At);
+        string? Summary, string Findings_Json, string Ac_Json, string Gate_Problems_Json, long Created_At, string Followups_Json, string Questions_Json,
+        string? Answers_Json, string Step_Run_Id);
 
     public async Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default)
     {
@@ -46,18 +48,24 @@ internal sealed partial class WorkflowEngine
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var steps = (await c.QueryAsync<StepListRow>(new CommandDefinition(
                 """
-                SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at
+                SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at,
+                    open_findings_json, finding_responses_json
                 FROM step_runs WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 30
                 """, new
                 {
                     ticketId,
                 }, cancellationToken: ct)).ConfigureAwait(false))
             .Select(s => new StepRunDto(s.Id, ColumnOf(s.Step), (int)s.Attempt, (int)s.Revision, (int)s.Ticket_Version, (int?)s.Plan_Version, s.Status,
-                s.Session_Id, s.Note, s.Outcome_Code, s.Outcome_Detail, s.Started_At, s.Ended_At))
+                s.Session_Id, s.Note, s.Outcome_Code, s.Outcome_Detail, s.Started_At, s.Ended_At)
+            {
+                OpenFindings = Threads(s.Open_Findings_Json),
+                FindingResponses = s.Finding_Responses_Json is null ? [] : Parse<List<FindingResponseDto>>(s.Finding_Responses_Json),
+            })
             .ToList();
         var reviews = (await c.QueryAsync<ReviewRow>(new CommandDefinition(
                 """
-                SELECT id, kind, revision, ticket_version, plan_version, ai_verdict, effective, summary, findings_json, ac_json, gate_problems_json, created_at
+                SELECT id, kind, revision, ticket_version, plan_version, ai_verdict, effective, summary, findings_json, ac_json, gate_problems_json, created_at,
+                    followups_json, questions_json, answers_json, step_run_id
                 FROM review_results WHERE ticket_id = @ticketId ORDER BY created_at DESC, rowid DESC LIMIT 10
                 """, new
                 {
@@ -65,7 +73,13 @@ internal sealed partial class WorkflowEngine
                 }, cancellationToken: ct)).ConfigureAwait(false))
             .Select(r => new ReviewResultDto(r.Id, r.Kind, (int)r.Revision, (int)r.Ticket_Version, (int?)r.Plan_Version, r.Ai_Verdict, r.Effective,
                 r.Summary, Parse<List<ReviewFindingDto>>(r.Findings_Json), Parse<List<ReviewAcResultDto>>(r.Ac_Json),
-                Parse<List<string>>(r.Gate_Problems_Json), r.Created_At))
+                Parse<List<string>>(r.Gate_Problems_Json), r.Created_At)
+            {
+                Followups = Parse<List<FindingFollowupDto>>(r.Followups_Json),
+                Questions = Parse<List<ReviewQuestionDto>>(r.Questions_Json),
+                Answers = r.Answers_Json is null ? null : Parse<List<ReviewAnswerDto>>(r.Answers_Json),
+                StepRunId = r.Step_Run_Id,
+            })
             .ToList();
         if (reviews.Count > 0)
         {

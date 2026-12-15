@@ -101,6 +101,87 @@ describe('WorkflowPanel', () => {
     )
   })
 
+  it('asks the user the review questions and shows the finding dialogue by id', async () => {
+    const bodies: Record<string, unknown> = {}
+    const review = {
+      id: 'r2',
+      kind: 'code' as const,
+      revision: 1,
+      ticketVersion: 1,
+      planVersion: 1,
+      aiVerdict: 'changes_requested' as const,
+      effective: 'rejected' as const,
+      summary: 'One question.',
+      findings: [{ id: 'F-3', severity: 'question' as const, file: null, line: null, title: 'How many attempts lock the account?', detail: '' }],
+      acceptanceCriteria: [],
+      gateProblems: [],
+      createdAt: 2,
+      resolved: [],
+      followups: [
+        { id: 'F-1', status: 'still_open' as const, note: 'AC-2 needs it.', severity: 'major' as const, title: 'No lockout', detail: '', file: null, line: null },
+      ],
+      questions: [
+        { id: 'F-3', kind: 'question' as const, text: 'How many attempts lock the account?' },
+        { id: 'F-1', kind: 'disagreement' as const, text: 'No lockout. Decide: fix it, or accept it.' },
+      ],
+      answers: null,
+      stepRunId: 's2',
+    }
+    const w = workflow({
+      column: 'codeReview',
+      substate: 'awaitingUser',
+      reason: 'reviewQuestion',
+      allowedActions: ['answer', 'runTests', 'changeCode', 'changeScope'],
+      reviews: [review],
+      steps: [
+        {
+          id: 's2',
+          step: 'codeReview',
+          attempt: 1,
+          revision: 1,
+          ticketVersion: 1,
+          planVersion: 1,
+          status: 'rejected',
+          sessionId: null,
+          note: null,
+          outcomeCode: 'reviewQuestion',
+          outcomeDetail: null,
+          startedAt: 1,
+          endedAt: 2,
+          openFindings: [
+            {
+              finding: { id: 'F-1', severity: 'major', file: null, line: null, title: 'No lockout', detail: '' },
+              response: { id: 'F-1', status: 'wont_fix', note: 'Out of scope.' },
+            },
+          ],
+          findingResponses: [],
+        },
+      ],
+    })
+    stub(() => w, bodies)
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    expect(await screen.findByText('Code review needs your answer')).toBeInTheDocument()
+    expect(screen.getByText('Needs your answer')).toBeInTheDocument()
+    expect(screen.getByText('Agents disagree')).toBeInTheDocument()
+    expect(screen.getByText("Implementer: won't fix — Out of scope.")).toBeInTheDocument()
+    expect(screen.getByText('Still open')).toBeInTheDocument()
+
+    const send = screen.getByRole('button', { name: /Send answers/ })
+    fireEvent.change(screen.getByLabelText('Answer to F-3'), { target: { value: '3 attempts' } })
+    expect(send).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Answer to F-1'), { target: { value: 'Accept it for now.' } })
+    fireEvent.click(send)
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/answer']).toEqual({
+        answers: [
+          { findingId: 'F-3', answer: '3 attempts' },
+          { findingId: 'F-1', answer: 'Accept it for now.' },
+        ],
+      }),
+    )
+  })
+
   it('offers retry for a blocked step and sends change requests as a new revision', async () => {
     const bodies: Record<string, unknown> = {}
     const w = workflow({
@@ -123,6 +204,10 @@ describe('WorkflowPanel', () => {
           gateProblems: ['AC-2 is not met'],
           createdAt: 1,
           resolved: [],
+          followups: [],
+          questions: [],
+          answers: null,
+          stepRunId: null,
         },
       ],
     })
