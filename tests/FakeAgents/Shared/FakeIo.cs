@@ -42,11 +42,24 @@ internal static class FakeIo
             ["env"] = new JsonArray([.. env.Select(e => (JsonNode)JsonValue.Create(e)!)]),
             ["codexHome"] = Environment.GetEnvironmentVariable("CODEX_HOME"),
             ["cwd"] = Environment.CurrentDirectory,
+            ["mcpServers"] = McpServersFromFile(ArgValue(args, "--mcp-config")),
         };
         lock (WriteLock)
         {
             File.AppendAllText(Path.Combine(Dir, "fake-log.jsonl"), entry.ToJsonString() + "\n");
         }
+    }
+
+    /// <summary>Server names (never headers) of a <c>--mcp-config</c> FILE; null when absent or not a readable file.</summary>
+    private static JsonArray? McpServersFromFile(string? path)
+    {
+        if (path is null || !File.Exists(path))
+        {
+            return null;
+        }
+
+        var servers = JsonNode.Parse(File.ReadAllText(path))?["mcpServers"] as JsonObject;
+        return servers is null ? null : new JsonArray([.. servers.Select(s => (JsonNode)JsonValue.Create(s.Key)!)]);
     }
 
     public static void Send(JsonNode message)

@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Providers.Contracts;
@@ -5,7 +6,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Providers.Agents;
 
-internal sealed class AgentLauncher(ProcessLauncher launcher, ProviderService providers, SecretRedactor redactor, ILoggerFactory logs) : IAgentLauncher
+internal sealed class AgentLauncher(ProcessLauncher launcher, ProviderService providers, SecretRedactor redactor, AppPaths paths, ILoggerFactory logs)
+    : IAgentLauncher
 {
     public AgentCapabilities CapabilitiesOf(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? ClaudeCodeAgent.Caps : CodexAgent.Caps;
 
@@ -18,7 +20,7 @@ internal sealed class AgentLauncher(ProcessLauncher launcher, ProviderService pr
 
         if (spec.Profile.Kind == ProviderKind.ClaudeCode)
         {
-            return await ClaudeCodeAgent.StartAsync(launcher, spec, redactor, logs.CreateLogger<ClaudeCodeAgent>(), ct).ConfigureAwait(false);
+            return await ClaudeCodeAgent.StartAsync(launcher, spec, redactor, Path.Combine(paths.Runtime, "mcp"), logs.CreateLogger<ClaudeCodeAgent>(), ct).ConfigureAwait(false);
         }
 
         if (spec.McpToken is not null)

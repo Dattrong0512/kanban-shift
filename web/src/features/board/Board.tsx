@@ -1,12 +1,7 @@
 import { AlertTriangle, Inbox, ListChecks } from 'lucide-react'
 import type { TicketCard } from '../../lib/jira'
-
-/** Workflow columns (plan §7). `id` matches tickets.board_column on the server. */
-export const WORKFLOW_COLUMNS = ['Backlog', 'Explain', 'Plan', 'Plan Review', 'Implement', 'Testing', 'Code Review', 'Done'] as const
-
-export function columnId(name: string) {
-  return name.toLowerCase().replace(/\s+/g, '_')
-}
+import { COLUMNS, type Substate } from '../../lib/workflow'
+import { WorkflowBadge } from '../workflow/WorkflowBadge'
 
 interface Props {
   tickets?: TicketCard[]
@@ -17,16 +12,16 @@ interface Props {
 export function Board({ tickets = [], selectedId = null, onSelect }: Props) {
   return (
     <div className="flex h-full gap-3 overflow-x-auto p-3" aria-label="Kanban board">
-      {WORKFLOW_COLUMNS.map((name) => {
-        const cards = tickets.filter((t) => t.column === columnId(name))
+      {COLUMNS.map(({ id, label: name }) => {
+        const cards = tickets.filter((t) => t.column === id)
         return (
           <section
-            key={name}
-            aria-labelledby={`col-${columnId(name)}`}
+            key={id}
+            aria-labelledby={`col-${id}`}
             className="flex h-full w-[var(--layout-column)] shrink-0 flex-col rounded-card border border-border bg-surface"
           >
             <header className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
-              <h2 id={`col-${columnId(name)}`} className="text-[13px] font-semibold">
+              <h2 id={`col-${id}`} className="text-[13px] font-semibold">
                 {name}
               </h2>
               <span className="font-mono text-[12px] text-muted-foreground" aria-label={`${cards.length} tickets`}>
@@ -72,6 +67,7 @@ function TicketCardView({ ticket, selected, onSelect }: { ticket: TicketCard; se
       </span>
       <span className="line-clamp-3 text-[13px] font-medium">{ticket.title}</span>
       <span className="flex flex-wrap items-center gap-1.5 text-[12px]">
+        {ticket.substate && ticket.substate !== 'idle' && <WorkflowBadge substate={ticket.substate as Substate} />}
         {ticket.jiraStatus && <span className="rounded-badge border border-border px-1.5 text-muted-foreground">{ticket.jiraStatus}</span>}
         {ticket.acFound ? (
           <span className="inline-flex items-center gap-1 text-muted-foreground">

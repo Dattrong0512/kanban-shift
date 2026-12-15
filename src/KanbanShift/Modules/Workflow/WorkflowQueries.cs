@@ -1,0 +1,113 @@
+using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
+
+namespace KanbanShift.Modules.Workflow;
+
+/// <summary>Read side: the workflow panel of a ticket.</summary>
+internal sealed partial class WorkflowEngine
+{
+    private sealed record StepListRow(string Id, string Step, long Attempt, long Revision, long Ticket_Version, long? Plan_Version, string Status,
+        string? Session_Id, string? Note, string? Outcome_Code, string? Outcome_Detail, long Started_At, long? Ended_At);
+
+    private sealed record AcRow(long Ticket_Version, string Source, string Status, string Items_Json);
+
+    private sealed record PlanRow(string Id, long Version, long Ticket_Version, string Markdown, string Ac_Mapping_Json, string Hash, string Status,
+        string Created_By, long Created_At, long? Approved_At);
+
+    private sealed record ReviewRow(string Id, string Kind, long Revision, long Ticket_Version, long? Plan_Version, string? Ai_Verdict, string Effective,
+        string? Summary, string Findings_Json, string Ac_Json, string Gate_Problems_Json, long Created_At);
+
+    public async Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default)
+    {
+        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
+            if (ticket is null)
+            {
+                return null;
+            }
+
+            var fresh = WorkflowState.New;
+            return new WorkflowDto(ticketId, ticket.ProjectId, fresh.Column, fresh.Substate, null, null, fresh.Revision, Budget(fresh), null, null, null,
+                null, null, [], null, null, [], WorkflowDecider.AllowedActions(fresh));
+        }
+
+        var state = row.State;
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var steps = (await c.QueryAsync<StepListRow>(new CommandDefinition(
+                """
+                SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at
+                FROM step_runs WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 30
+                """, new
+                {
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false))
+            .Select(s => new StepRunDto(s.Id, ColumnOf(s.Step), (int)s.Attempt, (int)s.Revision, (int)s.Ticket_Version, (int?)s.Plan_Version, s.Status,
+                s.Session_Id, s.Note, s.Outcome_Code, s.Outcome_Detail, s.Started_At, s.Ended_At))
+            .ToList();
+        var reviews = (await c.QueryAsync<ReviewRow>(new CommandDefinition(
+                """
+                SELECT id, kind, revision, ticket_version, plan_version, ai_verdict, effective, summary, findings_json, ac_json, gate_problems_json, created_at
+                FROM review_results WHERE ticket_id = @ticketId ORDER BY created_at DESC, rowid DESC LIMIT 10
+                """, new
+                {
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false))
+            .Select(r => new ReviewResultDto(r.Id, r.Kind, (int)r.Revision, (int)r.Ticket_Version, (int?)r.Plan_Version, r.Ai_Verdict, r.Effective,
+                r.Summary, Parse<List<ReviewFindingDto>>(r.Findings_Json), Parse<List<ReviewAcResultDto>>(r.Ac_Json),
+                Parse<List<string>>(r.Gate_Problems_Json), r.Created_At))
+            .ToList();
+        var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ct).ConfigureAwait(false);
+        var plan = await ReadPlanAsync(ticketId, null, ct).ConfigureAwait(false);
+        return new WorkflowDto(row.Ticket_Id, row.Project_Id, state.Column, state.Substate, state.Reason, state.Detail, state.Revision, Budget(state),
+            row.Workspace_Path, row.Workspace_Mode switch
+            {
+                "worktree" => WorkspaceMode.Worktree,
+                "localBranch" => WorkspaceMode.LocalBranch,
+                _ => null,
+            }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews, WorkflowDecider.AllowedActions(state));
+    }
+
+    private RetryBudgetDto Budget(WorkflowState s) =>
+        new(s.Used.PlanReview, s.Used.Testing, s.Used.CodeReview, s.Used.Implementation, options.Limits);
+
+    /// <summary>The AC of the latest ticket version that has any (confirmed, or proposed when <paramref name="confirmedOnly"/> is false).</summary>
+    internal async Task<WorkflowAcDto?> ReadAcAsync(string ticketId, bool confirmedOnly, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var row = await c.QueryFirstOrDefaultAsync<AcRow>(new CommandDefinition(
+            $"""
+             SELECT ticket_version, source, status, items_json FROM workflow_ac WHERE ticket_id = @ticketId
+             {(confirmedOnly ? "AND status = 'confirmed'" : "")} ORDER BY ticket_version DESC LIMIT 1
+             """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return row is null ? null : new WorkflowAcDto((int)row.Ticket_Version, row.Source, row.Status, Parse<List<AcItemDto>>(row.Items_Json));
+    }
+
+    /// <summary>Latest plan with the given status (or the latest non-superseded one when null).</summary>
+    internal async Task<PlanDto?> ReadPlanAsync(string ticketId, string? status, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var row = await c.QueryFirstOrDefaultAsync<PlanRow>(new CommandDefinition(
+            $"""
+             SELECT id, version, ticket_version, markdown, ac_mapping_json, hash, status, created_by, created_at, approved_at FROM plans
+             WHERE ticket_id = @ticketId AND {(status is null ? "status <> 'superseded'" : "status = @status")} ORDER BY version DESC LIMIT 1
+             """, new
+            {
+                ticketId,
+                status,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return row is null
+            ? null
+            : new PlanDto(row.Id, (int)row.Version, (int)row.Ticket_Version, row.Markdown, Parse<List<PlanAcMappingDto>>(row.Ac_Mapping_Json), row.Hash,
+                row.Status, row.Created_By, row.Created_At, row.Approved_At);
+    }
+
+    private static T Parse<T>(string json) => JsonSerializer.Deserialize<T>(json, EventEnvelope.Json)!;
+}

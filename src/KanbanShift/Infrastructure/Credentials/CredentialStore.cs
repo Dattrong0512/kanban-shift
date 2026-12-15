@@ -15,11 +15,37 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     private const int ERROR_NOT_FOUND = 1168;
     private const int MaxBlobBytes = 5 * 512;
 
+    /// <summary>
+    /// Concurrent CredWrite/CredDelete calls from several threads can lose a write (observed under parallel tests): every
+    /// mutation in this process is serialized, and a write is read back before it counts as done.
+    /// </summary>
+    private static readonly Lock MutationLock = new();
+
     public string Target(string kind, string id) => $"{targetPrefix}/{kind}/{id}";
 
     public void Write(string kind, string id, string secret)
     {
         ArgumentException.ThrowIfNullOrEmpty(secret);
+        lock (MutationLock)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                WriteCore(kind, id, secret);
+                if (Read(kind, id) == secret)
+                {
+                    return;
+                }
+
+                if (attempt == 3)
+                {
+                    throw new Win32Exception("Windows Credential Manager did not keep the secret.");
+                }
+            }
+        }
+    }
+
+    private void WriteCore(string kind, string id, string secret)
+    {
         var target = Target(kind, id);
         var bytes = Encoding.UTF8.GetBytes(secret);
         try
@@ -86,19 +112,21 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     /// <returns>true when a credential was deleted.</returns>
     public bool Delete(string kind, string id)
     {
-        var target = Target(kind, id);
-        DeleteParts(target, 1, ReadPartCount(target));
-        return DeleteTarget(target);
+        lock (MutationLock)
+        {
+            var target = Target(kind, id);
+            DeleteParts(target, 1, ReadPartCount(target));
+            return DeleteTarget(target);
+        }
     }
 
-    /// <summary>Deletes every credential under this store's prefix (test isolation and "forget all").</summary>
-    /// <returns>Number of credentials deleted.</returns>
-    public int DeleteAll()
+    /// <summary>Target names (never secrets) under this store's prefix.</summary>
+    public IReadOnlyList<string> ListTargets()
     {
         if (!CredEnumerateW(targetPrefix + "/*", 0, out var count, out var list))
         {
             var err = Marshal.GetLastPInvokeError();
-            return err == ERROR_NOT_FOUND ? 0 : throw new Win32Exception(err);
+            return err == ERROR_NOT_FOUND ? [] : throw new Win32Exception(err);
         }
 
         var targets = new List<string>();
@@ -119,16 +147,26 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
             CredFree(list);
         }
 
-        var deleted = 0;
-        foreach (var target in targets)
-        {
-            if (DeleteTarget(target))
-            {
-                deleted++;
-            }
-        }
+        return targets;
+    }
 
-        return deleted;
+    /// <summary>Deletes every credential under this store's prefix (test isolation and "forget all").</summary>
+    /// <returns>Number of credentials deleted.</returns>
+    public int DeleteAll()
+    {
+        lock (MutationLock)
+        {
+            var deleted = 0;
+            foreach (var target in ListTargets())
+            {
+                if (DeleteTarget(target))
+                {
+                    deleted++;
+                }
+            }
+
+            return deleted;
+        }
     }
 
     private const string ChunkMarker = "\u0000kanbanshift-parts:";

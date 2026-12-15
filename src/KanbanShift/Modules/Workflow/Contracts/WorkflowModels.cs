@@ -1,0 +1,138 @@
+using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
+
+namespace KanbanShift.Modules.Workflow.Contracts;
+
+/// <summary>Board columns (plan §7.1). Serialized camelCase: backlog, explain, plan, planReview, implement, testing, codeReview, done.</summary>
+public enum Column
+{
+    Backlog,
+    Explain,
+    Plan,
+    PlanReview,
+    Implement,
+    Testing,
+    CodeReview,
+    Done,
+}
+
+/// <summary>Where a ticket is inside its column. Agent approvals are shown from the session, not as a workflow substate.</summary>
+public enum Substate
+{
+    Idle,
+    Running,
+    AwaitingUser,
+    Blocked,
+    Interrupted,
+}
+
+/// <summary>Stable reason codes for AwaitingUser / Blocked / Interrupted (plan §7.1).</summary>
+public static class WorkflowReasons
+{
+    public const string ConfirmAc = "confirmAc";
+    public const string ManualChanges = "manualChanges";
+    public const string InvalidStructuredOutput = "invalidStructuredOutput";
+    public const string RetryBudgetExhausted = "retryBudgetExhausted";
+    public const string StepFailed = "stepFailed";
+    public const string ProviderUnavailable = "providerUnavailable";
+    public const string TicketBusy = "ticketBusy";
+    public const string NoVerificationCommands = "noVerificationCommands";
+    public const string VerificationError = "verificationError";
+    public const string NotImplemented = "notImplemented";
+    public const string Cancelled = "cancelled";
+    public const string AppRestarted = "appRestarted";
+}
+
+public sealed record RetryBudgetDto(int PlanReviewUsed, int TestingUsed, int CodeReviewUsed, int ImplementationUsed, RetryLimits Limits);
+
+/// <summary>D11 defaults; a rejection loop beyond the limit blocks the ticket until a human starts a new revision.</summary>
+public sealed record RetryLimits(int PlanReview = 3, int Testing = 3, int CodeReview = 3, int Implementation = 5);
+
+public sealed record StepRunDto(
+    string Id,
+    Column Step,
+    int Attempt,
+    int Revision,
+    int TicketVersion,
+    int? PlanVersion,
+    string Status,
+    string? SessionId,
+    string? Note,
+    string? OutcomeCode,
+    string? OutcomeDetail,
+    long StartedAt,
+    long? EndedAt);
+
+public sealed record AcItemDto(string Key, string Text);
+
+public sealed record WorkflowAcDto(int TicketVersion, string Source, string Status, IReadOnlyList<AcItemDto> Items);
+
+public sealed record PlanDto(string Id, int Version, int TicketVersion, string Markdown, IReadOnlyList<PlanAcMappingDto> AcMapping, string Hash,
+    string Status, string CreatedBy, long CreatedAt, long? ApprovedAt);
+
+public sealed record PlanAcMappingDto(string CriterionId, string Approach);
+
+public sealed record ReviewFindingDto(string Id, string Severity, string? File, int? Line, string Title, string Detail);
+
+public sealed record ReviewAcResultDto(string CriterionId, string Status, string Evidence);
+
+public sealed record ReviewResultDto(
+    string Id,
+    string Kind,
+    int Revision,
+    int TicketVersion,
+    int? PlanVersion,
+    string? AiVerdict,
+    string Effective,
+    string? Summary,
+    IReadOnlyList<ReviewFindingDto> Findings,
+    IReadOnlyList<ReviewAcResultDto> AcceptanceCriteria,
+    IReadOnlyList<string> GateProblems,
+    long CreatedAt);
+
+public sealed record WorkflowDto(
+    string TicketId,
+    string ProjectId,
+    Column Column,
+    Substate Substate,
+    string? Reason,
+    string? Detail,
+    int Revision,
+    RetryBudgetDto Budget,
+    string? WorkspacePath,
+    WorkspaceMode? WorkspaceMode,
+    string? Branch,
+    ProviderKind? CodeProvider,
+    ProviderKind? ReviewProvider,
+    IReadOnlyList<StepRunDto> Steps,
+    WorkflowAcDto? AcceptanceCriteria,
+    PlanDto? Plan,
+    IReadOnlyList<ReviewResultDto> Reviews,
+    IReadOnlyList<string> AllowedActions);
+
+/// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot, plan §8).</summary>
+public sealed record StartTicketRequest(
+    WorkspaceMode WorkspaceMode,
+    string? BaseBranch,
+    bool ReuseExisting,
+    ProviderKind CodeProvider,
+    string? CodeProfileId,
+    ProviderKind? ReviewProvider,
+    string? ReviewProfileId);
+
+public sealed class WorkflowException(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}
+
+public static class WorkflowEvents
+{
+    /// <summary>{ticketId, column, substate, reason, revision} on the project and ticket groups; the Tickets module mirrors the column.</summary>
+    public const string Changed = "WorkflowChanged";
+}
+
+/// <summary>Public facade of the Workflow module (M5).</summary>
+public interface IWorkflow
+{
+    Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default);
+}

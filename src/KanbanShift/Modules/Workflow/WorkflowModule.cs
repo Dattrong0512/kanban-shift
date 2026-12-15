@@ -1,0 +1,72 @@
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace KanbanShift.Modules.Workflow;
+
+public sealed record ConfirmAcRequest(IReadOnlyList<string> Items);
+
+public sealed record WorkflowActionRequest(string? Text, Column? Column);
+
+/// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface (plan §7, §11).</summary>
+public sealed class WorkflowModule : IAppModule
+{
+    public void ConfigureServices(IServiceCollection services)
+    {
+        services.TryAddSingleton(new WorkflowOptions());
+        services.AddSingleton<WorkflowEngine>();
+        services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddHostedService(sp => sp.GetRequiredService<WorkflowEngine>());
+    }
+
+    public void MapEndpoints(IEndpointRouteBuilder api)
+    {
+        var g = api.MapGroup("/tickets/{ticketId}/workflow");
+        g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
+        g.MapPost("/start", (string ticketId, StartTicketRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.StartTicketAsync(ticketId, body, ct)));
+        g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
+        // Most actions have no body (Retry, Cancel, Run tests): read it only when one is sent.
+        g.MapPost("/{action}", async (string ticketId, string action, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
+        {
+            var body = request.HasJsonContentType() ? await request.ReadFromJsonAsync<WorkflowActionRequest>(ct).ConfigureAwait(false) : null;
+            return await Run(() => engine.CommandAsync(ticketId, action, body?.Text, body?.Column, ct)).ConfigureAwait(false);
+        });
+    }
+
+    private static async Task<IResult> Run<T>(Func<Task<T>> action)
+    {
+        try
+        {
+            return Results.Ok(await action().ConfigureAwait(false));
+        }
+        catch (WorkflowException ex)
+        {
+            var status = ex.Code switch
+            {
+                "not_found" => StatusCodes.Status404NotFound,
+                "invalid" or "invalid_ac" or "invalid_message" or "unknown_action" => StatusCodes.Status400BadRequest,
+                _ => StatusCodes.Status409Conflict,
+            };
+            return Results.Json(new
+            {
+                error = ex.Message,
+                code = ex.Code,
+            }, statusCode: status);
+        }
+    }
+
+    private static IResult NotFound() => Results.Json(new
+    {
+        error = "Ticket not found.",
+        code = "not_found",
+    }, statusCode: StatusCodes.Status404NotFound);
+}

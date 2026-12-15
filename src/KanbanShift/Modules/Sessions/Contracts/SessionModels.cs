@@ -86,6 +86,9 @@ public static class SessionEventTypes
 
     /// <summary>Status changes (project + ticket groups, persisted) for board badges and lists.</summary>
     public const string Changed = "SessionChanged";
+
+    /// <summary>A turn ended (persisted): {sessionId, status, isError, code, message, structured}. Workflow steps read their result here.</summary>
+    public const string TurnCompleted = "SessionTurnCompleted";
 }
 
 /// <summary>Public facade of the Sessions module (M4) used by the workflow engine (M5).</summary>
@@ -102,6 +105,9 @@ public interface ISessions
     Task InterruptAsync(string sessionId, CancellationToken ct = default);
 
     Task<SessionDto> StopAsync(string sessionId, CancellationToken ct = default);
+
+    /// <summary>Ends a session the caller owns (a finished workflow step: Completed; a superseded one: Cancelled).</summary>
+    Task<SessionDto> EndAsync(string sessionId, SessionStatus status, string code, CancellationToken ct = default);
 
     Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, CancellationToken ct = default);
 }

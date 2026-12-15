@@ -2,14 +2,14 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { AppShell, PANEL } from './AppShell'
 import { StatusBadge } from '../components/StatusBadge'
-import { WORKFLOW_COLUMNS } from '../features/board/Board'
+import { COLUMNS } from '../lib/workflow'
 
 const system = { version: '0.1.0', startedAt: 0, workingSetMb: 61.4, activeAgents: 0, queueLength: 0 }
 
 describe('AppShell', () => {
   it('renders every workflow column and the status bar', () => {
     render(<AppShell connection="connected" system={system} />)
-    for (const c of WORKFLOW_COLUMNS) expect(screen.getByRole('heading', { name: c })).toBeInTheDocument()
+    for (const c of COLUMNS) expect(screen.getByRole('heading', { name: c.label })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Connected')
     expect(screen.getByText('RAM 61 MB')).toBeInTheDocument()
   })

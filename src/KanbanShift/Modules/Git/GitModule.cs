@@ -15,6 +15,7 @@ public sealed class GitModule : IAppModule
         services.AddSingleton<GitDiffService>();
         services.AddSingleton<FingerprintService>();
         services.AddSingleton<WorktreeService>();
+        services.AddSingleton<IWorkspaces, Workspaces>();
         services.AddSingleton<RepoWatcher>();
         services.AddHostedService(sp => sp.GetRequiredService<RepoWatcher>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<RepoWatcher>());

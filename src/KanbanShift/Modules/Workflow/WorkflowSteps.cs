@@ -1,0 +1,496 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Dapper;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+
+namespace KanbanShift.Modules.Workflow;
+
+/// <summary>Step execution: start an agent step for the current revision and turn its session result into a StepCompleted command.</summary>
+internal sealed partial class WorkflowEngine : IEventHandler
+{
+    private sealed record StepRow(string Id, string Ticket_Id, string Step, long Attempt, long Revision, long Ticket_Version, long? Plan_Version,
+        string Status, string? Session_Id, string? Fingerprint_Start);
+
+    private const string StepColumns = "id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, session_id, fingerprint_start";
+
+    private async Task RunEffectsAsync(string ticketId, int revision, IReadOnlyList<WorkflowEffect> effects)
+    {
+        foreach (var effect in effects)
+        {
+            try
+            {
+                switch (effect)
+                {
+                    case StopStepEffect:
+                        await EndStepSessionsAsync(ticketId).ConfigureAwait(false);
+                        break;
+                    case StartStepEffect start:
+                        await StartStepAsync(ticketId, revision, start.Step, start.Note).ConfigureAwait(false);
+                        break;
+                    default:
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogError(ex, "Workflow effect {Effect} failed for ticket {Ticket}.", effect.GetType().Name, ticketId);
+            }
+        }
+    }
+
+    /// <summary>Cancels the sessions of step runs that were just stopped (their rows are already closed by the command).</summary>
+    private async Task EndStepSessionsAsync(string ticketId)
+    {
+        List<string> ids;
+        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
+        {
+            ids = [.. await c.QueryAsync<string>(new CommandDefinition(
+                "SELECT session_id FROM step_runs WHERE ticket_id = @ticketId AND session_id IS NOT NULL AND status IN ('cancelled', 'superseded', 'interrupted') ORDER BY started_at DESC, rowid DESC LIMIT 3",
+                new
+                {
+                    ticketId,
+                })).ConfigureAwait(false)];
+        }
+
+        foreach (var id in ids)
+        {
+            await EndSessionQuietlyAsync(id, SessionStatus.Cancelled, "workflow_stopped").ConfigureAwait(false);
+        }
+    }
+
+    private async Task EndSessionQuietlyAsync(string sessionId, SessionStatus status, string code)
+    {
+        try
+        {
+            var s = await sessions.GetAsync(sessionId).ConfigureAwait(false);
+            if (s is not null && s.Status is SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval
+                    or SessionStatus.Idle)
+            {
+                await sessions.EndAsync(sessionId, status, code).ConfigureAwait(false);
+            }
+        }
+        catch (SessionException ex)
+        {
+            log.LogDebug("Ending step session {Session}: {Code}", sessionId, ex.Code);
+        }
+    }
+
+    private async Task StartStepAsync(string ticketId, int revision, Column step, string? note)
+    {
+        var row = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+        if (row is null || row.State.Revision != revision || row.State.Column != step || row.State.Substate != Contracts.Substate.Running)
+        {
+            return; // Superseded before it started.
+        }
+
+        if (step == Column.Testing)
+        {
+            await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.NotImplemented,
+                "Verification commands are not configured yet (M5c).")).ConfigureAwait(false);
+            return;
+        }
+
+        // A stopped step's session may still be shutting down (Cancel then Retry): end it first, one session per ticket (D17).
+        await EndStepSessionsAsync(ticketId).ConfigureAwait(false);
+        var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
+        if (ticket is null || row.Workspace_Path is null || KindOf(row.Code_Provider) is not { } codeProvider)
+        {
+            await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
+                "The ticket or its workspace is missing.")).ConfigureAwait(false);
+            return;
+        }
+
+        var spec = StepContracts.Spec(step);
+        var ac = await ReadAcAsync(ticketId, confirmedOnly: true).ConfigureAwait(false);
+        var plan = step switch
+        {
+            Column.PlanReview => await ReadPlanAsync(ticketId, "draft").ConfigureAwait(false),
+            Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, "approved").ConfigureAwait(false),
+            _ => null,
+        };
+        var brief = StepContracts.Brief(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
+            ac?.Items ?? [], ac?.Source == "jira", plan, note));
+        string? fingerprint = null;
+        if (step is Column.PlanReview or Column.CodeReview)
+        {
+            fingerprint = await TryFingerprintAsync(row.Workspace_Path).ConfigureAwait(false);
+        }
+
+        var runId = Ulid.NewUlid(time.GetUtcNow());
+        try
+        {
+            await db.WriteAsync(async (c, tx) =>
+            {
+                var attempt = await c.ExecuteScalarAsync<long>(new CommandDefinition(
+                    "SELECT COUNT(*) FROM step_runs WHERE ticket_id = @ticketId AND step = @step AND revision = @revision", new
+                    {
+                        ticketId,
+                        step = ColumnDb(step),
+                        revision,
+                    }, tx)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition(
+                    """
+                    INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, plan_version, status, brief, note, fingerprint_start, started_at)
+                    VALUES (@id, @ticketId, @step, @attempt, @revision, @ticketVersion, @planVersion, 'running', @brief, @note, @fingerprint, @now)
+                    """, new
+                    {
+                        id = runId,
+                        ticketId,
+                        step = ColumnDb(step),
+                        attempt = attempt + 1,
+                        revision,
+                        ticketVersion = ticket.Version,
+                        planVersion = plan?.Version,
+                        brief,
+                        note,
+                        fingerprint,
+                        now = Now(),
+                    }, tx)).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            return; // Another run of this ticket is already running (unique index): this start was superseded.
+        }
+
+        var review = step is Column.PlanReview or Column.CodeReview;
+        var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
+        var profile = review && row.Review_Provider is not null ? row.Review_Profile_Id : row.Code_Profile_Id;
+        SessionDto session;
+        try
+        {
+            session = await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile)
+            {
+                WorkspacePath = row.Workspace_Path,
+                SystemPrompt = brief,
+                OutputJsonSchema = spec.Schema,
+            }).ConfigureAwait(false);
+        }
+        catch (SessionException ex)
+        {
+            var reason = ex.Code == "ticket_busy" ? WorkflowReasons.TicketBusy : WorkflowReasons.ProviderUnavailable;
+            await CompleteAsync(ticketId, step, revision, runId, new StepOutcome(OutcomeKind.Blocked, reason, ex.Message)).ConfigureAwait(false);
+            return;
+        }
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = @session WHERE id = @id", new
+        {
+            id = runId,
+            session = session.Id,
+        }, tx))).ConfigureAwait(false);
+    }
+
+    // ================================================================ session results (outbox)
+
+    public bool CanHandle(string eventType) => eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed;
+
+    public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
+    {
+        if (envelope.SessionId is not { } sessionId)
+        {
+            return;
+        }
+
+        var p = envelope.Payload;
+        if (envelope.Type == SessionEventTypes.Changed)
+        {
+            var status = p.TryGetProperty("status", out var s) ? s.GetString() : null;
+            if (status is "failed" or "cancelled" or "interrupted" or "completed")
+            {
+                var run = await FindRunAsync(sessionId, wait: false, ct).ConfigureAwait(false);
+                if (run is { Status: "running" })
+                {
+                    var outcome = status == "failed"
+                        ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
+                            p.TryGetProperty("code", out var code) ? code.GetString() : "The agent session failed.")
+                        : new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The agent session ended before the step finished.");
+                    await CompleteAsync(run.Ticket_Id, ColumnOf(run.Step), (int)run.Revision, run.Id, outcome).ConfigureAwait(false);
+                }
+            }
+
+            return;
+        }
+
+        var stepRun = await FindRunAsync(sessionId, wait: true, ct).ConfigureAwait(false);
+        if (stepRun is not { Status: "running" })
+        {
+            return;
+        }
+
+        var step = ColumnOf(stepRun.Step);
+        var turnStatus = p.TryGetProperty("status", out var ts) ? ts.GetString() : null;
+        var isError = p.TryGetProperty("isError", out var ie) && ie.ValueKind == JsonValueKind.True;
+        StepOutcome result;
+        if (turnStatus == "interrupted")
+        {
+            result = new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The step was interrupted.");
+        }
+        else if (isError || turnStatus is not ("completed" or "success" or null))
+        {
+            var code = p.TryGetProperty("code", out var cd) ? cd.GetString() : null;
+            var message = p.TryGetProperty("message", out var m) ? m.GetString() : null;
+            result = new StepOutcome(OutcomeKind.Failed, code == "auth_expired" ? WorkflowReasons.ProviderUnavailable : WorkflowReasons.StepFailed,
+                message ?? "The agent reported an error.");
+        }
+        else
+        {
+            var structured = p.TryGetProperty("structured", out var st) && st.ValueKind == JsonValueKind.Object ? JsonNode.Parse(st.GetRawText()) : null;
+            result = await JudgeAsync(stepRun, step, structured).ConfigureAwait(false);
+        }
+
+        // End the step's session first: the next step starts a new session on the same ticket (one active session per ticket, D17).
+        // Its SessionChanged(completed) is handled after this event, when the run is already closed.
+        await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
+        await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result).ConfigureAwait(false);
+    }
+
+    /// <summary>The step-run row may be written a moment after the session started; wait briefly for it.</summary>
+    private async Task<StepRow?> FindRunAsync(string sessionId, bool wait, CancellationToken ct)
+    {
+        for (var i = 0; i < (wait ? 30 : 1); i++)
+        {
+            await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+            {
+                var run = await c.QueryFirstOrDefaultAsync<StepRow>(new CommandDefinition($"SELECT {StepColumns} FROM step_runs WHERE session_id = @sessionId",
+                    new
+                    {
+                        sessionId,
+                    }, cancellationToken: ct)).ConfigureAwait(false);
+                if (run is not null)
+                {
+                    return run;
+                }
+            }
+
+            if (wait)
+            {
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Validates the structured output, stores the artifact and evaluates the gate.</summary>
+    private async Task<StepOutcome> JudgeAsync(StepRow run, Column step, JsonNode? output)
+    {
+        switch (step)
+        {
+            case Column.Explain:
+                {
+                    var explain = StepContracts.ParseExplain(output);
+                    if (explain is null)
+                    {
+                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The Explain answer did not match the schema.");
+                    }
+
+                    var confirmed = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true).ConfigureAwait(false);
+                    if (confirmed is not null)
+                    {
+                        return new StepOutcome(OutcomeKind.Passed, null, explain.Summary);
+                    }
+
+                    var proposed = explain.AcceptanceCriteria.Take(50).Select((t, i) => new AcItemDto($"AC-{i + 1}", t)).ToList();
+                    await db.WriteAsync((c, tx) => UpsertAcAsync(c, tx, run.Ticket_Id, (int)run.Ticket_Version, "kanbanshift", "proposed", proposed, default))
+                        .ConfigureAwait(false);
+                    return new StepOutcome(OutcomeKind.NeedsAcConfirmation, WorkflowReasons.ConfirmAc,
+                        "Jira has no acceptance criteria. Review the proposed ones, edit them and confirm.");
+                }
+
+            case Column.Plan:
+                {
+                    var plan = StepContracts.ParsePlan(output);
+                    if (plan is null)
+                    {
+                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The plan did not match the schema.");
+                    }
+
+                    await SavePlanAsync(run, plan).ConfigureAwait(false);
+                    return new StepOutcome(OutcomeKind.Passed);
+                }
+
+            case Column.PlanReview:
+            case Column.CodeReview:
+                return await JudgeReviewAsync(run, step, output).ConfigureAwait(false);
+            case Column.Implement:
+                return new StepOutcome(OutcomeKind.Passed);
+            default:
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed, "Unexpected step.");
+        }
+    }
+
+    private async Task SavePlanAsync(StepRow run, StepContracts.PlanOutput plan)
+    {
+        var hash = StepContracts.Hash(plan.Markdown + "\n" + StepContracts.Json(plan.AcMapping));
+        await db.WriteAsync(async (c, tx) =>
+        {
+            var version = await c.ExecuteScalarAsync<long>(new CommandDefinition("SELECT COALESCE(MAX(version), 0) FROM plans WHERE ticket_id = @ticketId",
+                new
+                {
+                    ticketId = run.Ticket_Id,
+                }, tx)).ConfigureAwait(false) + 1;
+            await c.ExecuteAsync(new CommandDefinition("UPDATE plans SET status = 'superseded' WHERE ticket_id = @ticketId AND status = 'draft'", new
+            {
+                ticketId = run.Ticket_Id,
+            }, tx)).ConfigureAwait(false);
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO plans(id, ticket_id, ticket_version, version, markdown, ac_mapping_json, hash, status, created_by, step_run_id, created_at)
+                VALUES (@id, @ticketId, @ticketVersion, @version, @markdown, @mapping, @hash, 'draft', 'agent', @run, @now)
+                """, new
+                {
+                    id = Ulid.NewUlid(time.GetUtcNow()),
+                    ticketId = run.Ticket_Id,
+                    ticketVersion = run.Ticket_Version,
+                    version,
+                    markdown = plan.Markdown,
+                    mapping = StepContracts.Json(plan.AcMapping),
+                    hash,
+                    run = run.Id,
+                    now = Now(),
+                }, tx)).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
+    private async Task<StepOutcome> JudgeReviewAsync(StepRow run, Column step, JsonNode? output)
+    {
+        var review = StepContracts.ParseReview(output);
+        var row = await ReadRowAsync(run.Ticket_Id, default).ConfigureAwait(false);
+        var fingerprintEnd = row?.Workspace_Path is { } path ? await TryFingerprintAsync(path).ConfigureAwait(false) : null;
+        var kind = step == Column.PlanReview ? "plan" : "code";
+        if (review is null)
+        {
+            await SaveReviewAsync(run, kind, null, "invalid", [], output, fingerprintEnd).ConfigureAwait(false);
+            return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The review did not match the schema.");
+        }
+
+        var ac = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true).ConfigureAwait(false);
+        var problems = StepContracts.ReviewGate(review, ac?.Items ?? []);
+
+        // D11: the review only counts if nothing changed while it ran and it reviewed the current plan / ticket version.
+        if (run.Fingerprint_Start is null || fingerprintEnd is null || run.Fingerprint_Start != fingerprintEnd)
+        {
+            await SaveReviewAsync(run, kind, review, "invalid", ["The workspace changed while the review ran."], output, fingerprintEnd)
+                .ConfigureAwait(false);
+            return new StepOutcome(OutcomeKind.Blocked, "reviewInvalid", "The workspace changed while the review ran. Retry the review.");
+        }
+
+        if (step == Column.PlanReview)
+        {
+            var plan = await ReadPlanAsync(run.Ticket_Id, "draft").ConfigureAwait(false);
+            if (plan is null || plan.Version != run.Plan_Version)
+            {
+                problems.Add("The reviewed plan is no longer the current plan.");
+            }
+        }
+
+        var passed = problems.Count == 0;
+        await SaveReviewAsync(run, kind, review, passed ? "passed" : "rejected", problems, output, fingerprintEnd).ConfigureAwait(false);
+        if (passed && step == Column.PlanReview)
+        {
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                "UPDATE plans SET status = 'approved', approved_at = @now WHERE ticket_id = @ticketId AND version = @version AND status = 'draft'", new
+                {
+                    ticketId = run.Ticket_Id,
+                    version = run.Plan_Version,
+                    now = Now(),
+                }, tx))).ConfigureAwait(false);
+        }
+
+        return passed ? new StepOutcome(OutcomeKind.Passed, null, review.Summary)
+            : new StepOutcome(OutcomeKind.Rejected, "changesRequested", StepContracts.Feedback(review, problems));
+    }
+
+    private Task<int> SaveReviewAsync(StepRow run, string kind, StepContracts.ReviewOutput? review, string effective, IReadOnlyList<string> problems,
+        JsonNode? raw, string? fingerprintEnd) =>
+        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO review_results(id, step_run_id, ticket_id, kind, revision, ticket_version, plan_version, fingerprint_start, fingerprint_end,
+                ai_verdict, effective, summary, findings_json, ac_json, gate_problems_json, raw_json, created_at)
+            VALUES (@id, @run, @ticketId, @kind, @revision, @ticketVersion, @planVersion, @fpStart, @fpEnd, @verdict, @effective, @summary,
+                @findings, @ac, @problems, @raw, @now)
+            """, new
+            {
+                id = Ulid.NewUlid(time.GetUtcNow()),
+                run = run.Id,
+                ticketId = run.Ticket_Id,
+                kind,
+                revision = run.Revision,
+                ticketVersion = run.Ticket_Version,
+                planVersion = run.Plan_Version,
+                fpStart = run.Fingerprint_Start,
+                fpEnd = fingerprintEnd,
+                verdict = review?.Verdict,
+                effective,
+                summary = review?.Summary,
+                findings = StepContracts.Json(review?.Findings ?? []),
+                ac = StepContracts.Json(review?.Ac ?? []),
+                problems = StepContracts.Json(problems),
+                raw = raw?.ToJsonString(),
+                now = Now(),
+            }, tx)));
+
+    /// <summary>Closes the step run and feeds the outcome to the state machine (a completion of an old revision only marks the run superseded).</summary>
+    private async Task CompleteAsync(string ticketId, Column step, int revision, string? runId, StepOutcome outcome)
+    {
+        try
+        {
+            await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome), "step:" + ColumnDb(step), "system", async (c, tx, row) =>
+            {
+                if (runId is null)
+                {
+                    return;
+                }
+
+                var state = row.State;
+                var current = state.Revision == revision && state.Column == step && state.Substate == Contracts.Substate.Running;
+                var status = !current ? "superseded" : outcome.Kind switch
+                {
+                    OutcomeKind.Passed => "succeeded",
+                    OutcomeKind.NeedsAcConfirmation => "succeeded",
+                    OutcomeKind.Rejected => "rejected",
+                    OutcomeKind.Invalid => "failed",
+                    OutcomeKind.Blocked => "blocked",
+                    OutcomeKind.Interrupted => "interrupted",
+                    _ => "failed",
+                };
+                await c.ExecuteAsync(new CommandDefinition(
+                    """
+                    UPDATE step_runs SET status = @status, outcome_code = @code, outcome_detail = @detail, ended_at = @now
+                    WHERE id = @runId AND status = 'running'
+                    """, new
+                    {
+                        runId,
+                        status,
+                        code = outcome.Code,
+                        detail = outcome.Detail,
+                        now = Now(),
+                    }, tx)).ConfigureAwait(false);
+            }, default).ConfigureAwait(false);
+        }
+        catch (WorkflowException ex)
+        {
+            log.LogWarning("Step {Step} of ticket {Ticket} completed but was not applied: {Code}", step, ticketId, ex.Code);
+        }
+    }
+
+    private async Task<string?> TryFingerprintAsync(string path)
+    {
+        try
+        {
+            return (await workspaces.FingerprintAsync(path).ConfigureAwait(false)).Tree;
+        }
+        catch (Exception ex) when (ex is WorkspaceException or IOException or InvalidOperationException)
+        {
+            log.LogWarning("Fingerprint of {Path} failed: {Type}", path, ex.GetType().Name);
+            return null;
+        }
+    }
+}

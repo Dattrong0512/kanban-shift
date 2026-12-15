@@ -1,0 +1,169 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ProviderStatus } from '../../lib/providers'
+import type { Workflow } from '../../lib/workflow'
+import { Board } from '../board/Board'
+import { WorkflowPanel } from './WorkflowPanel'
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+afterEach(() => vi.unstubAllGlobals())
+
+const claude = {
+  kind: 'claudeCode',
+  displayName: 'Claude Code',
+  installed: true,
+  auth: { state: 'loggedIn' },
+  profiles: [],
+} as unknown as ProviderStatus
+
+const workflow = (over: Partial<Workflow> = {}): Workflow => ({
+  ticketId: 't1',
+  projectId: 'p1',
+  column: 'backlog',
+  substate: 'idle',
+  reason: null,
+  detail: null,
+  revision: 1,
+  budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+  workspacePath: null,
+  workspaceMode: null,
+  branch: null,
+  codeProvider: null,
+  reviewProvider: null,
+  steps: [],
+  acceptanceCriteria: null,
+  plan: null,
+  reviews: [],
+  allowedActions: ['start'],
+  ...over,
+})
+
+function stub(current: () => Workflow, bodies: Record<string, unknown>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: RequestInit) => {
+      if (init?.body) {
+        bodies[url] = JSON.parse(String(init.body))
+      }
+
+      if (url === '/api/providers') {
+        return Promise.resolve(json([claude]))
+      }
+
+      return Promise.resolve(json(current()))
+    }),
+  )
+}
+
+describe('WorkflowPanel', () => {
+  it('starts a ticket in a worktree with the ready agent', async () => {
+    const bodies: Record<string, unknown> = {}
+    let w = workflow()
+    stub(() => w, bodies)
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const start = await screen.findByRole('button', { name: /Start ticket/ })
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /Code agent/ })).toHaveValue('claudeCode'))
+    w = workflow({ column: 'explain', substate: 'running', branch: 'PROJ-1-sign-in', workspaceMode: 'worktree', allowedActions: ['cancel', 'changeCode', 'changeScope'] })
+    fireEvent.click(start)
+
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/start']).toEqual({ workspaceMode: 'worktree', reuseExisting: false, codeProvider: 'claudeCode' }),
+    )
+    expect(await screen.findByRole('heading', { name: 'Explain' })).toBeInTheDocument()
+    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Stop step/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Retry step/ })).not.toBeInTheDocument()
+  })
+
+  it('lets the user edit and confirm proposed acceptance criteria', async () => {
+    const bodies: Record<string, unknown> = {}
+    const w = workflow({
+      column: 'explain',
+      substate: 'awaitingUser',
+      reason: 'confirmAc',
+      acceptanceCriteria: { ticketVersion: 1, source: 'kanbanshift', status: 'proposed', items: [{ key: 'AC-1', text: 'Sign in works' }] },
+      allowedActions: ['confirmAc', 'changeCode', 'changeScope'],
+    })
+    stub(() => w, bodies)
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    expect(await screen.findByText('Needs you')).toBeInTheDocument()
+    expect(screen.getByText('Confirm the acceptance criteria to continue.')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Acceptance criterion 1'), { target: { value: 'Sign in with email' } })
+    fireEvent.click(screen.getByRole('button', { name: /Add criterion/ }))
+    fireEvent.change(screen.getByLabelText('Acceptance criterion 2'), { target: { value: 'Wrong password shows an error' } })
+    fireEvent.click(screen.getByRole('button', { name: /Confirm 2 AC/ }))
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/confirm-ac']).toEqual({ items: ['Sign in with email', 'Wrong password shows an error'] }),
+    )
+  })
+
+  it('offers retry for a blocked step and sends change requests as a new revision', async () => {
+    const bodies: Record<string, unknown> = {}
+    const w = workflow({
+      column: 'planReview',
+      substate: 'blocked',
+      reason: 'providerUnavailable',
+      allowedActions: ['retry', 'changeCode', 'changeScope'],
+      reviews: [
+        {
+          id: 'r1',
+          kind: 'plan',
+          revision: 1,
+          ticketVersion: 1,
+          planVersion: 1,
+          aiVerdict: 'changes_requested',
+          effective: 'rejected',
+          summary: 'Needs work.',
+          findings: [{ id: 'F1', severity: 'major', file: 'src/login.ts', line: 4, title: 'No error path', detail: '' }],
+          acceptanceCriteria: [],
+          gateProblems: ['AC-2 is not met'],
+          createdAt: 1,
+        },
+      ],
+    })
+    stub(() => w, bodies)
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    expect(await screen.findByText('Blocked')).toBeInTheDocument()
+    expect(screen.getByText('Changes requested')).toBeInTheDocument()
+    expect(screen.getByText('AC-2 is not met')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Retry step/ }))
+    await waitFor(() => expect(Object.keys(bodies)).toContain('/api/tickets/t1/workflow/retry'))
+
+    fireEvent.change(screen.getByLabelText('What should change'), { target: { value: 'Use OAuth' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change scope' }))
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/changeScope']).toEqual({ text: 'Use OAuth' }))
+  })
+})
+
+describe('Board', () => {
+  it('places cards in their workflow column with the substate as icon + text', () => {
+    render(
+      <Board
+        tickets={[
+          {
+            id: 't1',
+            issueKey: 'PROJ-1',
+            title: 'Sign in',
+            type: null,
+            priority: null,
+            labels: [],
+            jiraStatus: null,
+            column: 'planReview',
+            substate: 'blocked',
+            version: 1,
+            acCount: 2,
+            acFound: true,
+            lastActivityAt: 1,
+          },
+        ]}
+      />,
+    )
+    const column = screen.getByRole('region', { name: 'Plan Review' })
+    expect(column).toHaveTextContent('PROJ-1')
+    expect(column).toHaveTextContent('Blocked')
+  })
+})

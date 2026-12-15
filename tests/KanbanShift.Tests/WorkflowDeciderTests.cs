@@ -1,0 +1,199 @@
+using KanbanShift.Modules.Workflow;
+using KanbanShift.Modules.Workflow.Contracts;
+
+namespace KanbanShift.Tests;
+
+/// <summary>Plan §7.3: the pure state machine, rule by rule.</summary>
+public sealed class WorkflowDeciderTests
+{
+    private static readonly DecideContext WithAc = new(true, new RetryLimits());
+    private static readonly DecideContext NoAc = new(false, new RetryLimits());
+
+    private static WorkflowState At(Column c, Substate s = Substate.Running, int revision = 1) => WorkflowState.New with
+    {
+        Column = c,
+        Substate = s,
+        Revision = revision,
+    };
+
+    private static Decision Done(WorkflowState s, OutcomeKind kind, DecideContext? ctx = null, string? code = null) =>
+        WorkflowDecider.Decide(s, new StepCompletedCommand(s.Column, s.Revision, new StepOutcome(kind, code)), ctx ?? WithAc);
+
+    private static Column? Started(Decision d) => d.Effects.OfType<StartStepEffect>().SingleOrDefault()?.Step;
+
+    [Fact]
+    public void Happy_path_walks_every_column_and_never_skips_testing_or_review()
+    {
+        var d = WorkflowDecider.Decide(WorkflowState.New, new StartCommand(), WithAc);
+        Assert.Equal((Column.Explain, Substate.Running), (d.State.Column, d.State.Substate));
+        Assert.Equal(Column.Explain, Started(d));
+
+        var expected = new[] { Column.Plan, Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview };
+        var s = d.State;
+        foreach (var next in expected)
+        {
+            d = Done(s, OutcomeKind.Passed);
+            Assert.Equal(next, d.State.Column);
+            Assert.Equal(Substate.Running, d.State.Substate);
+            Assert.Equal(next, Started(d));
+            s = d.State;
+        }
+
+        d = Done(s, OutcomeKind.Passed);
+        Assert.Equal((Column.Done, Substate.Idle), (d.State.Column, d.State.Substate));
+        Assert.Empty(d.Effects);
+        Assert.Equal(1, d.State.Revision);
+    }
+
+    [Fact]
+    public void Explain_without_confirmed_ac_waits_for_the_user_and_confirm_goes_to_plan()
+    {
+        var d = Done(At(Column.Explain), OutcomeKind.NeedsAcConfirmation, NoAc);
+        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc), (d.State.Column, d.State.Substate, d.State.Reason));
+        Assert.Contains("confirmAc", WorkflowDecider.AllowedActions(d.State));
+
+        var confirmed = WorkflowDecider.Decide(d.State, new ConfirmAcCommand(), WithAc);
+        Assert.Equal(Column.Plan, confirmed.State.Column);
+        Assert.Equal(Column.Plan, Started(confirmed));
+
+        Assert.Equal("not_awaiting_ac", WorkflowDecider.Decide(At(Column.Plan), new ConfirmAcCommand(), WithAc).Error);
+    }
+
+    [Fact]
+    public void Plan_review_rejections_loop_back_until_the_budget_is_spent()
+    {
+        var s = At(Column.PlanReview);
+        for (var i = 1; i <= 3; i++)
+        {
+            var d = Done(s, OutcomeKind.Rejected);
+            Assert.Equal(Column.Plan, d.State.Column);
+            Assert.Equal(i, d.State.Used.PlanReview);
+            s = d.State with { Column = Column.PlanReview };
+        }
+
+        var blocked = Done(s, OutcomeKind.Rejected);
+        Assert.Equal((Column.PlanReview, Substate.Blocked, WorkflowReasons.RetryBudgetExhausted), (blocked.State.Column, blocked.State.Substate, blocked.State.Reason));
+        Assert.Equal("budget_exhausted", WorkflowDecider.Decide(blocked.State, new RetryCommand(), WithAc).Error);
+        Assert.DoesNotContain("retry", WorkflowDecider.AllowedActions(blocked.State));
+
+        // A human revision (Change scope) starts over with a fresh budget.
+        var rework = WorkflowDecider.Decide(blocked.State, new ReworkCommand(true, "Split the migration"), WithAc);
+        Assert.Equal((Column.Plan, 2), (rework.State.Column, rework.State.Revision));
+        Assert.Equal(Budget.Fresh, rework.State.Used);
+        Assert.Equal("Split the migration", rework.Effects.OfType<StartStepEffect>().Single().Note);
+    }
+
+    [Fact]
+    public void Test_and_code_review_failures_share_the_implementation_budget()
+    {
+        var s = At(Column.Testing);
+        for (var i = 1; i <= 3; i++)
+        {
+            var d = Done(s, OutcomeKind.Rejected);
+            Assert.Equal(Column.Implement, d.State.Column);
+            s = d.State with { Column = i % 2 == 0 ? Column.Testing : Column.CodeReview };
+        }
+
+        Assert.Equal(3, s.Used.Implementation);
+        s = Done(s with { Column = Column.CodeReview }, OutcomeKind.Rejected).State with { Column = Column.Testing };
+        s = Done(s, OutcomeKind.Rejected).State with { Column = Column.Testing };
+        Assert.Equal(5, s.Used.Implementation);
+        var blocked = Done(s, OutcomeKind.Rejected);
+        Assert.Equal((Substate.Blocked, WorkflowReasons.RetryBudgetExhausted), (blocked.State.Substate, blocked.State.Reason));
+    }
+
+    [Fact]
+    public void Completions_of_an_old_revision_or_a_stopped_step_change_nothing()
+    {
+        var s = At(Column.Implement, revision: 2);
+        var old = WorkflowDecider.Decide(s, new StepCompletedCommand(Column.Implement, 1, new StepOutcome(OutcomeKind.Passed)), WithAc);
+        Assert.False(old.Changed);
+        Assert.Same(s, old.State);
+
+        var wrongStep = WorkflowDecider.Decide(s, new StepCompletedCommand(Column.Plan, 2, new StepOutcome(OutcomeKind.Passed)), WithAc);
+        Assert.False(wrongStep.Changed);
+
+        var interrupted = s with { Substate = Substate.Interrupted };
+        Assert.False(WorkflowDecider.Decide(interrupted, new StepCompletedCommand(Column.Implement, 2, new StepOutcome(OutcomeKind.Passed)), WithAc).Changed);
+    }
+
+    [Fact]
+    public void Invalid_structured_output_is_retried_once_then_blocks()
+    {
+        var first = Done(At(Column.Plan), OutcomeKind.Invalid);
+        Assert.Equal((Column.Plan, Substate.Running, 1), (first.State.Column, first.State.Substate, first.State.InvalidRetries));
+        Assert.Equal(Column.Plan, Started(first));
+
+        var second = Done(first.State, OutcomeKind.Invalid);
+        Assert.Equal((Substate.Blocked, WorkflowReasons.InvalidStructuredOutput), (second.State.Substate, second.State.Reason));
+
+        var retry = WorkflowDecider.Decide(second.State, new RetryCommand(), WithAc);
+        Assert.Equal((Substate.Running, 0), (retry.State.Substate, retry.State.InvalidRetries));
+    }
+
+    [Fact]
+    public void Failures_block_and_cancel_interrupts_with_a_stop_effect()
+    {
+        var failed = Done(At(Column.Implement), OutcomeKind.Failed, code: WorkflowReasons.ProviderUnavailable);
+        Assert.Equal((Substate.Blocked, WorkflowReasons.ProviderUnavailable), (failed.State.Substate, failed.State.Reason));
+
+        var cancel = WorkflowDecider.Decide(At(Column.Implement), new CancelCommand(), WithAc);
+        Assert.Equal((Substate.Interrupted, WorkflowReasons.Cancelled), (cancel.State.Substate, cancel.State.Reason));
+        Assert.IsType<StopStepEffect>(Assert.Single(cancel.Effects));
+        Assert.Equal("not_running", WorkflowDecider.Decide(cancel.State, new CancelCommand(), WithAc).Error);
+        Assert.Equal(Column.Implement, Started(WorkflowDecider.Decide(cancel.State, new RetryCommand(), WithAc)));
+    }
+
+    [Fact]
+    public void Dragging_back_bumps_the_revision_and_stops_the_running_step_but_forward_drags_are_refused()
+    {
+        var back = WorkflowDecider.Decide(At(Column.CodeReview), new DragCommand(Column.Plan), WithAc);
+        Assert.Equal((Column.Plan, Substate.Running, 2), (back.State.Column, back.State.Substate, back.State.Revision));
+        Assert.Contains(back.Effects, e => e is StopStepEffect);
+        Assert.Contains(back.Effects, e => e is InvalidateResultsEffect);
+        Assert.Equal(Column.Plan, Started(back));
+
+        var toBacklog = WorkflowDecider.Decide(At(Column.Implement, Substate.Blocked), new DragCommand(Column.Backlog), WithAc);
+        Assert.Equal((Column.Backlog, Substate.Idle), (toBacklog.State.Column, toBacklog.State.Substate));
+        Assert.Null(Started(toBacklog));
+
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Implement), new DragCommand(Column.CodeReview), WithAc).Error);
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Plan, Substate.Blocked), new DragCommand(Column.Done), WithAc).Error);
+    }
+
+    [Fact]
+    public void Manual_changes_reopen_testing_and_dragging_to_testing_runs_the_tests()
+    {
+        var done = At(Column.Done, Substate.Idle);
+        var changed = WorkflowDecider.Decide(done, new ManualChangesCommand(), WithAc);
+        Assert.Equal((Column.Testing, Substate.AwaitingUser, WorkflowReasons.ManualChanges), (changed.State.Column, changed.State.Substate, changed.State.Reason));
+        Assert.Contains(changed.Effects, e => e is InvalidateResultsEffect);
+        Assert.Equal(1, changed.State.Revision);
+
+        var again = WorkflowDecider.Decide(changed.State, new ManualChangesCommand(), WithAc);
+        Assert.False(again.Changed);
+
+        var run = WorkflowDecider.Decide(changed.State, new DragCommand(Column.Testing), WithAc);
+        Assert.Equal((Column.Testing, Substate.Running), (run.State.Column, run.State.Substate));
+        Assert.Equal(Column.Testing, Started(run));
+
+        // A running verification judges its own fingerprints; earlier columns only update the diff.
+        Assert.False(WorkflowDecider.Decide(At(Column.Testing), new ManualChangesCommand(), WithAc).Changed);
+        Assert.False(WorkflowDecider.Decide(At(Column.Plan, Substate.Idle), new ManualChangesCommand(), WithAc).Changed);
+
+        var reviewing = WorkflowDecider.Decide(At(Column.CodeReview), new ManualChangesCommand(), WithAc);
+        Assert.Contains(reviewing.Effects, e => e is StopStepEffect);
+        Assert.Equal(Column.Testing, reviewing.State.Column);
+    }
+
+    [Fact]
+    public void Change_code_goes_to_implement_with_the_note_and_a_new_revision()
+    {
+        var d = WorkflowDecider.Decide(At(Column.Done, Substate.Idle), new ReworkCommand(false, "Rename the button"), WithAc);
+        Assert.Equal((Column.Implement, Substate.Running, 2), (d.State.Column, d.State.Substate, d.State.Revision));
+        Assert.Contains(d.Effects, e => e is InvalidateResultsEffect);
+        Assert.Equal("Rename the button", d.Effects.OfType<StartStepEffect>().Single().Note);
+        Assert.Equal("not_started", WorkflowDecider.Decide(WorkflowState.New, new ReworkCommand(false, "x"), WithAc).Error);
+        Assert.Equal("already_started", WorkflowDecider.Decide(At(Column.Plan), new StartCommand(), WithAc).Error);
+    }
+}

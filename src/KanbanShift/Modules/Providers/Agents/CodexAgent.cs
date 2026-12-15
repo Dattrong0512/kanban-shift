@@ -25,6 +25,7 @@ internal sealed class CodexAgent : IAgentSession
     private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Dictionary<string, JsonNode> _approvalIds = [];
     private string? _turnId;
+    private string? _lastMessage;
 
     private CodexAgent(CodexRpc rpc, AgentSessionSpec spec, string threadId, ILogger log)
     {
@@ -315,6 +316,7 @@ internal sealed class CodexAgent : IAgentSession
         switch (Str(item?["type"]))
         {
             case "agentMessage":
+                _lastMessage = Str(item?["text"]);
                 Emit(new AgentEvent(AgentEventKind.MessageCompleted)
                 {
                     MessageId = Str(item?["id"]),
@@ -345,9 +347,26 @@ internal sealed class CodexAgent : IAgentSession
         };
         var error = turn?["error"] as JsonObject;
         var message = Str(error?["message"]);
+
+        // With outputSchema, Codex's final agent message IS the JSON (PoC-Codex); it is validated by the caller.
+        JsonNode? structured = null;
+        if (status == "completed" && !string.IsNullOrWhiteSpace(_spec.OutputJsonSchema) && _lastMessage is { } last)
+        {
+            try
+            {
+                structured = JsonNode.Parse(last);
+            }
+            catch (JsonException)
+            {
+                structured = null;
+            }
+        }
+
+        _lastMessage = null;
         Emit(new AgentEvent(AgentEventKind.TurnCompleted)
         {
             Status = status,
+            Structured = structured,
             IsError = status == "failed",
             Text = message,
             Code = status != "failed" ? null : Str(error?["codexErrorInfo"]) == "unauthorized" || ClaudeCodeAgent.LooksLikeAuthFailure(message)

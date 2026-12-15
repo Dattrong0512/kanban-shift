@@ -1,0 +1,234 @@
+using System.Net;
+using System.Text.Json;
+using KanbanShift.Modules.Workflow;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace KanbanShift.Tests;
+
+/// <summary>M5: the workflow engine end to end with the fake Claude CLI answering each step with structured output.</summary>
+public sealed class WorkflowTests
+{
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
+
+    private const string WithAc = """
+        As a user I want to sign in.
+
+        ## Acceptance Criteria
+        - User can sign in with email and password
+        - Show an error when the password is wrong
+        """;
+
+    private static object Review(string verdict, params (string Id, string Status)[] ac) => new
+    {
+        verdict,
+        summary = verdict == "approved" ? "Looks good." : "Needs work.",
+        findings = verdict == "approved"
+            ? Array.Empty<object>()
+            : [new { id = "F1", severity = "major", title = "Wrong password path missing", detail = "AC-2 is not handled." }],
+        acceptanceCriteria = ac.Select(a => new { criterionId = a.Id, status = a.Status, evidence = "plan section 2" }).ToArray(),
+    };
+
+    private static readonly object Plan = new
+    {
+        markdown = "## Plan\n1. Add the sign-in form\n2. Show an error on a wrong password",
+        acMapping = new[]
+        {
+            new { criterionId = "AC-1", approach = "Form posts to /login" },
+            new { criterionId = "AC-2", approach = "Error banner on 401" },
+        },
+    };
+
+    private static void Script(FakeAgent agent, params object[] responses) => agent.SetScenario(new
+    {
+        responses,
+    });
+
+    private static Task<JsonElement> GetAsync(SessionsTests.Env env, int ticket = 0) =>
+        env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[ticket]}/workflow");
+
+    private static Task<JsonElement> StartAsync(SessionsTests.Env env, int ticket = 0, HttpStatusCode expected = HttpStatusCode.OK) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        }, expected);
+
+    private static string State(JsonElement w) => $"{w.GetProperty("column").GetString()}/{w.GetProperty("substate").GetString()}";
+
+    private static async Task<JsonElement> WaitAsync(SessionsTests.Env env, string state, int ticket = 0)
+    {
+        var deadline = DateTime.UtcNow + WaitLimit;
+        JsonElement w = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            w = await GetAsync(env, ticket);
+            if (State(w) == state)
+            {
+                return w;
+            }
+
+            await Task.Delay(150);
+        }
+
+        throw new TimeoutException($"Workflow never reached {state}. Last: {w.GetRawText()}");
+    }
+
+    [Fact]
+    public async Task Jira_ac_ticket_runs_explain_plan_review_and_implement_then_stops_at_testing()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new
+            {
+                match = "Current step: Implement.",
+                structured = new { summary = "Added the form.", filesChanged = new[] { "login.txt" } },
+                writeFiles = new Dictionary<string, string> { ["login.txt"] = "form" },
+            });
+
+        var initial = await GetAsync(env);
+        Assert.Equal("backlog/idle", State(initial));
+        Assert.Equal(["start"], initial.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+
+        var started = await StartAsync(env);
+        Assert.Equal("worktree", started.GetProperty("workspaceMode").GetString());
+        var workspace = started.GetProperty("workspacePath").GetString()!;
+        Assert.True(Directory.Exists(workspace));
+        Assert.Equal("jira", started.GetProperty("acceptanceCriteria").GetProperty("source").GetString());
+        await StartAsync(env, expected: HttpStatusCode.Conflict);
+
+        var w = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("notImplemented", w.GetProperty("reason").GetString());
+
+        var plan = w.GetProperty("plan");
+        Assert.Equal("approved", plan.GetProperty("status").GetString());
+        Assert.Equal(1, plan.GetProperty("version").GetInt32());
+        var review = Assert.Single(w.GetProperty("reviews").EnumerateArray());
+        Assert.Equal(("plan", "passed"), (review.GetProperty("kind").GetString(), review.GetProperty("effective").GetString()));
+
+        var steps = w.GetProperty("steps").EnumerateArray().Reverse().Select(s => (s.GetProperty("step").GetString(), s.GetProperty("status").GetString())).ToList();
+        Assert.Equal([("explain", "succeeded"), ("plan", "succeeded"), ("planReview", "succeeded"), ("implement", "succeeded")], steps);
+        Assert.Equal("form", await File.ReadAllTextAsync(Path.Combine(workspace, "login.txt")));
+        Assert.False(File.Exists(Path.Combine(env.Repo.Path, "login.txt")), "the agent works in the ticket's worktree, not the user's checkout");
+
+        // Plan/explain steps are read-only; implement is the only writing step (D8, D11).
+        var spawns = env.Claude.Log().Where(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--json-schema")).ToList();
+        Assert.Equal(4, spawns.Count);
+        Assert.Equal(3, spawns.Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "dontAsk")));
+        Assert.All(spawns, e => Assert.Equal(Path.GetFullPath(workspace).TrimEnd('\\'), Path.GetFullPath(e["cwd"]!.GetValue<string>()).TrimEnd('\\'), ignoreCase: true));
+
+        // The board card mirrors the workflow column.
+        var cards = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/tickets");
+        var card = Assert.Single(cards.EnumerateArray());
+        Assert.Equal("testing", card.GetProperty("column").GetString());
+
+        // Every step session ended when its step completed.
+        var sessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        Assert.All(sessions.EnumerateArray(), s => Assert.Equal("completed", s.GetProperty("status").GetString()));
+    }
+
+    [Fact]
+    public async Task Missing_ac_are_proposed_confirmed_and_a_rejected_plan_loops_back_with_the_findings()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var implement = new
+        {
+            match = "Current step: Implement.",
+            delayMs = 30_000,
+            structured = new { summary = "Done.", filesChanged = Array.Empty<string>() },
+        };
+        object[] script =
+        [
+            new
+            {
+                match = "Current step: Explain.",
+                structured = new { summary = "Sign-in.", acceptanceCriteria = new[] { "Sign in works", "Wrong password shows an error" }, questions = Array.Empty<string>() },
+            },
+            new { match = "Plan to review v2", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: PlanReview.", structured = Review("changes_requested", ("AC-1", "met"), ("AC-2", "not_met")) },
+            new { match = "Current step: Plan.", structured = Plan },
+        ];
+        Script(env.Claude, [.. script, implement]);
+
+        await StartAsync(env);
+        var w = await WaitAsync(env, "explain/awaitingUser");
+        Assert.Equal("confirmAc", w.GetProperty("reason").GetString());
+        var proposed = w.GetProperty("acceptanceCriteria");
+        Assert.Equal(("kanbanshift", "proposed"), (proposed.GetProperty("source").GetString(), proposed.GetProperty("status").GetString()));
+        Assert.Equal(2, proposed.GetProperty("items").GetArrayLength());
+
+        var invalid = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
+        {
+            items = new[] { " " },
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_ac", invalid.GetProperty("code").GetString());
+        var confirmed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
+        {
+            items = new[] { "Sign in works", "Wrong password shows an error" },
+        });
+        Assert.Equal("confirmed", confirmed.GetProperty("acceptanceCriteria").GetProperty("status").GetString());
+
+        // First review rejects (AC-2 not met): back to Plan with the findings, budget spent, same revision.
+        w = await WaitAsync(env, "implement/running");
+        var reviews = w.GetProperty("reviews").EnumerateArray().ToList();
+        Assert.Equal(["passed", "rejected"], reviews.Select(r => r.GetProperty("effective").GetString()));
+        Assert.Equal(1, w.GetProperty("budget").GetProperty("planReviewUsed").GetInt32());
+        Assert.Equal(1, w.GetProperty("revision").GetInt32());
+        var secondPlan = w.GetProperty("steps").EnumerateArray().First(s => s.GetProperty("step").GetString() == "plan");
+        Assert.Contains("Wrong password path missing", secondPlan.GetProperty("note").GetString(), StringComparison.Ordinal);
+        Assert.Equal(2, w.GetProperty("plan").GetProperty("version").GetInt32());
+
+        // Cancel the running implement step; Retry starts it again.
+        var cancelled = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+        Assert.Equal("implement/interrupted", State(cancelled));
+        Assert.Contains("retry", cancelled.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+        Script(env.Claude, script);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        w = await WaitAsync(env, "testing/blocked");
+        var implementRuns = w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")
+            .Select(s => s.GetProperty("status").GetString()).ToList();
+        Assert.Equal(["succeeded", "cancelled"], implementRuns);
+    }
+
+    [Fact]
+    public async Task Invalid_output_is_retried_once_then_blocks_and_app_restart_interrupts_running_steps()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc, tickets: 2);
+        Script(env.Claude, new { match = "Current step: Explain.", structured = new { nope = true } });
+        await StartAsync(env);
+        var w = await WaitAsync(env, "explain/blocked");
+        Assert.Equal("invalidStructuredOutput", w.GetProperty("reason").GetString());
+        Assert.Equal(2, w.GetProperty("steps").GetArrayLength());
+
+        // Drag back to Backlog: new revision, idle. Forward drags are refused.
+        var back = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "backlog",
+        });
+        Assert.Equal(("backlog/idle", 2), (State(back), back.GetProperty("revision").GetInt32()));
+        var forward = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "done",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("forward_drag", forward.GetProperty("code").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry", expected: HttpStatusCode.Conflict);
+
+        // Crash recovery (D9): a running step becomes Interrupted and never resumes by itself.
+        Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            delayMs = 30_000,
+            structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() },
+        });
+        await StartAsync(env, ticket: 1);
+        await WaitAsync(env, "explain/running", ticket: 1);
+        await env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>().StartAsync(CancellationToken.None);
+        w = await GetAsync(env, ticket: 1);
+        Assert.Equal(("explain/interrupted", "appRestarted"), (State(w), w.GetProperty("reason").GetString()));
+        Assert.Equal("interrupted", w.GetProperty("steps")[0].GetProperty("status").GetString());
+        Assert.Contains("retry", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+    }
+}

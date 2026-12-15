@@ -13,7 +13,11 @@ public sealed record ImportTicketsRequest(IReadOnlyList<string>? IssueKeys);
 
 public sealed class TicketsModule : IAppModule
 {
-    public void ConfigureServices(IServiceCollection services) => services.AddSingleton<ITickets, TicketsService>();
+    public void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<ITickets, TicketsService>();
+        services.AddSingleton<KanbanShift.Infrastructure.Events.IEventHandler, WorkflowMirror>();
+    }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {

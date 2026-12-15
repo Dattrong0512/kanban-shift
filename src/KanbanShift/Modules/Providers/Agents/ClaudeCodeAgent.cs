@@ -30,10 +30,12 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private string? _messageId;
     private bool _interruptRequested;
     private int _controlId;
+    private readonly string? _mcpConfigPath;
 
-    private ClaudeCodeAgent(ManagedProcess process, AgentSessionSpec spec, string cliSessionId, SecretRedactor redactor, ILogger log)
+    private ClaudeCodeAgent(ManagedProcess process, AgentSessionSpec spec, string cliSessionId, string? mcpConfigPath, SecretRedactor redactor, ILogger log)
     {
         _process = process;
+        _mcpConfigPath = mcpConfigPath;
         _spec = spec;
         _redactor = redactor;
         _log = log;
@@ -48,11 +50,14 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
     public ChannelReader<AgentEvent> Events => _events.Reader;
 
-    public static async Task<ClaudeCodeAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, SecretRedactor redactor, ILogger log,
-        CancellationToken ct)
+    public static async Task<ClaudeCodeAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, SecretRedactor redactor, string mcpConfigDirectory,
+        ILogger log, CancellationToken ct)
     {
         var cliSessionId = spec.ResumeCliSessionId ?? Guid.NewGuid().ToString();
-        var args = BuildArguments(spec, cliSessionId);
+
+        // The bearer token goes in a user-only file, never on the command line (visible to every process of the user).
+        var mcpConfigPath = PrivateFile.Write(mcpConfigDirectory, "claude-" + spec.SessionId, McpConfig(spec).ToJsonString());
+        var args = BuildArguments(spec, cliSessionId, mcpConfigPath);
         Dictionary<string, string>? env = null;
         if (spec.Profile.AuthMode == ProfileAuthMode.ApiKey && spec.Profile.ApiKey is { } key)
         {
@@ -68,12 +73,45 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             redactor.Register(spec.McpToken);
         }
 
-        var process = await launcher.StartAsync(new ProcessSpec(spec.Profile.ExecutablePath, args, spec.WorkspacePath, "agent", env,
-            SessionId: spec.SessionId), ct).ConfigureAwait(false);
-        return new ClaudeCodeAgent(process, spec, cliSessionId, redactor, log);
+        ManagedProcess process;
+        try
+        {
+            process = await launcher.StartAsync(new ProcessSpec(spec.Profile.ExecutablePath, args, spec.WorkspacePath, "agent", env,
+                SessionId: spec.SessionId), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            PrivateFile.Delete(mcpConfigPath);
+            throw;
+        }
+
+        return new ClaudeCodeAgent(process, spec, cliSessionId, mcpConfigPath, redactor, log);
     }
 
-    internal static List<string> BuildArguments(AgentSessionSpec spec, string cliSessionId)
+    /// <summary>D14: the agent sees only the KanbanShift MCP proxy, never the user's or the repository's MCP servers.</summary>
+    internal static JsonObject McpConfig(AgentSessionSpec spec)
+    {
+        var mcp = new JsonObject
+        {
+            ["mcpServers"] = new JsonObject(),
+        };
+        if (spec.McpEndpoint is not null && spec.McpToken is not null)
+        {
+            mcp["mcpServers"]!["kanbanshift"] = new JsonObject
+            {
+                ["type"] = "http",
+                ["url"] = spec.McpEndpoint.ToString(),
+                ["headers"] = new JsonObject
+                {
+                    ["Authorization"] = "Bearer " + spec.McpToken,
+                },
+            };
+        }
+
+        return mcp;
+    }
+
+    internal static List<string> BuildArguments(AgentSessionSpec spec, string cliSessionId, string mcpConfigPath)
     {
         var args = new List<string>
         {
@@ -101,25 +139,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             args.AddRange(["--model", spec.Model]);
         }
 
-        // D14: the agent sees only the KanbanShift MCP proxy, never the user's or the repository's MCP servers.
-        var mcp = new JsonObject
-        {
-            ["mcpServers"] = new JsonObject(),
-        };
-        if (spec.McpEndpoint is not null && spec.McpToken is not null)
-        {
-            mcp["mcpServers"]!["kanbanshift"] = new JsonObject
-            {
-                ["type"] = "http",
-                ["url"] = spec.McpEndpoint.ToString(),
-                ["headers"] = new JsonObject
-                {
-                    ["Authorization"] = "Bearer " + spec.McpToken,
-                },
-            };
-        }
-
-        args.AddRange(["--strict-mcp-config", "--mcp-config", mcp.ToJsonString()]);
+        args.AddRange(["--strict-mcp-config", "--mcp-config", mcpConfigPath]);
         if (!string.IsNullOrWhiteSpace(spec.SystemPrompt))
         {
             args.AddRange(["--append-system-prompt", spec.SystemPrompt]);
@@ -501,6 +521,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
         await _process.StopAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         await _process.DisposeAsync().ConfigureAwait(false);
+        PrivateFile.Delete(_mcpConfigPath);
         _writeLock.Dispose();
     }
 }

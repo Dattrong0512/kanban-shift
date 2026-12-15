@@ -458,8 +458,16 @@ internal sealed partial class SessionManager(
         }
     }
 
-    public async Task<SessionDto> StopAsync(string sessionId, CancellationToken ct = default)
+    public Task<SessionDto> StopAsync(string sessionId, CancellationToken ct = default) =>
+        EndAsync(sessionId, SessionStatus.Cancelled, "stopped_by_user", ct);
+
+    public async Task<SessionDto> EndAsync(string sessionId, SessionStatus status, string code, CancellationToken ct = default)
     {
+        if (status is not (SessionStatus.Cancelled or SessionStatus.Completed or SessionStatus.Interrupted))
+        {
+            throw new ArgumentOutOfRangeException(nameof(status), status, "A session can only end as completed, cancelled or interrupted.");
+        }
+
         Live? stopping = null;
         var gate = Gate(sessionId);
         await gate.WaitAsync(ct).ConfigureAwait(false);
@@ -468,13 +476,13 @@ internal sealed partial class SessionManager(
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false) ?? throw new SessionException("not_found", "Session not found.");
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
-                live.StopStatus = SessionStatus.Cancelled;
-                live.StopCode = "stopped_by_user";
+                live.StopStatus = status;
+                live.StopCode = code;
                 stopping = live;
             }
             else if (row.Status == "queued")
             {
-                await SetRowStatusAsync(row, "cancelled", "stopped_by_user", null, ended: true, ct).ConfigureAwait(false);
+                await SetRowStatusAsync(row, StatusDb(status), code, null, ended: true, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -1035,14 +1043,29 @@ internal sealed partial class SessionManager(
             structured = RedactJson(e.Structured),
             usage,
         }, persist: true, default).ConfigureAwait(false);
-        if (usage is not null)
+        // Persisted (outbox) so the workflow engine gets the step result even if it is busy or the app restarts.
+        await db.WriteAsync(async (c, tx) =>
         {
-            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE agent_sessions SET usage_json = @usage WHERE id = @id", new
+            if (usage is not null)
             {
-                id = live.Id,
-                usage = usage.ToJsonString(),
-            }, tx))).ConfigureAwait(false);
-        }
+                await c.ExecuteAsync(new CommandDefinition("UPDATE agent_sessions SET usage_json = @usage WHERE id = @id", new
+                {
+                    id = live.Id,
+                    usage = usage.ToJsonString(),
+                }, tx)).ConfigureAwait(false);
+            }
+
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
+            {
+                sessionId = live.Id,
+                status = e.Status,
+                isError = e.IsError == true,
+                code = e.Code,
+                message = e.IsError == true ? redactor.Redact(e.Text) : null,
+                structured = RedactJson(e.Structured),
+            }, live.ProjectId, live.TicketId, live.Id, at: time.GetUtcNow())).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+        outbox.Notify();
 
         if (e.Code == "auth_expired")
         {

@@ -1,0 +1,329 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Loader2, Play, RotateCcw, Square, XCircle } from 'lucide-react'
+import { ApiError } from '../../lib/api'
+import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import {
+  COLUMNS,
+  columnLabel,
+  confirmAc,
+  dragTicket,
+  getWorkflow,
+  startTicket,
+  workflowAction,
+  type Column,
+  type Workflow,
+  type WorkspaceMode,
+} from '../../lib/workflow'
+import { AcEditor } from './AcEditor'
+import { WorkflowBadge } from './WorkflowBadge'
+import { WorkflowResults } from './WorkflowResults'
+
+export const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
+
+const REASON_TEXT: Record<string, string> = {
+  confirmAc: 'Confirm the acceptance criteria to continue.',
+  manualChanges: 'Files changed outside an agent step. Run the tests when you are done, or ask the agent to change code.',
+  invalidStructuredOutput: 'The agent answered twice without the required structure.',
+  retryBudgetExhausted: 'The retry limit for this revision is reached. Change code or scope to start a new revision.',
+  stepFailed: 'The step failed.',
+  providerUnavailable: 'The agent is not available. Check Settings → Providers.',
+  ticketBusy: 'Another agent session is active on this ticket. End it in the Chat tab, then retry.',
+  notImplemented: 'Verification is not set up yet.',
+  cancelled: 'The step was stopped.',
+  appRestarted: 'KanbanShift was closed while this step was running.',
+}
+
+const usable = (p: ProviderStatus) => p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
+
+interface Props {
+  ticketId: string
+  projectId: string
+  realtime: Realtime | null
+}
+
+/** Workflow tab: start (BeforeTicketStart), current step, AC confirmation, rework, retry/cancel, plan and review results. */
+export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
+  const [workflow, setWorkflow] = useState<Workflow | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(() => {
+    getWorkflow(ticketId)
+      .then((w) => {
+        setWorkflow(w)
+        setError(null)
+      })
+      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the workflow.'))
+  }, [ticketId])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, load)
+
+  const run = async (action: () => Promise<Workflow>) => {
+    setBusy(true)
+    setError(null)
+
+    try {
+      setWorkflow(await action())
+      return true
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'The action failed.')
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!workflow) {
+    return error ? (
+      <p role="alert" className="p-3 text-danger">
+        {error}
+      </p>
+    ) : (
+      <p className="flex items-center gap-2 p-3 text-muted-foreground">
+        <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> Loading workflow…
+      </p>
+    )
+  }
+
+  const can = (a: string) => workflow.allowedActions.includes(a as never)
+  const reason = workflow.reason ? (REASON_TEXT[workflow.reason] ?? workflow.reason) : null
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <header className="flex flex-col gap-1.5 border-b border-border p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-[15px] font-semibold">{columnLabel(workflow.column)}</h2>
+          <WorkflowBadge substate={workflow.substate} />
+          <span className="ml-auto font-mono text-[12px] text-muted-foreground">rev {workflow.revision}</span>
+        </div>
+        {reason && <p className="text-[12px] text-muted-foreground">{reason}</p>}
+        {workflow.detail && workflow.detail !== reason && (
+          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words font-sans text-[12px] text-muted-foreground">{workflow.detail}</pre>
+        )}
+        {workflow.branch && (
+          <p className="truncate text-[12px] text-muted-foreground" title={workflow.workspacePath ?? undefined}>
+            <span className="font-mono">{workflow.branch}</span> · {workflow.workspaceMode === 'localBranch' ? 'local branch' : 'worktree'}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {can('cancel') && (
+            <ActionButton icon={Square} label="Stop step" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'cancel'))} />
+          )}
+          {can('retry') && (
+            <ActionButton icon={RotateCcw} label="Retry step" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'retry'))} />
+          )}
+          {can('runTests') && <ActionButton icon={Play} label="Run tests" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'runTests'))} />}
+          {workflow.column !== 'backlog' && <MoveBack workflow={workflow} busy={busy} onMove={(c) => void run(() => dragTicket(ticketId, c))} />}
+        </div>
+        {error && (
+          <p role="alert" className="flex items-center gap-1 text-[12px] text-danger">
+            <XCircle aria-hidden="true" className="size-3.5" /> {error}
+          </p>
+        )}
+      </header>
+
+      {workflow.column === 'backlog' ? (
+        <StartForm busy={busy} onStart={(body) => run(() => startTicket(ticketId, body))} />
+      ) : (
+        <>
+          {can('confirmAc') && workflow.acceptanceCriteria && (
+            <AcEditor key={workflow.acceptanceCriteria.ticketVersion} initial={workflow.acceptanceCriteria.items.map((a) => a.text)} busy={busy}
+              onConfirm={(items) => run(() => confirmAc(ticketId, items))} />
+          )}
+          <Rework busy={busy} onSend={(scope, text) => run(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))} />
+          <WorkflowResults workflow={workflow} />
+        </>
+      )}
+    </div>
+  )
+}
+
+function ActionButton({ icon: Icon, label, busy, onClick }: { icon: typeof Play; label: string; busy: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 text-[12px] font-semibold hover:bg-muted disabled:opacity-50"
+    >
+      <Icon aria-hidden="true" className="size-3.5" /> {label}
+    </button>
+  )
+}
+
+/** Keyboard-accessible alternative to dragging a card back (D27: a new revision; the running step stops). */
+function MoveBack({ workflow, busy, onMove }: { workflow: Workflow; busy: boolean; onMove: (c: Column) => void }) {
+  const index = COLUMNS.findIndex((c) => c.id === workflow.column)
+  const earlier = COLUMNS.slice(0, index)
+
+  if (earlier.length === 0) {
+    return null
+  }
+
+  return (
+    <label className="ml-auto flex items-center gap-1.5 text-[12px] text-muted-foreground">
+      Move back to
+      <select
+        value=""
+        disabled={busy}
+        onChange={(e) => {
+          const target = e.target.value as Column
+
+          if (target && window.confirm(`Move this ticket back to ${columnLabel(target)}? The running step stops and a new revision starts.`)) {
+            onMove(target)
+          }
+        }}
+        className="h-7 rounded-card border border-border bg-background px-1.5 text-[12px] text-foreground"
+      >
+        <option value="">Choose…</option>
+        {earlier.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+function StartForm({ busy, onStart }: { busy: boolean; onStart: (body: Parameters<typeof startTicket>[1]) => Promise<boolean> }) {
+  const [providers, setProviders] = useState<ProviderStatus[]>([])
+  const [mode, setMode] = useState<WorkspaceMode>('worktree')
+  const [baseBranch, setBaseBranch] = useState('')
+  const [reuse, setReuse] = useState(false)
+  const [code, setCode] = useState<ProviderKind | ''>('')
+  const [review, setReview] = useState<ProviderKind | ''>('')
+
+  useEffect(() => {
+    listProviders()
+      .then((list) => {
+        setProviders(list.filter(usable))
+        setCode((c) => c || (list.find(usable)?.kind ?? ''))
+      })
+      .catch(() => setProviders([]))
+  }, [])
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+
+    if (!code) {
+      return
+    }
+
+    void onStart({
+      workspaceMode: mode,
+      baseBranch: baseBranch.trim() || undefined,
+      reuseExisting: reuse,
+      codeProvider: code,
+      reviewProvider: review || undefined,
+    })
+  }
+
+  return (
+    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 p-3 text-[13px]">
+      <p className="text-muted-foreground">Starting runs Explain → Plan → Plan Review → Implement → Testing → Code Review. Nothing is committed or pushed for you.</p>
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Workspace</legend>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="mode" checked={mode === 'worktree'} onChange={() => setMode('worktree')} /> Separate worktree (recommended)
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="mode" checked={mode === 'localBranch'} onChange={() => setMode('localBranch')} /> Branch in my checkout
+        </label>
+        {mode === 'localBranch' && <p className="text-[12px] text-warning">The agent will write directly into your working folder.</p>}
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] text-muted-foreground">Base branch (empty = default branch)</span>
+          <input value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} className="h-8 rounded-card border border-border bg-background px-2 font-mono text-[12px]" />
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={reuse} onChange={(e) => setReuse(e.target.checked)} /> Reuse an existing branch/worktree for this ticket
+        </label>
+      </fieldset>
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Agents</legend>
+        <label className="flex items-center justify-between gap-2">
+          Code agent
+          <select value={code} onChange={(e) => setCode(e.target.value as ProviderKind)} className="h-8 rounded-card border border-border bg-background px-1.5">
+            {providers.length === 0 && <option value="">No agent ready</option>}
+            {providers.map((p) => (
+              <option key={p.kind} value={p.kind}>
+                {p.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center justify-between gap-2">
+          Review agent
+          <select value={review} onChange={(e) => setReview(e.target.value as ProviderKind | '')} className="h-8 rounded-card border border-border bg-background px-1.5">
+            <option value="">Same as code agent</option>
+            {providers.map((p) => (
+              <option key={p.kind} value={p.kind}>
+                {p.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+      </fieldset>
+      <button
+        type="submit"
+        disabled={busy || !code}
+        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-card bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
+      >
+        {busy ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-3.5" />}
+        Start ticket
+      </button>
+    </form>
+  )
+}
+
+function Rework({ busy, onSend }: { busy: boolean; onSend: (scope: boolean, text: string) => Promise<boolean> }) {
+  const [text, setText] = useState('')
+
+  const send = async (scope: boolean) => {
+    if (text.trim() && (await onSend(scope, text.trim()))) {
+      setText('')
+    }
+  }
+
+  return (
+    <section aria-label="Request a change" className="flex flex-col gap-2 border-b border-border p-3">
+      <h3 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Request a change</h3>
+      <label htmlFor="rework-text" className="sr-only">
+        What should change
+      </label>
+      <textarea
+        id="rework-text"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={2}
+        placeholder="Describe what should change…"
+        className="w-full resize-y rounded-card border border-border bg-background px-2 py-1.5 text-[13px] placeholder:text-muted-foreground"
+      />
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={busy || !text.trim()}
+          onClick={() => void send(false)}
+          title="Back to Implement with this request (new revision)"
+          className="inline-flex h-7 items-center rounded-card border border-border px-2 text-[12px] font-semibold hover:bg-muted disabled:opacity-50"
+        >
+          Change code
+        </button>
+        <button
+          type="button"
+          disabled={busy || !text.trim()}
+          onClick={() => void send(true)}
+          title="Back to Plan with this request (new revision)"
+          className="inline-flex h-7 items-center rounded-card border border-border px-2 text-[12px] font-semibold hover:bg-muted disabled:opacity-50"
+        >
+          Change scope
+        </button>
+      </div>
+    </section>
+  )
+}

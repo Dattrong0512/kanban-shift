@@ -1,0 +1,375 @@
+using KanbanShift.Modules.Workflow.Contracts;
+
+namespace KanbanShift.Modules.Workflow;
+
+/// <summary>Retry loops used in the current workflow revision (D11, D27). A new human revision starts from zero.</summary>
+internal sealed record Budget(int PlanReview, int Testing, int CodeReview, int Implementation)
+{
+    public static readonly Budget Fresh = new(0, 0, 0, 0);
+}
+
+internal sealed record WorkflowState(Column Column, Substate Substate, string? Reason, string? Detail, int Revision, Budget Used, int InvalidRetries)
+{
+    public static readonly WorkflowState New = new(Column.Backlog, Substate.Idle, null, null, 1, Budget.Fresh, 0);
+
+    public WorkflowState To(Column column, Substate substate, string? reason = null, string? detail = null) =>
+        this with
+        {
+            Column = column,
+            Substate = substate,
+            Reason = reason,
+            Detail = detail,
+        };
+}
+
+/// <summary>How a step ended, as judged by the engine (structured output validated, gates evaluated).</summary>
+internal enum OutcomeKind
+{
+    /// <summary>Step done / gate passed / tests passed with a stable fingerprint.</summary>
+    Passed,
+
+    /// <summary>Review changes_requested or gate failed / tests failed: a retry loop back to the producing step.</summary>
+    Rejected,
+
+    /// <summary>Explain found no AC in Jira and proposed some: the user must confirm (D30).</summary>
+    NeedsAcConfirmation,
+
+    /// <summary>Structured output missing or invalid: retried once, then Blocked (D11).</summary>
+    Invalid,
+
+    /// <summary>The step could not run or produce a result through no fault of the code (provider, verification setup…).</summary>
+    Blocked,
+
+    /// <summary>The session failed or was lost.</summary>
+    Failed,
+
+    /// <summary>The session was interrupted (app restart, user stop).</summary>
+    Interrupted,
+}
+
+internal sealed record StepOutcome(OutcomeKind Kind, string? Code = null, string? Detail = null);
+
+internal abstract record WorkflowCommand;
+
+internal sealed record StartCommand : WorkflowCommand;
+
+internal sealed record StepCompletedCommand(Column Step, int Revision, StepOutcome Outcome) : WorkflowCommand;
+
+internal sealed record ConfirmAcCommand : WorkflowCommand;
+
+internal sealed record RetryCommand : WorkflowCommand;
+
+internal sealed record CancelCommand : WorkflowCommand;
+
+/// <summary>D8: Change code (→ Implement) or Change scope (→ Plan); always a new human revision.</summary>
+internal sealed record ReworkCommand(bool Scope, string Note) : WorkflowCommand;
+
+internal sealed record DragCommand(Column Target) : WorkflowCommand;
+
+internal sealed record RunTestsCommand : WorkflowCommand;
+
+/// <summary>D7: the fingerprint changed while no agent was writing.</summary>
+internal sealed record ManualChangesCommand : WorkflowCommand;
+
+internal abstract record WorkflowEffect;
+
+/// <summary>Start an agent step (or verification for Testing) for the state's revision. Note = what to fix / rework text.</summary>
+internal sealed record StartStepEffect(Column Step, string? Note = null) : WorkflowEffect;
+
+/// <summary>Stop whatever step is running (its session is cancelled, its step run marked cancelled/superseded).</summary>
+internal sealed record StopStepEffect(string Status) : WorkflowEffect;
+
+/// <summary>D7: test and review results no longer describe the workspace.</summary>
+internal sealed record InvalidateResultsEffect : WorkflowEffect;
+
+internal sealed record Decision(WorkflowState State, IReadOnlyList<WorkflowEffect> Effects, bool Changed = true, string? Error = null, string? ErrorMessage = null)
+{
+    public static Decision Reject(WorkflowState state, string code, string message) => new(state, [], false, code, message);
+
+    public static Decision Ignore(WorkflowState state) => new(state, [], false);
+}
+
+/// <summary>Gate data the decider needs but cannot compute (read by the engine inside the command transaction).</summary>
+internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits);
+
+/// <summary>
+/// Plan §7.2: the workflow state machine as a pure function. No I/O: the engine loads the state and context, applies the decision
+/// in one write transaction and runs the effects afterwards.
+/// </summary>
+internal static class WorkflowDecider
+{
+    private static readonly Column[] Order =
+        [Column.Backlog, Column.Explain, Column.Plan, Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview, Column.Done];
+
+    public static int Index(Column c) => Array.IndexOf(Order, c);
+
+    public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
+    {
+        StartCommand => Start(s),
+        StepCompletedCommand c => StepCompleted(s, c, ctx),
+        ConfirmAcCommand => ConfirmAc(s),
+        RetryCommand => Retry(s),
+        CancelCommand => Cancel(s),
+        ReworkCommand r => Rework(s, r),
+        DragCommand d => Drag(s, d.Target),
+        RunTestsCommand => RunTests(s),
+        ManualChangesCommand => ManualChanges(s),
+        _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
+    };
+
+    /// <summary>Actions the UI may offer in this state (the decider still re-checks each one).</summary>
+    public static IReadOnlyList<string> AllowedActions(WorkflowState s)
+    {
+        var actions = new List<string>();
+        if (s.Column == Column.Backlog)
+        {
+            actions.Add("start");
+            return actions;
+        }
+
+        if (s.Substate == Substate.Running)
+        {
+            actions.Add("cancel");
+        }
+
+        if (s.Substate is Substate.Blocked or Substate.Interrupted && s.Reason != WorkflowReasons.RetryBudgetExhausted && s.Column != Column.Done)
+        {
+            actions.Add("retry");
+        }
+
+        if (s is { Column: Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ConfirmAc })
+        {
+            actions.Add("confirmAc");
+        }
+
+        if (s.Column == Column.Done || (s.Column == Column.Testing && s.Substate != Substate.Running))
+        {
+            actions.Add("runTests");
+        }
+
+        actions.Add("changeCode");
+        actions.Add("changeScope");
+        return actions;
+    }
+
+    private static Decision Start(WorkflowState s)
+    {
+        if (s.Column != Column.Backlog)
+        {
+            return Decision.Reject(s, "already_started", "This ticket is already in the workflow.");
+        }
+
+        return new Decision(s.To(Column.Explain, Substate.Running) with { InvalidRetries = 0 }, [new StartStepEffect(Column.Explain)]);
+    }
+
+    private static Decision StepCompleted(WorkflowState s, StepCompletedCommand c, DecideContext ctx)
+    {
+        // D27: a completion from an older revision, or for a step that is no longer running, changes nothing.
+        if (c.Revision != s.Revision || c.Step != s.Column || s.Substate != Substate.Running)
+        {
+            return Decision.Ignore(s);
+        }
+
+        var o = c.Outcome;
+        switch (o.Kind)
+        {
+            case OutcomeKind.Failed:
+                return new Decision(s.To(s.Column, Substate.Blocked, o.Code ?? WorkflowReasons.StepFailed, o.Detail), []);
+            case OutcomeKind.Blocked:
+                return new Decision(s.To(s.Column, Substate.Blocked, o.Code ?? WorkflowReasons.StepFailed, o.Detail), []);
+            case OutcomeKind.Interrupted:
+                return new Decision(s.To(s.Column, Substate.Interrupted, o.Code ?? WorkflowReasons.Cancelled, o.Detail), []);
+            case OutcomeKind.Invalid:
+                return s.InvalidRetries < 1
+                    ? new Decision(s with { InvalidRetries = s.InvalidRetries + 1 },
+                        [new StartStepEffect(s.Column, "Your previous answer did not match the required JSON schema. Answer again with valid JSON only.")])
+                    : new Decision(s.To(s.Column, Substate.Blocked, WorkflowReasons.InvalidStructuredOutput, o.Detail), []);
+            default:
+                break;
+        }
+
+        var next = s with { InvalidRetries = 0 };
+        return (s.Column, o.Kind) switch
+        {
+            (Column.Explain, OutcomeKind.Passed) when ctx.HasConfirmedAc => Run(next, Column.Plan),
+            (Column.Explain, OutcomeKind.Passed or OutcomeKind.NeedsAcConfirmation) =>
+                new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc, o.Detail), []),
+            (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview),
+            (Column.PlanReview, OutcomeKind.Passed) => Run(next, Column.Implement),
+            (Column.PlanReview, OutcomeKind.Rejected) => Loop(next, ctx, b => b with { PlanReview = b.PlanReview + 1 },
+                b => b.PlanReview > ctx.Limits.PlanReview, Column.Plan, o.Detail),
+            (Column.Implement, OutcomeKind.Passed) => Run(next, Column.Testing),
+            (Column.Testing, OutcomeKind.Passed) => Run(next, Column.CodeReview),
+            (Column.Testing, OutcomeKind.Rejected) => Loop(next, ctx, b => b with { Testing = b.Testing + 1, Implementation = b.Implementation + 1 },
+                b => b.Testing > ctx.Limits.Testing || b.Implementation > ctx.Limits.Implementation, Column.Implement, o.Detail),
+            (Column.CodeReview, OutcomeKind.Passed) => new Decision(next.To(Column.Done, Substate.Idle), []),
+            (Column.CodeReview, OutcomeKind.Rejected) => Loop(next, ctx,
+                b => b with { CodeReview = b.CodeReview + 1, Implementation = b.Implementation + 1 },
+                b => b.CodeReview > ctx.Limits.CodeReview || b.Implementation > ctx.Limits.Implementation, Column.Implement, o.Detail),
+            _ => Decision.Reject(s, "invalid_outcome", $"A {o.Kind} outcome is not valid for {s.Column}."),
+        };
+    }
+
+    private static Decision Run(WorkflowState s, Column column, string? note = null) =>
+        new(s.To(column, Substate.Running), [new StartStepEffect(column, note)]);
+
+    /// <summary>A rejection loop (no revision bump, D27): spend budget, go back to the producing step or block when exhausted.</summary>
+    private static Decision Loop(WorkflowState s, DecideContext ctx, Func<Budget, Budget> spend, Func<Budget, bool> exhausted, Column back, string? note)
+    {
+        _ = ctx;
+        var used = spend(s.Used);
+        if (exhausted(used))
+        {
+            return new Decision(s.To(s.Column, Substate.Blocked, WorkflowReasons.RetryBudgetExhausted,
+                "The retry limit for this revision is reached. Change code or scope to start a new revision.") with
+            { Used = used }, []);
+        }
+
+        return Run(s with { Used = used }, back, note);
+    }
+
+    private static Decision ConfirmAc(WorkflowState s)
+    {
+        if (s is not { Column: Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ConfirmAc })
+        {
+            return Decision.Reject(s, "not_awaiting_ac", "This ticket is not waiting for acceptance criteria.");
+        }
+
+        return Run(s, Column.Plan);
+    }
+
+    private static Decision Retry(WorkflowState s)
+    {
+        if (s.Column is Column.Backlog or Column.Done || s.Substate is not (Substate.Blocked or Substate.Interrupted))
+        {
+            return Decision.Reject(s, "not_retryable", "Only a blocked or interrupted step can be retried.");
+        }
+
+        if (s.Reason == WorkflowReasons.RetryBudgetExhausted)
+        {
+            return Decision.Reject(s, "budget_exhausted", "The retry limit is reached. Change code or scope to start a new revision.");
+        }
+
+        return Run(s with { InvalidRetries = 0 }, s.Column);
+    }
+
+    private static Decision Cancel(WorkflowState s)
+    {
+        if (s.Substate != Substate.Running)
+        {
+            return Decision.Reject(s, "not_running", "Nothing is running for this ticket.");
+        }
+
+        return new Decision(s.To(s.Column, Substate.Interrupted, WorkflowReasons.Cancelled), [new StopStepEffect("cancelled")]);
+    }
+
+    private static Decision Rework(WorkflowState s, ReworkCommand r)
+    {
+        if (s.Column == Column.Backlog)
+        {
+            return Decision.Reject(s, "not_started", "Start the ticket first.");
+        }
+
+        var target = r.Scope ? Column.Plan : Column.Implement;
+        var effects = new List<WorkflowEffect>();
+        if (s.Substate == Substate.Running)
+        {
+            effects.Add(new StopStepEffect("superseded"));
+        }
+
+        if (!r.Scope && s.Column > Column.Implement)
+        {
+            effects.Add(new InvalidateResultsEffect());
+        }
+
+        var next = NewRevision(s).To(target, Substate.Running);
+        effects.Add(new StartStepEffect(target, r.Note));
+        return new Decision(next, effects);
+    }
+
+    private static Decision Drag(WorkflowState s, Column target)
+    {
+        // D7: moving to Testing confirms "I finished my manual changes".
+        if (target == Column.Testing && s is { Column: Column.Testing or Column.CodeReview or Column.Done } && s.Substate != Substate.Running)
+        {
+            return RunTests(s);
+        }
+
+        if (target == s.Column)
+        {
+            return Decision.Ignore(s);
+        }
+
+        if (Index(target) > Index(s.Column))
+        {
+            return Decision.Reject(s, "forward_drag", "A ticket moves forward only when its step passes; Testing and Code Review are never skipped.");
+        }
+
+        var effects = new List<WorkflowEffect>();
+        if (s.Substate == Substate.Running)
+        {
+            effects.Add(new StopStepEffect("superseded"));
+        }
+
+        if (Index(target) < Index(Column.Testing) && Index(s.Column) >= Index(Column.Testing))
+        {
+            effects.Add(new InvalidateResultsEffect());
+        }
+
+        var next = NewRevision(s);
+        if (target == Column.Backlog)
+        {
+            return new Decision(next.To(Column.Backlog, Substate.Idle), effects);
+        }
+
+        effects.Add(new StartStepEffect(target));
+        return new Decision(next.To(target, Substate.Running), effects);
+    }
+
+    private static Decision RunTests(WorkflowState s)
+    {
+        if (!(s.Column == Column.Done || (s.Column is Column.Testing or Column.CodeReview && s.Substate != Substate.Running)))
+        {
+            return Decision.Reject(s, "not_testable", "Tests run from Testing, after manual changes, or to re-check a Done ticket.");
+        }
+
+        return new Decision(s.To(Column.Testing, Substate.Running) with { InvalidRetries = 0 }, [new StartStepEffect(Column.Testing)]);
+    }
+
+    private static Decision ManualChanges(WorkflowState s)
+    {
+        if (s.Column is not (Column.Testing or Column.CodeReview or Column.Done))
+        {
+            return Decision.Ignore(s);
+        }
+
+        // A running verification judges its own fingerprints (start ≠ end → stale); do not interrupt it.
+        if (s is { Column: Column.Testing, Substate: Substate.Running })
+        {
+            return Decision.Ignore(s);
+        }
+
+        if (s is { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
+        {
+            return Decision.Ignore(s);
+        }
+
+        var effects = new List<WorkflowEffect>();
+        if (s.Substate == Substate.Running)
+        {
+            effects.Add(new StopStepEffect("superseded"));
+        }
+
+        effects.Add(new InvalidateResultsEffect());
+        return new Decision(s.To(Column.Testing, Substate.AwaitingUser, WorkflowReasons.ManualChanges,
+            "Files changed outside an agent step. Run the tests when you are done, or ask the agent to change code."), effects);
+    }
+
+    /// <summary>D27: a human intent starts a new revision with a fresh retry budget.</summary>
+    private static WorkflowState NewRevision(WorkflowState s) => s with
+    {
+        Revision = s.Revision + 1,
+        Used = Budget.Fresh,
+        InvalidRetries = 0,
+    };
+}

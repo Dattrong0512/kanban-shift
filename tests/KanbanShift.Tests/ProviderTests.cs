@@ -188,7 +188,8 @@ public sealed class ProviderTests
         Assert.DoesNotContain(Key, created.GetRawText(), StringComparison.Ordinal);
         Assert.True(created.GetProperty("hasKey").GetBoolean());
         var id = created.GetProperty("id").GetString()!;
-        Assert.Equal(Key, ctx.F.Credentials.Read(ProviderService.ApiKeyKind, id));
+        var stored = ctx.F.Credentials.Read(ProviderService.ApiKeyKind, id);
+        Assert.True(Key == stored, $"key not found for {id}; targets: {string.Join(", ", ctx.F.Credentials.ListTargets())}");
 
         await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/profiles", new
         {

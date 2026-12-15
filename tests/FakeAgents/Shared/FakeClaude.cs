@@ -145,6 +145,20 @@ internal static class FakeClaude
                 return;
             }
 
+            // Scenario "delayMs": think for a while before answering (interruptible), to observe running steps.
+            if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
+            {
+                for (var waited = 0; waited < ms; waited += 100)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    if (InterruptRequested())
+                    {
+                        Result("error_during_execution", true, null, null);
+                        return;
+                    }
+                }
+            }
+
             var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
             if (FakeIo.Directive(prompt, "approval") is { } command)
             {

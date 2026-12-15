@@ -13,7 +13,7 @@ public sealed class SessionsTests
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
-    private sealed record Env(Ctx Ctx, GitTestRepo Repo, FakeAgent Claude, FakeAgent Codex, string ProjectId, string[] Tickets) : IAsyncDisposable
+    internal sealed record Env(Ctx Ctx, GitTestRepo Repo, FakeAgent Claude, FakeAgent Codex, string ProjectId, string[] Tickets) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
@@ -24,7 +24,8 @@ public sealed class SessionsTests
         }
     }
 
-    private static async Task<Env> SetupAsync(SessionOptions? options = null, int tickets = 1)
+    internal static async Task<Env> SetupAsync(SessionOptions? options = null, int tickets = 1, Action<Microsoft.Extensions.DependencyInjection.IServiceCollection>? configure = null,
+        string description = "As a user I want to sign in.")
     {
         var fake = await FakeAtlassianMcp.StartAsync();
         var f = await HostFixture.StartAsync(s =>
@@ -38,6 +39,8 @@ public sealed class SessionsTests
             {
                 s.AddSingleton(options);
             }
+
+            configure?.Invoke(s);
         });
         var (cookie, csrf) = await f.LoginAsync();
         var ctx = new Ctx(f, fake, cookie, csrf);
@@ -60,7 +63,7 @@ public sealed class SessionsTests
         var keys = Enumerable.Range(1, tickets).Select(i => $"PROJ-{i}").ToArray();
         foreach (var key in keys)
         {
-            ctx.Fake.AddIssue(key, "Sign in " + key, "As a user I want to sign in.");
+            ctx.Fake.AddIssue(key, "Sign in " + key, description);
         }
 
         var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
@@ -183,8 +186,17 @@ public sealed class SessionsTests
         var done = Assert.Single(Events(detail, "toolCompleted"));
         Assert.Contains("# readme", done.GetProperty("data").GetProperty("output").GetString(), StringComparison.Ordinal);
 
+        // D14: the MCP proxy token reaches Claude through a user-only file, never through the command line.
+        var spawn = env.Claude.Log().Last(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--mcp-config"));
+        var argv = spawn["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
+        Assert.DoesNotContain(argv, a => a.Contains("Bearer", StringComparison.OrdinalIgnoreCase));
+        var configPath = argv[argv.IndexOf("--mcp-config") + 1];
+        Assert.EndsWith(".json", configPath, StringComparison.Ordinal);
+        Assert.Equal(["kanbanshift"], spawn["mcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
+
         var stopped = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
         detail = await WaitStatusAsync(env, id, "cancelled");
+        Assert.False(File.Exists(configPath), "the MCP config file is removed when the agent stops");
         Assert.Equal("stopped_by_user", detail.GetProperty("session").GetProperty("statusCode").GetString());
         Assert.NotEqual(JsonValueKind.Undefined, stopped.ValueKind);
 
