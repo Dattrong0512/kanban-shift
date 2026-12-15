@@ -142,7 +142,7 @@ internal static class WorkflowDecider
             actions.Add("confirmAc");
         }
 
-        if (s.Column == Column.Done || (s.Column == Column.Testing && s.Substate != Substate.Running))
+        if (s.Column == Column.Done || (s.Column is Column.Testing or Column.CodeReview && s.Substate != Substate.Running))
         {
             actions.Add("runTests");
         }

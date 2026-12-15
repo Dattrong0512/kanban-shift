@@ -181,13 +181,13 @@ internal sealed partial class WorkflowEngine
         var failed = runs.Where(r => r.Command.Required && r.ExitCode != 0).ToList();
         if (failed.Count > 0)
         {
-            return ("failed", new StepOutcome(OutcomeKind.Rejected, "testsFailed", Feedback(failed)));
+            return ("failed", new StepOutcome(OutcomeKind.Rejected, WorkflowReasons.TestsFailed, Feedback(failed)));
         }
 
         // D6: a test run only counts for the code it saw from start to end (e.g. a test that rewrites files, or a manual edit meanwhile).
         if (fpStart != fpEnd)
         {
-            return ("stale", new StepOutcome(OutcomeKind.Blocked, "verificationStale",
+            return ("stale", new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.VerificationStale,
                 "Files changed while the tests ran, so the result does not describe the code. Run the tests again."));
         }
 

@@ -319,6 +319,11 @@ internal sealed partial class WorkflowEngine(
                                 {
                                     ticketId,
                                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                            await c.ExecuteAsync(new CommandDefinition(
+                                "UPDATE test_results SET status = 'stale' WHERE ticket_id = @ticketId AND status = 'passed'", new
+                                {
+                                    ticketId,
+                                }, tx, cancellationToken: ct)).ConfigureAwait(false);
                             break;
                         default:
                             break;

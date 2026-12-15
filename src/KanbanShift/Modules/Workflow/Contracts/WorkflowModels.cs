@@ -38,7 +38,10 @@ public static class WorkflowReasons
     public const string TicketBusy = "ticketBusy";
     public const string NoVerificationCommands = "noVerificationCommands";
     public const string VerificationError = "verificationError";
-    public const string NotImplemented = "notImplemented";
+    public const string VerificationStale = "verificationStale";
+    public const string TestsFailed = "testsFailed";
+    public const string TestEvidenceStale = "testEvidenceStale";
+    public const string ReviewInvalid = "reviewInvalid";
     public const string Cancelled = "cancelled";
     public const string AppRestarted = "appRestarted";
 }

@@ -33,6 +33,9 @@ const REASON_TEXT: Record<string, string> = {
   noVerificationCommands: 'No approved verification commands. Approve or add one below, then retry.',
   verificationError: 'A verification command could not run or timed out.',
   verificationStale: 'Files changed while the tests ran. Run them again.',
+  testsFailed: 'Required verification commands failed.',
+  testEvidenceStale: 'The review cannot count: the test results do not match this code or configuration. Run the tests again.',
+  reviewInvalid: 'Files changed while the review ran. Retry the review.',
   cancelled: 'The step was stopped.',
   appRestarted: 'KanbanShift was closed while this step was running.',
 }

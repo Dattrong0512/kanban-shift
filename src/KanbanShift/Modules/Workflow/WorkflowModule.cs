@@ -24,6 +24,9 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddSingleton<ManualChangeWatcher>();
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<ManualChangeWatcher>());
+        services.AddHostedService(sp => sp.GetRequiredService<ManualChangeWatcher>());
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)

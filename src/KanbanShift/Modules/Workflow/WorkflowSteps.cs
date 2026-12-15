@@ -379,7 +379,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
         {
             await SaveReviewAsync(run, kind, review, "invalid", ["The workspace changed while the review ran."], output, fingerprintEnd)
                 .ConfigureAwait(false);
-            return new StepOutcome(OutcomeKind.Blocked, "reviewInvalid", "The workspace changed while the review ran. Retry the review.");
+            return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ReviewInvalid, "The workspace changed while the review ran. Retry the review.");
+        }
+
+        // D11/D27 final gate: the review counts only on top of matching test evidence. Missing or old evidence is not a code
+        // defect: block (Run tests / Retry), never loop back to Implement.
+        if (step == Column.CodeReview && row is not null
+                                      && await TestEvidenceProblemAsync(run, row.Project_Id, fingerprintEnd).ConfigureAwait(false) is { } evidence)
+        {
+            await SaveReviewAsync(run, kind, review, "stale", [evidence], output, fingerprintEnd).ConfigureAwait(false);
+            return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, evidence + " Run the tests again.");
         }
 
         if (step == Column.PlanReview)

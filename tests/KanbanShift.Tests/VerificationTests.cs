@@ -108,6 +108,51 @@ public sealed class VerificationTests
     }
 
     [Fact]
+    public async Task Final_review_blocks_on_old_test_evidence_and_manual_edits_after_done_reopen_testing()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await AddCommandAsync(env, "check", "echo ok");
+        var review = new
+        {
+            match = "Current step: CodeReview.",
+            delayMs = 3_000,
+            structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
+        };
+        Script(env.Claude, Explain, PlanStep, PlanReview, Implement, review);
+
+        // The verification config changes while the code review runs: the approval does not count (D27).
+        await StartAsync(env);
+        await WaitAsync(env, "codeReview/running");
+        await AddCommandAsync(env, "lint", "echo lint");
+        var w = await WaitAsync(env, "codeReview/blocked");
+        Assert.Equal("testEvidenceStale", w.GetProperty("reason").GetString());
+        Assert.Contains("verification commands changed", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        var stale = w.GetProperty("reviews")[0];
+        Assert.Equal(("code", "stale"), (stale.GetProperty("kind").GetString(), stale.GetProperty("effective").GetString()));
+        Assert.Contains("runTests", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+
+        // Run tests again → Code Review on the new evidence → Done.
+        await ActionAsync(env, "runTests");
+        w = await WaitAsync(env, "done/idle");
+        Assert.Equal(["passed", "passed"], w.GetProperty("tests").EnumerateArray().Select(t => t.GetProperty("status").GetString()));
+        Assert.Equal("passed", w.GetProperty("reviews")[0].GetProperty("effective").GetString());
+
+        // D7: a manual edit after Done invalidates the results and waits for the user; tests never start by themselves.
+        var workspace = w.GetProperty("workspacePath").GetString()!;
+        await File.WriteAllTextAsync(Path.Combine(workspace, "manual.txt"), "edited by hand");
+        w = await WaitAsync(env, "testing/awaitingUser");
+        Assert.Equal("manualChanges", w.GetProperty("reason").GetString());
+        Assert.Equal("stale", w.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("stale", w.GetProperty("reviews")[0].GetProperty("effective").GetString());
+        await Task.Delay(500);
+        Assert.Equal(2, (await GetAsync(env)).GetProperty("tests").GetArrayLength());
+
+        await ActionAsync(env, "runTests");
+        w = await WaitAsync(env, "done/idle");
+        Assert.Equal("passed", w.GetProperty("tests")[0].GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task No_commands_or_a_timeout_blocks_and_cancel_stops_the_running_command()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
