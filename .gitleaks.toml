@@ -10,4 +10,5 @@ paths = [
 ]
 regexes = [
   '''sk-ant-poc-dummy-not-a-real-key''',
+  '''ghp_abcdefghijklmnopqrstuvwxyz0123456789''',
 ]
