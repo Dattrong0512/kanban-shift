@@ -104,6 +104,72 @@ public class GitDiffTests
 
 public class FingerprintTests
 {
+    [Fact]
+    public async Task Submodule_fingerprint_tracks_gitlink_not_uncommitted_nested_files()
+    {
+        using var repo = await GitTestRepo.CreateAsync(false);
+        using var child = await GitTestRepo.CreateAsync(false);
+        using var fp = Service();
+        await repo.GitAsync("-c", "protocol.file.allow=always", "submodule", "add", "-q", child.Path, "sub");
+        await repo.GitAsync("commit", "-qm", "submodule");
+        var baseline = (await fp.ComputeAsync(repo.Path)).Tree;
+        repo.Write("sub/README.md", "changed");
+        Assert.Equal(baseline, (await fp.ComputeAsync(repo.Path)).Tree);
+
+        var sub = Path.Combine(repo.Path, "sub");
+        await GitTestRepo.ConfigureIdentityAsync(sub);
+        await GitTestRepo.RunAsync(sub, "commit", "-qam", "nested");
+        Assert.NotEqual(baseline, (await fp.ComputeAsync(repo.Path)).Tree);
+    }
+
+    [Fact]
+    public async Task Symlink_retarget_changes_tree_when_Windows_permits_links()
+    {
+        using var repo = await GitTestRepo.CreateAsync(false);
+        using var fp = Service();
+        await repo.GitAsync("config", "core.symlinks", "true");
+        var link = Path.Combine(repo.Path, "link");
+        try
+        {
+            File.CreateSymbolicLink(link, "README.md");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException && (ex.HResult & 65535) == 1314)
+        {
+            Assert.Skip("Creating symbolic links requires Developer Mode or the Windows symlink privilege.");
+        }
+
+        var baseline = (await fp.ComputeAsync(repo.Path)).Tree;
+        File.Delete(link);
+        File.CreateSymbolicLink(link, "src/app.txt");
+        Assert.NotEqual(baseline, (await fp.ComputeAsync(repo.Path)).Tree);
+        File.Delete(link);
+    }
+
+    [Fact]
+    public async Task Lfs_pointer_tracks_object_id_without_downloading_content()
+    {
+        using var repo = await GitTestRepo.CreateAsync(false);
+        using var fp = Service();
+        const string prefix = "version https://git-lfs.github.com/spec/v1\noid sha256:";
+        repo.Write("model.ptr", prefix + new string('a', 64) + "\nsize 1024\n");
+        var baseline = (await fp.ComputeAsync(repo.Path)).Tree;
+        repo.Write("model.ptr", prefix + new string('b', 64) + "\nsize 1024\n");
+        Assert.NotEqual(baseline, (await fp.ComputeAsync(repo.Path)).Tree);
+    }
+
+    [Fact]
+    public async Task Sparse_checkout_keeps_excluded_files_in_tree()
+    {
+        using var repo = await GitTestRepo.CreateAsync(false);
+        using var fp = Service();
+        var full = (await fp.ComputeAsync(repo.Path)).Tree;
+        await repo.GitAsync("sparse-checkout", "set", "--cone", "other");
+        Assert.False(File.Exists(Path.Combine(repo.Path, "src", "app.txt")));
+        Assert.Equal(full, (await fp.ComputeAsync(repo.Path)).Tree);
+        repo.Write("README.md", "edit");
+        Assert.NotEqual(full, (await fp.ComputeAsync(repo.Path)).Tree);
+    }
+
     private static FingerprintService Service() => new(TimeProvider.System);
 
     [Fact]
