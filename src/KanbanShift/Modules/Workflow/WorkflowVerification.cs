@@ -49,7 +49,10 @@ internal sealed partial class WorkflowEngine
                 await Task.Delay(options.LeasePollInterval, cts.Token).ConfigureAwait(false);
             }
 
-            await RunVerificationHeldAsync(ticketId, revision, row, commands, cts).ConfigureAwait(false);
+            if (await BeforeStepAsync(ticketId, revision, row, Column.Testing, cts.Token).ConfigureAwait(false))
+            {
+                await RunVerificationHeldAsync(ticketId, revision, row, commands, cts).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {

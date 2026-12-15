@@ -248,6 +248,13 @@ public sealed class VerificationTests
 
         await leases.ReleaseAsync("other-writer");
         await WaitForTestAsync(env, "passed");
+        // The result is visible before AfterTesting and the finally block that releases the lease.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (await leases.HolderAsync(workspace) is { HolderKind: "verification" })
+        {
+            await Task.Delay(25, timeout.Token);
+        }
+
         Assert.Null(await leases.HolderAsync(workspace));
     }
 

@@ -90,14 +90,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
     }
 
-    private async Task StartStepAsync(string ticketId, int revision, Column step, string? note)
+    private async Task<bool> BeforeStepAsync(string ticketId, int revision, Row row, Column step, CancellationToken ct)
     {
-        var row = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
-        if (row is null || row.State.Revision != revision || row.State.Column != step || row.State.Substate != Contracts.Substate.Running)
-        {
-            return; // Superseded before it started.
-        }
-
         if (row.Workspace_Path is { } workspace)
         {
             var context = new AutomationContext(row.Project_Id, ticketId, workspace, row.Col);
@@ -111,23 +105,39 @@ internal sealed partial class WorkflowEngine : IEventHandler
             events.Add(step == Column.Testing ? "BeforeTesting" : "BeforeAgentStart");
             foreach (var name in events)
             {
-                if (await automation.FireAsync(name, context).ConfigureAwait(false) is { } reason)
+                if (await automation.FireAsync(name, context, ct).ConfigureAwait(false) is { } reason)
                 {
                     await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, "hookFailed", reason)).ConfigureAwait(false);
-                    return;
+                    return false;
                 }
             }
 
-            var current = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+            var current = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
             if (current?.Revision != revision || current.Col != row.Col || current.Substate != "running")
             {
-                return;
+                return false;
             }
+        }
+
+        return true;
+    }
+
+    private async Task StartStepAsync(string ticketId, int revision, Column step, string? note)
+    {
+        var row = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+        if (row is null || row.State.Revision != revision || row.State.Column != step || row.State.Substate != Contracts.Substate.Running)
+        {
+            return; // Superseded before it started.
         }
 
         if (step == Column.Testing)
         {
             await RunVerificationAsync(ticketId, revision, row).ConfigureAwait(false);
+            return;
+        }
+
+        if (!await BeforeStepAsync(ticketId, revision, row, step, default).ConfigureAwait(false))
+        {
             return;
         }
 
