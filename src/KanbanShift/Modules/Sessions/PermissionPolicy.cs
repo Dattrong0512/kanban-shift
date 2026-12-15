@@ -407,7 +407,7 @@ internal static partial class PermissionPolicy
             || commandLine.Contains("set-content", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static PolicyDecision? AllowedByRules(IReadOnlyList<string> segments, PolicyContext context) =>
+    private static PolicyDecision? AllowedByRules(List<string> segments, PolicyContext context) =>
         segments.Count > 0 && segments.All(s => MatchRule(s, PermissionRuleKind.Command, PermissionRuleDecision.Allow, context) is not null)
             ? new PolicyDecision(PolicyVerdict.Allow, "Allowed by your rules.")
             : null;
