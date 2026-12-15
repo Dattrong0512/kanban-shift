@@ -174,6 +174,9 @@ public sealed record WorkflowDto(
 }
 
 /// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot, plan §8).</summary>
+/// <summary>What the Start form would create (BeforeTicketStart preview); nothing is created.</summary>
+public sealed record StartPreviewRequest(WorkspaceMode WorkspaceMode, string? BaseBranch, bool ReuseExisting);
+
 public sealed record StartTicketRequest(
     WorkspaceMode WorkspaceMode,
     string? BaseBranch,

@@ -223,6 +223,44 @@ internal sealed partial class WorkflowEngine(
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
     }
 
+    /// <summary>
+    /// BeforeTicketStart preview for the Start form: branch, path and the exact git command, plus every reason the start
+    /// would be refused (collisions, dirty checkout, missing base, the D17 Local Branch lock). Creates nothing.
+    /// </summary>
+    public async Task<WorkspacePreview> PreviewStartAsync(string ticketId, StartPreviewRequest request, CancellationToken ct = default)
+    {
+        var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
+        var project = await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false)
+                      ?? throw new WorkflowException("not_found", "The ticket's project no longer exists.");
+        WorkspacePreview preview;
+        try
+        {
+            preview = await workspaces.PreviewAsync(project.RepoPath, project.Id,
+                new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting), ct).ConfigureAwait(false);
+        }
+        catch (WorkspaceException ex)
+        {
+            throw new WorkflowException("workspace_" + ex.Code, ex.Message);
+        }
+
+        var problems = preview.Problems.ToList();
+        if (preview.CanReuse && !request.ReuseExisting)
+        {
+            problems.Add("This ticket already has a worktree. Tick \"Reuse\" to continue in it.");
+        }
+
+        if (request.WorkspaceMode == WorkspaceMode.LocalBranch && await LocalBranchHolderAsync(project.Id, ticketId, ct).ConfigureAwait(false) is { } holder)
+        {
+            var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
+            problems.Add($"{key} is already working on a Local Branch in this repository. Use a worktree, or finish that ticket first.");
+        }
+
+        return preview with
+        {
+            Problems = problems,
+        };
+    }
+
     /// <summary>The ticket that holds the repository's Local Branch (started, not yet Done or back in Backlog), if any.</summary>
     private async Task<string?> LocalBranchHolderAsync(string projectId, string ticketId, CancellationToken ct)
     {

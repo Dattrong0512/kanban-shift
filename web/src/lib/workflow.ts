@@ -200,7 +200,25 @@ export interface StartTicketBody {
   reviewProfileId?: string
 }
 
+/** BeforeTicketStart preview: what Start would create and every reason it would be refused. Nothing is created. */
+export interface StartPreview {
+  branch: string
+  path: string
+  mode: WorkspaceMode
+  baseBranch: string
+  branchExists: boolean
+  pathExists: boolean
+  branchCheckedOutAt: string | null
+  canReuse: boolean
+  mainTreeDirty: boolean
+  commands: string[]
+  problems: string[]
+}
+
 const base = (ticketId: string) => `/api/tickets/${encodeURIComponent(ticketId)}/workflow`
+
+export const previewStart = (ticketId: string, body: Pick<StartTicketBody, 'workspaceMode' | 'baseBranch' | 'reuseExisting'>, signal?: AbortSignal) =>
+  api<StartPreview>(`${base(ticketId)}/start/preview`, { method: 'POST', body, signal })
 
 export const getWorkflow = (ticketId: string) => api<Workflow>(base(ticketId))
 

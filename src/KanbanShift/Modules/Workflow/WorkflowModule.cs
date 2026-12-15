@@ -63,6 +63,8 @@ public sealed class WorkflowModule : IAppModule
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
         g.MapPost("/start", (string ticketId, StartTicketRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.StartTicketAsync(ticketId, body, ct)));
+        g.MapPost("/start/preview", (string ticketId, StartPreviewRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.PreviewStartAsync(ticketId, body, ct)));
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
         g.MapPost("/answer", (string ticketId, AnswerReviewRequest body, WorkflowEngine engine, CancellationToken ct) =>

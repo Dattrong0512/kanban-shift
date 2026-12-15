@@ -40,7 +40,21 @@ const workflow = (over: Partial<Workflow> = {}): Workflow => ({
   ...over,
 })
 
-function stub(current: () => Workflow, bodies: Record<string, unknown>) {
+const startPreview = (problems: string[] = []) => ({
+  branch: 'PROJ-1-sign-in',
+  path: 'C:/repo/.worktrees/PROJ-1-sign-in',
+  mode: 'worktree',
+  baseBranch: 'main',
+  branchExists: false,
+  pathExists: false,
+  branchCheckedOutAt: null,
+  canReuse: false,
+  mainTreeDirty: false,
+  commands: ['git worktree add -b PROJ-1-sign-in C:/repo/.worktrees/PROJ-1-sign-in main'],
+  problems,
+})
+
+function stub(current: () => Workflow, bodies: Record<string, unknown>, preview: () => unknown = () => startPreview()) {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
@@ -52,12 +66,34 @@ function stub(current: () => Workflow, bodies: Record<string, unknown>) {
         return Promise.resolve(json([claude]))
       }
 
+      if (url.endsWith('/start/preview')) {
+        return Promise.resolve(json(preview()))
+      }
+
       return Promise.resolve(json(current()))
     }),
   )
 }
 
 describe('WorkflowPanel', () => {
+  it('previews the branch and folder, and blocks Start while there is a problem', async () => {
+    const bodies: Record<string, unknown> = {}
+    let problems: string[] = []
+    stub(() => workflow(), bodies, () => startPreview(problems))
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    expect(await screen.findByText('PROJ-1-sign-in')).toBeInTheDocument()
+    expect(screen.getByText('C:/repo/.worktrees/PROJ-1-sign-in')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: /Start ticket/ })).toBeEnabled())
+
+    problems = ['PROJ-2 is already working on a Local Branch in this repository.']
+    fireEvent.click(screen.getByRole('radio', { name: /Branch in my checkout/ }))
+
+    expect(await screen.findByText(/already working on a Local Branch/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Start ticket/ })).toBeDisabled()
+    expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({ workspaceMode: 'localBranch', reuseExisting: false })
+  })
+
   it('starts a ticket in a worktree with the ready agent', async () => {
     const bodies: Record<string, unknown> = {}
     let w = workflow()

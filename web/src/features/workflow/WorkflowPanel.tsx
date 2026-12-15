@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { FastForward, Loader2, Play, RotateCcw, Square, XCircle } from 'lucide-react'
+import { AlertTriangle, FastForward, Loader2, Play, RotateCcw, Square, XCircle } from 'lucide-react'
 import { ApiError } from '../../lib/api'
 import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
@@ -12,9 +12,11 @@ import {
   editPlan,
   markFinding,
   getWorkflow,
+  previewStart,
   startTicket,
   workflowAction,
   type Column,
+  type StartPreview,
   type Workflow,
   type WorkspaceMode,
 } from '../../lib/workflow'
@@ -149,7 +151,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
       </header>
 
       {workflow.column === 'backlog' ? (
-        <StartForm busy={busy} onStart={(body) => run(() => startTicket(ticketId, body))} />
+        <StartForm ticketId={ticketId} busy={busy} onStart={(body) => run(() => startTicket(ticketId, body))} />
       ) : (
         <>
           {can('answer') && pendingQuestions && (
@@ -230,13 +232,41 @@ function MoveBack({ workflow, busy, onMove }: { workflow: Workflow; busy: boolea
   )
 }
 
-function StartForm({ busy, onStart }: { busy: boolean; onStart: (body: Parameters<typeof startTicket>[1]) => Promise<boolean> }) {
+function StartForm({ ticketId, busy, onStart }: { ticketId: string; busy: boolean; onStart: (body: Parameters<typeof startTicket>[1]) => Promise<boolean> }) {
   const [providers, setProviders] = useState<ProviderStatus[]>([])
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
   const [baseBranch, setBaseBranch] = useState('')
   const [reuse, setReuse] = useState(false)
   const [code, setCode] = useState<ProviderKind | ''>('')
   const [review, setReview] = useState<ProviderKind | ''>('')
+  const [preview, setPreview] = useState<StartPreview | null>(null)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      previewStart(ticketId, { workspaceMode: mode, baseBranch: baseBranch.trim() || undefined, reuseExisting: reuse }, controller.signal)
+        .then((p) => {
+          setPreview(p)
+          setPreviewError(null)
+        })
+        .catch((e: unknown) => {
+          if (controller.signal.aborted) {
+            return
+          }
+
+          setPreview(null)
+          setPreviewError(e instanceof Error ? e.message : String(e))
+        })
+    }, 300)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [ticketId, mode, baseBranch, reuse])
+
+  const problems = previewError ? [previewError] : (preview?.problems ?? [])
 
   useEffect(() => {
     listProviders()
@@ -283,6 +313,38 @@ function StartForm({ busy, onStart }: { busy: boolean; onStart: (body: Parameter
           <input type="checkbox" checked={reuse} onChange={(e) => setReuse(e.target.checked)} /> Reuse an existing branch/worktree for this ticket
         </label>
       </fieldset>
+      <section aria-label="Workspace preview" className="flex flex-col gap-1 rounded-card border border-border p-2 text-[12px]">
+        {preview && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+            <dt className="text-muted-foreground">Branch</dt>
+            <dd className="break-all font-mono">{preview.branch}{preview.branchExists && <span className="text-muted-foreground"> (exists)</span>}</dd>
+            <dt className="text-muted-foreground">Folder</dt>
+            <dd className="break-all font-mono">{preview.path}</dd>
+            <dt className="text-muted-foreground">Base</dt>
+            <dd className="break-all font-mono">{preview.baseBranch}</dd>
+          </dl>
+        )}
+        {preview && preview.commands.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-muted-foreground">Git commands that will run</summary>
+            <ul className="mt-1 flex flex-col gap-0.5 font-mono">
+              {preview.commands.map((c) => (
+                <li key={c} className="break-all">{c}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {!preview && !previewError && <p className="text-muted-foreground">Checking workspace…</p>}
+        {problems.length > 0 && (
+          <ul role="alert" className="flex flex-col gap-0.5 text-warning">
+            {problems.map((p) => (
+              <li key={p} className="flex items-start gap-1">
+                <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> {p}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Agents</legend>
         <label className="flex items-center justify-between gap-2">
@@ -310,7 +372,7 @@ function StartForm({ busy, onStart }: { busy: boolean; onStart: (body: Parameter
       </fieldset>
       <button
         type="submit"
-        disabled={busy || !code}
+        disabled={busy || !code || problems.length > 0}
         className="inline-flex h-8 items-center justify-center gap-1.5 rounded-card bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
       >
         {busy ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-3.5" />}

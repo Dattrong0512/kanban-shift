@@ -282,6 +282,40 @@ public sealed class WorkflowTests
         await StartLocalBranchAsync(env, 2);
     }
 
+    [Fact]
+    public async Task Start_preview_shows_the_workspace_and_problems_without_creating_anything()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 2, description: WithAc);
+        Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            delayMs = 30_000,
+            structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() },
+        });
+
+        var preview = await PreviewAsync(env, 1, "worktree");
+        var path = preview.GetProperty("path").GetString()!;
+        Assert.StartsWith("PROJ-2", preview.GetProperty("branch").GetString(), StringComparison.Ordinal);
+        Assert.NotEmpty(preview.GetProperty("commands").EnumerateArray());
+        Assert.Empty(preview.GetProperty("problems").EnumerateArray());
+        Assert.False(Directory.Exists(path));
+
+        // Another ticket holds the repository's Local Branch slot: the form shows it before Start (D17).
+        await StartLocalBranchAsync(env, 0);
+        var blocked = await PreviewAsync(env, 1, "localBranch");
+        var problem = Assert.Single(blocked.GetProperty("problems").EnumerateArray()).GetString();
+        Assert.Contains("PROJ-1", problem, StringComparison.Ordinal);
+        Assert.Empty((await PreviewAsync(env, 1, "worktree")).GetProperty("problems").EnumerateArray());
+        Assert.Equal("backlog", (await GetAsync(env, 1)).GetProperty("column").GetString());
+    }
+
+    private static Task<JsonElement> PreviewAsync(SessionsTests.Env env, int ticket, string mode) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/start/preview", new
+        {
+            workspaceMode = mode,
+            reuseExisting = false,
+        });
+
     private static Task<JsonElement> StartLocalBranchAsync(SessionsTests.Env env, int ticket, HttpStatusCode expected = HttpStatusCode.OK) =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/start", new
         {
