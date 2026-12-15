@@ -27,7 +27,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         "AfterTesting", "OnError", "OnSessionCancelled",
     ];
 
-    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
+    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_-]{0,63}\\z")]
     private static partial Regex RuleName();
 
     private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -46,6 +46,11 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     private async Task<List<(Rule Rule, long Version)>> ActiveAsync(string project, string kind, CancellationToken ct)
     {
         var rows = await RowsAsync(project, ct).ConfigureAwait(false);
+        if (kind == "hook" && rows.Any(r => r.Enabled == 1 && Read(r).SourceHash is not null))
+        {
+            await InvalidateChangedAsync(rows, await SuggestionsAsync(project, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
+
         return [.. rows.Select(r => (Rule: Read(r), Row: r)).Where(v => v.Rule.Kind == kind)
             .DistinctBy(v => v.Rule.Name, StringComparer.OrdinalIgnoreCase)
             .Where(v => v.Row.Enabled == 1 && v.Row.TrustedHash == Digest(v.Row.Definition))
@@ -56,6 +61,8 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     internal async Task<object> ViewAsync(string project, CancellationToken ct)
     {
         var rows = await RowsAsync(project, ct).ConfigureAwait(false);
+        var suggestions = await SuggestionsAsync(project, ct).ConfigureAwait(false);
+        await InvalidateChangedAsync(rows, suggestions, ct).ConfigureAwait(false);
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var runs = await c.QueryAsync<HookRun>(new CommandDefinition("""
             SELECT name,event,status,output,at FROM hook_runs WHERE project=@project ORDER BY at DESC,rowid DESC LIMIT 30
@@ -63,6 +70,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return new
         {
             events = Events,
+            suggestions,
             rules = rows.Select(r => new
             {
                 r.Id,
@@ -95,6 +103,11 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             !ReadPrefixes.Any(prefix => rule.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
         {
             return "Enter a project-only HTTPS or loopback MCP endpoint and a read tool name.";
+        }
+
+        if (rule.SourceHash is not null && !(await SuggestionsAsync(project, ct).ConfigureAwait(false)).Contains(rule))
+        {
+            return "The repository hook has changed. Refresh and review the latest command.";
         }
 
         var definition = JsonSerializer.Serialize(rule, EventEnvelope.Json);
@@ -136,6 +149,12 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         var row = (await RowsAsync(project, ct).ConfigureAwait(false)).SingleOrDefault(r => r.Id == id);
         if (row is null || row.Version != action.Version || action.Action is not ("trust" or "disable" or "delete")
             || action.Action == "trust" && action.Hash != Digest(row.Definition))
+        {
+            return false;
+        }
+
+        if (action.Action == "trust" && Read(row) is { SourceHash: not null } rule &&
+            !(await SuggestionsAsync(project, ct).ConfigureAwait(false)).Contains(rule))
         {
             return false;
         }
@@ -238,23 +257,25 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         try
         {
             await process.Process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { eventName, context }, EventEnvelope.Json)).ConfigureAwait(false);
+            process.Process.StandardInput.Close();
         }
         catch (IOException)
         {
             // Commands such as echo may already have exited without reading stdin.
         }
 
-        process.Process.StandardInput.Close();
         var status = "timeout";
         try
         {
             await process.Process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            await Task.WhenAll(stdout, stderr).WaitAsync(timeout.Token).ConfigureAwait(false);
             status = process.Process.ExitCode == 0 ? "passed" : "failed";
         }
         catch (OperationCanceledException)
         {
             await process.KillAsync().ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            return (status, "Hook execution timed out.");
         }
 
         return (status, await stdout.ConfigureAwait(false) + await stderr.ConfigureAwait(false));

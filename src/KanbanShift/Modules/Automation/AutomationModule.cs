@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KanbanShift.Modules.Automation;
 
 internal sealed record Rule(string Kind, string Name, string Body, string Event, string Step, string Provider,
-    int Order, int Timeout, bool Blocking, bool Global, bool RepoRoot);
+    int Order, int Timeout, bool Blocking, bool Global, bool RepoRoot, string? SourceHash = null);
 internal sealed record RuleRow(string Id, string Definition, long Version, string? TrustedHash, long Enabled);
 internal sealed record RuleAction(string Action, long Version, string? Hash);
 internal sealed record HookRun(string Name, string Event, string Status, string Output, long At);

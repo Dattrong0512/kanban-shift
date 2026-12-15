@@ -9,6 +9,34 @@ public sealed class AutomationTest
 {
     private static Rule Hook(string body) => new("hook", "preflight", body, "BeforeStepStart", "*", "*", 1, 5, true, false, false);
 
+    [Fact]
+    public async Task Repository_hook_revokes_trust_when_script_changes()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var dir = Directory.CreateDirectory(Path.Combine(env.Repo.Path, ".kanbanshift")).FullName;
+        var script = Path.Combine(dir, "check.cmd");
+        await File.WriteAllTextAsync(script, "echo ok");
+        await File.WriteAllTextAsync(Path.Combine(dir, "hooks.json"),
+            """[{"name":"check","event":"BeforeStepStart","script":true}]""");
+        var path = $"/api/projects/{env.ProjectId}/automation";
+        var state = await env.Ctx.JsonAsync(HttpMethod.Get, path);
+        Assert.Empty(state.GetProperty("rules").EnumerateArray());
+        var suggestion = Assert.Single(state.GetProperty("suggestions").EnumerateArray());
+        Assert.Equal("echo ok", suggestion.GetProperty("body").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Put, path, suggestion, HttpStatusCode.NoContent);
+        await TrustAsync(env, path);
+        await File.WriteAllTextAsync(script, "echo changed");
+        var service = env.Ctx.F.App.Services.GetRequiredService<IAutomation>();
+        await service.FireAsync("BeforeStepStart", new AutomationContext(env.ProjectId, env.Tickets[0], env.Repo.Path, "explain"));
+        state = await env.Ctx.JsonAsync(HttpMethod.Get, path);
+        Assert.Empty(state.GetProperty("runs").EnumerateArray());
+        Assert.False(state.GetProperty("rules")[0].GetProperty("trusted").GetBoolean());
+        await env.Ctx.JsonAsync(HttpMethod.Put, path, suggestion, HttpStatusCode.BadRequest);
+        await File.WriteAllTextAsync(script, "echo ok");
+        state = await env.Ctx.JsonAsync(HttpMethod.Get, path);
+        Assert.False(state.GetProperty("rules")[0].GetProperty("enabled").GetBoolean());
+    }
+
     private static async Task TrustAsync(SessionsTests.Env env, string path)
     {
         var state = await env.Ctx.JsonAsync(HttpMethod.Get, path);
