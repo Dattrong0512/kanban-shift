@@ -93,7 +93,15 @@ catch (Exception ex)
 
     if (app is not null)
     {
-        await app.DisposeAsync();
+        try
+        {
+            await app.DisposeAsync();
+        }
+        catch (Exception disposeError)
+        {
+            // Best effort: the start already failed and was reported; a second error here must not replace the exit code.
+            StartupFailure.WriteDetails(disposeError, paths, TimeProvider.System);
+        }
     }
 
     return CliCommands.ExitProblem;

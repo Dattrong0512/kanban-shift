@@ -12,16 +12,17 @@ A local-first, agentic Kanban workspace for Windows. KanbanShift pulls tickets f
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
 ![.NET](https://img.shields.io/badge/.NET-11-512BD4)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Status](https://img.shields.io/badge/status-pre--alpha%20(M1)-orange)
+![Status](https://img.shields.io/badge/status-pre--release%200.1-orange)
 
 </div>
 
 ![KanbanShift app shell (dark theme)](docs/screenshots/m1-shell-dark.jpg)
 
 > [!WARNING]
-> **Pre-alpha.** M1 Foundation, M2 Projects & Git and the Jira import of M3 work today: connect Atlassian, import
-> tickets with acceptance criteria onto the board, refresh them into new versions. Agents land in M4 — it is not usable
-> for real work yet. Star/watch the repo to follow along.
+> **Pre-release (0.1).** The full ticket workflow runs today: Jira import, Explain → Plan → Plan Review → Implement →
+> Testing → Code Review → Done with Claude Code or Codex, chat, approvals, diffs and review findings. Memory, the Ticket
+> Watcher, hooks and skills come later. Expect rough edges, and do not point it at repositories you cannot afford to
+> have an agent edit.
 
 ---
 
@@ -142,9 +143,11 @@ winget install Dattrong0512.KanbanShift
 kanban-shift
 ```
 
-**3. Portable EXE** — download `kanban-shift-<version>-win-x64.exe` from
-[GitHub Releases](https://github.com/Dattrong0512/kanban-shift/releases), check it against `SHA256SUMS.txt`, then
-double-click it or run `.\kanban-shift.exe`.
+**3. Portable** — download `kanban-shift-<version>-win-x64.zip` (or the bare `.exe`) from
+[GitHub Releases](https://github.com/Dattrong0512/kanban-shift/releases), check it against `SHA256SUMS.txt`, extract it,
+then double-click `kanban-shift.exe` or run `.\kanban-shift.exe`. The exe is not code-signed yet, so SmartScreen may ask
+you to confirm. [`docs/release/INSTALL.md`](docs/release/INSTALL.md) (also inside the zip) covers checksums,
+SmartScreen, data and log locations, troubleshooting and uninstalling.
 
 ### Open your repository directly
 
@@ -213,10 +216,13 @@ Install the secret-scanning hook with `pip install pre-commit && pre-commit inst
 
 ### Releasing
 
-Push a tag `vX.Y.Z` (or `vX.Y.Z-beta.1` for a prerelease). The `release` workflow tests everything, publishes the
-portable EXE + `SHA256SUMS.txt` + WinGet manifests to GitHub Releases, publishes the npm launcher when the
-`NPM_TOKEN` secret is set, and opens the WinGet pull request when `WINGET_TOKEN` is set
-(see [`packaging/winget/README.md`](packaging/winget/README.md)).
+Follow [`docs/release/checklist.md`](docs/release/checklist.md). Push a tag `vX.Y.Z` (or `vX.Y.Z-rc.1` for a
+pre-release). The `release` workflow runs gitleaks, the npm and NuGet license checks and all tests, builds the exe and
+zip with `tools/release/package.ps1`, checks the [performance budget](docs/release/performance.md), and publishes the
+exe, zip, `SHA256SUMS.txt` and WinGet manifests to GitHub Releases. It publishes the npm launcher when the `NPM_TOKEN`
+secret is set and opens the WinGet pull request when `WINGET_TOKEN` is set
+(see [`packaging/winget/README.md`](packaging/winget/README.md)). Every release also needs the
+[clean-machine smoke test](docs/release/smoke-test.md).
 
 ## Architecture
 
@@ -278,11 +284,13 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 |---|---|---|
 | Phase 0 | Verification PoCs: Claude Code, Codex, Atlassian MCP, packaging, process, fingerprint | ✅ |
 | **M1 Foundation** | Host, security, SQLite, events/outbox/jobs, process manager, credentials, app shell | ✅ |
-| M2 Projects & Git | Projects, branches, diff, commit/push, fingerprint, worktree API ✅ · BeforeTicketStart dialog (needs tickets) | 🚧 |
+| **M2 Projects & Git** | Projects, branches, diff, commit/push, fingerprint, worktrees | ✅ |
 | **M3 Jira MCP** | MCP client, Jira connection, import/refresh, AC parser, board + ticket panel, agent MCP proxy | ✅ |
-| M4 Providers & Chat | Claude Code / Codex adapters, sessions, streaming chat, approvals | 🗓️ |
-| M5+ Workflow | State machine, review gates, verification, delivery | 🗓️ |
-| Phase 2 | Memory, ticket watcher, versions, more providers | 🗓️ |
+| **M4 Providers & Chat** | Claude Code / Codex adapters, sessions, streaming chat, approvals | ✅ |
+| **M5 Workflow** | State machine, plans, review gates, verification, manual-change detection, chat modes | ✅ |
+| **M6 UI** | Board drag-and-drop, Markdown, diff/ANSI output, findings, accessibility | ✅ |
+| M7 Release 0.1 | Hardening, release pipeline, performance budget, clean-machine smoke test | 🚧 smoke test pending |
+| Phase 2 | Memory, ticket watcher, versions, hooks/skills, more providers | 🗓️ |
 
 ## Contributing
 

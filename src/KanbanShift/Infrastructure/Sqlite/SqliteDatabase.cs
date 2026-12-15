@@ -12,6 +12,7 @@ public sealed class SqliteDatabase : IAsyncDisposable
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private SqliteConnection? _writer;
     private bool _disposed;
+    private volatile bool _everOpened;
 
     public SqliteDatabase(string databasePath)
     {
@@ -33,6 +34,7 @@ public sealed class SqliteDatabase : IAsyncDisposable
     {
         var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
+        _everOpened = true;
         await ApplyPragmasAsync(c, ct).ConfigureAwait(false);
         return c;
     }
@@ -69,6 +71,7 @@ public sealed class SqliteDatabase : IAsyncDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
         var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
+        _everOpened = true;
         await using (var cmd = c.CreateCommand())
         {
             cmd.CommandText = "PRAGMA journal_mode=WAL;";
@@ -111,6 +114,10 @@ public sealed class SqliteDatabase : IAsyncDisposable
             }
         }
 
-        SqliteConnection.ClearAllPools();
+        // Touching SqliteConnection when the native library never loaded would throw again (failed start, D31).
+        if (_everOpened)
+        {
+            SqliteConnection.ClearAllPools();
+        }
     }
 }

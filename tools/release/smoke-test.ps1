@@ -1,0 +1,263 @@
+# Clean-machine smoke test helper (D31, docs/release/smoke-test.md). Run it on the clean Windows x64 machine against the
+# exe downloaded from the GitHub Release, next to SHA256SUMS.txt. It automates what can be checked from a script and
+# writes a Markdown table to -Report; SmartScreen and the browser sign-in are checked by hand (see the checklist).
+# Every scenario uses its own data folder, instance name and extraction folder.
+# Usage: pwsh -File smoke-test.ps1 -Exe .\kanban-shift-0.1.0-win-x64.exe [-Sums .\SHA256SUMS.txt] [-Report smoke-results.md]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Exe,
+    [string]$Sums,
+    [string]$Report = 'smoke-results.md'
+)
+
+$ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path $Exe).Path
+$work = Join-Path ([IO.Path]::GetTempPath()) ("ks-smoke-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory $work | Out-Null
+$results = [Collections.Generic.List[object]]::new()
+
+function Add-Result([string]$Check, [string]$Outcome, [string]$Detail)
+{
+    $results.Add([pscustomobject]@{ Check = $Check; Outcome = $Outcome; Detail = ($Detail -replace '\r?\n', ' ').Trim() })
+    Write-Host ("[{0}] {1}: {2}" -f $Outcome, $Check, $Detail)
+}
+
+function New-Scenario([string]$Name)
+{
+    $dir = Join-Path $work $Name
+    $s = [pscustomobject]@{
+        Home = Join-Path $dir 'home'
+        Extract = Join-Path $dir 'extract'
+        Instance = "smoke-$Name-" + [guid]::NewGuid().ToString('N').Substring(0, 6)
+    }
+    New-Item -ItemType Directory $s.Home, $s.Extract | Out-Null
+    return $s
+}
+
+# Runs the exe to completion (or until it is listening, for -UntilListening) and returns exit code, output, timing.
+function Invoke-Exe($Scenario, [string[]]$Arguments, [switch]$UntilListening, [int]$TimeoutSeconds = 60)
+{
+    $psi = [Diagnostics.ProcessStartInfo]::new($Exe)
+    foreach ($a in $Arguments)
+    {
+        $psi.ArgumentList.Add($a)
+    }
+
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.Environment['KANBANSHIFT_HOME'] = $Scenario.Home
+    $psi.Environment['KANBANSHIFT_INSTANCE'] = $Scenario.Instance
+    $psi.Environment['DOTNET_BUNDLE_EXTRACT_BASE_DIR'] = $Scenario.Extract
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $p = [Diagnostics.Process]::Start($psi)
+    $stderr = $p.StandardError.ReadToEndAsync()
+    if ($UntilListening)
+    {
+        $out = [Text.StringBuilder]::new()
+        while ($true)
+        {
+            $line = $p.StandardOutput.ReadLine()
+            if ($null -eq $line)
+            {
+                $p.WaitForExit()
+                return [pscustomobject]@{ Process = $null; ExitCode = $p.ExitCode; Out = $out.ToString(); Err = $stderr.Result; Ms = $clock.ElapsedMilliseconds; Url = $null }
+            }
+
+            [void]$out.AppendLine($line)
+            if ($line -match 'listening on (http://127\.0\.0\.1:\d+)')
+            {
+                $null = $p.StandardOutput.ReadToEndAsync()
+                return [pscustomobject]@{ Process = $p; ExitCode = $null; Out = $out.ToString(); Err = ''; Ms = $clock.ElapsedMilliseconds; Url = $Matches[1] }
+            }
+        }
+    }
+
+    $stdout = $p.StandardOutput.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutSeconds * 1000))
+    {
+        $p.Kill($true)
+        return [pscustomobject]@{ Process = $null; ExitCode = 'timeout'; Out = ''; Err = 'did not exit'; Ms = $clock.ElapsedMilliseconds; Url = $null }
+    }
+
+    return [pscustomobject]@{ Process = $null; ExitCode = $p.ExitCode; Out = $stdout.Result; Err = $stderr.Result; Ms = $clock.ElapsedMilliseconds; Url = $null }
+}
+
+function Stop-Exe($Scenario, $Run)
+{
+    if ($Run.Process)
+    {
+        Invoke-Exe $Scenario @('stop') | Out-Null
+        if (-not $Run.Process.WaitForExit(30000))
+        {
+            $Run.Process.Kill($true)
+        }
+    }
+}
+
+function Find-NativeSqlite($Scenario)
+{
+    Get-ChildItem $Scenario.Extract -Recurse -Filter 'e_sqlite3.dll' -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+
+# A start that fails must say why and exit non-zero within the timeout: never a hang, never a silent crash.
+function Test-FailsClearly([string]$Check, $Run, [string]$Expected)
+{
+    $text = "$($Run.Out) $($Run.Err)"
+    if ($Run.Process)
+    {
+        Add-Result $Check 'INFO' "started anyway in $($Run.Ms) ms (recovered)"
+        return
+    }
+
+    if ($Run.ExitCode -ne 0 -and $Run.ExitCode -ne 'timeout' -and $text -match $Expected -and $text -notmatch 'Unhandled exception')
+    {
+        Add-Result $Check 'PASS' "exit $($Run.ExitCode): $(($Run.Err.Trim() -split '\r?\n')[0])"
+    }
+    else
+    {
+        Add-Result $Check 'FAIL' "exit $($Run.ExitCode): $($text.Trim())"
+    }
+}
+
+try
+{
+    # --- Machine ---
+    $os = Get-CimInstance Win32_OperatingSystem
+    Add-Result 'Machine' 'INFO' "$($os.Caption) $($os.Version) $($os.OSArchitecture)"
+    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    Add-Result 'No .NET on PATH' ($(if ($dotnet) { 'FAIL' } else { 'PASS' })) ($(if ($dotnet) { $dotnet.Source } else { 'dotnet not found' }))
+    Add-Result 'No Node.js on PATH' ($(if ($node) { 'FAIL' } else { 'PASS' })) ($(if ($node) { $node.Source } else { 'node not found' }))
+
+    # --- Download integrity and Mark-of-the-Web ---
+    if ($Sums)
+    {
+        $name = Split-Path $Exe -Leaf
+        $line = Get-Content $Sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($name))$" } | Select-Object -First 1
+        $hash = (Get-FileHash $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        $ok = $line -and $line.StartsWith($hash)
+        Add-Result 'SHA-256 matches SHA256SUMS.txt' ($(if ($ok) { 'PASS' } else { 'FAIL' })) $hash
+    }
+
+    $zone = Get-Content -Path $Exe -Stream Zone.Identifier -ErrorAction SilentlyContinue
+    $zoneId = ($zone | Where-Object { $_ -match '^ZoneId=' }) -replace 'ZoneId=', ''
+    Add-Result 'Mark-of-the-Web on exe' 'INFO' ($(if ($zoneId) { "ZoneId=$zoneId (3 = Internet: SmartScreen applies)" } else { 'none (not downloaded through a browser, or unblocked)' }))
+    $signature = Get-AuthenticodeSignature $Exe
+    Add-Result 'Authenticode signature' 'INFO' "$($signature.Status) (unsigned is expected for 0.1)"
+
+    # --- Normal start ---
+    $s = New-Scenario 'normal'
+    $v = Invoke-Exe $s @('--version')
+    Add-Result '--version' ($(if ($v.ExitCode -eq 0) { 'PASS' } else { 'FAIL' })) "$($v.Out.Trim()) in $($v.Ms) ms"
+    $d = Invoke-Exe $s @('doctor')
+    $sqliteLine = ($d.Out -split '\r?\n' | Where-Object { $_ -match 'SQLite' } | Select-Object -First 1)
+    Add-Result 'doctor: SQLite + FTS5' ($(if ($sqliteLine -match '\[ok\]') { 'PASS' } else { 'FAIL' })) "$sqliteLine".Trim()
+    $native = Find-NativeSqlite $s
+    Add-Result 'e_sqlite3.dll unpacked' ($(if ($native) { 'PASS' } else { 'FAIL' })) ($(if ($native) { $native.FullName } else { "nothing under $($s.Extract)" }))
+
+    $run = Invoke-Exe $s @('--no-browser') -UntilListening
+    if ($run.Process)
+    {
+        Add-Result 'Start (first, cold)' 'PASS' "listening on $($run.Url) after $($run.Ms) ms"
+        $page = Invoke-WebRequest "$($run.Url)/" -UseBasicParsing
+        Add-Result 'Dashboard served' ($(if ($page.StatusCode -eq 200 -and $page.Content -match '<div id="root">') { 'PASS' } else { 'FAIL' })) "HTTP $($page.StatusCode), CSP header: $([bool]$page.Headers['Content-Security-Policy'])"
+        try
+        {
+            Invoke-WebRequest "$($run.Url)/api/projects" -UseBasicParsing | Out-Null
+            Add-Result 'API refuses unauthenticated calls' 'FAIL' 'HTTP 200 without a session'
+        }
+        catch
+        {
+            $code = [int]$_.Exception.Response.StatusCode
+            Add-Result 'API refuses unauthenticated calls' ($(if ($code -eq 401) { 'PASS' } else { 'FAIL' })) "HTTP $code"
+        }
+
+        $run.Process.Refresh()
+        Add-Result 'Memory after start' 'INFO' ("{0:N0} MB working set" -f ($run.Process.WorkingSet64 / 1MB))
+        Stop-Exe $s $run
+        Add-Result 'Stop' ($(if ($run.Process.HasExited) { 'PASS' } else { 'FAIL' })) "exit $($run.Process.ExitCode)"
+    }
+    else
+    {
+        Add-Result 'Start (first, cold)' 'FAIL' "exit $($run.ExitCode): $($run.Err)"
+    }
+
+    # --- Native extraction failures (D31) ---
+    # 1. Extraction folder not writable (stands in for an unwritable TEMP).
+    $t = New-Scenario 'readonly-extract'
+    icacls $t.Extract /deny "$($env:USERNAME):(OI)(CI)(W,AD,WD)" | Out-Null
+    try
+    {
+        Test-FailsClearly 'Extraction folder not writable' (Invoke-Exe $t @('--no-browser') -UntilListening) '(?i)bundle|extract|directory|e_sqlite3'
+    }
+    finally
+    {
+        icacls $t.Extract /remove:d $env:USERNAME | Out-Null
+    }
+
+    # 2. Unpacked DLL deleted after a first start.
+    $t = New-Scenario 'deleted-dll'
+    Invoke-Exe $t @('doctor') | Out-Null
+    $dll = Find-NativeSqlite $t
+    Remove-Item $dll.FullName -Force
+    $r = Invoke-Exe $t @('--no-browser') -UntilListening
+    Test-FailsClearly 'Unpacked e_sqlite3.dll deleted' $r '(?i)e_sqlite3'
+    Stop-Exe $t $r
+
+    # 3. Unpacked DLL locked exclusively (scanner or cleanup tool holding it).
+    $t = New-Scenario 'locked-dll'
+    Invoke-Exe $t @('doctor') | Out-Null
+    $dll = Find-NativeSqlite $t
+    $lock = [IO.File]::Open($dll.FullName, 'Open', 'Read', 'None')
+    try
+    {
+        $r = Invoke-Exe $t @('--no-browser') -UntilListening
+        Test-FailsClearly 'Unpacked e_sqlite3.dll locked' $r '(?i)e_sqlite3'
+        Stop-Exe $t $r
+    }
+    finally
+    {
+        $lock.Dispose()
+    }
+
+    # 4. Unpacked DLL corrupted (wrong bytes, as a broken download or tampering would leave it).
+    $t = New-Scenario 'corrupt-dll'
+    Invoke-Exe $t @('doctor') | Out-Null
+    $dll = Find-NativeSqlite $t
+    [IO.File]::WriteAllBytes($dll.FullName, [byte[]](1..4096 | ForEach-Object { 0x41 }))
+    $r = Invoke-Exe $t @('--no-browser') -UntilListening
+    Test-FailsClearly 'Unpacked e_sqlite3.dll corrupted' $r '(?i)e_sqlite3'
+    Stop-Exe $t $r
+
+    # 5. Data folder not writable.
+    $t = New-Scenario 'readonly-home'
+    icacls $t.Home /deny "$($env:USERNAME):(OI)(CI)(W,AD,WD)" | Out-Null
+    try
+    {
+        Test-FailsClearly 'Data folder not writable' (Invoke-Exe $t @('--no-browser') -UntilListening) '(?i)data folder|database'
+    }
+    finally
+    {
+        icacls $t.Home /remove:d $env:USERNAME | Out-Null
+    }
+
+    Add-Result 'sqlite-vec (vec0.dll) hash mismatch' 'N/A' 'sqlite-vec ships with Memory (M8)'
+
+    # --- Defender ---
+    $detections = Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.Resources -match 'kanban-shift|ks-smoke|e_sqlite3' }
+    Add-Result 'Defender detections' ($(if ($detections) { 'FAIL' } else { 'PASS' })) ($(if ($detections) { ($detections.Resources -join '; ') } else { 'none for the exe or unpacked DLLs' }))
+}
+finally
+{
+    $lines = @('| Check | Outcome | Detail |', '|---|---|---|')
+    $lines += $results | ForEach-Object { "| $($_.Check) | $($_.Outcome) | $($_.Detail -replace '\|', '/') |" }
+    $lines | Out-File -Encoding utf8 $Report
+    Write-Host "Results written to $Report"
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+}
+
+if ($results | Where-Object { $_.Outcome -eq 'FAIL' })
+{
+    exit 1
+}
