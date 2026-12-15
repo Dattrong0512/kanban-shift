@@ -8,6 +8,7 @@ import {
   columnLabel,
   confirmAc,
   dragTicket,
+  editPlan,
   getWorkflow,
   startTicket,
   workflowAction,
@@ -17,6 +18,7 @@ import {
 } from '../../lib/workflow'
 import { AcEditor } from './AcEditor'
 import { WorkflowBadge } from './WorkflowBadge'
+import { PlanSection } from './PlanSection'
 import { VerificationSettings } from './VerificationSettings'
 import { WorkflowResults } from './WorkflowResults'
 
@@ -149,6 +151,16 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
             <VerificationSettings projectId={projectId} open={workflow.reason === 'noVerificationCommands'} />
           )}
           <Rework busy={busy} onSend={(scope, text) => run(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))} />
+          {workflow.plan && (
+            <PlanSection
+              key={workflow.plan.id}
+              ticketId={ticketId}
+              plan={workflow.plan}
+              canEdit={workflow.substate !== 'running'}
+              busy={busy}
+              onSave={(markdown) => run(() => editPlan(ticketId, markdown))}
+            />
+          )}
           <WorkflowResults workflow={workflow} />
         </>
       )}

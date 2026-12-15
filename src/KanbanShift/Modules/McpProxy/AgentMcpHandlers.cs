@@ -6,6 +6,7 @@ using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
@@ -19,6 +20,7 @@ namespace KanbanShift.Modules.McpProxy;
 internal sealed class AgentMcpHandlers(
     IIssueTracker tracker,
     ITickets tickets,
+    IWorkflow workflow,
     IHttpContextAccessor http,
     SecretRedactor redactor,
     TimeProvider time,
@@ -26,6 +28,18 @@ internal sealed class AgentMcpHandlers(
 {
     public const int MaxOutputChars = 20_000;
     public const string TicketContextTool = "kanbanshift_get_ticket_context";
+    public const string PlanTool = "kanbanshift_get_plan";
+    public const string FindingsTool = "kanbanshift_get_findings";
+    public const string TestOutputTool = "kanbanshift_get_test_output";
+
+    /// <summary>D24 channel 2: KanbanShift's own artifacts of the session's ticket, read-only.</summary>
+    private static readonly (string Name, string Description)[] OwnTools =
+    [
+        (TicketContextTool, "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids."),
+        (PlanTool, "The current KanbanShift plan of this ticket (version, status, markdown and how each acceptance criterion is addressed)."),
+        (FindingsTool, "The latest plan/code review results of this ticket: verdict, gate problems and findings with file/line."),
+        (TestOutputTool, "The latest verification run KanbanShift made for this ticket: status and each command's exit code and output."),
+    ];
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
     private const int MaxCacheEntries = 256;
 
@@ -45,17 +59,17 @@ internal sealed class AgentMcpHandlers(
                     DestructiveHint = false,
                 },
             })
-            .Append(new Tool
+            .Concat(OwnTools.Select(t => new Tool
             {
-                Name = TicketContextTool,
-                Description = "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids.",
+                Name = t.Name,
+                Description = t.Description,
                 InputSchema = JsonElement.Parse("""{"type":"object","properties":{},"additionalProperties":false}"""),
                 Annotations = new ToolAnnotations
                 {
                     ReadOnlyHint = true,
                     DestructiveHint = false,
                 },
-            })
+            }))
             .ToList();
         return ValueTask.FromResult(new ListToolsResult
         {
@@ -79,6 +93,11 @@ internal sealed class AgentMcpHandlers(
             if (name == TicketContextTool)
             {
                 return await TicketContextAsync(grant, ct).ConfigureAwait(false);
+            }
+
+            if (name is PlanTool or FindingsTool or TestOutputTool)
+            {
+                return await WorkflowArtifactAsync(grant, name, ct).ConfigureAwait(false);
             }
 
             var tool = AgentToolPolicy.Find(name);
@@ -161,6 +180,104 @@ internal sealed class AgentMcpHandlers(
 
         sb.AppendLine().AppendLine("Description:").AppendLine(ticket.Description);
         return Ok(Wrap(TicketContextTool, ticket.IssueKey, sb.ToString()));
+    }
+
+    private async Task<CallToolResult> WorkflowArtifactAsync(AgentGrant grant, string tool, CancellationToken ct)
+    {
+        if (grant.TicketId is null)
+        {
+            return Error("This session is not bound to a ticket.");
+        }
+
+        var w = await workflow.GetAsync(grant.TicketId, ct).ConfigureAwait(false);
+        if (w is null || w.ProjectId != grant.ProjectId)
+        {
+            return Error("The ticket of this session no longer exists.");
+        }
+
+        var sb = new StringBuilder();
+        switch (tool)
+        {
+            case PlanTool:
+                if (w.Plan is not { } plan)
+                {
+                    sb.AppendLine("There is no plan yet.");
+                    break;
+                }
+
+                sb.Append("Plan v").Append(plan.Version).Append(" (").Append(plan.Status).Append(", ticket version ").Append(plan.TicketVersion).AppendLine(")");
+                sb.AppendLine().AppendLine(plan.Markdown);
+                if (plan.AcMapping.Count > 0)
+                {
+                    sb.AppendLine().AppendLine("Acceptance criteria mapping:");
+                    foreach (var m in plan.AcMapping)
+                    {
+                        sb.Append("- ").Append(m.CriterionId).Append(": ").AppendLine(m.Approach);
+                    }
+                }
+
+                break;
+            case FindingsTool:
+                if (w.Reviews.Count == 0)
+                {
+                    sb.AppendLine("There are no review results yet.");
+                }
+
+                foreach (var r in w.Reviews.Take(3))
+                {
+                    sb.Append(r.Kind == "plan" ? "Plan review" : "Code review").Append(" (revision ").Append(r.Revision).Append("): ").Append(r.Effective);
+                    sb.Append(", verdict ").AppendLine(r.AiVerdict ?? "none");
+                    if (r.Summary is { Length: > 0 })
+                    {
+                        sb.AppendLine(r.Summary);
+                    }
+
+                    foreach (var p in r.GateProblems)
+                    {
+                        sb.Append("- gate: ").AppendLine(p);
+                    }
+
+                    foreach (var f in r.Findings)
+                    {
+                        sb.Append("- [").Append(f.Severity).Append("] ").Append(f.Id).Append(' ').Append(f.Title);
+                        if (f.File is not null)
+                        {
+                            sb.Append(" (").Append(f.File).Append(f.Line is { } line ? $":{line}" : "").Append(')');
+                        }
+
+                        sb.AppendLine().Append("  ").AppendLine(f.Detail);
+                    }
+
+                    sb.AppendLine();
+                }
+
+                break;
+            default:
+                if (w.Tests.Count == 0)
+                {
+                    sb.AppendLine("KanbanShift has not run the verification commands for this ticket yet.");
+                    break;
+                }
+
+                var t = w.Tests[0];
+                sb.Append("Test run (revision ").Append(t.Revision).Append("): ").AppendLine(t.Status);
+                if (t.Detail is { Length: > 0 })
+                {
+                    sb.AppendLine(t.Detail);
+                }
+
+                foreach (var c in t.Commands)
+                {
+                    var result = c.TimedOut ? "timed out" : c.ExitCode is { } code ? $"exit {code}" : "did not finish";
+                    sb.AppendLine().Append("## ").Append(c.Name).Append(" (").Append(c.Required ? "required" : "optional").Append("): ").AppendLine(result);
+                    sb.Append("$ ").AppendLine(c.Command);
+                    sb.AppendLine(c.Output.Length > 6_000 ? "…" + c.Output[^6_000..] : c.Output);
+                }
+
+                break;
+        }
+
+        return Ok(Wrap(tool, w.Plan is null ? null : $"plan v{w.Plan.Version}", sb.ToString()));
     }
 
     /// <summary>Labels the payload as untrusted data with its source, redacts secrets and enforces the size limit.</summary>

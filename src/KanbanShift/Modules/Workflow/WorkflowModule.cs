@@ -13,6 +13,8 @@ public sealed record ConfirmAcRequest(IReadOnlyList<string> Items);
 
 public sealed record WorkflowActionRequest(string? Text, Column? Column);
 
+public sealed record EditPlanRequest(string? Markdown);
+
 /// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface (plan §7, §11).</summary>
 public sealed class WorkflowModule : IAppModule
 {
@@ -58,6 +60,13 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.StartTicketAsync(ticketId, body, ct)));
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
+        g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", ct)));
+        g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Run(async () => new
+            {
+                path = await engine.ExportPlanAsync(ticketId, ct).ConfigureAwait(false),
+            }));
         // Most actions have no body (Retry, Cancel, Run tests): read it only when one is sent.
         g.MapPost("/{action}", async (string ticketId, string action, HttpRequest request, WorkflowEngine engine, CancellationToken ct) =>
         {

@@ -183,4 +183,8 @@ export const approveVerification = (id: string) =>
 
 export const removeVerification = (id: string) => api<void>(`/api/verification-commands/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
+export const editPlan = (ticketId: string, markdown: string) => api<Workflow>(`${base(ticketId)}/plan`, { method: 'PUT', body: { markdown } })
+
+export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
+
 export const dragTicket = (ticketId: string, column: Column) => api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: { column } })

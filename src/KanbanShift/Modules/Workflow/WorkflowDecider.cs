@@ -89,6 +89,9 @@ internal sealed record ContinueCommand : WorkflowCommand;
 /// <summary>D7: after manual changes the workspace is back to the code that passed tests and review.</summary>
 internal sealed record ManualRevertCommand : WorkflowCommand;
 
+/// <summary>D16: the user saved an edited plan (a new draft version): it goes through Plan Review again.</summary>
+internal sealed record PlanEditedCommand : WorkflowCommand;
+
 internal abstract record WorkflowEffect;
 
 /// <summary>Start an agent step (or verification for Testing) for the state's revision. Note = what to fix / rework text.</summary>
@@ -135,6 +138,7 @@ internal static class WorkflowDecider
         TicketChangedCommand t => TicketChanged(s, t.Version),
         ContinueCommand => Continue(s, ctx),
         ManualRevertCommand => ManualRevert(s),
+        PlanEditedCommand => PlanEdited(s),
         _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
     };
 
@@ -438,6 +442,28 @@ internal static class WorkflowDecider
         return ctx.HasConfirmedAc
             ? Run(s, Column.Plan, "The requirement changed since the last plan. Plan again for the current ticket version.")
             : Run(s, Column.Explain);
+    }
+
+    private static Decision PlanEdited(WorkflowState s)
+    {
+        if (Index(s.Column) < Index(Column.Plan))
+        {
+            return Decision.Reject(s, "no_plan", "There is no plan to edit yet.");
+        }
+
+        if (s.Substate == Substate.Running)
+        {
+            return Decision.Reject(s, "step_running", "Stop the running step before editing the plan.");
+        }
+
+        var effects = new List<WorkflowEffect>();
+        if (Index(s.Column) >= Index(Column.Testing))
+        {
+            effects.Add(new InvalidateResultsEffect());
+        }
+
+        effects.Add(new StartStepEffect(Column.PlanReview));
+        return new Decision(s.To(Column.PlanReview, Substate.Running) with { InvalidRetries = 0 }, effects);
     }
 
     private static Decision ManualRevert(WorkflowState s)

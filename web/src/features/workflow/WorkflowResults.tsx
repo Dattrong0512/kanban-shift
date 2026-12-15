@@ -38,25 +38,6 @@ export function WorkflowResults({ workflow }: { workflow: Workflow }) {
         </section>
       )}
 
-      {workflow.plan && (
-        <section aria-label="Plan" className="border-b border-border p-3">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Plan v{workflow.plan.version} · {workflow.plan.status === 'approved' ? 'approved' : 'draft'}
-          </h3>
-          <pre className="whitespace-pre-wrap break-words font-sans text-[13px]">{workflow.plan.markdown}</pre>
-          {workflow.plan.acMapping.length > 0 && (
-            <ul className="mt-2 flex flex-col gap-1 text-[12px]">
-              {workflow.plan.acMapping.map((m) => (
-                <li key={m.criterionId} className="flex gap-2">
-                  <span className="w-11 shrink-0 font-mono text-muted-foreground">{m.criterionId}</span>
-                  <span>{m.approach}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
       {workflow.tests.length > 0 && (
         <section aria-label="Test results" className="border-b border-border p-3">
           <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Test results</h3>

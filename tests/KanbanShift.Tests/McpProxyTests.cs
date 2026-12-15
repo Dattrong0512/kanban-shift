@@ -12,7 +12,7 @@ namespace KanbanShift.Tests;
 
 public class McpProxyTests
 {
-    private static async Task<McpClient> ConnectAgentAsync(IssueTrackingTests.Ctx ctx, AgentMcpAccess access)
+    internal static async Task<McpClient> ConnectAgentAsync(IssueTrackingTests.Ctx ctx, AgentMcpAccess access)
     {
         var transport = new HttpClientTransport(new HttpClientTransportOptions
         {
@@ -25,7 +25,7 @@ public class McpProxyTests
         return await McpClient.CreateAsync(transport);
     }
 
-    private static string Text(CallToolResult r) => string.Join("\n", r.Content.OfType<TextContentBlock>().Select(b => b.Text));
+    internal static string Text(CallToolResult r) => string.Join("\n", r.Content.OfType<TextContentBlock>().Select(b => b.Text));
 
     private static async Task<(IssueTrackingTests.Ctx Ctx, AgentMcpAccess Access, IAgentMcpProxy Proxy)> SetupAsync(string? ticketId = null,
         string projectId = "p-test")

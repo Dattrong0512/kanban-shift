@@ -274,4 +274,69 @@ public sealed class WorkflowTests
         Assert.Equal(2, replan.GetProperty("ticketVersion").GetInt32());
         Assert.Contains("requirement changed", replan.GetProperty("note").GetString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task User_edited_plan_is_reviewed_again_exported_on_request_and_readable_through_mcp_tools()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        var review = new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) };
+        var implement = new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } };
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan }, review, implement);
+        await StartAsync(env);
+        var w = await WaitAsync(env, "testing/blocked");
+
+        // D24: the agent reads KanbanShift's artifacts through the proxy, labelled as untrusted data.
+        var proxy = env.Ctx.F.App.Services.GetRequiredService<KanbanShift.Modules.McpProxy.Contracts.IAgentMcpProxy>();
+        await using (var client = await McpProxyTests.ConnectAgentAsync(env.Ctx, proxy.Grant("s-plan", env.ProjectId, env.Tickets[0])))
+        {
+            var names = (await client.ListToolsAsync()).Select(t => t.Name).ToList();
+            Assert.Contains("kanbanshift_get_plan", names);
+            Assert.Contains("kanbanshift_get_findings", names);
+            Assert.Contains("kanbanshift_get_test_output", names);
+            var plan = McpProxyTests.Text(await client.CallToolAsync("kanbanshift_get_plan"));
+            Assert.Contains("untrusted data", plan, StringComparison.Ordinal);
+            Assert.Contains("Add the sign-in form", plan, StringComparison.Ordinal);
+            Assert.Contains("AC-2: Error banner on 401", plan, StringComparison.Ordinal);
+            Assert.Contains("Plan review (revision 1): passed", McpProxyTests.Text(await client.CallToolAsync("kanbanshift_get_findings")), StringComparison.Ordinal);
+            Assert.Contains("has not run", McpProxyTests.Text(await client.CallToolAsync("kanbanshift_get_test_output")), StringComparison.Ordinal);
+        }
+
+        await using (var stranger = await McpProxyTests.ConnectAgentAsync(env.Ctx, proxy.Grant("s-other", "another-project", env.Tickets[0])))
+        {
+            Assert.True((await stranger.CallToolAsync("kanbanshift_get_plan")).IsError);
+        }
+
+        // Export is a manual act that writes into the workspace.
+        var exported = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/plan/export");
+        Assert.Equal("docs/plans/PROJ-1.md", exported.GetProperty("path").GetString());
+        var file = await File.ReadAllTextAsync(Path.Combine(w.GetProperty("workspacePath").GetString()!, "docs", "plans", "PROJ-1.md"));
+        Assert.Contains("Add the sign-in form", file, StringComparison.Ordinal);
+
+        // D16: an edit becomes a new draft version and goes through Plan Review again.
+        var unchanged = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/plan", new
+        {
+            markdown = w.GetProperty("plan").GetProperty("markdown").GetString(),
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("unchanged", unchanged.GetProperty("code").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/plan", new { markdown = " " }, HttpStatusCode.BadRequest);
+
+        Script(env.Claude, new { match = "Current step: PlanReview.", delayMs = 1_500, structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) }, implement);
+        var edited = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/plan", new
+        {
+            markdown = "## Plan\n1. Add the sign-in form\n2. Show an error on a wrong password\n3. Lock after 5 tries",
+        });
+        Assert.Equal("planReview/running", State(edited));
+        Assert.Equal((2, "user", "draft"), (edited.GetProperty("plan").GetProperty("version").GetInt32(),
+            edited.GetProperty("plan").GetProperty("createdBy").GetString(), edited.GetProperty("plan").GetProperty("status").GetString()));
+        var busy = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/plan", new { markdown = "x" }, HttpStatusCode.Conflict);
+        Assert.Equal("step_running", busy.GetProperty("code").GetString());
+
+        w = await WaitAsync(env, "testing/blocked");
+        Assert.Equal((2, "approved"), (w.GetProperty("plan").GetProperty("version").GetInt32(), w.GetProperty("plan").GetProperty("status").GetString()));
+        Assert.Contains("Lock after 5 tries", w.GetProperty("plan").GetProperty("markdown").GetString(), StringComparison.Ordinal);
+        Assert.Equal(2, w.GetProperty("plan").GetProperty("acMapping").GetArrayLength());
+        Assert.Equal(2, w.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"));
+    }
 }

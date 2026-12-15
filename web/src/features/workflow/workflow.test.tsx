@@ -139,6 +139,40 @@ describe('WorkflowPanel', () => {
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/changeScope']).toEqual({ text: 'Use OAuth' }))
   })
 
+  it('edits the plan as a new version and exports it only after confirmation', async () => {
+    const bodies: Record<string, unknown> = {}
+    const w = workflow({
+      column: 'testing',
+      substate: 'blocked',
+      reason: 'noVerificationCommands',
+      allowedActions: ['retry', 'changeCode', 'changeScope'],
+      plan: {
+        id: 'p1',
+        version: 1,
+        ticketVersion: 1,
+        markdown: '1. Add form',
+        acMapping: [{ criterionId: 'AC-1', approach: 'Form' }],
+        hash: 'h',
+        status: 'approved',
+        createdBy: 'agent',
+        createdAt: 1,
+        approvedAt: 2,
+      },
+    })
+    stub(() => w, bodies)
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Edit plan/ }))
+    fireEvent.change(screen.getByLabelText('Plan text'), { target: { value: '1. Add form\n2. Lock account' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and review' }))
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/plan']).toEqual({ markdown: '1. Add form\n2. Lock account' }))
+
+    fireEvent.click(await screen.findByRole('button', { name: /Export to repo/ }))
+    expect(screen.getByRole('group', { name: 'Confirm export' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('group', { name: 'Confirm export' })).not.toBeInTheDocument()
+  })
+
   it('shows test results and lets the user approve a suggested verification command', async () => {
     const calls: string[] = []
     const w = workflow({
