@@ -252,7 +252,7 @@ export function AppShell({
               ) : panelTab === 'workflow' && currentProject && selectedTicketId ? (
                 <WorkflowPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
               ) : panelTab === 'chat' && currentProject && selectedTicketId ? (
-                <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} realtime={realtime ?? null} />
+                <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
                   {panelTab === 'changes' ? 'Add a project to see its changes.' : 'Select a ticket to see its chat, plan and results.'}

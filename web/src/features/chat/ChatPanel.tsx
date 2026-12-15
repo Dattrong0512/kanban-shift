@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   CheckCircle2,
   CircleDot,
@@ -15,7 +15,8 @@ import {
 } from 'lucide-react'
 import { ApiError } from '../../lib/api'
 import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
-import type { Realtime } from '../../lib/realtime'
+import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { columnLabel, getWorkflow, workflowAction, type Workflow } from '../../lib/workflow'
 import {
   interruptSession,
   isActive,
@@ -23,6 +24,7 @@ import {
   sendSessionMessage,
   startTicketSession,
   stopSession,
+  type AgentMode,
   type MessageDelivery,
   type Session,
   type SessionStatus,
@@ -44,6 +46,13 @@ const STATUS: Record<SessionStatus, { icon: LucideIcon; label: string; tone: str
 
 const PROVIDER_NAME: Record<ProviderKind, string> = { claudeCode: 'Claude Code', codex: 'Codex' }
 
+const SESSION_MODE: Record<AgentMode, string> = { ask: 'Ask (read-only)', write: 'Workflow step (writes code)', review: 'Review (read-only)' }
+
+/** D8: the intent is chosen explicitly; nothing classifies a message behind the user's back. */
+type ChatMode = 'ask' | 'changeCode' | 'changeScope'
+
+const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
+
 const isTurnRunning = (s: SessionStatus) => s === 'starting' || s === 'running' || s === 'awaitingApproval'
 
 function usable(p: ProviderStatus) {
@@ -63,12 +72,15 @@ function SessionStatusBadge({ session }: { session: Session }) {
 
 interface Props {
   ticketId: string
+  projectId?: string | null
   realtime: Realtime | null
 }
 
 /** Chat tab: Ask the ticket's agent (read-only), stream the reply, steer/queue/interrupt, answer approvals. */
-export function ChatPanel({ ticketId, realtime }: Props) {
+export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const { chat, loading, error: loadError, reload } = useTicketSession(ticketId, realtime)
+  const [workflow, setWorkflow] = useState<Workflow | null>(null)
+  const [mode, setMode] = useState<ChatMode>('ask')
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [provider, setProvider] = useState<ProviderKind | ''>('')
   const [text, setText] = useState('')
@@ -85,6 +97,24 @@ export function ChatPanel({ ticketId, realtime }: Props) {
       })
       .catch(() => setProviders([]))
   }, [])
+
+  const loadWorkflow = useCallback(() => {
+    getWorkflow(ticketId)
+      .then((w) => setWorkflow(typeof w?.column === 'string' ? w : null))
+      .catch(() => setWorkflow(null))
+  }, [ticketId])
+
+  useEffect(() => {
+    loadWorkflow()
+  }, [loadWorkflow])
+
+  useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
+
+  const inWorkflow = workflow !== null && workflow.column !== 'backlog'
+  const stepRunning = inWorkflow && workflow.substate === 'running'
+  // D17: one agent session per ticket. Ask steers a running Implement step; read-only steps (Explain, Plan, reviews) are left alone.
+  const askBlocked = mode === 'ask' && stepRunning && workflow.column !== 'implement' && workflow.column !== 'testing'
+  const rework = mode !== 'ask'
 
   const session = chat?.detail.session ?? null
   const active = session !== null && isActive(session.status)
@@ -118,7 +148,19 @@ export function ChatPanel({ ticketId, realtime }: Props) {
   const send = async (delivery: MessageDelivery) => {
     const value = text.trim()
 
-    if (!value || busy) {
+    if (!value || busy || askBlocked) {
+      return
+    }
+
+    if (rework) {
+      const ok = await run(() => workflowAction(ticketId, mode, value), 'Could not send the change request.')
+
+      if (ok) {
+        setText('')
+        setMode('ask')
+        loadWorkflow()
+      }
+
       return
     }
 
@@ -153,13 +195,23 @@ export function ChatPanel({ ticketId, realtime }: Props) {
     }
   }
 
-  const primaryLabel = !session || !active ? (session && provider === session.provider ? 'Continue' : 'Ask') : running ? (session.steering === 'inject' ? 'Steer' : 'Queue') : 'Send'
-  const primaryHint =
-    running && session?.steering === 'inject'
-      ? 'Adds your message to the turn that is running.'
-      : running
-        ? 'Sends your message when the current turn ends.'
-        : undefined
+  const askLabel = !session || !active ? (session && provider === session.provider ? 'Continue' : 'Ask') : running ? (session.steering === 'inject' ? 'Steer' : 'Queue') : 'Send'
+  const primaryLabel = mode === 'changeCode' ? 'Change code' : mode === 'changeScope' ? 'Change scope' : askLabel
+  const primaryHint = rework
+    ? mode === 'changeCode'
+      ? 'Starts a new revision: back to Implement with your request.'
+      : 'Starts a new revision: back to Plan with your request.'
+    : askBlocked
+      ? `The ${columnLabel(workflow!.column)} step is running. Ask when it finishes, or stop it in the Workflow tab.`
+      : stepRunning && workflow!.column === 'implement' && active
+        ? running && session?.steering === 'inject'
+          ? 'Goes into the Implement step that is running.'
+          : 'Goes to the Implement step when its current turn ends.'
+        : running && session?.steering === 'inject'
+          ? 'Adds your message to the turn that is running.'
+          : running
+            ? 'Sends your message when the current turn ends.'
+            : undefined
 
   if (loading && !chat) {
     return (
@@ -179,7 +231,7 @@ export function ChatPanel({ ticketId, realtime }: Props) {
           <span className="text-muted-foreground">
             {PROVIDER_NAME[session.provider]}
             {session.model && <span className="font-mono"> · {session.model}</span>}
-            <span> · Ask (read-only)</span>
+            <span> · {SESSION_MODE[session.mode] ?? session.mode}</span>
           </span>
           <div className="ml-auto flex gap-1">
             {running && (
@@ -248,11 +300,25 @@ export function ChatPanel({ ticketId, realtime }: Props) {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           rows={3}
-          placeholder={running ? 'Add to the current task…' : 'Ask about this ticket…'}
+          placeholder={rework ? 'Describe what should change…' : running ? 'Add to the current task…' : 'Ask about this ticket…'}
           className="w-full resize-y rounded-card border border-border bg-background px-2 py-1.5 text-[13px] placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
         />
         <div className="flex flex-wrap items-center gap-2">
-          {!active && (
+          {inWorkflow && (
+            <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+              Mode
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as ChatMode)}
+                className="h-7 rounded-card border border-border bg-background px-1.5 text-[12px] text-foreground"
+              >
+                <option value="ask">Ask (read-only)</option>
+                <option value="changeCode">Change code</option>
+                <option value="changeScope">Change scope</option>
+              </select>
+            </label>
+          )}
+          {!active && !rework && (
             <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
               Agent
               <select
@@ -271,7 +337,7 @@ export function ChatPanel({ ticketId, realtime }: Props) {
           )}
           <span className="text-[12px] text-muted-foreground">{primaryHint ?? 'Ctrl+Enter to send'}</span>
           <div className="ml-auto flex gap-2">
-            {running && session?.steering !== 'inject' && (
+            {running && !rework && session?.steering !== 'inject' && (
               <button
                 type="button"
                 onClick={() => void send('interrupt')}
@@ -284,7 +350,7 @@ export function ChatPanel({ ticketId, realtime }: Props) {
             )}
             <button
               type="submit"
-              disabled={busy || text.trim().length === 0 || (!active && !session && !provider)}
+              disabled={busy || askBlocked || text.trim().length === 0 || (!rework && !active && !session && !provider)}
               className="inline-flex h-8 items-center gap-1.5 rounded-card bg-primary px-3 text-[13px] font-semibold text-primary-foreground disabled:opacity-50"
             >
               {busy ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Send aria-hidden="true" className="size-3.5" />}

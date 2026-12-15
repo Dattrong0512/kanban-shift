@@ -196,4 +196,49 @@ describe('ChatPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /Deny/ }))
     await waitFor(() => expect(posted).toContain('/api/sessions/s1/approvals/r1 {"decision":"deny"}'))
   })
+
+  it('offers explicit modes once the ticket is in the workflow, holds Ask during a read-only step and sends Change code as a workflow request', async () => {
+    const bodies: Record<string, unknown> = {}
+    const review = session({ mode: 'review', status: 'running' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.body) {
+          bodies[url] = JSON.parse(String(init.body))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/workflow') {
+          return Promise.resolve(json({ ticketId: 't1', projectId: 'p1', column: 'planReview', substate: 'running', allowedActions: [] }))
+        }
+
+        if (url === '/api/tickets/t1/workflow/changeCode') {
+          return Promise.resolve(json({ ticketId: 't1', projectId: 'p1', column: 'implement', substate: 'running', allowedActions: [] }))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([review]))
+        }
+
+        return Promise.resolve(json(detail({ session: review })))
+      }),
+    )
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const modeSelect = await screen.findByRole('combobox', { name: /Mode/ })
+    expect(screen.getByText(/Review \(read-only\)/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Use OAuth' } })
+    expect(screen.getByText(/The Plan Review step is running/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeDisabled()
+
+    fireEvent.change(modeSelect, { target: { value: 'changeCode' } })
+    const send = screen.getByRole('button', { name: 'Change code' })
+    expect(send).toBeEnabled()
+    fireEvent.click(send)
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/changeCode']).toEqual({ text: 'Use OAuth' }))
+    await waitFor(() => expect(modeSelect).toHaveValue('ask'))
+  })
 })
