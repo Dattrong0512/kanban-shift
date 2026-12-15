@@ -4,6 +4,7 @@ import { ApiError } from '../../lib/api'
 import { getTicket, getTicketComments, refreshTicket, removeTicket, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { TICKET_EVENTS } from './useTickets'
+import { Markdown } from '../../components/Markdown'
 
 const AC_STATE: Record<AcState, { icon: LucideIcon; label: string; tone: string }> = {
   active: { icon: CircleDot, label: 'Unchanged', tone: 'text-muted-foreground' },
@@ -175,7 +176,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
       <section aria-label="Description" className="border-b border-border p-3">
         <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Description</h3>
         {ticket.description.trim().length > 0 ? (
-          <pre className="whitespace-pre-wrap break-words font-sans text-[13px]">{ticket.description}</pre>
+          <Markdown text={ticket.description} className="text-[13px]" />
         ) : (
           <p className="text-[13px] text-muted-foreground">No description.</p>
         )}
@@ -273,7 +274,7 @@ function Comments({ ticketId, count }: { ticketId: string; count: number }) {
                 {c.author ?? 'Unknown'}
                 {c.created && <span> · {c.created}</span>}
               </p>
-              <pre className="whitespace-pre-wrap break-words font-sans text-[13px]">{c.body}</pre>
+              <Markdown text={c.body} className="text-[13px]" />
             </li>
           ))}
         </ol>

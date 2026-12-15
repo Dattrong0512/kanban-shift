@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, CheckCircle2, Clock, Hand, Info, Loader2, ShieldCheck, ShieldX, Wrench, XCircle } from 'lucide-react'
 import { isActive, type SessionDetail } from '../../lib/sessions'
 import { timeline, toolSummary, type ApprovalItem, type ToolItem } from './chatState'
+import { Markdown } from '../../components/Markdown'
 
 interface Props {
   detail: SessionDetail
@@ -33,7 +34,7 @@ export function ChatTimeline({ detail, busy, onDecide }: Props) {
 
           return (
             <li key={m.id} className="flex flex-col gap-0.5">
-              <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">{m.content}</p>
+              <Markdown text={m.content} className="text-[13px] leading-relaxed" />
               {m.status === 'partial' && live && (
                 <span className="inline-flex items-center gap-1 text-[12px] text-running">
                   <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> Writing…

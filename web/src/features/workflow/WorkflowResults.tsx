@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Clock, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
 import { columnLabel, type ReviewResult, type StepRun, type TestResult, type Workflow } from '../../lib/workflow'
+import { Markdown } from '../../components/Markdown'
 
 const EFFECTIVE: Record<ReviewResult['effective'], { icon: LucideIcon; label: string; tone: string }> = {
   passed: { icon: CheckCircle2, label: 'Passed', tone: 'text-success' },
@@ -64,7 +65,7 @@ export function WorkflowResults({ workflow }: { workflow: Workflow }) {
                     </span>
                     <span className="ml-auto font-mono text-muted-foreground">rev {r.revision}</span>
                   </p>
-                  {r.summary && <p className="mt-1 whitespace-pre-wrap break-words">{r.summary}</p>}
+                  {r.summary && <Markdown text={r.summary} className="mt-1" />}
                   {r.gateProblems.length > 0 && (
                     <ul className="mt-1 list-disc pl-4 text-danger">
                       {r.gateProblems.map((p) => (
