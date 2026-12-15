@@ -39,21 +39,32 @@ internal sealed partial class WorkflowEngine
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
     }
 
-    public async Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, CancellationToken ct = default)
+    public async Task<WorkingTreeStatus> WorkspaceStatusAsync(string ticketId, CancellationToken ct)
     {
-        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
-        if (row?.Workspace_Path is not { } workspace || !Directory.Exists(workspace))
-        {
-            throw new WorkflowException("no_workspace", "The ticket has no workspace.");
-        }
-
-        try
-        {
-            return await workspaces.FileDiffAsync(workspace, path, ct).ConfigureAwait(false);
-        }
-        catch (WorkspaceException ex)
-        {
-            throw new WorkflowException(ex.Code == "invalid_path" ? "invalid" : ex.Code, ex.Message);
-        }
+        var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
+        return await TicketTreeAsync(row, path, ct).ConfigureAwait(false);
     }
+
+    public Task<PublishPreview> WorkspacePublishAsync(string ticketId, CancellationToken ct) =>
+        ReadWorkspaceAsync(ticketId, path => workspaces.PublishPreviewAsync(path, ct), ct);
+
+    public Task<DiffSummary> WorkspaceSummaryAsync(string ticketId, string? mode, string? baseRef, CancellationToken ct) =>
+        ReadWorkspaceAsync(ticketId, path => workspaces.DiffSummaryAsync(path, DiffModeOf(mode), baseRef, ct), ct);
+
+    public Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, string? mode, string? baseRef, CancellationToken ct) =>
+        ReadWorkspaceAsync(ticketId, root => workspaces.FileDiffAsync(root, path, DiffModeOf(mode), baseRef, ct), ct);
+
+    private async Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<string, Task<T>> action, CancellationToken ct)
+    {
+        var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
+        await TicketTreeAsync(row, path, ct).ConfigureAwait(false);
+        return await DeliveryGitAsync(() => action(path)).ConfigureAwait(false);
+    }
+
+    private static DiffMode DiffModeOf(string? mode) => mode switch
+    {
+        null or "current" => DiffMode.Current,
+        "base" => DiffMode.Base,
+        _ => throw new WorkflowException("invalid", "Choose working tree or base diff."),
+    };
 }

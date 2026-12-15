@@ -33,7 +33,7 @@ import { useTickets } from '../features/tickets/useTickets'
 import type { Project } from '../lib/types'
 import type { Realtime } from '../lib/realtime'
 import { BranchMenu } from '../features/git/BranchMenu'
-import { ChangesPanel } from '../features/git/ChangesPanel'
+import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
 import { ResizeHandle } from '../components/ResizeHandle'
 import { CommandPalette, type Command } from '../components/CommandPalette'
@@ -101,6 +101,8 @@ export function AppShell({
   }, [workflows, board.tickets])
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const selectedTicketId = selection && selection.projectId === currentProject?.id ? selection.ticketId : null
+  const selectedWorkflow = selectedTicketId ? workflows.get(selectedTicketId) : undefined
+  const ticketBranch = selectedWorkflow?.column !== 'backlog' ? selectedWorkflow?.branch : null
   const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
 
   const projectId = currentProject?.id ?? null
@@ -364,12 +366,17 @@ export function AppShell({
                         panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'
                       }`}
                     >
-                      {t === 'changes' ? `Changes${git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : t === 'ticket' ? 'Ticket' : t === 'workflow' ? 'Workflow' : 'Chat'}
+                      {t === 'changes' ? `Changes${!ticketBranch && git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : t === 'ticket' ? 'Ticket' : t === 'workflow' ? 'Workflow' : 'Chat'}
                     </button>
                   ))}
                 </div>
                 {panelTab === 'changes' && currentProject ? (
-                  <ChangesPanel projectId={currentProject.id} git={git} />
+                  selectedTicketId && ticketBranch ? (
+                    <TicketChanges key={selectedTicketId} projectId={currentProject.id} ticketId={selectedTicketId}
+                      branch={ticketBranch} running={selectedWorkflow?.substate === 'running'} />
+                  ) : (
+                    <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
+                  )
                 ) : panelTab === 'ticket' && currentProject && selectedTicketId ? (
                   <TicketPanel
                     key={selectedTicketId}

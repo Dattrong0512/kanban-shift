@@ -13,7 +13,7 @@ export interface GitStatusState {
 }
 
 /** Working-tree status of the current project, refreshed on demand and whenever the watcher reports a change. */
-export function useGitStatus(projectId: string | null, rt: Realtime | null): GitStatusState {
+export function useGitStatus(projectId: string | null, rt: Realtime | null, ticketId?: string): GitStatusState {
   const [status, setStatusState] = useState<WorkingTreeStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
@@ -26,7 +26,7 @@ export function useGitStatus(projectId: string | null, rt: Realtime | null): Git
 
     const request = ++latest.current
 
-    gitStatus(projectId)
+    gitStatus(projectId, ticketId)
       .then((s) => {
         if (request !== latest.current) {
           return
@@ -43,7 +43,7 @@ export function useGitStatus(projectId: string | null, rt: Realtime | null): Git
 
         setError(e instanceof ApiError ? e.message : 'Could not read the Git status.')
       })
-  }, [projectId])
+  }, [projectId, ticketId])
 
   useEffect(() => {
     refresh()

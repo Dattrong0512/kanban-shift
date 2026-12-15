@@ -10,7 +10,9 @@ public interface IWorkspaces
     Task<Fingerprint> FingerprintAsync(string workspacePath, CancellationToken ct = default);
 
     /// <summary>Uncommitted changes of one file in a ticket workspace (HEAD ↔ working tree).</summary>
-    Task<FileDiff> FileDiffAsync(string workspacePath, string path, CancellationToken ct = default);
+    Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default);
+
+    Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default);
 
     /// <summary>Working-tree status of a ticket workspace (D26 delivery).</summary>
     Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default);

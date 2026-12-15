@@ -88,9 +88,10 @@ export interface FileDiff {
   lines: number
 }
 
-const base = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/git`
+const ticketWorkflow = (id: string) => `/api/tickets/${encodeURIComponent(id)}/workflow`
+const base = (projectId: string, ticketId?: string) => ticketId ? `${ticketWorkflow(ticketId)}/git` : `/api/projects/${encodeURIComponent(projectId)}/git`
 
-export const gitStatus = (projectId: string) => api<WorkingTreeStatus>(`${base(projectId)}/status`)
+export const gitStatus = (projectId: string, ticketId?: string) => api<WorkingTreeStatus>(`${base(projectId, ticketId)}/status`)
 
 export const gitBranches = (projectId: string) => api<BranchList>(`${base(projectId)}/branches`)
 
@@ -99,7 +100,7 @@ export const gitFetch = (projectId: string) => api<WorkingTreeStatus>(`${base(pr
 export const gitSwitch = (projectId: string, branch: string, fromRemote?: string) =>
   api<WorkingTreeStatus>(`${base(projectId)}/switch`, { method: 'POST', body: { branch, fromRemote: fromRemote ?? null } })
 
-export const gitPublishPreview = (projectId: string) => api<PublishPreview>(`${base(projectId)}/publish/preview`)
+export const gitPublishPreview = (projectId: string, ticketId?: string) => api<PublishPreview>(`${base(projectId, ticketId)}/publish/preview`)
 
 export const gitPush = (projectId: string, acknowledgeSecrets: boolean) =>
   api<{ branch: string; remote: string; output: string }>(`${base(projectId)}/push`, {
@@ -110,24 +111,24 @@ export const gitPush = (projectId: string, acknowledgeSecrets: boolean) =>
 export const gitCommit = (projectId: string, message: string, paths: string[]) =>
   api<{ sha: string; summary: string; hookOutput: string }>(`${base(projectId)}/commit`, { method: 'POST', body: { message, paths } })
 
-export const gitDiff = (projectId: string, mode: DiffMode, baseRef?: string) => {
+export const gitDiff = (projectId: string, mode: DiffMode, baseRef?: string, ticketId?: string) => {
   const q = new URLSearchParams({ mode })
 
   if (baseRef) {
     q.set('base', baseRef)
   }
 
-  return api<DiffSummary>(`${base(projectId)}/diff?${q.toString()}`)
+  return api<DiffSummary>(`${base(projectId, ticketId)}/diff?${q.toString()}`)
 }
 
-export const gitFileDiff = (projectId: string, mode: DiffMode, path: string, baseRef?: string) => {
+export const gitFileDiff = (projectId: string, mode: DiffMode, path: string, baseRef?: string, ticketId?: string) => {
   const q = new URLSearchParams({ mode, path })
 
   if (baseRef) {
     q.set('base', baseRef)
   }
 
-  return api<FileDiff>(`${base(projectId)}/diff/file?${q.toString()}`)
+  return api<FileDiff>(`${ticketId ? ticketWorkflow(ticketId) + '/diff' : base(projectId) + '/diff/file'}?${q.toString()}`)
 }
 
 /** Unique paths in a status, in display order: conflicted, staged, unstaged, untracked. */

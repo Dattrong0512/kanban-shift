@@ -14,8 +14,11 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
     public Task<Fingerprint> FingerprintAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => fingerprints.ComputeAsync(workspacePath, ct));
 
-    public Task<FileDiff> FileDiffAsync(string workspacePath, string path, CancellationToken ct = default) =>
-        Wrap(() => diff.GetFileDiffAsync(workspacePath, DiffMode.Current, null, path, ct));
+    public Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
+        Wrap(() => diff.GetFileDiffAsync(workspacePath, mode, baseRef, path, ct));
+
+    public Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
+        Wrap(() => diff.GetSummaryAsync(workspacePath, mode, baseRef, ct));
 
     public Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.GetStatusAsync(workspacePath, ct));

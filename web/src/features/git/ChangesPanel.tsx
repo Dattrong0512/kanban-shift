@@ -15,10 +15,13 @@ import {
   type PublishPreview,
 } from '../../lib/git'
 import { DiffView } from './DiffView'
-import type { GitStatusState } from './useGitStatus'
+import { commitDelivery, pushDelivery } from '../../lib/workflow'
+import { useGitStatus, type GitStatusState } from './useGitStatus'
 
 interface Props {
   projectId: string
+  ticketId?: string
+  running?: boolean
   git: GitStatusState
 }
 
@@ -43,7 +46,22 @@ function toFailure(e: unknown, fallback: string): Failure {
 }
 
 /** Changes tab (plan §13, D26): working-tree files with commit selection, diff in two modes, commit and push. */
-export function ChangesPanel({ projectId, git }: Props) {
+export function TicketChanges({ projectId, ticketId, branch, running }: { projectId: string; ticketId: string; branch: string; running: boolean }) {
+  const git = useGitStatus(projectId, null, ticketId)
+
+  return (
+    <>
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-[12px]">
+        <span className="min-w-0 flex-1 truncate font-mono" title={branch}>{branch}</span>
+        {running && <span className="text-warning">Step running</span>}
+        <button type="button" onClick={git.refresh} className="rounded-card border border-border px-2 py-1">Refresh changes</button>
+      </div>
+      <ChangesPanel projectId={projectId} ticketId={ticketId} git={git} running={running} />
+    </>
+  )
+}
+
+export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
   const { status, error: statusError, version, refresh } = git
   const [mode, setMode] = useState<DiffMode>('current')
   const [baseRef, setBaseRef] = useState('')
@@ -72,7 +90,7 @@ export function ChangesPanel({ projectId, git }: Props) {
 
     let cancelled = false
 
-    gitDiff(projectId, 'base', baseRef.trim() || undefined)
+    gitDiff(projectId, 'base', baseRef.trim() || undefined, ticketId)
       .then((s) => {
         if (!cancelled) {
           setSummary(s)
@@ -89,7 +107,7 @@ export function ChangesPanel({ projectId, git }: Props) {
     return () => {
       cancelled = true
     }
-  }, [projectId, mode, baseRef, version])
+  }, [projectId, ticketId, mode, baseRef, version])
 
   // Diff of the selected file; reloads when the working tree changes.
   useEffect(() => {
@@ -99,14 +117,15 @@ export function ChangesPanel({ projectId, git }: Props) {
 
     let cancelled = false
 
-    gitFileDiff(projectId, mode, selectedFile, baseRef.trim() || undefined)
+    gitFileDiff(projectId, mode, selectedFile, baseRef.trim() || undefined, ticketId)
       .then((d) => {
         if (!cancelled) {
           setFileDiff(d)
         }
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (!cancelled) {
+          setFailure(toFailure(e, 'Could not read the file diff.'))
           setFileDiff(null)
         }
       })
@@ -114,7 +133,7 @@ export function ChangesPanel({ projectId, git }: Props) {
     return () => {
       cancelled = true
     }
-  }, [projectId, mode, baseRef, selectedFile, version])
+  }, [projectId, ticketId, mode, baseRef, selectedFile, version])
 
   const toggle = (path: string) => {
     setExcluded((prev) => {
@@ -131,7 +150,7 @@ export function ChangesPanel({ projectId, git }: Props) {
   }
 
   const commit = async () => {
-    if (!message.trim() || selected.length === 0) {
+    if (running || busy || !message.trim() || selected.length === 0) {
       return
     }
 
@@ -140,10 +159,10 @@ export function ChangesPanel({ projectId, git }: Props) {
     setNotice(null)
 
     try {
-      const result = await gitCommit(projectId, message, selected)
+      const result = ticketId ? await commitDelivery(ticketId, message, selected) : await gitCommit(projectId, message, selected)
       setMessage('')
       setExcluded(new Set())
-      setNotice(`Committed ${result.sha.slice(0, 7)} — ${result.summary}`)
+      setNotice(`Committed ${result.sha?.slice(0, 7)} — ${message.trim().split('\n')[0]}`)
       refresh()
     } catch (e) {
       setFailure(toFailure(e, 'The commit failed.'))
@@ -159,7 +178,7 @@ export function ChangesPanel({ projectId, git }: Props) {
     setSecretsReviewed(false)
 
     try {
-      setPreview(await gitPublishPreview(projectId))
+      setPreview(await gitPublishPreview(projectId, ticketId))
     } catch (e) {
       setFailure(toFailure(e, 'Could not prepare the push.'))
     } finally {
@@ -176,9 +195,14 @@ export function ChangesPanel({ projectId, git }: Props) {
     setFailure(null)
 
     try {
-      const result = await gitPush(projectId, preview.secretWarnings.length > 0 && secretsReviewed)
+      const acknowledged = preview.secretWarnings.length > 0 && secretsReviewed
+      if (ticketId) {
+        await pushDelivery(ticketId, acknowledged)
+      } else {
+        await gitPush(projectId, acknowledged)
+      }
       setPreview(null)
-      setNotice(`Pushed ${result.branch} to ${result.remote}.`)
+      setNotice(`Pushed ${preview.branch} to ${preview.remote}.`)
       refresh()
     } catch (e) {
       setFailure(toFailure(e, 'The push failed.'))
@@ -206,7 +230,7 @@ export function ChangesPanel({ projectId, git }: Props) {
     )
   }
 
-  const canPush = status.branch !== null && status.hasCommits && (status.upstream === null || status.ahead > 0)
+  const canPush = !running && status.branch !== null && status.hasCommits && (status.upstream === null || status.ahead > 0)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -288,7 +312,7 @@ export function ChangesPanel({ projectId, git }: Props) {
             preview={preview}
             reviewed={secretsReviewed}
             onReviewed={setSecretsReviewed}
-            busy={busy === 'push'}
+            busy={Boolean(running) || busy === 'push'}
             onCancel={() => setPreview(null)}
             onConfirm={() => void confirmPush()}
           />
@@ -310,7 +334,7 @@ export function ChangesPanel({ projectId, git }: Props) {
               <button
                 type="button"
                 onClick={() => void commit()}
-                disabled={busy !== null || !message.trim() || selected.length === 0}
+                disabled={running || busy !== null || !message.trim() || selected.length === 0}
                 className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-card bg-primary font-semibold text-primary-foreground disabled:opacity-50"
               >
                 {busy === 'commit' ? (

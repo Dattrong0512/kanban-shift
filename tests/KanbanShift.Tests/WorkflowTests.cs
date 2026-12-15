@@ -336,6 +336,15 @@ public sealed class WorkflowTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
 
         File.WriteAllText(Path.Combine(worktree, "notes.txt"), "scratch\n");
+        var workflowUrl = $"/api/tickets/{env.Tickets[0]}/workflow";
+        var tree = await env.Ctx.JsonAsync(HttpMethod.Get, workflowUrl + "/git/status");
+        Assert.Equal(2, tree.GetProperty("files").GetArrayLength());
+        var summary = await env.Ctx.JsonAsync(HttpMethod.Get, workflowUrl + "/git/diff?mode=base&base=main");
+        Assert.Contains(summary.GetProperty("untracked").EnumerateArray(), p => p.GetString() == "login.txt");
+        var patch = await env.Ctx.JsonAsync(HttpMethod.Get, workflowUrl + "/diff?mode=current&path=login.txt");
+        Assert.Contains("+sign in", patch.GetProperty("patch").GetString(), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(env.Repo.Path, "login.txt")));
+
         var delivery = await env.Ctx.JsonAsync(HttpMethod.Get, url);
         Assert.Equal("uncommitted", delivery.GetProperty("status").GetString());
         Assert.StartsWith("PROJ-1: Sign in PROJ-1", delivery.GetProperty("commitMessage").GetString(), StringComparison.Ordinal);
