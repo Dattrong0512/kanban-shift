@@ -20,6 +20,12 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        if (row.State is { Column: Column.Testing, Substate: Contracts.Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
+        {
+            await CheckRevertAsync(ticketId, row, path).ConfigureAwait(false);
+            return;
+        }
+
         if (row.State is { Column: Column.Testing, Substate: Contracts.Substate.Running or Contracts.Substate.AwaitingUser })
         {
             return;
@@ -62,6 +68,71 @@ internal sealed partial class WorkflowEngine
         catch (WorkflowException ex)
         {
             log.LogDebug("Manual changes of ticket {Ticket} not applied: {Code}", ticketId, ex.Code);
+        }
+    }
+
+    private sealed record StaleResult(string Id, string? Fingerprint_End);
+
+    /// <summary>
+    /// D7 revert: the manual edit was undone and the workspace is back to exactly the code whose tests and code review passed in this
+    /// revision. Those results describe the code again: restore them and the ticket returns to Done.
+    /// </summary>
+    private async Task CheckRevertAsync(string ticketId, Row row, string path)
+    {
+        StaleResult? test;
+        StaleResult? review;
+        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
+        {
+            test = await c.QueryFirstOrDefaultAsync<StaleResult>(new CommandDefinition(
+                """
+                SELECT id, fingerprint_end FROM test_results WHERE ticket_id = @ticketId AND revision = @revision
+                ORDER BY started_at DESC, rowid DESC LIMIT 1
+                """, new
+                {
+                    ticketId,
+                    revision = row.Revision,
+                })).ConfigureAwait(false);
+            review = await c.QueryFirstOrDefaultAsync<StaleResult>(new CommandDefinition(
+                """
+                SELECT id, fingerprint_end FROM review_results WHERE ticket_id = @ticketId AND kind = 'code' AND revision = @revision
+                    AND effective = 'stale' AND gate_problems_json = '[]'
+                ORDER BY created_at DESC, rowid DESC LIMIT 1
+                """, new
+                {
+                    ticketId,
+                    revision = row.Revision,
+                })).ConfigureAwait(false);
+        }
+
+        if (test?.Fingerprint_End is null || review is null || test.Fingerprint_End != review.Fingerprint_End)
+        {
+            return;
+        }
+
+        var current = await TryFingerprintAsync(path).ConfigureAwait(false);
+        if (current != test.Fingerprint_End)
+        {
+            return;
+        }
+
+        try
+        {
+            await ExecuteAsync(ticketId, new ManualRevertCommand(), "manualRevert", "system", async (c, tx, _) =>
+            {
+                await c.ExecuteAsync(new CommandDefinition("UPDATE test_results SET status = 'passed' WHERE id = @id AND status = 'stale'", new
+                {
+                    id = test.Id,
+                }, tx)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition("UPDATE review_results SET effective = 'passed' WHERE id = @id AND effective = 'stale'", new
+                {
+                    id = review.Id,
+                }, tx)).ConfigureAwait(false);
+            }, default).ConfigureAwait(false);
+            log.LogInformation("Manual changes of ticket {Ticket} were reverted; earlier results restored.", ticketId);
+        }
+        catch (WorkflowException ex)
+        {
+            log.LogDebug("Revert of ticket {Ticket} not applied: {Code}", ticketId, ex.Code);
         }
     }
 

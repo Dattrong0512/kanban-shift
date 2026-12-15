@@ -4,7 +4,7 @@ import type { ProviderKind } from './providers'
 export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'
 export type WorkspaceMode = 'worktree' | 'localBranch'
-export type WorkflowAction = 'start' | 'cancel' | 'retry' | 'confirmAc' | 'runTests' | 'changeCode' | 'changeScope'
+export type WorkflowAction = 'start' | 'cancel' | 'retry' | 'continue' | 'confirmAc' | 'runTests' | 'changeCode' | 'changeScope'
 
 export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
@@ -163,7 +163,7 @@ export const startTicket = (ticketId: string, body: StartTicketBody) => api<Work
 
 export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`${base(ticketId)}/confirm-ac`, { method: 'POST', body: { items } })
 
-export const workflowAction = (ticketId: string, action: 'cancel' | 'retry' | 'runTests' | 'changeCode' | 'changeScope', text?: string) =>
+export const workflowAction = (ticketId: string, action: 'cancel' | 'retry' | 'continue' | 'runTests' | 'changeCode' | 'changeScope', text?: string) =>
   api<Workflow>(`${base(ticketId)}/${action}`, { method: 'POST', body: text === undefined ? {} : { text } })
 
 const verification = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/verification`

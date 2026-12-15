@@ -47,7 +47,8 @@ internal sealed partial class WorkflowEngine(
 
     private const string Columns = """
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
-        invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at
+        invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
+        pending_ticket_version
         """;
 
     internal sealed record Row(
@@ -71,10 +72,12 @@ internal sealed partial class WorkflowEngine(
         string? Review_Provider,
         string? Review_Profile_Id,
         long? Started_At,
-        long Updated_At)
+        long Updated_At,
+        long? Pending_Ticket_Version)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
-            new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries);
+            new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
+            (int?)Pending_Ticket_Version);
     }
 
     // ================================================================ hosted service: crash recovery (D9)
@@ -219,9 +222,22 @@ internal sealed partial class WorkflowEngine(
             "changeCode" => new ReworkCommand(false, RequireText(text)),
             "changeScope" => new ReworkCommand(true, RequireText(text)),
             "drag" => new DragCommand(target ?? throw new WorkflowException("invalid", "Choose a column.")),
+            "continue" => new ContinueCommand(),
             _ => throw new WorkflowException("unknown_action", "Unknown workflow action."),
         };
-        await ExecuteAsync(ticketId, command, action, "user", null, ct).ConfigureAwait(false);
+        Func<SqliteConnection, SqliteTransaction, Row, Task>? before = null;
+        if (command is ContinueCommand)
+        {
+            // D30: continuing after a requirement change confirms the new version's Jira AC (as Start did for the first one).
+            var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
+            var jiraAc = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
+            if (jiraAc.Count > 0)
+            {
+                before = (c, tx, _) => UpsertAcAsync(c, tx, ticketId, ticket.Version, "jira", "confirmed", jiraAc, ct);
+            }
+        }
+
+        await ExecuteAsync(ticketId, command, action, "user", before, ct).ConfigureAwait(false);
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
     }
 
@@ -279,7 +295,7 @@ internal sealed partial class WorkflowEngine(
                 if (before is not null)
                 {
                     await before(c, tx, row).ConfigureAwait(false);
-                    if (command is ConfirmAcCommand or StartCommand)
+                    if (command is ConfirmAcCommand or StartCommand or ContinueCommand)
                     {
                         hasAc = await c.ExecuteScalarAsync<long>(new CommandDefinition(
                             "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed'", new
@@ -358,7 +374,7 @@ internal sealed partial class WorkflowEngine(
             """
             UPDATE ticket_workflow SET col = @col, substate = @substate, reason = @reason, detail = @detail, revision = @revision,
                 used_plan_review = @pr, used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
-                updated_at = @now
+                pending_ticket_version = @pending, updated_at = @now
             WHERE ticket_id = @ticketId
             """, new
             {
@@ -373,6 +389,7 @@ internal sealed partial class WorkflowEngine(
                 cr = to.Used.CodeReview,
                 im = to.Used.Implementation,
                 inv = to.InvalidRetries,
+                pending = to.PendingTicketVersion,
                 now,
             }, tx, cancellationToken: ct)).ConfigureAwait(false);
         if (from.Column != to.Column || from.Substate != to.Substate || from.Reason != to.Reason || from.Revision != to.Revision)

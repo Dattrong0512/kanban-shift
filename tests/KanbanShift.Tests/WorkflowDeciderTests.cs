@@ -196,4 +196,44 @@ public sealed class WorkflowDeciderTests
         Assert.Equal("not_started", WorkflowDecider.Decide(WorkflowState.New, new ReworkCommand(false, "x"), WithAc).Error);
         Assert.Equal("already_started", WorkflowDecider.Decide(At(Column.Plan), new StartCommand(), WithAc).Error);
     }
+
+    [Fact]
+    public void Ticket_change_waits_for_the_running_step_then_starts_a_new_revision_that_runs_only_after_continue()
+    {
+        // Idle: applied at once, new revision, nothing runs (Auto Update off).
+        var idle = WorkflowDecider.Decide(At(Column.Done, Substate.Idle), new TicketChangedCommand(2), WithAc);
+        Assert.Equal((Column.Plan, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 2), (idle.State.Column, idle.State.Substate, idle.State.Reason, idle.State.Revision));
+        Assert.Contains(idle.Effects, e => e is InvalidateResultsEffect);
+        Assert.DoesNotContain(idle.Effects, e => e is StartStepEffect);
+        Assert.Contains("continue", WorkflowDecider.AllowedActions(idle.State));
+        Assert.True(WorkflowDecider.Decide(WorkflowState.New, new TicketChangedCommand(2), WithAc) is { Changed: false });
+
+        // Running: remembered, the step is not interrupted; its completion applies the change instead of advancing.
+        var running = WorkflowDecider.Decide(At(Column.Implement), new TicketChangedCommand(3), WithAc);
+        Assert.Equal((Column.Implement, Substate.Running, 3), (running.State.Column, running.State.Substate, running.State.PendingTicketVersion));
+        Assert.Empty(running.Effects);
+        var completed = Done(running.State, OutcomeKind.Passed);
+        Assert.Equal((Column.Plan, Substate.AwaitingUser, 2, (int?)null),
+            (completed.State.Column, completed.State.Substate, completed.State.Revision, completed.State.PendingTicketVersion));
+        Assert.Null(Started(completed));
+
+        // Cancel with a pending change applies it too.
+        var cancelled = WorkflowDecider.Decide(running.State, new CancelCommand(), WithAc);
+        Assert.Equal(WorkflowReasons.TicketChanged, cancelled.State.Reason);
+        Assert.Contains(cancelled.Effects, e => e is StopStepEffect);
+
+        // Continue: Plan when AC are confirmed, Explain otherwise.
+        Assert.Equal(Column.Plan, Started(WorkflowDecider.Decide(idle.State, new ContinueCommand(), WithAc)));
+        Assert.Equal(Column.Explain, Started(WorkflowDecider.Decide(idle.State, new ContinueCommand(), NoAc)));
+        Assert.Equal("not_awaiting_change", WorkflowDecider.Decide(At(Column.Plan, Substate.Blocked), new ContinueCommand(), WithAc).Error);
+    }
+
+    [Fact]
+    public void Manual_revert_returns_to_done_only_from_manual_changes()
+    {
+        var manual = WorkflowDecider.Decide(At(Column.Done, Substate.Idle), new ManualChangesCommand(), WithAc).State;
+        var reverted = WorkflowDecider.Decide(manual, new ManualRevertCommand(), WithAc);
+        Assert.Equal((Column.Done, Substate.Idle, 1), (reverted.State.Column, reverted.State.Substate, reverted.State.Revision));
+        Assert.False(WorkflowDecider.Decide(At(Column.Testing, Substate.Blocked), new ManualRevertCommand(), WithAc).Changed);
+    }
 }

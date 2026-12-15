@@ -147,9 +147,19 @@ public sealed class VerificationTests
         await Task.Delay(500);
         Assert.Equal(2, (await GetAsync(env)).GetProperty("tests").GetArrayLength());
 
-        await ActionAsync(env, "runTests");
+        // Undoing the edit brings back exactly the verified code: the earlier results count again (D7 revert).
+        File.Delete(Path.Combine(workspace, "manual.txt"));
         w = await WaitAsync(env, "done/idle");
         Assert.Equal("passed", w.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("passed", w.GetProperty("reviews")[0].GetProperty("effective").GetString());
+        Assert.Equal(2, w.GetProperty("tests").GetArrayLength());
+
+        // Another edit, then Run tests: a fresh run.
+        await File.WriteAllTextAsync(Path.Combine(workspace, "manual.txt"), "edited again");
+        await WaitAsync(env, "testing/awaitingUser");
+        await ActionAsync(env, "runTests");
+        w = await WaitAsync(env, "done/idle");
+        Assert.Equal(3, w.GetProperty("tests").GetArrayLength());
     }
 
     [Fact]

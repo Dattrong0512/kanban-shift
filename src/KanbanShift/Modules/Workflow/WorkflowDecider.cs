@@ -8,7 +8,16 @@ internal sealed record Budget(int PlanReview, int Testing, int CodeReview, int I
     public static readonly Budget Fresh = new(0, 0, 0, 0);
 }
 
-internal sealed record WorkflowState(Column Column, Substate Substate, string? Reason, string? Detail, int Revision, Budget Used, int InvalidRetries)
+/// <param name="PendingTicketVersion">D23: a new ticket version that arrived while a step was running; applied at the next step boundary.</param>
+internal sealed record WorkflowState(
+    Column Column,
+    Substate Substate,
+    string? Reason,
+    string? Detail,
+    int Revision,
+    Budget Used,
+    int InvalidRetries,
+    int? PendingTicketVersion = null)
 {
     public static readonly WorkflowState New = new(Column.Backlog, Substate.Idle, null, null, 1, Budget.Fresh, 0);
 
@@ -71,6 +80,15 @@ internal sealed record RunTestsCommand : WorkflowCommand;
 /// <summary>D7: the fingerprint changed while no agent was writing.</summary>
 internal sealed record ManualChangesCommand : WorkflowCommand;
 
+/// <summary>D23/D27: the imported requirement changed (new ticket version).</summary>
+internal sealed record TicketChangedCommand(int Version) : WorkflowCommand;
+
+/// <summary>D23: the user reviewed the changed requirement and continues (re-plan).</summary>
+internal sealed record ContinueCommand : WorkflowCommand;
+
+/// <summary>D7: after manual changes the workspace is back to the code that passed tests and review.</summary>
+internal sealed record ManualRevertCommand : WorkflowCommand;
+
 internal abstract record WorkflowEffect;
 
 /// <summary>Start an agent step (or verification for Testing) for the state's revision. Note = what to fix / rework text.</summary>
@@ -114,6 +132,9 @@ internal static class WorkflowDecider
         DragCommand d => Drag(s, d.Target),
         RunTestsCommand => RunTests(s),
         ManualChangesCommand => ManualChanges(s),
+        TicketChangedCommand t => TicketChanged(s, t.Version),
+        ContinueCommand => Continue(s, ctx),
+        ManualRevertCommand => ManualRevert(s),
         _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
     };
 
@@ -142,6 +163,11 @@ internal static class WorkflowDecider
             actions.Add("confirmAc");
         }
 
+        if (s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged })
+        {
+            actions.Add("continue");
+        }
+
         if (s.Column == Column.Done || (s.Column is Column.Testing or Column.CodeReview && s.Substate != Substate.Running))
         {
             actions.Add("runTests");
@@ -168,6 +194,12 @@ internal static class WorkflowDecider
         if (c.Revision != s.Revision || c.Step != s.Column || s.Substate != Substate.Running)
         {
             return Decision.Ignore(s);
+        }
+
+        // D23: a requirement change that arrived during the step is applied now, instead of starting the next step.
+        if (s.PendingTicketVersion is { } pending)
+        {
+            return TicketChanged(s with { Substate = Substate.Idle }, pending);
         }
 
         var o = c.Outcome;
@@ -258,6 +290,12 @@ internal static class WorkflowDecider
         if (s.Substate != Substate.Running)
         {
             return Decision.Reject(s, "not_running", "Nothing is running for this ticket.");
+        }
+
+        if (s.PendingTicketVersion is { } pending)
+        {
+            var changed = TicketChanged(s with { Substate = Substate.Idle }, pending);
+            return changed with { Effects = [new StopStepEffect("cancelled"), .. changed.Effects] };
         }
 
         return new Decision(s.To(s.Column, Substate.Interrupted, WorkflowReasons.Cancelled), [new StopStepEffect("cancelled")]);
@@ -363,6 +401,53 @@ internal static class WorkflowDecider
         effects.Add(new InvalidateResultsEffect());
         return new Decision(s.To(Column.Testing, Substate.AwaitingUser, WorkflowReasons.ManualChanges,
             "Files changed outside an agent step. Run the tests when you are done, or ask the agent to change code."), effects);
+    }
+
+    private static Decision TicketChanged(WorkflowState s, int version)
+    {
+        if (s.Column == Column.Backlog)
+        {
+            return Decision.Ignore(s);
+        }
+
+        // Never cut into a running step (D23 guardrail): remember the change and apply it when the step ends.
+        if (s.Substate == Substate.Running)
+        {
+            return s.PendingTicketVersion == version ? Decision.Ignore(s) : new Decision(s with { PendingTicketVersion = version }, []);
+        }
+
+        var effects = new List<WorkflowEffect>();
+        if (Index(s.Column) >= Index(Column.Testing))
+        {
+            effects.Add(new InvalidateResultsEffect());
+        }
+
+        // D27: a new ticket version is a new revision. Auto Update is off: nothing runs until the user continues.
+        var next = NewRevision(s) with { PendingTicketVersion = null };
+        return new Decision(next.To(Column.Plan, Substate.AwaitingUser, WorkflowReasons.TicketChanged,
+            $"The Jira requirement changed (version {version}). Review the ticket and acceptance criteria, then continue to plan again."), effects);
+    }
+
+    private static Decision Continue(WorkflowState s, DecideContext ctx)
+    {
+        if (s is not { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged })
+        {
+            return Decision.Reject(s, "not_awaiting_change", "This ticket is not waiting for a requirement change review.");
+        }
+
+        return ctx.HasConfirmedAc
+            ? Run(s, Column.Plan, "The requirement changed since the last plan. Plan again for the current ticket version.")
+            : Run(s, Column.Explain);
+    }
+
+    private static Decision ManualRevert(WorkflowState s)
+    {
+        if (s is not { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
+        {
+            return Decision.Ignore(s);
+        }
+
+        return new Decision(s.To(Column.Done, Substate.Idle), []);
     }
 
     /// <summary>D27: a human intent starts a new revision with a fresh retry budget.</summary>

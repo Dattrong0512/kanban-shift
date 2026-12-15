@@ -231,4 +231,47 @@ public sealed class WorkflowTests
         Assert.Equal("interrupted", w.GetProperty("steps")[0].GetProperty("status").GetString());
         Assert.Contains("retry", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
     }
+
+    [Fact]
+    public async Task Jira_change_during_implement_waits_for_the_step_then_replans_after_continue()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        var explain = new { match = "Current step: Explain.", structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } };
+        var plan = new { match = "Current step: Plan.", structured = Plan };
+        var review = new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) };
+        Script(env.Claude, explain, plan, review, new
+        {
+            match = "Current step: Implement.",
+            delayMs = 4_000,
+            structured = new { summary = "Done.", filesChanged = Array.Empty<string>() },
+        });
+
+        await StartAsync(env);
+        await WaitAsync(env, "implement/running");
+        env.Ctx.Fake.AddIssue("PROJ-1", "Sign in PROJ-1", WithAc.Replace("wrong", "wrong or the account is locked", StringComparison.Ordinal));
+        var refreshed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/refresh");
+        Assert.Equal("updated", refreshed.GetProperty("outcome").GetString());
+
+        // The running step is not cut short; when it ends the ticket waits for the user on a new revision.
+        await Task.Delay(500);
+        Assert.Equal("implement/running", State(await GetAsync(env)));
+        var w = await WaitAsync(env, "plan/awaitingUser");
+        Assert.Equal(("ticketChanged", 2), (w.GetProperty("reason").GetString(), w.GetProperty("revision").GetInt32()));
+        Assert.Contains("continue", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+        Assert.Equal(["succeeded"], w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")
+            .Select(s => s.GetProperty("status").GetString()));
+
+        Script(env.Claude, explain, plan, review, new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+        var continued = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/continue");
+        Assert.Equal("plan/running", State(continued));
+        var ac = continued.GetProperty("acceptanceCriteria");
+        Assert.Equal((2, "jira", "confirmed"), (ac.GetProperty("ticketVersion").GetInt32(), ac.GetProperty("source").GetString(), ac.GetProperty("status").GetString()));
+        Assert.Contains(ac.GetProperty("items").EnumerateArray(), a => a.GetProperty("text").GetString()!.Contains("locked", StringComparison.Ordinal));
+
+        w = await WaitAsync(env, "testing/blocked");
+        var replan = w.GetProperty("steps").EnumerateArray().First(s => s.GetProperty("step").GetString() == "plan");
+        Assert.Equal(2, replan.GetProperty("revision").GetInt32());
+        Assert.Equal(2, replan.GetProperty("ticketVersion").GetInt32());
+        Assert.Contains("requirement changed", replan.GetProperty("note").GetString(), StringComparison.Ordinal);
+    }
 }

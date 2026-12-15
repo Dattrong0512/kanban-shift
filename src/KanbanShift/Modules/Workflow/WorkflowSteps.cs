@@ -6,6 +6,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -189,10 +190,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
     // ================================================================ session results (outbox)
 
-    public bool CanHandle(string eventType) => eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed;
+    public bool CanHandle(string eventType) => eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed or TicketEvents.VersionCreated;
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
+        if (envelope.Type == TicketEvents.VersionCreated)
+        {
+            await OnTicketVersionAsync(envelope, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (envelope.SessionId is not { } sessionId)
         {
             return;
@@ -249,6 +256,28 @@ internal sealed partial class WorkflowEngine : IEventHandler
         // Its SessionChanged(completed) is handled after this event, when the run is already closed.
         await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
         await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result).ConfigureAwait(false);
+    }
+
+    private async Task OnTicketVersionAsync(EventEnvelope envelope, CancellationToken ct)
+    {
+        if (envelope.TicketId is not { } ticketId || !envelope.Payload.TryGetProperty("version", out var v) || !v.TryGetInt32(out var version))
+        {
+            return;
+        }
+
+        if (await ReadRowAsync(ticketId, ct).ConfigureAwait(false) is null)
+        {
+            return; // Not in the workflow yet: Start will use the current version.
+        }
+
+        try
+        {
+            await ExecuteAsync(ticketId, new TicketChangedCommand(version), "ticketChanged", "system", null, ct).ConfigureAwait(false);
+        }
+        catch (WorkflowException ex)
+        {
+            log.LogDebug("Ticket change of {Ticket} not applied: {Code}", ticketId, ex.Code);
+        }
     }
 
     /// <summary>The step-run row may be written a moment after the session started; wait briefly for it.</summary>

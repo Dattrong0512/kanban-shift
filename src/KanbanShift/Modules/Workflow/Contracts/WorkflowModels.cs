@@ -42,6 +42,7 @@ public static class WorkflowReasons
     public const string TestsFailed = "testsFailed";
     public const string TestEvidenceStale = "testEvidenceStale";
     public const string ReviewInvalid = "reviewInvalid";
+    public const string TicketChanged = "ticketChanged";
     public const string Cancelled = "cancelled";
     public const string AppRestarted = "appRestarted";
 }

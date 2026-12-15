@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Loader2, Play, RotateCcw, Square, XCircle } from 'lucide-react'
+import { FastForward, Loader2, Play, RotateCcw, Square, XCircle } from 'lucide-react'
 import { ApiError } from '../../lib/api'
 import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
@@ -36,6 +36,7 @@ const REASON_TEXT: Record<string, string> = {
   testsFailed: 'Required verification commands failed.',
   testEvidenceStale: 'The review cannot count: the test results do not match this code or configuration. Run the tests again.',
   reviewInvalid: 'Files changed while the review ran. Retry the review.',
+  ticketChanged: 'The Jira requirement changed. Review the ticket and its acceptance criteria, then continue to plan again.',
   cancelled: 'The step was stopped.',
   appRestarted: 'KanbanShift was closed while this step was running.',
 }
@@ -122,6 +123,9 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
           )}
           {can('retry') && (
             <ActionButton icon={RotateCcw} label="Retry step" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'retry'))} />
+          )}
+          {can('continue') && (
+            <ActionButton icon={FastForward} label="Continue with new requirement" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'continue'))} />
           )}
           {can('runTests') && <ActionButton icon={Play} label="Run tests" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'runTests'))} />}
           {workflow.column !== 'backlog' && <MoveBack workflow={workflow} busy={busy} onMove={(c) => void run(() => dragTicket(ticketId, c))} />}
