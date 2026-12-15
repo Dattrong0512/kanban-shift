@@ -25,7 +25,7 @@ internal sealed class WatchStatus
     public long? ReadyAt { get; init; }
 }
 
-internal sealed class TicketWatcher(SqliteDatabase db, ITickets tickets, IProjectsFacade projects, WorkflowEngine engine,
+internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, ITickets tickets, IProjectsFacade projects, WorkflowEngine engine,
     ISessions sessions, IWorkspaceLeases leases, TimeProvider clock, ILogger<TicketWatcher> logger) : BackgroundService
 {
     private const string Select = """
@@ -78,16 +78,65 @@ internal sealed class TicketWatcher(SqliteDatabase db, ITickets tickets, IProjec
                 " WHERE next_check<=@now ORDER BY next_check LIMIT 50", new { now }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
         }
 
+        var batch = new Dictionary<string, TicketDetailDto>(StringComparer.Ordinal);
+        foreach (var watch in due)
+        {
+            if (await tickets.GetAsync(watch.TicketId, ct).ConfigureAwait(false) is { } ticket &&
+                ticket.IssueKey.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+            {
+                batch.Add(watch.TicketId, ticket);
+            }
+        }
+
+        if (due.Count == 0)
+        {
+            return;
+        }
+
+        var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? failure = null;
+        if (batch.Count > 0)
+        {
+            var keys = batch.Values.Select(t => t.IssueKey).Distinct(StringComparer.OrdinalIgnoreCase);
+            var jql = "key in (" + string.Join(", ", keys) + ")";
+            // A relative time avoids assuming that Jira and Windows share a time zone. Overlap the last minute.
+            if (due.All(w => w.LastCheck is not null))
+            {
+                var oldest = due.Min(w => w.LastCheck!.Value);
+                var minutes = (long)Math.Ceiling((now - oldest) / 60000.0) + 1;
+                if (minutes is > 0 and <= 10080)
+                {
+                    jql += $" AND updated >= \"-{minutes}m\"";
+                }
+            }
+
+            try
+            {
+                var page = await tracker.SearchAsync(jql, null, 100, ct).ConfigureAwait(false);
+                changed.UnionWith(page.Issues.Select(issue => issue.Key));
+                if (!page.IsLast)
+                {
+                    // A server-side page limit must never make the watcher skip a changed ticket.
+                    changed.UnionWith(keys);
+                }
+            }
+            catch (JiraException ex)
+            {
+                failure = ex.Code;
+            }
+        }
+
         foreach (var watch in due)
         {
             var ticketId = watch.TicketId;
             var next = now + watch.Minutes * 60000L;
             var outcome = "Checked";
+            var watermark = watch.LastCheck;
             var pending = watch.PendingVersion;
             var ready = watch.ReadyAt;
             try
             {
-                var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
+                var ticket = batch.GetValueOrDefault(ticketId);
                 if (ticket is null || await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false) is null)
                 {
                     await SaveAsync(ticketId, new WatchRequest("disabled", 5, 3), ct).ConfigureAwait(false);
@@ -99,13 +148,19 @@ internal sealed class TicketWatcher(SqliteDatabase db, ITickets tickets, IProjec
                     || (await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false)).Any(s =>
                         s.Status is SessionStatus.Running or SessionStatus.Queued or SessionStatus.Starting or SessionStatus.AwaitingApproval or SessionStatus.Idle)
                     || row?.Workspace_Path is { } path && await leases.HolderAsync(path, ct).ConfigureAwait(false) is not null;
-                if (busy)
+                if (failure is not null)
+                {
+                    outcome = failure;
+                }
+                else if (busy)
                 {
                     outcome = "Waiting for the workspace";
                 }
                 else
                 {
-                    var result = await tickets.RefreshAsync(ticketId, ct).ConfigureAwait(false);
+                    var refresh = changed.Contains(ticket.IssueKey) || watch.LastCheck is null || pending is not null && ready <= now;
+                    var result = refresh ? await tickets.RefreshAsync(ticketId, ct).ConfigureAwait(false) : null;
+                    watermark = now;
                     if (result?.Outcome == ImportOutcome.Updated)
                     {
                         outcome = "Requirements changed";
@@ -140,9 +195,9 @@ internal sealed class TicketWatcher(SqliteDatabase db, ITickets tickets, IProjec
             }
 
             await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("""
-                UPDATE ticket_watch SET last_check=@now,next_check=@next,outcome=@outcome,pending_version=@pending,ready_at=@ready
+                UPDATE ticket_watch SET last_check=@watermark,next_check=@next,outcome=@outcome,pending_version=@pending,ready_at=@ready
                 WHERE ticket_id=@ticketId AND mode=@Mode AND next_check=@NextCheck
-                """, new { now, next, outcome, pending, ready, ticketId, watch.Mode, watch.NextCheck }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+                """, new { watermark, next, outcome, pending, ready, ticketId, watch.Mode, watch.NextCheck }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
         }
     }
 }

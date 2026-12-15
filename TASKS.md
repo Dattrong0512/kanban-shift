@@ -100,9 +100,9 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] sqlite-vec 0.1.9 nhúng, kiểm SHA-256 lúc build và khi nạp trên kết nối đọc riêng, tắt quyền load extension sau khi nạp.
 - [x] Hybrid search ghép FTS5 và sqlite-vec bằng RRF, chỉ đưa nội dung đã xác minh của project và đúng hash vào brief giới hạn.
 - [x] Project Memory — thêm, xác minh, sửa, gộp nguồn và lưu trữ theo project, có lịch sử revision.
-- [x] Ticket Watcher — scheduler chung, Disabled mặc định, Notify Only, Auto Update, chu kỳ 1–1440 phút (mặc định 5). Giới hạn hiện tại là refresh theo ticket, chưa batch theo watermark.
+- [x] Ticket Watcher — Disabled mặc định, Notify Only và Auto Update. Poll tối đa 50 ticket/lô, dùng JQL và watermark lùi 1 phút, kiểm hash sau khi fetch. Không đẩy watermark qua workspace bận hoặc lần đọc lỗi.
 - [x] Ticket Version History — so sánh tiêu đề, mô tả, AC, plan, thay đổi code/docs giữa hai bản review thành công. Git tree có thể bị dọn bởi garbage collection, UI báo khi thiếu snapshot.
-- [ ] Auto Update — có debounce 15 phút, giới hạn theo ngày, bỏ qua workspace bận, chỉ lập plan đến Plan Review, chờ Approve & Implement. Còn phân loại comment theo account ID hoặc [REQ].
+- [x] Auto Update — debounce 15 phút, giới hạn theo ngày, chờ workspace rảnh. Phân loại comment theo Jira account ID hoặc [REQ], giữ AC riêng. Dừng sau Plan Review để chờ Approve & Implement.
 - [x] Hook Engine — 14 sự kiện, Global → Repository, ghi đè theo tên, gợi ý từ repo, duyệt theo hash định nghĩa và script một lệnh, lịch sử. Xem [giới hạn lệnh và cấu hình](docs/automation.md).
 - [x] Project Skills — nhập SKILL.md theo bước/provider. Project MCP Servers qua MCP Proxy, chỉ cấp từng tool read-only đã duyệt.
 - [ ] Gemini CLI 0.73.0 và OpenCode 1.19.6 — đã kiểm tra CLI thật và thêm Settings để đọc capability. Còn adapter phiên và kiểm chứng cách ly, quyền read-only, MCP.

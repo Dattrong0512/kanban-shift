@@ -315,6 +315,7 @@ function SettingsCard({
   onSaved: (s: ProjectJiraSettings) => void
 }) {
   const [key, setKey] = useState(settings.jiraProjectKey ?? '')
+  const [authors, setAuthors] = useState(settings.requirementAuthors?.join(', ') ?? '')
   const [source, setSource] = useState<AcSource>(settings.acSource)
   const [sample, setSample] = useState('')
   const [fields, setFields] = useState<JiraField[] | null>(null)
@@ -329,7 +330,7 @@ function SettingsCard({
     setNotice(null)
 
     try {
-      const saved = await saveProjectJiraSettings(projectId, { jiraProjectKey: key.trim() || null, acSource: source })
+      const saved = await saveProjectJiraSettings(projectId, { jiraProjectKey: key.trim() || null, acSource: source, requirementAuthors: authors.split(',').map((id) => id.trim()).filter(Boolean) })
       onSaved(saved)
       setKey(saved.jiraProjectKey ?? '')
       setSource(saved.acSource)
@@ -373,6 +374,11 @@ function SettingsCard({
           </label>
         </div>
 
+        <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+          Requirement authors (Jira account IDs, comma separated)
+          <input className={input} value={authors} onChange={(e) => setAuthors(e.target.value)} />
+          Comments from these accounts or starting with [REQ] update requirements on refresh. Acceptance criteria still come from the selected field or heading.
+        </label>
         {source.kind === 'heading' && (
           <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
             Heading names (comma separated)

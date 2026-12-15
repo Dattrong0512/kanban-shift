@@ -41,7 +41,7 @@ public sealed record AcSourceDto(string Kind, string? FieldId = null, string? Fi
     public static AcSourceDto Default { get; } = new(Heading, Headings: DefaultHeadings);
 }
 
-public sealed record ProjectJiraSettingsDto(string? JiraProjectKey, AcSourceDto AcSource);
+public sealed record ProjectJiraSettingsDto(string? JiraProjectKey, AcSourceDto AcSource, string[]? RequirementAuthors = null);
 
 public sealed record JiraIssueSummary(string Key, string Summary, string? Status, string? IssueType, string? Priority, string? Updated);
 
@@ -113,7 +113,7 @@ public sealed record JiraIssueContent(
 /// <summary>A related issue. Relation is the Jira wording ("blocks", "is blocked by", "parent", "subtask").</summary>
 public sealed record JiraLinkDto(string Key, string? Summary, string? Status, string Relation);
 
-public sealed record JiraCommentDto(string Id, string? Author, string Body, string? Created);
+public sealed record JiraCommentDto(string Id, string? Author, string Body, string? Created, string? AccountId = null);
 
 public sealed record JiraCommentPage(IReadOnlyList<JiraCommentDto> Comments, int StartAt, int Total, bool IsLast);
 

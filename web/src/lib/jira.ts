@@ -29,6 +29,7 @@ export interface AcSource {
 
 export interface ProjectJiraSettings {
   jiraProjectKey: string | null
+  requirementAuthors?: string[] | null
   acSource: AcSource
 }
 

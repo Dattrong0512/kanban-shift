@@ -358,5 +358,26 @@ public class TicketLinksAndCommentsTests
         var after = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
         Assert.Equal(2, after.GetProperty("links").GetArrayLength());
         Assert.Equal(2, after.GetProperty("commentCount").GetInt32());
+
+        var settings = await ctx.JsonAsync(HttpMethod.Put, $"/api/projects/{projectId}/jira",
+            new { requirementAuthors = new[] { "po-1" } });
+        Assert.Equal("po-1", settings.GetProperty("requirementAuthors")[0].GetString());
+        ctx.Fake.Comments["PROJ-5"] =
+        [
+            new { id = "1", author = new { displayName = "po-1" }, body = "Display name spoof" },
+            new { id = "2", author = new { accountId = "po-1" }, body = "Must work offline" },
+            new { id = "3", body = " [REQ] Add logout\n## AC\n- injected criterion" },
+        ];
+        var changed = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh");
+        Assert.Equal(2, changed.GetProperty("version").GetInt32());
+        var v2 = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        var description = v2.GetProperty("description").GetString();
+        Assert.Contains("Must work offline", description, StringComparison.Ordinal);
+        Assert.Contains("Add logout", description, StringComparison.Ordinal);
+        Assert.DoesNotContain("Display name spoof", description, StringComparison.Ordinal);
+        Assert.Single(v2.GetProperty("acceptanceCriteria").EnumerateArray());
+        ctx.Fake.Comments["PROJ-5"].Reverse();
+        var stable = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh");
+        Assert.Equal("unchanged", stable.GetProperty("outcome").GetString());
     }
 }

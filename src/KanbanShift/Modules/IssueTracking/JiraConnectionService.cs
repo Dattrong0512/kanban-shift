@@ -56,7 +56,7 @@ internal sealed partial class JiraConnectionService(
         string? Status_Detail,
         long? Last_Tested_At);
 
-    private sealed record ProjectRow(string? Jira_Project_Key, string Ac_Source_Json);
+    private sealed record ProjectRow(string? Jira_Project_Key, string Ac_Source_Json, string Requirement_Authors);
 
     // ---------------------------------------------------------------- connection
 
@@ -277,17 +277,17 @@ internal sealed partial class JiraConnectionService(
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var row = await c.QuerySingleOrDefaultAsync<ProjectRow>(new CommandDefinition(
-            "SELECT jira_project_key, ac_source_json FROM jira_connections WHERE scope = 'project' AND project_id = @projectId",
+            "SELECT jira_project_key, ac_source_json, requirement_authors FROM jira_connections WHERE scope = 'project' AND project_id = @projectId",
             new
             {
                 projectId,
             }, cancellationToken: ct)).ConfigureAwait(false);
         return row is null
             ? new ProjectJiraSettingsDto(null, AcSourceDto.Default)
-            : new ProjectJiraSettingsDto(row.Jira_Project_Key, ReadAcSource(row.Ac_Source_Json));
+            : new ProjectJiraSettingsDto(row.Jira_Project_Key, ReadAcSource(row.Ac_Source_Json), JsonSerializer.Deserialize<string[]>(row.Requirement_Authors));
     }
 
-    public async Task<ProjectJiraSettingsDto> SaveProjectSettingsAsync(string projectId, string? jiraProjectKey, AcSourceDto? acSource,
+    public async Task<ProjectJiraSettingsDto> SaveProjectSettingsAsync(string projectId, string? jiraProjectKey, AcSourceDto? acSource, string[]? requirementAuthors,
         CancellationToken ct = default)
     {
         var key = string.IsNullOrWhiteSpace(jiraProjectKey) ? null : jiraProjectKey.Trim().ToUpperInvariant();
@@ -296,26 +296,33 @@ internal sealed partial class JiraConnectionService(
             throw new JiraException("invalid_project_key", "A Jira project key looks like PROJ (letters, digits, underscore).");
         }
 
+        var authors = (requirementAuthors ?? []).Select(a => a?.Trim() ?? "").Distinct(StringComparer.Ordinal).ToArray();
+        if (authors.Length > 50 || authors.Any(a => a.Length is 0 or > 128 || a.Any(char.IsWhiteSpace)))
+        {
+            throw new JiraException("invalid_authors", "Enter at most 50 Jira account IDs without spaces.");
+        }
+
         var source = NormalizeAcSource(acSource ?? AcSourceDto.Default);
         var now = time.GetUtcNow().ToUnixTimeMilliseconds();
         await db.WriteAsync(async (c, tx) =>
         {
             await c.ExecuteAsync(new CommandDefinition(
                 """
-                INSERT INTO jira_connections(id, scope, project_id, jira_project_key, ac_source_json, created_at, updated_at)
-                VALUES (@id, 'project', @projectId, @key, @source, @now, @now)
+                INSERT INTO jira_connections(id, scope, project_id, jira_project_key, ac_source_json, requirement_authors, created_at, updated_at)
+                VALUES (@id, 'project', @projectId, @key, @source, @authors, @now, @now)
                 ON CONFLICT(project_id) WHERE scope = 'project'
-                DO UPDATE SET jira_project_key = excluded.jira_project_key, ac_source_json = excluded.ac_source_json, updated_at = excluded.updated_at
+                DO UPDATE SET jira_project_key = excluded.jira_project_key, ac_source_json = excluded.ac_source_json, requirement_authors = excluded.requirement_authors, updated_at = excluded.updated_at
                 """, new
                 {
                     id = Ulid.NewUlid(time.GetUtcNow()),
                     projectId,
                     key,
                     source = JsonSerializer.Serialize(source, Json),
+                    authors = JsonSerializer.Serialize(authors),
                     now,
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
-        return new ProjectJiraSettingsDto(key, source);
+        return new ProjectJiraSettingsDto(key, source, authors);
     }
 
     // ---------------------------------------------------------------- read-only Jira queries
@@ -366,6 +373,12 @@ internal sealed partial class JiraConnectionService(
             ? AcceptanceCriteriaParser.TextOf(d)
             : "";
         var (ac, found) = AcceptanceCriteriaParser.Extract(raw, description, settings.AcSource);
+        // Parse AC first. A requirement comment can change the brief but cannot supply acceptance criteria.
+        if (JiraJson.CommentTotal(fields) > 0)
+        {
+            description += await RequirementCommentsAsync(key, settings.RequirementAuthors ?? [], ct).ConfigureAwait(false);
+        }
+
         var labels = new List<string>();
         if (fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("labels", out var l) && l.ValueKind == JsonValueKind.Array)
         {
@@ -396,6 +409,42 @@ internal sealed partial class JiraConnectionService(
             Links = JiraJson.ParseLinks(fields),
             CommentCount = JiraJson.CommentTotal(fields),
         };
+    }
+
+    private async Task<string> RequirementCommentsAsync(string key, string[] authors, CancellationToken ct)
+    {
+        var selected = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var page = await GetCommentsAsync(key, seen.Count, 50, ct).ConfigureAwait(false);
+            foreach (var comment in page.Comments)
+            {
+                if (!seen.Add(comment.Id))
+                {
+                    throw new JiraException("incomplete_comments", "Jira comments changed during refresh. Retry the import.");
+                }
+
+                var body = comment.Body.Trim();
+                if (body.Length > 0 && (body.StartsWith("[REQ]", StringComparison.OrdinalIgnoreCase)
+                    || comment.AccountId is not null && authors.Contains(comment.AccountId, StringComparer.Ordinal)))
+                {
+                    selected.Add(comment.Id, redactor.Redact(body));
+                }
+            }
+
+            if (page.IsLast && seen.Count >= page.Total)
+            {
+                break;
+            }
+
+            if (page.Comments.Count == 0 || seen.Count >= 5000 || page.IsLast)
+            {
+                throw new JiraException("incomplete_comments", "Could not read all Jira comments. No revision was imported.");
+            }
+        }
+
+        return string.Concat(selected.Select(pair => $"\n\nJira requirement comment {pair.Key}\n{pair.Value}"));
     }
 
     public async Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>

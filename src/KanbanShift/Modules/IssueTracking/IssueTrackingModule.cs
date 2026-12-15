@@ -13,7 +13,7 @@ public sealed record ApiTokenRequest(string? Email, string? Token, string? SiteU
 
 public sealed record SelectSiteRequest(string? CloudId);
 
-public sealed record ProjectJiraSettingsRequest(string? JiraProjectKey, AcSourceDto? AcSource);
+public sealed record ProjectJiraSettingsRequest(string? JiraProjectKey, AcSourceDto? AcSource, string[]? RequirementAuthors);
 
 public sealed record JiraSearchRequest(string? Jql, string? NextPageToken, int? MaxResults);
 
@@ -67,7 +67,7 @@ public sealed class IssueTrackingModule : IAppModule
                 return UnknownProject();
             }
 
-            return await Run(() => s.SaveProjectSettingsAsync(projectId, body.JiraProjectKey, body.AcSource, ct)).ConfigureAwait(false);
+            return await Run(() => s.SaveProjectSettingsAsync(projectId, body.JiraProjectKey, body.AcSource, body.RequirementAuthors, ct)).ConfigureAwait(false);
         });
     }
 

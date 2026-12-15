@@ -29,8 +29,11 @@ public sealed class TicketWatcherTest
         await watcher.CheckDueAsync(default);
         var update = await WaitAsync(env, "plan/awaitingUser");
         var revision = update.GetProperty("revision").GetInt32();
+        env.Ctx.Fake.Calls.Clear();
         env.Ctx.F.Time.Advance(TimeSpan.FromMinutes(10));
         await watcher.CheckDueAsync(default);
+        var poll = Assert.Single(env.Ctx.Fake.Calls, call => call.Tool == "searchJiraIssuesUsingJql");
+        Assert.Equal("key in (PROJ-1) AND updated >= \"-11m\"", poll.Args.GetProperty("jql").GetString());
         Assert.Equal("plan/awaitingUser", State(await GetAsync(env)));
         env.Ctx.F.Time.Advance(TimeSpan.FromMinutes(6));
         await watcher.CheckDueAsync(default);

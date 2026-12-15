@@ -134,7 +134,7 @@ internal static class JiraJson
                 var id = idElement.ValueKind == JsonValueKind.String ? idElement.GetString()! : idElement.ToString();
                 var body = c.TryGetProperty("body", out var b) ? AcceptanceCriteriaParser.TextOf(b) : "";
                 var author = c.TryGetProperty("author", out var a) ? String(a, "displayName") ?? Named(c, "author") : null;
-                comments.Add(new JiraCommentDto(id, author, body, String(c, "created")));
+                comments.Add(new JiraCommentDto(id, author, body, String(c, "created"), String(a, "accountId")));
             }
         }
 
