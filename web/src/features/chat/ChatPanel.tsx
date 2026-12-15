@@ -96,6 +96,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [provider, setProvider] = useState<ProviderKind | ''>('')
   const [text, setText] = useState('')
+  const [proposal, setProposal] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -348,6 +349,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
         {chat ? (
           <ChatTimeline
             detail={chat.detail}
+            onApply={inWorkflow && !viewingOld && !running && workflow.allowedActions.includes('changeCode') ? setProposal : undefined}
             busy={busy}
             onDecide={(requestId, choice) => void run(() => resolveApproval(chat.detail.session.id, requestId, choice), 'Could not send your decision.')}
           />
@@ -359,6 +361,26 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
         )}
       </div>
 
+      {proposal !== null && (
+        <section role="alertdialog" aria-label="Confirm code change" className="flex flex-col gap-2 border-t border-border bg-surface p-3">
+          <label className="flex flex-col gap-1">
+            Review the request before starting a new implementation revision.
+            <textarea rows={5} value={proposal} disabled={busy} onChange={(e) => setProposal(e.target.value)}
+              className="rounded-card border border-input bg-background p-2" />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={busy} onClick={() => setProposal(null)} className="rounded-card border border-border px-2 py-1">Cancel</button>
+            <button type="button" disabled={busy || !proposal.trim() || viewingOld || running || !workflow?.allowedActions.includes('changeCode')}
+              className="rounded-card bg-primary px-3 py-1 text-primary-foreground disabled:opacity-50"
+              onClick={async () => {
+                if (await run(() => workflowAction(ticketId, 'changeCode', proposal.trim()), 'Could not apply the code change.')) {
+                  setProposal(null)
+                  loadWorkflow()
+                }
+              }}>Confirm code change</button>
+          </div>
+        </section>
+      )}
       <form onSubmit={onSubmit} className="flex flex-col gap-2 border-t border-border p-3">
         {(loadError || error) && (
           <p role="alert" className="flex items-start gap-1 text-[12px] text-danger">

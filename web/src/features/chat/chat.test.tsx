@@ -331,6 +331,35 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(modeSelect).toHaveValue('ask'))
   })
 
+  it('only applies a completed Ask answer after review and explicit confirmation', async () => {
+    const posts: unknown[] = []
+    const ask = session({ status: 'idle' })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === 'POST') {
+        posts.push([url, JSON.parse(String(init.body))])
+      }
+      if (url.endsWith('/providers')) {
+        return json([claude])
+      }
+      if (url.endsWith('/workflow') || url.endsWith('/changeCode')) {
+        return json({ column: 'done', substate: 'idle', allowedActions: ['changeCode'] })
+      }
+      if (url.endsWith('/sessions')) {
+        return json([ask])
+      }
+      return json(detail({ session: ask, messages: [{ ...detail().messages[0]!, content: 'Add login validation', role: 'assistant' }] }))
+    }))
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply as code change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(posts).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Apply as code change' }))
+    fireEvent.change(screen.getByDisplayValue('Add login validation'), { target: { value: 'Validate email' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm code change' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(posts).toEqual([['/api/tickets/t1/workflow/changeCode', { text: 'Validate email' }]])
+  })
+
   it('shows an earlier session read-only when picked in the session selector', async () => {
     const latest = session({ id: 's2', status: 'idle', mode: 'ask', createdAt: 2 })
     const older = session({ id: 's1', status: 'completed', mode: 'write', createdAt: 1 })

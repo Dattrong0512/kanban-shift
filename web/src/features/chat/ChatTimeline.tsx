@@ -7,11 +7,12 @@ import { Markdown } from '../../components/Markdown'
 interface Props {
   detail: SessionDetail
   busy: boolean
+  onApply?: (answer: string) => void
   onDecide: (requestId: string, choice: ApprovalChoice) => void
 }
 
 /** Messages, tool calls, approvals and problems of one session in seq order. Text is rendered as plain text, never HTML. */
-export function ChatTimeline({ detail, busy, onDecide }: Props) {
+export function ChatTimeline({ detail, busy, onDecide, onApply }: Props) {
   const live = isActive(detail.session.status)
 
   return (
@@ -36,6 +37,12 @@ export function ChatTimeline({ detail, busy, onDecide }: Props) {
           return (
             <li key={m.id} className="flex flex-col gap-0.5">
               <Markdown text={m.content} className="text-[13px] leading-relaxed" />
+              {onApply && detail.session.mode === 'ask' && m.role === 'assistant' && m.status === 'complete' && m.content.trim() && (
+                <button type="button" disabled={busy} onClick={() => onApply(m.content)}
+                  className="mt-1 self-start rounded-card border border-border px-2 py-1 text-[12px] hover:bg-muted disabled:opacity-50">
+                  Apply as code change
+                </button>
+              )}
               {m.status === 'partial' && live && (
                 <span className="inline-flex items-center gap-1 text-[12px] text-running">
                   <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> Writing…
