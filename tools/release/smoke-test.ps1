@@ -242,7 +242,16 @@ try
         icacls $t.Home /remove:d $env:USERNAME | Out-Null
     }
 
-    Add-Result 'sqlite-vec (vec0.dll) hash mismatch' 'N/A' 'sqlite-vec ships with Memory (M8)'
+    $vector = Join-Path $s.Home 'extensions\sqlite-vec-0.1.9\vec0.dll'
+    $loaded = ($d.Out -match '\[ok\]\s+sqlite-vec') -and (Test-Path -LiteralPath $vector -PathType Leaf)
+    Add-Result 'doctor loads sqlite-vec' ($(if ($loaded) { 'PASS' } else { 'FAIL' })) 'Extract and query vec_version()'
+    if ($loaded)
+    {
+        [IO.File]::WriteAllText($vector, 'intentional corruption in smoke test directory')
+        $bad = Invoke-Exe $s @('doctor')
+        $rejected = $bad.ExitCode -ne 0 -and $bad.Out -match '\[FAIL\]\s+sqlite-vec'
+        Add-Result 'sqlite-vec (vec0.dll) hash mismatch' ($(if ($rejected) { 'PASS' } else { 'FAIL' })) 'doctor must reject a modified DLL'
+    }
 
     # --- Defender ---
     $detections = Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.Resources -match 'kanban-shift|ks-smoke|e_sqlite3' }
@@ -254,7 +263,12 @@ finally
     $lines += $results | ForEach-Object { "| $($_.Check) | $($_.Outcome) | $($_.Detail -replace '\|', '/') |" }
     $lines | Out-File -Encoding utf8 $Report
     Write-Host "Results written to $Report"
-    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    $resolved = (Resolve-Path -LiteralPath $work).Path
+    if ((Split-Path -Parent $resolved) -eq $tempRoot -and (Split-Path -Leaf $resolved) -match '^ks-smoke-[a-f0-9]{8}$')
+    {
+        Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if ($results | Where-Object { $_.Outcome -eq 'FAIL' })

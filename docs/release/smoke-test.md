@@ -39,7 +39,7 @@ The script uses its own data folders and instance names and checks:
 | Unpacked `e_sqlite3.dll` deleted | the host unpacks it again and the app starts |
 | Unpacked `e_sqlite3.dll` locked or corrupted | exit 1, "could not load its bundled SQLite library", details in `logs\startup-error-*.log` |
 | Data folder not writable | exit 1, "could not write to its data folder" |
-| `vec0.dll` hash mismatch | not applicable until Memory (M8) |
+| `vec0.dll` hash mismatch | doctor verifies and loads sqlite-vec, then rejects a corrupted copy in the temporary smoke folder |
 | Defender detections | none for the exe or the unpacked DLLs |
 
 No case may hang, crash with "Unhandled exception" or exit 0 after a failure.

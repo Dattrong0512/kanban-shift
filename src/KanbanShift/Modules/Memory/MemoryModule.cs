@@ -11,6 +11,24 @@ namespace KanbanShift.Modules.Memory;
 
 public sealed class MemoryModule : IAppModule
 {
+    internal static bool CheckVectorExtension(Infrastructure.AppPaths paths)
+    {
+        try
+        {
+            using var c = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:;Pooling=False");
+            c.Open();
+            MemoryVectors.LoadExtension(c, Path.Combine(paths.Extensions, "sqlite-vec-0.1.9"));
+            using var command = c.CreateCommand();
+            command.CommandText = "SELECT vec_version()";
+            return command.ExecuteScalar() is string version && version.Contains("0.1.9", StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+            Microsoft.Data.Sqlite.SqliteException or DllNotFoundException or BadImageFormatException or TypeInitializationException)
+        {
+            return false;
+        }
+    }
+
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<MemoryVectors>();

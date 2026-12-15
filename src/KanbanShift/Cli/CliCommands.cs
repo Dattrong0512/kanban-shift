@@ -36,6 +36,8 @@ public static class CliCommands
             }
         }
         o.WriteLine();
+        var vectors = Modules.Memory.MemoryModule.CheckVectorExtension(Infrastructure.AppPaths.Default());
+        o.WriteLine(vectors ? "  [ok]   sqlite-vec     Verified and loaded" : "  [FAIL] sqlite-vec     Check the extracted vec0.dll. Keyword search remains available.");
         using var status = await InstancePipeClient.SendAsync(identity, new
         {
             command = "status"
@@ -45,8 +47,8 @@ public static class CliCommands
             : "  Server: not running");
         o.WriteLine($"  Data:   {Infrastructure.AppPaths.Default().Root}");
         o.WriteLine();
-        o.WriteLine(report.Healthy ? "Ready. Git and at least one agent CLI are needed to work on tickets." : "KanbanShift cannot run on this machine.");
-        return report.Healthy ? ExitOk : ExitProblem;
+        o.WriteLine(report.Healthy && !vectors ? "Vector search unavailable. Check the extracted extension." : report.Healthy ? "Ready. Git and at least one agent CLI are needed to work on tickets." : "KanbanShift cannot run on this machine.");
+        return report.Healthy && vectors ? ExitOk : ExitProblem;
     }
 
     public static async Task<int> StatusAsync(TextWriter o, InstanceIdentity identity)
