@@ -83,7 +83,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] E2E workflow tests với fake agent + repo Git tạm. — Rà 2026-12-15: xong (`WorkflowTests`, `VerificationTests`, `ReviewDialogueTest`, `SessionsTests`: host thật + fake agent + repo Git tạm).
 - [x] Replay transcript stream đã loại dữ liệu cá nhân cho Claude Code và Codex, xem [ma trận CLI](docs/cli-compatibility.md).
 - [x] Vitest và Playwright Chromium trên Kestrel thật, fake Jira + agent. CI và release chạy import → Start từ remote → Done → worktree diff → Commit, xem chat, ticket và reload.
-- [ ] Live smoke tests opt-in. — Rà 2026-12-15: chưa có.
+- [x] Live provider smoke test opt-in, tách khỏi CI. Claude Code đã chạy qua, Codex cần đăng nhập trong home riêng.
 
 ### Release
 - [x] Windows build + test pipeline (GitHub Actions), single-file `kanban-shift.exe`, GitHub Release. — **M7b:** `tools/release/package.ps1` (exe + zip + `SHA256SUMS.txt`, kiểm publish chỉ 1 file và `--version`), gitleaks + license npm/NuGet (`tools/release/check-nuget-licenses.ps1`, gói SQLite ghim SHA-256 file license) chạy trước khi phát hành; `docs/release/INSTALL.md` nằm trong zip. **M7c:** performance budget `tools/release/measure.ps1` (exe ≤ 130 MB, cold ≤ 5 s, warm ≤ 2 s, idle ≤ 150 MB WS / 100 MB private, stop ≤ 5 s) là gate trong release; baseline 0.1.0-rc.1: 112 MB, ~0,6 s, 73 MB ([performance.md](docs/release/performance.md)).
