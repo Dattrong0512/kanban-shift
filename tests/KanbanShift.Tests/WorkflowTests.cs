@@ -255,6 +255,42 @@ public sealed class WorkflowTests
     }
 
     [Fact]
+    public async Task Only_one_local_branch_ticket_per_repository()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 3, description: WithAc);
+        Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            delayMs = 30_000,
+            structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() },
+        });
+
+        await StartLocalBranchAsync(env, 0);
+        var busy = await StartLocalBranchAsync(env, 1, HttpStatusCode.Conflict);
+        Assert.Equal("local_branch_busy", busy.GetProperty("code").GetString());
+        Assert.Contains("PROJ-1", busy.GetProperty("error").GetString(), StringComparison.Ordinal);
+
+        // Worktrees stay parallel (D17).
+        await StartAsync(env, ticket: 1);
+
+        // Back in Backlog, the repository is free again.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "backlog",
+        });
+        await StartLocalBranchAsync(env, 2);
+    }
+
+    private static Task<JsonElement> StartLocalBranchAsync(SessionsTests.Env env, int ticket, HttpStatusCode expected = HttpStatusCode.OK) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        }, expected);
+
+    [Fact]
     public async Task A_usage_limit_blocks_the_step_until_the_user_retries()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc + "\n[rate-limited]");

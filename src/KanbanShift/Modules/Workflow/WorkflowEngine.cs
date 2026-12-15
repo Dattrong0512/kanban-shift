@@ -21,6 +21,12 @@ namespace KanbanShift.Modules.Workflow;
 public sealed class WorkflowOptions
 {
     public RetryLimits Limits { get; set; } = new();
+
+    /// <summary>D17: verification runs at the same time across all tickets.</summary>
+    public int MaxConcurrentVerifications { get; set; } = 1;
+
+    /// <summary>How often a waiting verification run checks the workspace lease again.</summary>
+    public TimeSpan LeasePollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
 }
 
 /// <summary>
@@ -35,6 +41,7 @@ internal sealed partial class WorkflowEngine(
     IProjectsFacade projects,
     IWorkspaces workspaces,
     ISessions sessions,
+    IWorkspaceLeases leases,
     VerificationCommands verification,
     ProcessLauncher launcher,
     SecretRedactor redactor,
@@ -156,45 +163,80 @@ internal sealed partial class WorkflowEngine(
             throw new WorkflowException("already_started", "This ticket is already in the workflow.");
         }
 
-        // BeforeTicketStart (confirmed by the user in the dialog): create or reuse the workspace first.
+        // D17 repository lock: one Local Branch ticket per repository at a time (they share the user's working folder).
+        // Checking and switching the branch happen under one per-project lock so two starts cannot race.
+        var repoLock = _locks.GetOrAdd("repo:" + project.Id, _ => new SemaphoreSlim(1, 1));
+        await repoLock.WaitAsync(ct).ConfigureAwait(false);
         WorkspaceResult workspace;
         try
         {
-            workspace = await workspaces.CreateAsync(project.RepoPath, project.Id,
-                new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting), ct).ConfigureAwait(false);
-        }
-        catch (WorkspaceException ex)
-        {
-            throw new WorkflowException("workspace_" + ex.Code, ex.Message);
-        }
+            if (request.WorkspaceMode == WorkspaceMode.LocalBranch && await LocalBranchHolderAsync(project.Id, ticketId, ct).ConfigureAwait(false) is { } holder)
+            {
+                var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
+                throw new WorkflowException("local_branch_busy",
+                    $"{key} is already working on a Local Branch in this repository. Finish it or move it back to Backlog, or start this ticket in a worktree.");
+            }
 
-        var jiraAc = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
-        await ExecuteAsync(ticketId, new StartCommand(), "start", "user", async (c, tx, row) =>
-        {
-            await c.ExecuteAsync(new CommandDefinition(
-                """
+            // BeforeTicketStart (confirmed by the user in the dialog): create or reuse the workspace first.
+            try
+            {
+                workspace = await workspaces.CreateAsync(project.RepoPath, project.Id,
+                    new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting), ct).ConfigureAwait(false);
+            }
+            catch (WorkspaceException ex)
+            {
+                throw new WorkflowException("workspace_" + ex.Code, ex.Message);
+            }
+
+            var jiraAc = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
+            await ExecuteAsync(ticketId, new StartCommand(), "start", "user", async (c, tx, row) =>
+            {
+                await c.ExecuteAsync(new CommandDefinition(
+                    """
                 UPDATE ticket_workflow SET workspace_path = @path, workspace_mode = @mode, branch = @branch, code_provider = @code,
                     code_profile_id = @codeProfile, review_provider = @review, review_profile_id = @reviewProfile, started_at = @now
                 WHERE ticket_id = @ticketId
                 """, new
+                    {
+                        ticketId,
+                        path = workspace.Path,
+                        mode = workspace.Mode == WorkspaceMode.LocalBranch ? "localBranch" : "worktree",
+                        branch = workspace.Branch,
+                        code = KindDb(request.CodeProvider),
+                        codeProfile = request.CodeProfileId,
+                        review = request.ReviewProvider is { } r ? KindDb(r) : null,
+                        reviewProfile = request.ReviewProfileId,
+                        now = Now(),
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (jiraAc.Count > 0)
                 {
-                    ticketId,
-                    path = workspace.Path,
-                    mode = workspace.Mode == WorkspaceMode.LocalBranch ? "localBranch" : "worktree",
-                    branch = workspace.Branch,
-                    code = KindDb(request.CodeProvider),
-                    codeProfile = request.CodeProfileId,
-                    review = request.ReviewProvider is { } r ? KindDb(r) : null,
-                    reviewProfile = request.ReviewProfileId,
-                    now = Now(),
-                }, tx, cancellationToken: ct)).ConfigureAwait(false);
-            if (jiraAc.Count > 0)
-            {
-                // D30: AC taken deterministically from Jira are confirmed by starting the ticket.
-                await UpsertAcAsync(c, tx, ticketId, ticket.Version, "jira", "confirmed", jiraAc, ct).ConfigureAwait(false);
-            }
-        }, ct, ensureRow: (ticket.ProjectId, ticket.Version)).ConfigureAwait(false);
+                    // D30: AC taken deterministically from Jira are confirmed by starting the ticket.
+                    await UpsertAcAsync(c, tx, ticketId, ticket.Version, "jira", "confirmed", jiraAc, ct).ConfigureAwait(false);
+                }
+            }, ct, ensureRow: (ticket.ProjectId, ticket.Version)).ConfigureAwait(false);
+        }
+        finally
+        {
+            repoLock.Release();
+        }
+
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>The ticket that holds the repository's Local Branch (started, not yet Done or back in Backlog), if any.</summary>
+    private async Task<string?> LocalBranchHolderAsync(string projectId, string ticketId, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QueryFirstOrDefaultAsync<string?>(new CommandDefinition(
+            """
+            SELECT ticket_id FROM ticket_workflow
+            WHERE project_id = @projectId AND ticket_id != @ticketId AND workspace_mode = 'localBranch' AND col NOT IN ('backlog', 'done')
+            ORDER BY started_at LIMIT 1
+            """, new
+            {
+                projectId,
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
     }
 
     public async Task<WorkflowDto> ConfirmAcAsync(string ticketId, IReadOnlyList<string> items, CancellationToken ct = default)

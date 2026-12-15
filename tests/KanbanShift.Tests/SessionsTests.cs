@@ -335,6 +335,46 @@ public sealed class SessionsTests
         Assert.Equal(2, Events(detail, "turnCompleted").Count());
     }
 
+    [Fact]
+    public async Task Write_sessions_on_one_workspace_take_turns_and_run_next_cannot_jump_the_lease()
+    {
+        await using var env = await SetupAsync(tickets: 3);
+
+        // Both tickets have no worktree yet, so their sessions use the project folder: one writer at a time (D17).
+        var first = (await StartWriteAsync(env, "claudeCode", 0)).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, first, "idle");
+        var second = (await StartWriteAsync(env, "codex", 1)).GetProperty("id").GetString()!;
+        await Task.Delay(800);
+        Assert.Equal("queued", Status(await DetailAsync(env, second)));
+
+        // An Ask session (read-only) on a third ticket needs no lease and runs meanwhile.
+        var reader = (await StartAsync(env, "codex", "Just looking", ticket: 2)).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, reader, "idle");
+
+        // Run next moves it to the front, but the lease still decides.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{second}/run-next");
+        await Task.Delay(500);
+        Assert.Equal("queued", Status(await DetailAsync(env, second)));
+        var notQueued = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{first}/run-next", expected: HttpStatusCode.Conflict);
+        Assert.Equal("not_queued", notQueued.GetProperty("code").GetString());
+
+        // The reader also holds Codex's one subscription slot (D5); free it so only the lease is left to wait for.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{reader}/stop");
+        await Task.Delay(500);
+        Assert.Equal("queued", Status(await DetailAsync(env, second)));
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{first}/stop");
+        await WaitStatusAsync(env, second, "idle");
+    }
+
+    private static Task<JsonElement> StartWriteAsync(Env env, string provider, int ticket) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/sessions", new
+        {
+            provider,
+            mode = "write",
+            text = "Change it",
+        });
+
     private static async Task<JsonElement> ProviderQuotaAsync(Env env, string provider)
     {
         var list = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");

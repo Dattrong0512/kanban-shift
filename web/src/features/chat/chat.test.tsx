@@ -233,6 +233,30 @@ describe('ChatPanel', () => {
     expect(await screen.findByLabelText('5h window 64% used')).toBeInTheDocument()
   })
 
+  it('moves a queued session to the front with Run next (D17)', async () => {
+    const posted: string[] = []
+    const queued = detail({ session: session({ status: 'queued', queuePosition: 2 }) })
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted.push(url)
+      }
+
+      if (url === '/api/providers') {
+        return Promise.resolve(json([claude]))
+      }
+
+      if (url === '/api/tickets/t1/sessions') {
+        return Promise.resolve(json([queued.session]))
+      }
+
+      return Promise.resolve(json(queued))
+    }))
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /Run next/ }))
+    await waitFor(() => expect(posted).toContain('/api/sessions/s1/run-next'))
+  })
+
   it('remembers an allow for the ticket or the project when the policy can', async () => {
     const posted: string[] = []
     const awaiting = detail({

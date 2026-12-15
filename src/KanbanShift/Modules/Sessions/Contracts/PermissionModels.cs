@@ -37,3 +37,23 @@ public interface IApprovedCommandSource
 {
     Task<IReadOnlyList<string>> ApprovedCommandsAsync(string projectId, CancellationToken ct = default);
 }
+
+/// <summary>Who holds a workspace's writer lease (D17).</summary>
+public sealed record WorkspaceLeaseHolder(string Workspace, string HolderKind, string HolderId, string? TicketId, long AcquiredAt);
+
+/// <summary>
+/// D17: one writer per workspace. Write sessions take the lease when they launch (Sessions); verification runs take it
+/// before running the project's commands (Workflow). Released when the holder ends, dropped when KanbanShift restarts.
+/// </summary>
+public interface IWorkspaceLeases
+{
+    /// <summary>Takes the lease, or returns the current holder when someone else has it. Taking it twice is a no-op.</summary>
+    Task<WorkspaceLeaseHolder?> TryAcquireAsync(string workspace, string holderKind, string holderId, string? ticketId, CancellationToken ct = default);
+
+    Task ReleaseAsync(string holderId, CancellationToken ct = default);
+
+    Task<WorkspaceLeaseHolder?> HolderAsync(string workspace, CancellationToken ct = default);
+
+    /// <summary>Raised after any lease is released, so waiters can try again.</summary>
+    event Action? Released;
+}

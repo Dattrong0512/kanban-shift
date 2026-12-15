@@ -201,6 +201,30 @@ public sealed class VerificationTests
     }
 
     [Fact]
+    public async Task Test_run_waits_for_the_workspace_writer_lease()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
+        await StartAsync(env);
+        var w = await WaitAsync(env, "testing/blocked");
+        var workspace = w.GetProperty("workspacePath").GetString()!;
+
+        // Someone else is writing in the ticket's workspace (D17): the run waits and records nothing yet.
+        var leases = env.Ctx.F.App.Services.GetRequiredService<KanbanShift.Modules.Sessions.Contracts.IWorkspaceLeases>();
+        Assert.Null(await leases.TryAcquireAsync(workspace, "session", "other-writer", null));
+        await AddCommandAsync(env, "check", "echo ok");
+        await ActionAsync(env, "retry");
+        await Task.Delay(1500);
+        w = await GetAsync(env);
+        Assert.Equal("testing/running", State(w));
+        Assert.Empty(w.GetProperty("tests").EnumerateArray());
+
+        await leases.ReleaseAsync("other-writer");
+        await WaitForTestAsync(env, "passed");
+        Assert.Null(await leases.HolderAsync(workspace));
+    }
+
+    [Fact]
     public async Task Test_run_cut_short_by_an_app_restart_is_aborted_and_never_counts_as_passed()
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);

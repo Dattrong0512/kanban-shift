@@ -89,6 +89,9 @@ export const interruptSession = (id: string) => api<void>(`/api/sessions/${encod
 
 export const stopSession = (id: string) => api<Session>(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: 'POST' })
 
+/** D17: move a queued session to the front of the queue (limits and workspace leases still apply). */
+export const runNextSession = (id: string) => api<Session>(`/api/sessions/${encodeURIComponent(id)}/run-next`, { method: 'POST' })
+
 /** D15: Allow once / for this ticket / for the project (stored as a rule), or Deny. */
 export type ApprovalChoice = 'once' | 'ticket' | 'project' | 'deny'
 

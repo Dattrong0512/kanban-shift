@@ -22,6 +22,8 @@ public sealed class SessionsModule : IAppModule
     {
         services.TryAddSingleton(new SessionOptions());
         services.AddSingleton<PermissionRules>();
+        services.AddSingleton<WorkspaceLeases>();
+        services.AddSingleton<IWorkspaceLeases>(sp => sp.GetRequiredService<WorkspaceLeases>());
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
@@ -57,6 +59,8 @@ public sealed class SessionsModule : IAppModule
         });
         session.MapPost("/stop", (string sessionId, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.StopAsync(sessionId, ct)));
+        session.MapPost("/run-next", (string sessionId, SessionManager sessions, CancellationToken ct) =>
+            Run(() => sessions.RunNextAsync(sessionId, ct)));
         session.MapPost("/approvals/{requestId}", (string sessionId, string requestId, ResolveApprovalRequest body, SessionManager sessions,
             CancellationToken ct) => Run(() => sessions.ResolveApprovalAsync(sessionId, requestId, body.Decision, body.Scope ?? ApprovalScope.Once, ct)));
 
@@ -96,7 +100,7 @@ public sealed class SessionsModule : IAppModule
         var status = ex.Code switch
         {
             "not_found" => StatusCodes.Status404NotFound,
-            "ticket_busy" or "busy" or "not_running" or "unknown_approval" => StatusCodes.Status409Conflict,
+            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
         return Results.Json(new

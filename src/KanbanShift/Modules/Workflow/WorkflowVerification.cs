@@ -20,6 +20,7 @@ internal sealed partial class WorkflowEngine
     private const int FeedbackTailPerCommand = 3_000;
 
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _verifications = new();
+    private readonly SemaphoreSlim _verificationSlots = new(Math.Max(1, options.MaxConcurrentVerifications));
 
     private sealed record CommandRun(VerificationCommandDto Command, int? ExitCode, bool TimedOut, long DurationMs, string Output, string? SpawnError);
 
@@ -33,9 +34,47 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        // D17: at most MaxConcurrentVerifications runs at once, and the run holds its workspace's writer lease, so no agent
+        // writes while the tests read the files. Cancel works while waiting (the step is then already interrupted).
+        using var cts = new CancellationTokenSource();
+        _verifications[ticketId] = cts;
+        var holderId = "verification-" + Ulid.NewUlid(time.GetUtcNow());
+        var slot = false;
+        try
+        {
+            await _verificationSlots.WaitAsync(cts.Token).ConfigureAwait(false);
+            slot = true;
+            while (await leases.TryAcquireAsync(row.Workspace_Path, "verification", holderId, ticketId, cts.Token).ConfigureAwait(false) is not null)
+            {
+                await Task.Delay(options.LeasePollInterval, cts.Token).ConfigureAwait(false);
+            }
+
+            await RunVerificationHeldAsync(ticketId, revision, row, commands, cts).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Cancelled before any command ran: nothing was recorded, the cancel command already moved the ticket.
+        }
+        finally
+        {
+            _verifications.TryRemove(new KeyValuePair<string, CancellationTokenSource>(ticketId, cts));
+            if (slot)
+            {
+                _verificationSlots.Release();
+            }
+
+            await leases.ReleaseAsync(holderId).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RunVerificationHeldAsync(string ticketId, int revision, Row row, IReadOnlyList<VerificationCommandDto> commands,
+        CancellationTokenSource cts)
+    {
+        var workspacePath = row.Workspace_Path!;
+
         var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
         var configHash = VerificationCommands.ConfigHash(commands);
-        var fingerprintStart = await TryFingerprintAsync(row.Workspace_Path).ConfigureAwait(false);
+        var fingerprintStart = await TryFingerprintAsync(workspacePath).ConfigureAwait(false);
         var runId = Ulid.NewUlid(time.GetUtcNow());
         var resultId = Ulid.NewUlid(time.GetUtcNow());
         try
@@ -84,8 +123,6 @@ internal sealed partial class WorkflowEngine
             return; // Superseded: another run of this ticket is running.
         }
 
-        using var cts = new CancellationTokenSource();
-        _verifications[ticketId] = cts;
         var runs = new List<CommandRun>();
         try
         {
@@ -96,7 +133,7 @@ internal sealed partial class WorkflowEngine
                     break;
                 }
 
-                runs.Add(await RunCommandAsync(row.Workspace_Path, command, cts.Token).ConfigureAwait(false));
+                runs.Add(await RunCommandAsync(workspacePath, command, cts.Token).ConfigureAwait(false));
             }
         }
         finally
@@ -104,7 +141,7 @@ internal sealed partial class WorkflowEngine
             _verifications.TryRemove(new KeyValuePair<string, CancellationTokenSource>(ticketId, cts));
         }
 
-        var fingerprintEnd = cts.IsCancellationRequested ? null : await TryFingerprintAsync(row.Workspace_Path).ConfigureAwait(false);
+        var fingerprintEnd = cts.IsCancellationRequested ? null : await TryFingerprintAsync(workspacePath).ConfigureAwait(false);
         var (status, outcome) = Judge(runs, cts.IsCancellationRequested, fingerprintStart, fingerprintEnd);
         await db.WriteAsync(async (c, tx) =>
         {

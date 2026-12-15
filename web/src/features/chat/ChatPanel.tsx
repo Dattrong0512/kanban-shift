@@ -4,6 +4,7 @@ import {
   CircleDot,
   Clock,
   Hand,
+  ListStart,
   Loader2,
   PauseCircle,
   Power,
@@ -24,6 +25,7 @@ import {
   resolveApproval,
   sendSessionMessage,
   startTicketSession,
+  runNextSession,
   stopSession,
   type AgentMode,
   type MessageDelivery,
@@ -292,6 +294,16 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             </label>
           )}
           <div className="ml-auto flex gap-1">
+            {session.status === 'queued' && !viewingOld && (
+              <button
+                type="button"
+                onClick={() => void run(() => runNextSession(session.id), 'Could not move the session forward.')}
+                disabled={busy}
+                className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 font-semibold hover:bg-muted disabled:opacity-50"
+              >
+                <ListStart aria-hidden="true" className="size-3.5" /> Run next
+              </button>
+            )}
             {running && !viewingOld && (
               <button
                 type="button"

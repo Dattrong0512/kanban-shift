@@ -53,6 +53,7 @@ internal sealed partial class SessionManager(
     SecretRedactor redactor,
     SessionOptions options,
     PermissionRules permissionRules,
+    WorkspaceLeases leases,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
     TimeProvider time,
     ILogger<SessionManager> log) : ISessions, IHostedService, IDisposable
@@ -137,6 +138,9 @@ internal sealed partial class SessionManager(
     /// <summary>D9 crash recovery: nothing resumes on its own; running work becomes Interrupted, partial text stays partial.</summary>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        // D17: leases of the previous (dead) process are void; a released lease may unblock a queued write session.
+        await leases.RecoverAsync(cancellationToken).ConfigureAwait(false);
+        leases.Released += () => _ = Task.Run(PumpQueueAsync);
         var now = Now();
         var recovered = await db.WriteAsync(async (c, tx) =>
         {
@@ -572,6 +576,26 @@ internal sealed partial class SessionManager(
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
     }
 
+    /// <summary>D17 "Run next": move a queued session to the front of the queue. Limits and leases still apply.</summary>
+    public async Task<SessionDto> RunNextAsync(string sessionId, CancellationToken ct = default)
+    {
+        var moved = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE agent_sessions SET queued_at = (SELECT MIN(queued_at) FROM agent_sessions WHERE status = 'queued') - 1
+            WHERE id = @sessionId AND status = 'queued'
+            """, new
+            {
+                sessionId,
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+        if (moved == 0)
+        {
+            throw new SessionException("not_queued", "Only a queued session can be moved to the front.");
+        }
+
+        _ = Task.Run(PumpQueueAsync, CancellationToken.None);
+        return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
+    }
+
     /// <summary>"Allow for this ticket / project": store a rule per command segment (or the tool name) of the request.</summary>
     private async Task RememberAsync(Live live, string sessionId, string requestId, ApprovalScope scope, CancellationToken ct)
     {
@@ -643,6 +667,14 @@ internal sealed partial class SessionManager(
                         continue;
                     }
 
+                    // D17: a session that may write needs its workspace's writer lease; while another writer
+                    // (session or verification run) holds it, this one waits without blocking the others.
+                    if (candidate.Mode == "write"
+                        && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
+                    {
+                        continue;
+                    }
+
                     next = candidate;
                     subscription = isSubscription;
                     break;
@@ -660,6 +692,7 @@ internal sealed partial class SessionManager(
                     var row = await ReadRowAsync(next.Id, default).ConfigureAwait(false);
                     if (row is null || row.Status != "queued")
                     {
+                        await leases.ReleaseAsync(next.Id).ConfigureAwait(false);
                         continue;
                     }
 
@@ -857,6 +890,15 @@ internal sealed partial class SessionManager(
         {
             live.Done.TrySetResult();
             gate.Release();
+        }
+
+        try
+        {
+            await leases.ReleaseAsync(live.Id).ConfigureAwait(false);
+        }
+        catch (SqliteException ex)
+        {
+            log.LogError(ex, "Session {Session}: could not release its workspace lease.", live.Id);
         }
 
         await PumpQueueAsync().ConfigureAwait(false);
