@@ -48,6 +48,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
     /// <summary>Cancels the sessions of step runs that were just stopped (their rows are already closed by the command).</summary>
     private async Task EndStepSessionsAsync(string ticketId)
     {
+        CancelVerification(ticketId);
         List<string> ids;
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
@@ -92,8 +93,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
         if (step == Column.Testing)
         {
-            await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.NotImplemented,
-                "Verification commands are not configured yet (M5c).")).ConfigureAwait(false);
+            await RunVerificationAsync(ticketId, revision, row).ConfigureAwait(false);
             return;
         }
 

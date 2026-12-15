@@ -3,6 +3,8 @@ using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
@@ -33,6 +35,9 @@ internal sealed partial class WorkflowEngine(
     IProjectsFacade projects,
     IWorkspaces workspaces,
     ISessions sessions,
+    VerificationCommands verification,
+    ProcessLauncher launcher,
+    SecretRedactor redactor,
     WorkflowOptions options,
     TimeProvider time,
     ILogger<WorkflowEngine> log) : IWorkflow, IHostedService, IDisposable
@@ -85,6 +90,12 @@ internal sealed partial class WorkflowEngine(
                 {
                     now,
                 }, tx, cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE test_results SET status = 'aborted', detail = 'KanbanShift was closed while the tests ran.', ended_at = @now WHERE status = 'running'",
+                new
+                {
+                    now,
+                }, tx, cancellationToken: cancellationToken)).ConfigureAwait(false);
             var rows = (await c.QueryAsync<Row>(new CommandDefinition($"SELECT {Columns} FROM ticket_workflow WHERE substate = 'running'",
                 transaction: tx, cancellationToken: cancellationToken)).ConfigureAwait(false)).ToList();
             foreach (var row in rows)
@@ -106,6 +117,11 @@ internal sealed partial class WorkflowEngine(
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        foreach (var ticketId in _verifications.Keys)
+        {
+            CancelVerification(ticketId);
+        }
+
         try
         {
             await Task.WhenAll(_background.ToArray()).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);

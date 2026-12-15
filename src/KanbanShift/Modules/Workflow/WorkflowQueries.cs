@@ -17,6 +17,12 @@ internal sealed partial class WorkflowEngine
     private sealed record PlanRow(string Id, long Version, long Ticket_Version, string Markdown, string Ac_Mapping_Json, string Hash, string Status,
         string Created_By, long Created_At, long? Approved_At);
 
+    private sealed record TestRow(string Id, long Revision, string Status, string? Detail, string? Fingerprint_Start, string? Fingerprint_End,
+        long Started_At, long? Ended_At);
+
+    private sealed record TestCommandRow(string Test_Result_Id, string Name, string Command, long Required, long? Exit_Code, long Timed_Out,
+        long Duration_Ms, string Output);
+
     private sealed record ReviewRow(string Id, string Kind, long Revision, long Ticket_Version, long? Plan_Version, string? Ai_Verdict, string Effective,
         string? Summary, string Findings_Json, string Ac_Json, string Gate_Problems_Json, long Created_At);
 
@@ -61,6 +67,7 @@ internal sealed partial class WorkflowEngine
                 r.Summary, Parse<List<ReviewFindingDto>>(r.Findings_Json), Parse<List<ReviewAcResultDto>>(r.Ac_Json),
                 Parse<List<string>>(r.Gate_Problems_Json), r.Created_At))
             .ToList();
+        var tests = await ReadTestsAsync(c, ticketId, ct).ConfigureAwait(false);
         var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ct).ConfigureAwait(false);
         var plan = await ReadPlanAsync(ticketId, null, ct).ConfigureAwait(false);
         return new WorkflowDto(row.Ticket_Id, row.Project_Id, state.Column, state.Substate, state.Reason, state.Detail, state.Revision, Budget(state),
@@ -69,7 +76,38 @@ internal sealed partial class WorkflowEngine
                 "worktree" => WorkspaceMode.Worktree,
                 "localBranch" => WorkspaceMode.LocalBranch,
                 _ => null,
-            }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews, WorkflowDecider.AllowedActions(state));
+            }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews, WorkflowDecider.AllowedActions(state))
+        {
+            Tests = tests,
+        };
+    }
+
+    private static async Task<List<TestResultDto>> ReadTestsAsync(Microsoft.Data.Sqlite.SqliteConnection c, string ticketId, CancellationToken ct)
+    {
+        var results = (await c.QueryAsync<TestRow>(new CommandDefinition(
+            """
+            SELECT id, revision, status, detail, fingerprint_start, fingerprint_end, started_at, ended_at
+            FROM test_results WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 5
+            """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
+        if (results.Count == 0)
+        {
+            return [];
+        }
+
+        var commands = (await c.QueryAsync<TestCommandRow>(new CommandDefinition(
+            """
+            SELECT test_result_id, name, command, required, exit_code, timed_out, duration_ms, output
+            FROM test_command_results WHERE test_result_id IN @ids ORDER BY sort
+            """, new
+            {
+                ids = results.Select(r => r.Id).ToArray(),
+            }, cancellationToken: ct)).ConfigureAwait(false)).ToLookup(r => r.Test_Result_Id);
+        return [.. results.Select(r => new TestResultDto(r.Id, (int)r.Revision, r.Status, r.Detail, r.Fingerprint_Start, r.Fingerprint_End, r.Started_At,
+            r.Ended_At, [.. commands[r.Id].Select(x => new TestCommandResultDto(x.Name, x.Command, x.Required == 1, (int?)x.Exit_Code, x.Timed_Out == 1,
+                x.Duration_Ms, x.Output))]))];
     }
 
     private RetryBudgetDto Budget(WorkflowState s) =>

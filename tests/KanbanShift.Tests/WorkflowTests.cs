@@ -10,7 +10,7 @@ public sealed class WorkflowTests
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
 
-    private const string WithAc = """
+    internal const string WithAc = """
         As a user I want to sign in.
 
         ## Acceptance Criteria
@@ -18,7 +18,7 @@ public sealed class WorkflowTests
         - Show an error when the password is wrong
         """;
 
-    private static object Review(string verdict, params (string Id, string Status)[] ac) => new
+    internal static object Review(string verdict, params (string Id, string Status)[] ac) => new
     {
         verdict,
         summary = verdict == "approved" ? "Looks good." : "Needs work.",
@@ -28,7 +28,7 @@ public sealed class WorkflowTests
         acceptanceCriteria = ac.Select(a => new { criterionId = a.Id, status = a.Status, evidence = "plan section 2" }).ToArray(),
     };
 
-    private static readonly object Plan = new
+    internal static readonly object Plan = new
     {
         markdown = "## Plan\n1. Add the sign-in form\n2. Show an error on a wrong password",
         acMapping = new[]
@@ -38,15 +38,15 @@ public sealed class WorkflowTests
         },
     };
 
-    private static void Script(FakeAgent agent, params object[] responses) => agent.SetScenario(new
+    internal static void Script(FakeAgent agent, params object[] responses) => agent.SetScenario(new
     {
         responses,
     });
 
-    private static Task<JsonElement> GetAsync(SessionsTests.Env env, int ticket = 0) =>
+    internal static Task<JsonElement> GetAsync(SessionsTests.Env env, int ticket = 0) =>
         env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[ticket]}/workflow");
 
-    private static Task<JsonElement> StartAsync(SessionsTests.Env env, int ticket = 0, HttpStatusCode expected = HttpStatusCode.OK) =>
+    internal static Task<JsonElement> StartAsync(SessionsTests.Env env, int ticket = 0, HttpStatusCode expected = HttpStatusCode.OK) =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/start", new
         {
             workspaceMode = "worktree",
@@ -54,9 +54,9 @@ public sealed class WorkflowTests
             codeProvider = "claudeCode",
         }, expected);
 
-    private static string State(JsonElement w) => $"{w.GetProperty("column").GetString()}/{w.GetProperty("substate").GetString()}";
+    internal static string State(JsonElement w) => $"{w.GetProperty("column").GetString()}/{w.GetProperty("substate").GetString()}";
 
-    private static async Task<JsonElement> WaitAsync(SessionsTests.Env env, string state, int ticket = 0)
+    internal static async Task<JsonElement> WaitAsync(SessionsTests.Env env, string state, int ticket = 0)
     {
         var deadline = DateTime.UtcNow + WaitLimit;
         JsonElement w = default;
@@ -101,7 +101,7 @@ public sealed class WorkflowTests
         await StartAsync(env, expected: HttpStatusCode.Conflict);
 
         var w = await WaitAsync(env, "testing/blocked");
-        Assert.Equal("notImplemented", w.GetProperty("reason").GetString());
+        Assert.Equal("noVerificationCommands", w.GetProperty("reason").GetString());
 
         var plan = w.GetProperty("plan");
         Assert.Equal("approved", plan.GetProperty("status").GetString());

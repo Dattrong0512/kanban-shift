@@ -19,6 +19,7 @@ public sealed class WorkflowModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.TryAddSingleton(new WorkflowOptions());
+        services.AddSingleton<VerificationCommands>();
         services.AddSingleton<WorkflowEngine>();
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
@@ -27,6 +28,26 @@ public sealed class WorkflowModule : IAppModule
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
+        // D10: verification commands are project settings; detected ones stay proposed until the user approves them.
+        var v = api.MapGroup("/projects/{projectId}/verification");
+        v.MapGet("", async (string projectId, VerificationCommands commands, CancellationToken ct) =>
+        {
+            var list = await commands.ListAsync(projectId, ct: ct).ConfigureAwait(false);
+            return Results.Ok(new
+            {
+                commands = list,
+                configHash = VerificationCommands.ConfigHash([.. list.Where(c => c.Status == "approved")]),
+            });
+        });
+        v.MapPost("/detect", (string projectId, VerificationCommands commands, CancellationToken ct) =>
+            Run(() => commands.DetectAsync(projectId, ct)));
+        v.MapPost("", (string projectId, VerificationCommandRequest body, VerificationCommands commands, CancellationToken ct) =>
+            Run(() => commands.AddAsync(projectId, body, ct)));
+        api.MapPost("/verification-commands/{id}/approve", async (string id, VerificationCommands commands, CancellationToken ct) =>
+            await commands.ApproveAsync(id, ct).ConfigureAwait(false) ? Results.NoContent() : CommandNotFound());
+        api.MapDelete("/verification-commands/{id}", async (string id, VerificationCommands commands, CancellationToken ct) =>
+            await commands.RemoveAsync(id, ct).ConfigureAwait(false) ? Results.NoContent() : CommandNotFound());
+
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
         g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
@@ -63,6 +84,12 @@ public sealed class WorkflowModule : IAppModule
             }, statusCode: status);
         }
     }
+
+    private static IResult CommandNotFound() => Results.Json(new
+    {
+        error = "Verification command not found.",
+        code = "not_found",
+    }, statusCode: StatusCodes.Status404NotFound);
 
     private static IResult NotFound() => Results.Json(new
     {

@@ -90,6 +90,16 @@ public sealed record ReviewResultDto(
     IReadOnlyList<string> GateProblems,
     long CreatedAt);
 
+public sealed record VerificationCommandDto(string Id, string Name, string Command, string Cwd, int TimeoutSeconds, bool Required, string Source,
+    string Status);
+
+public sealed record VerificationCommandRequest(string Name, string Command, string? Cwd, int? TimeoutSeconds, bool? Required);
+
+public sealed record TestCommandResultDto(string Name, string Command, bool Required, int? ExitCode, bool TimedOut, long DurationMs, string Output);
+
+public sealed record TestResultDto(string Id, int Revision, string Status, string? Detail, string? FingerprintStart, string? FingerprintEnd,
+    long StartedAt, long? EndedAt, IReadOnlyList<TestCommandResultDto> Commands);
+
 public sealed record WorkflowDto(
     string TicketId,
     string ProjectId,
@@ -108,7 +118,10 @@ public sealed record WorkflowDto(
     WorkflowAcDto? AcceptanceCriteria,
     PlanDto? Plan,
     IReadOnlyList<ReviewResultDto> Reviews,
-    IReadOnlyList<string> AllowedActions);
+    IReadOnlyList<string> AllowedActions)
+{
+    public IReadOnlyList<TestResultDto> Tests { get; init; } = [];
+}
 
 /// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot, plan §8).</summary>
 public sealed record StartTicketRequest(

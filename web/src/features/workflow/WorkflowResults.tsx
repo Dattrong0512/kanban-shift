@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, Clock, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
-import { columnLabel, type ReviewResult, type StepRun, type Workflow } from '../../lib/workflow'
+import { columnLabel, type ReviewResult, type StepRun, type TestResult, type Workflow } from '../../lib/workflow'
 
 const EFFECTIVE: Record<ReviewResult['effective'], { icon: LucideIcon; label: string; tone: string }> = {
   passed: { icon: CheckCircle2, label: 'Passed', tone: 'text-success' },
@@ -54,6 +54,17 @@ export function WorkflowResults({ workflow }: { workflow: Workflow }) {
               ))}
             </ul>
           )}
+        </section>
+      )}
+
+      {workflow.tests.length > 0 && (
+        <section aria-label="Test results" className="border-b border-border p-3">
+          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Test results</h3>
+          <ol className="flex flex-col gap-2">
+            {workflow.tests.map((t) => (
+              <TestRun key={t.id} test={t} />
+            ))}
+          </ol>
         </section>
       )}
 
@@ -117,6 +128,61 @@ export function WorkflowResults({ workflow }: { workflow: Workflow }) {
         </section>
       )}
     </>
+  )
+}
+
+const TEST_STATUS: Record<TestResult['status'], { icon: LucideIcon; label: string; tone: string }> = {
+  running: { icon: Clock, label: 'Running', tone: 'text-running' },
+  passed: { icon: CheckCircle2, label: 'Passed', tone: 'text-success' },
+  failed: { icon: XCircle, label: 'Failed', tone: 'text-danger' },
+  blocked: { icon: AlertTriangle, label: 'Blocked', tone: 'text-warning' },
+  aborted: { icon: MinusCircle, label: 'Stopped', tone: 'text-muted-foreground' },
+  stale: { icon: MinusCircle, label: 'Stale', tone: 'text-muted-foreground' },
+}
+
+function TestRun({ test }: { test: TestResult }) {
+  const s = TEST_STATUS[test.status]
+  return (
+    <li className="rounded-card border border-border p-2 text-[12px]">
+      <p className="flex items-center gap-2">
+        <span className={`inline-flex items-center gap-1 font-semibold ${s.tone}`}>
+          <s.icon aria-hidden="true" className="size-3.5" /> {s.label}
+        </span>
+        {test.detail && <span className="min-w-0 truncate text-muted-foreground">{test.detail}</span>}
+        <span className="ml-auto shrink-0 font-mono text-muted-foreground">rev {test.revision}</span>
+      </p>
+      {test.commands.length > 0 && (
+        <ul className="mt-1 flex flex-col gap-1">
+          {test.commands.map((c) => {
+            const ok = c.exitCode === 0
+            const result = c.timedOut ? 'timed out' : c.exitCode === null ? 'did not finish' : `exit ${c.exitCode}`
+            return (
+              <li key={c.name}>
+                <details>
+                  <summary className="flex cursor-pointer items-center gap-2">
+                    {ok ? (
+                      <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+                    ) : (
+                      <XCircle aria-hidden="true" className={`size-3.5 shrink-0 ${c.required ? 'text-danger' : 'text-muted-foreground'}`} />
+                    )}
+                    <span className="font-medium">{c.name}</span>
+                    <span className="text-muted-foreground">
+                      {result}
+                      {c.required ? '' : ' · optional'}
+                    </span>
+                    <span className="ml-auto shrink-0 font-mono text-muted-foreground">{(c.durationMs / 1000).toFixed(1)} s</span>
+                  </summary>
+                  <p className="mt-1 truncate font-mono text-muted-foreground">{c.command}</p>
+                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-card bg-muted p-2 font-mono text-[11px]">
+                    {c.output || '(no output)'}
+                  </pre>
+                </details>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </li>
   )
 }
 

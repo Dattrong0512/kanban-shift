@@ -84,6 +84,39 @@ export interface ReviewResult {
   createdAt: number
 }
 
+export interface TestCommandResult {
+  name: string
+  command: string
+  required: boolean
+  exitCode: number | null
+  timedOut: boolean
+  durationMs: number
+  output: string
+}
+
+export interface TestResult {
+  id: string
+  revision: number
+  status: 'running' | 'passed' | 'failed' | 'blocked' | 'aborted' | 'stale'
+  detail: string | null
+  fingerprintStart: string | null
+  fingerprintEnd: string | null
+  startedAt: number
+  endedAt: number | null
+  commands: TestCommandResult[]
+}
+
+export interface VerificationCommand {
+  id: string
+  name: string
+  command: string
+  cwd: string
+  timeoutSeconds: number
+  required: boolean
+  source: 'detected' | 'user' | 'agent'
+  status: 'proposed' | 'approved'
+}
+
 export interface Workflow {
   ticketId: string
   projectId: string
@@ -108,6 +141,7 @@ export interface Workflow {
   acceptanceCriteria: WorkflowAc | null
   plan: Plan | null
   reviews: ReviewResult[]
+  tests: TestResult[]
   allowedActions: WorkflowAction[]
 }
 
@@ -131,5 +165,22 @@ export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`$
 
 export const workflowAction = (ticketId: string, action: 'cancel' | 'retry' | 'runTests' | 'changeCode' | 'changeScope', text?: string) =>
   api<Workflow>(`${base(ticketId)}/${action}`, { method: 'POST', body: text === undefined ? {} : { text } })
+
+const verification = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/verification`
+
+export const listVerification = (projectId: string) =>
+  api<{ commands: VerificationCommand[]; configHash: string }>(verification(projectId))
+
+export const detectVerification = (projectId: string) => api<VerificationCommand[]>(`${verification(projectId)}/detect`, { method: 'POST' })
+
+export const addVerification = (
+  projectId: string,
+  body: { name: string; command: string; cwd?: string; timeoutSeconds?: number; required?: boolean },
+) => api<VerificationCommand>(verification(projectId), { method: 'POST', body })
+
+export const approveVerification = (id: string) =>
+  api<void>(`/api/verification-commands/${encodeURIComponent(id)}/approve`, { method: 'POST' })
+
+export const removeVerification = (id: string) => api<void>(`/api/verification-commands/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
 export const dragTicket = (ticketId: string, column: Column) => api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: { column } })

@@ -13,7 +13,8 @@ public sealed record ProcessSpec(
     bool RedirectStdin = true,
     bool NewProcessGroup = false,
     string? SessionId = null,
-    string? WorkspaceId = null);
+    string? WorkspaceId = null,
+    string? RawArguments = null);
 
 public sealed record CommandOutput(int? ExitCode, string Stdout, string Stderr, bool TimedOut);
 
@@ -135,9 +136,17 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             InheritedHandles = [],
             CreateNewProcessGroup = spec.NewProcessGroup,
         };
-        foreach (var a in spec.Arguments)
+        if (spec.RawArguments is not null)
         {
-            psi.ArgumentList.Add(a);
+            // cmd.exe /s /c "<command>" needs the command verbatim; ArgumentList would escape its quotes as \".
+            psi.Arguments = spec.RawArguments;
+        }
+        else
+        {
+            foreach (var a in spec.Arguments)
+            {
+                psi.ArgumentList.Add(a);
+            }
         }
 
         psi.Environment.Clear();
@@ -153,7 +162,8 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             p = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {spec.FileName}.");
             job.Assign(p.SafeHandle);
             var startTicks = ProcessInfo.CreationTimeUtcTicks(p.Id) ?? throw new InvalidOperationException("Process vanished before resume.");
-            var commandLine = redactor.Redact(string.Join(' ', new[] { spec.FileName }.Concat(spec.Arguments.Select(Quote))));
+            var commandLine = redactor.Redact(spec.RawArguments is not null ? spec.FileName + " " + spec.RawArguments
+                : string.Join(' ', new[] { spec.FileName }.Concat(spec.Arguments.Select(Quote))));
             var id = await registry.RegisterAsync(spec.Kind, p.Id, startTicks, commandLine, spec.SessionId, spec.WorkspaceId, ct).ConfigureAwait(false);
             var managed = new ManagedProcess(p, job, id, spec, registry);
             p.EnableRaisingEvents = true;

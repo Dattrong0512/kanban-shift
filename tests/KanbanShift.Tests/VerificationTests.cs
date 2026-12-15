@@ -1,0 +1,173 @@
+using System.Net;
+using System.Text.Json;
+using static KanbanShift.Tests.WorkflowTests;
+
+namespace KanbanShift.Tests;
+
+/// <summary>M5c (D10): KanbanShift runs the approved verification commands in the ticket's workspace and judges the result.</summary>
+public sealed class VerificationTests
+{
+    private static object Explain => new
+    {
+        match = "Current step: Explain.",
+        structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() },
+    };
+
+    private static object PlanStep => new { match = "Current step: Plan.", structured = Plan };
+
+    private static object PlanReview => new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) };
+
+    private static object Implement => new
+    {
+        match = "Current step: Implement.",
+        structured = new { summary = "Done.", filesChanged = Array.Empty<string>() },
+    };
+
+    private static Task<JsonElement> AddCommandAsync(SessionsTests.Env env, string name, string command, int timeout = 600, bool required = true,
+        string? cwd = null, HttpStatusCode expected = HttpStatusCode.OK) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name,
+            command,
+            cwd,
+            timeoutSeconds = timeout,
+            required,
+        }, expected);
+
+    private static Task<JsonElement> ActionAsync(SessionsTests.Env env, string action) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/{action}");
+
+    private static async Task<JsonElement> WaitForTestAsync(SessionsTests.Env env, string status)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        JsonElement w = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            w = await GetAsync(env);
+            var tests = w.GetProperty("tests");
+            if (tests.GetArrayLength() > 0 && tests[0].GetProperty("status").GetString() == status)
+            {
+                return w;
+            }
+
+            await Task.Delay(150);
+        }
+
+        throw new TimeoutException($"No test result became {status}. Last: {w.GetRawText()}");
+    }
+
+    [Fact]
+    public async Task Failing_required_command_sends_its_output_back_to_implement_and_a_passing_run_moves_to_code_review_and_done()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await AddCommandAsync(env, "check", "if exist login.txt (echo found login) else (echo missing login.txt & exit /b 1)");
+        var lint = await AddCommandAsync(env, "lint", "echo lint warnings & exit /b 3", required: false);
+        Assert.Equal(("user", "approved", false), (lint.GetProperty("source").GetString(), lint.GetProperty("status").GetString(),
+            lint.GetProperty("required").GetBoolean()));
+        Script(env.Claude,
+            Explain,
+            PlanStep,
+            PlanReview,
+            new
+            {
+                match = "missing login.txt",
+                structured = new { summary = "Added the form.", filesChanged = new[] { "login.txt" } },
+                writeFiles = new Dictionary<string, string> { ["login.txt"] = "form" },
+            },
+            Implement,
+            new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
+
+        await StartAsync(env);
+        var w = await WaitAsync(env, "done/idle");
+
+        var tests = w.GetProperty("tests").EnumerateArray().ToList();
+        Assert.Equal(["passed", "failed"], tests.Select(t => t.GetProperty("status").GetString()));
+        var failed = tests[1].GetProperty("commands").EnumerateArray().ToList();
+        Assert.Equal([("check", 1), ("lint", 3)], failed.Select(c => (c.GetProperty("name").GetString(), c.GetProperty("exitCode").GetInt32())));
+        Assert.Contains("missing login.txt", failed[0].GetProperty("output").GetString(), StringComparison.Ordinal);
+        var passed = tests[0].GetProperty("commands").EnumerateArray().ToList();
+        Assert.Equal(0, passed[0].GetProperty("exitCode").GetInt32());
+        Assert.Contains("found login", passed[0].GetProperty("output").GetString(), StringComparison.Ordinal);
+        Assert.Equal(3, passed[1].GetProperty("exitCode").GetInt32());
+        Assert.False(passed[1].GetProperty("required").GetBoolean(), "an optional command failing does not fail the run");
+        Assert.Equal(tests[0].GetProperty("fingerprintStart").GetString(), tests[0].GetProperty("fingerprintEnd").GetString());
+
+        // The failure output is the feedback for the second Implement run; the loop spent one Testing attempt.
+        var implementNotes = w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")
+            .Select(s => s.GetProperty("note").ValueKind == JsonValueKind.String ? s.GetProperty("note").GetString() : null).ToList();
+        Assert.Equal(2, implementNotes.Count);
+        Assert.Contains("missing login.txt", implementNotes[0], StringComparison.Ordinal);
+        Assert.Equal(1, w.GetProperty("budget").GetProperty("testingUsed").GetInt32());
+        var steps = w.GetProperty("steps").EnumerateArray().Reverse().Select(s => (s.GetProperty("step").GetString(), s.GetProperty("status").GetString())).ToList();
+        Assert.Equal(("testing", "rejected"), steps[4]);
+        Assert.Equal(("testing", "succeeded"), steps[6]);
+        Assert.Equal(("codeReview", "succeeded"), steps[7]);
+
+        // KanbanShift, not the agent, ran the commands: no agent spawn has them.
+        Assert.DoesNotContain(env.Claude.Log(), e => e.ToJsonString().Contains("exit /b 3", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task No_commands_or_a_timeout_blocks_and_cancel_stops_the_running_command()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
+        await StartAsync(env);
+        var w = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("noVerificationCommands", w.GetProperty("reason").GetString());
+        Assert.Empty(w.GetProperty("tests").EnumerateArray());
+
+        // A required command that runs past its timeout is killed and blocks: never a pass, never a loop back to Implement.
+        var slow = await AddCommandAsync(env, "slow", "ping -n 30 127.0.0.1 >nul", timeout: 5);
+        await ActionAsync(env, "retry");
+        w = await WaitForTestAsync(env, "blocked");
+        Assert.Equal(("testing/blocked", "verificationError"), (State(w), w.GetProperty("reason").GetString()));
+        Assert.Contains("timed out", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.True(w.GetProperty("tests")[0].GetProperty("commands")[0].GetProperty("timedOut").GetBoolean());
+
+        // Cancel while a command runs: the run is aborted and the ticket waits for the user.
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/verification-commands/{slow.GetProperty("id").GetString()}", expected: HttpStatusCode.NoContent);
+        await AddCommandAsync(env, "long", "ping -n 120 127.0.0.1 >nul");
+        await ActionAsync(env, "retry");
+        await WaitForTestAsync(env, "running");
+        var cancelled = await ActionAsync(env, "cancel");
+        Assert.Equal("testing/interrupted", State(cancelled));
+        w = await WaitForTestAsync(env, "aborted");
+        Assert.Equal("testing/interrupted", State(w));
+        Assert.Equal("cancelled", w.GetProperty("steps")[0].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Detected_commands_stay_proposed_until_approved_and_bad_input_is_refused()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        await File.WriteAllTextAsync(Path.Combine(env.Repo.Path, "package.json"), """
+            { "name": "x", "scripts": { "test": "vitest run", "lint": "eslint ." } }
+            """);
+        await File.WriteAllTextAsync(Path.Combine(env.Repo.Path, "app.slnx"), "<Solution />");
+
+        var detected = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification/detect");
+        var commands = detected.EnumerateArray().ToList();
+        Assert.Contains(commands, c => c.GetProperty("command").GetString() == "npm test");
+        Assert.Contains(commands, c => c.GetProperty("command").GetString() == "dotnet test \"app.slnx\"");
+        Assert.All(commands, c => Assert.Equal(("detected", "proposed"), (c.GetProperty("source").GetString(), c.GetProperty("status").GetString())));
+
+        // Detecting again adds nothing twice.
+        var again = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification/detect");
+        Assert.Equal(commands.Count, again.GetArrayLength());
+
+        var list = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/verification");
+        var emptyHash = list.GetProperty("configHash").GetString();
+        var npm = commands.First(c => c.GetProperty("command").GetString() == "npm test").GetProperty("id").GetString();
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/verification-commands/{npm}/approve", expected: HttpStatusCode.NoContent);
+        list = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/verification");
+        Assert.NotEqual(emptyHash, list.GetProperty("configHash").GetString());
+        Assert.Equal("approved", list.GetProperty("commands").EnumerateArray().First(c => c.GetProperty("id").GetString() == npm).GetProperty("status").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, "/api/verification-commands/nope/approve", expected: HttpStatusCode.NotFound);
+        await AddCommandAsync(env, "escape", "dir", cwd: "..\\other", expected: HttpStatusCode.BadRequest);
+        await AddCommandAsync(env, "abs", "dir", cwd: "C:\\Windows", expected: HttpStatusCode.BadRequest);
+        await AddCommandAsync(env, "fast", "dir", timeout: 1, expected: HttpStatusCode.BadRequest);
+        await AddCommandAsync(env, "dup", "npm test", expected: HttpStatusCode.Conflict);
+    }
+}

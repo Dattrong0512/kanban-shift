@@ -35,6 +35,7 @@ const workflow = (over: Partial<Workflow> = {}): Workflow => ({
   acceptanceCriteria: null,
   plan: null,
   reviews: [],
+  tests: [],
   allowedActions: ['start'],
   ...over,
 })
@@ -136,6 +137,62 @@ describe('WorkflowPanel', () => {
     fireEvent.change(screen.getByLabelText('What should change'), { target: { value: 'Use OAuth' } })
     fireEvent.click(screen.getByRole('button', { name: 'Change scope' }))
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/changeScope']).toEqual({ text: 'Use OAuth' }))
+  })
+
+  it('shows test results and lets the user approve a suggested verification command', async () => {
+    const calls: string[] = []
+    const w = workflow({
+      column: 'testing',
+      substate: 'blocked',
+      reason: 'noVerificationCommands',
+      allowedActions: ['retry', 'changeCode', 'changeScope'],
+      tests: [
+        {
+          id: 'x1',
+          revision: 1,
+          status: 'failed',
+          detail: 'Required commands failed.',
+          fingerprintStart: 'a',
+          fingerprintEnd: 'a',
+          startedAt: 1,
+          endedAt: 2,
+          commands: [{ name: 'unit', command: 'npm test', required: true, exitCode: 1, timedOut: false, durationMs: 1200, output: '1 failing' }],
+        },
+      ],
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+
+        if (url === '/api/projects/p1/verification') {
+          return Promise.resolve(
+            json({
+              configHash: 'h',
+              commands: [
+                { id: 'c1', name: 'test', command: 'npm test', cwd: '', timeoutSeconds: 600, required: true, source: 'detected', status: 'proposed' },
+              ],
+            }),
+          )
+        }
+
+        if (url === '/api/verification-commands/c1/approve') {
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        return Promise.resolve(json(w))
+      }),
+    )
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    expect(await screen.findByText(/No approved verification commands/)).toBeInTheDocument()
+    const results = screen.getByRole('region', { name: 'Test results' })
+    expect(results).toHaveTextContent('Failed')
+    expect(results).toHaveTextContent('exit 1')
+    expect(results).toHaveTextContent('1 failing')
+    expect(await screen.findByText('Suggested')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Approve/ }))
+    await waitFor(() => expect(calls).toContain('POST /api/verification-commands/c1/approve'))
   })
 })
 

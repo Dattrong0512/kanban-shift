@@ -1,0 +1,205 @@
+using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.Data.Sqlite;
+
+namespace KanbanShift.Modules.Workflow;
+
+/// <summary>
+/// D10: verification commands of a project. KanbanShift suggests commands from the repository's build files (deterministic, no LLM);
+/// every suggested command stays <c>proposed</c> until the user approves it. Only approved commands run.
+/// </summary>
+internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade projects, TimeProvider time)
+{
+    private const string NpmPlaceholder = "no test specified";
+
+    private sealed record Row(string Id, string Name, string Command, string Cwd, long Timeout_S, long Required, string Source, string Status);
+
+    public async Task<IReadOnlyList<VerificationCommandDto>> ListAsync(string projectId, bool approvedOnly = false, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var rows = await c.QueryAsync<Row>(new CommandDefinition(
+            $"""
+             SELECT id, name, command, cwd, timeout_s, required, source, status FROM verification_commands
+             WHERE project_id = @projectId {(approvedOnly ? "AND status = 'approved'" : "")} ORDER BY sort, created_at, rowid
+             """, new
+            {
+                projectId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return [.. rows.Select(r => new VerificationCommandDto(r.Id, r.Name, r.Command, r.Cwd, (int)r.Timeout_S, r.Required == 1, r.Source, r.Status))];
+    }
+
+    /// <summary>D11/D27: what the tests ran with. Changing any approved command invalidates earlier results.</summary>
+    public static string ConfigHash(IReadOnlyList<VerificationCommandDto> approved) =>
+        StepContracts.Hash(string.Join('\n', approved.Select(c => $"{c.Name}\u001f{c.Command}\u001f{c.Cwd}\u001f{c.TimeoutSeconds}\u001f{c.Required}")));
+
+    public async Task<IReadOnlyList<VerificationCommandDto>> DetectAsync(string projectId, CancellationToken ct = default)
+    {
+        var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Project not found.");
+        var found = Suggest(project.RepoPath);
+        await db.WriteAsync(async (c, tx) =>
+        {
+            var sort = await c.ExecuteScalarAsync<long>(new CommandDefinition(
+                "SELECT COALESCE(MAX(sort), 0) FROM verification_commands WHERE project_id = @projectId", new
+                {
+                    projectId,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            foreach (var (name, command, required) in found)
+            {
+                await c.ExecuteAsync(new CommandDefinition(
+                    """
+                    INSERT INTO verification_commands(id, project_id, name, command, cwd, timeout_s, required, sort, source, status, created_at)
+                    VALUES (@id, @projectId, @name, @command, '', 600, @required, @sort, 'detected', 'proposed', @now)
+                    ON CONFLICT(project_id, command, cwd) DO NOTHING
+                    """, new
+                    {
+                        id = Ulid.NewUlid(time.GetUtcNow()),
+                        projectId,
+                        name,
+                        command,
+                        required = required ? 1 : 0,
+                        sort = ++sort,
+                        now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            }
+        }, ct).ConfigureAwait(false);
+        return await ListAsync(projectId, ct: ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A command typed by the user is approved by that act.</summary>
+    public async Task<VerificationCommandDto> AddAsync(string projectId, VerificationCommandRequest request, CancellationToken ct = default)
+    {
+        _ = await projects.GetAsync(projectId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Project not found.");
+        var name = (request.Name ?? "").Trim();
+        var command = (request.Command ?? "").Trim();
+        var cwd = NormalizeCwd(request.Cwd);
+        var timeout = request.TimeoutSeconds ?? 600;
+        if (name.Length is 0 or > 80 || command.Length is 0 or > 2000 || command.Contains('\n', StringComparison.Ordinal) || timeout is < 5 or > 7200)
+        {
+            throw new WorkflowException("invalid", "Give the command a name, one line of command text and a timeout between 5 s and 2 h.");
+        }
+
+        var id = Ulid.NewUlid(time.GetUtcNow());
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        try
+        {
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO verification_commands(id, project_id, name, command, cwd, timeout_s, required, sort, source, status, created_at, approved_at)
+                VALUES (@id, @projectId, @name, @command, @cwd, @timeout, @required,
+                        (SELECT COALESCE(MAX(sort), 0) + 1 FROM verification_commands WHERE project_id = @projectId), 'user', 'approved', @now, @now)
+                """, new
+                {
+                    id,
+                    projectId,
+                    name,
+                    command,
+                    cwd,
+                    timeout,
+                    required = request.Required == false ? 0 : 1,
+                    now,
+                }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            throw new WorkflowException("duplicate", "This command is already configured.");
+        }
+
+        return (await ListAsync(projectId, ct: ct).ConfigureAwait(false)).Single(c => c.Id == id);
+    }
+
+    public async Task<bool> ApproveAsync(string id, CancellationToken ct = default) =>
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE verification_commands SET status = 'approved', approved_at = @now WHERE id = @id AND status = 'proposed'", new
+            {
+                id,
+                now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) > 0;
+
+    public async Task<bool> RemoveAsync(string id, CancellationToken ct = default) =>
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("DELETE FROM verification_commands WHERE id = @id", new
+        {
+            id,
+        }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) > 0;
+
+    /// <summary>A sub-folder of the workspace; never absolute or outside it.</summary>
+    private static string NormalizeCwd(string? cwd)
+    {
+        var value = (cwd ?? "").Trim().Replace('/', '\\').Trim('\\');
+        if (value.Length == 0 || value == ".")
+        {
+            return "";
+        }
+
+        if (Path.IsPathRooted(value) || value.Split('\\').Any(p => p == ".."))
+        {
+            throw new WorkflowException("invalid", "The working folder must be inside the workspace.");
+        }
+
+        return value;
+    }
+
+    /// <summary>Root-level build files only; the user can add anything else by hand.</summary>
+    internal static List<(string Name, string Command, bool Required)> Suggest(string repo)
+    {
+        var found = new List<(string, string, bool)>();
+        var packageJson = Path.Combine(repo, "package.json");
+        if (File.Exists(packageJson))
+        {
+            var runner = File.Exists(Path.Combine(repo, "pnpm-lock.yaml")) ? "pnpm" : File.Exists(Path.Combine(repo, "yarn.lock")) ? "yarn" : "npm";
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(packageJson));
+                if (doc.RootElement.TryGetProperty("scripts", out var scripts) && scripts.ValueKind == JsonValueKind.Object)
+                {
+                    if (scripts.TryGetProperty("test", out var test) && test.GetString() is { } t && !t.Contains(NpmPlaceholder, StringComparison.Ordinal))
+                    {
+                        found.Add(("Unit tests", runner == "npm" ? "npm test" : runner + " test", true));
+                    }
+
+                    foreach (var script in new[] { "lint", "typecheck" })
+                    {
+                        if (scripts.TryGetProperty(script, out _))
+                        {
+                            found.Add((char.ToUpperInvariant(script[0]) + script[1..], $"{runner} run {script}", false));
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Not valid JSON: nothing to suggest from it.
+            }
+        }
+
+        var solution = Directory.EnumerateFiles(repo, "*.slnx").Concat(Directory.EnumerateFiles(repo, "*.sln")).FirstOrDefault();
+        if (solution is not null)
+        {
+            found.Add((".NET tests", $"dotnet test \"{Path.GetFileName(solution)}\"", true));
+        }
+        else if (Directory.EnumerateFiles(repo, "*.csproj").Any())
+        {
+            found.Add((".NET tests", "dotnet test", true));
+        }
+
+        if (File.Exists(Path.Combine(repo, "go.mod")))
+        {
+            found.Add(("Go tests", "go test ./...", true));
+        }
+
+        if (File.Exists(Path.Combine(repo, "Cargo.toml")))
+        {
+            found.Add(("Rust tests", "cargo test", true));
+        }
+
+        if (File.Exists(Path.Combine(repo, "pyproject.toml")) || File.Exists(Path.Combine(repo, "pytest.ini")))
+        {
+            found.Add(("Python tests", "python -m pytest", true));
+        }
+
+        return found;
+    }
+}

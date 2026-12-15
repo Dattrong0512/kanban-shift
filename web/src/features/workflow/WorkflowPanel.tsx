@@ -17,6 +17,7 @@ import {
 } from '../../lib/workflow'
 import { AcEditor } from './AcEditor'
 import { WorkflowBadge } from './WorkflowBadge'
+import { VerificationSettings } from './VerificationSettings'
 import { WorkflowResults } from './WorkflowResults'
 
 export const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
@@ -29,7 +30,9 @@ const REASON_TEXT: Record<string, string> = {
   stepFailed: 'The step failed.',
   providerUnavailable: 'The agent is not available. Check Settings → Providers.',
   ticketBusy: 'Another agent session is active on this ticket. End it in the Chat tab, then retry.',
-  notImplemented: 'Verification is not set up yet.',
+  noVerificationCommands: 'No approved verification commands. Approve or add one below, then retry.',
+  verificationError: 'A verification command could not run or timed out.',
+  verificationStale: 'Files changed while the tests ran. Run them again.',
   cancelled: 'The step was stopped.',
   appRestarted: 'KanbanShift was closed while this step was running.',
 }
@@ -134,6 +137,9 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
           {can('confirmAc') && workflow.acceptanceCriteria && (
             <AcEditor key={workflow.acceptanceCriteria.ticketVersion} initial={workflow.acceptanceCriteria.items.map((a) => a.text)} busy={busy}
               onConfirm={(items) => run(() => confirmAc(ticketId, items))} />
+          )}
+          {(workflow.column === 'testing' || workflow.column === 'codeReview' || workflow.column === 'done') && (
+            <VerificationSettings projectId={projectId} open={workflow.reason === 'noVerificationCommands'} />
           )}
           <Rework busy={busy} onSend={(scope, text) => run(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))} />
           <WorkflowResults workflow={workflow} />
