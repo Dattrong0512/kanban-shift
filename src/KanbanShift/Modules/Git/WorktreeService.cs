@@ -88,6 +88,11 @@ internal sealed partial class WorktreeService(GitService git)
             : request.BaseBranch.Trim();
 
         var problems = new List<string>();
+        if (baseBranch.StartsWith('-') || baseBranch.Length > 250)
+        {
+            throw new GitOperationException("invalid_ref", "Choose a valid base branch.");
+        }
+
         var baseExists = await GitRunner
             .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", baseBranch + "^{commit}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
@@ -132,7 +137,7 @@ internal sealed partial class WorktreeService(GitService git)
 
                 commands.Add(existing is not null
                     ? $"git worktree add \"{path}\" {branch}"
-                    : $"git worktree add -b {branch} \"{path}\" {baseBranch}");
+                    : $"git worktree add -b {branch} --no-track \"{path}\" {baseBranch}");
             }
         }
         else
@@ -150,7 +155,7 @@ internal sealed partial class WorktreeService(GitService git)
                 problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
             }
 
-            commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} {baseBranch}");
+            commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} --no-track {baseBranch}");
         }
 
         return new WorkspacePreview(branch, path, request.Mode, baseBranch, existing is not null, pathExists, checkedOutAt, canReuse,
@@ -183,7 +188,7 @@ internal sealed partial class WorktreeService(GitService git)
 
             string[] args = preview.BranchExists
                 ? ["worktree", "add", preview.Path, preview.Branch]
-                : ["worktree", "add", "-b", preview.Branch, preview.Path, preview.BaseBranch];
+                : ["worktree", "add", "-b", preview.Branch, "--no-track", preview.Path, preview.BaseBranch];
 
             await GitRunner.RunCheckedAsync(repo, args, "worktree_failed", GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
         }
@@ -191,7 +196,7 @@ internal sealed partial class WorktreeService(GitService git)
         {
             string[] args = preview.BranchExists
                 ? ["switch", preview.Branch]
-                : ["switch", "--create", preview.Branch, preview.BaseBranch];
+                : ["switch", "--create", preview.Branch, "--no-track", preview.BaseBranch];
 
             await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
         }

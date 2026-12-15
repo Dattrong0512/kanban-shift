@@ -11,6 +11,23 @@ public class WorktreeTests
     private static WorkspaceRequest Ticket(WorkspaceMode mode = WorkspaceMode.Worktree, bool reuse = false) =>
         new("PROJ-102", "Sửa lỗi đăng nhập", mode, null, reuse);
 
+    [Theory]
+    [InlineData(WorkspaceMode.Worktree)]
+    [InlineData(WorkspaceMode.LocalBranch)]
+    public async Task Remote_base_is_used_without_setting_a_push_target(WorkspaceMode mode)
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.PushFromOtherCloneAsync("remote.txt", "only upstream");
+        await repo.GitAsync("fetch", "-q", "origin", "main:refs/remotes/origin/develop");
+        var request = Ticket(mode) with { BaseBranch = "origin/develop" };
+        var created = await Service().CreateAsync(repo.Path, Path.Combine(repo.Root, "wt"), "project", request);
+
+        Assert.Equal("only upstream", File.ReadAllText(Path.Combine(created.Path, "remote.txt")));
+        var status = await new GitService(new SecretRedactor()).GetStatusAsync(created.Path);
+        Assert.Equal(created.Branch, status.Branch);
+        Assert.Null(status.Upstream);
+    }
+
     [Fact]
     public async Task Preview_uses_the_vietnamese_slug_and_ticket_folder_without_creating_anything()
     {

@@ -76,6 +76,37 @@ function stub(current: () => Workflow, bodies: Record<string, unknown>, preview:
 }
 
 describe('WorkflowPanel', () => {
+  it('fetches remote branches and uses the selected base in both preview and Start', async () => {
+    let fetched = false
+    const bodies: Record<string, { baseBranch?: string }> = {}
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/providers')) {
+        return json([claude])
+      }
+      if (url.endsWith('/fetch')) {
+        fetched = true
+        return json({})
+      }
+      if (url.endsWith('/branches')) {
+        return json({ local: [], remote: fetched ? [{ name: 'origin/develop' }] : [] })
+      }
+      if (init.body) {
+        bodies[url] = JSON.parse(String(init.body))
+      }
+      return json(url.endsWith('/preview') ? { ...startPreview(), baseBranch: bodies[url]?.baseBranch ?? 'main' } : workflow())
+    }))
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Fetch branches' }))
+    await screen.findByRole('option', { name: 'origin/develop' })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Remote base branch' }), { target: { value: 'origin/develop' } })
+    const start = screen.getByRole('button', { name: /Start ticket/ })
+    expect(start).toBeDisabled()
+    await waitFor(() => expect(start).toBeEnabled())
+    expect(bodies['/api/tickets/t1/workflow/start/preview']?.baseBranch).toBe('origin/develop')
+    fireEvent.click(start)
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start']?.baseBranch).toBe('origin/develop'))
+  })
+
   it('previews the branch and folder, and blocks Start while there is a problem', async () => {
     const bodies: Record<string, unknown> = {}
     let problems: string[] = []
@@ -102,6 +133,7 @@ describe('WorkflowPanel', () => {
 
     const start = await screen.findByRole('button', { name: /Start ticket/ })
     await waitFor(() => expect(screen.getByRole('combobox', { name: /Code agent/ })).toHaveValue('claudeCode'))
+    await waitFor(() => expect(start).toBeEnabled())
     w = workflow({ column: 'explain', substate: 'running', branch: 'PROJ-1-sign-in', workspaceMode: 'worktree', allowedActions: ['cancel', 'changeCode', 'changeScope'] })
     fireEvent.click(start)
 

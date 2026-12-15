@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { AlertTriangle, FastForward, Loader2, Play, RotateCcw, Square, XCircle } from 'lucide-react'
+import { gitBranches, gitFetch, type BranchList } from '../../lib/git'
 import { ApiError } from '../../lib/api'
 import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
@@ -152,7 +153,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
       </header>
 
       {workflow.column === 'backlog' ? (
-        <StartForm ticketId={ticketId} busy={busy} onStart={(body) => run(() => startTicket(ticketId, body))} />
+        <StartForm projectId={projectId} ticketId={ticketId} busy={busy} onStart={(body) => run(() => startTicket(ticketId, body))} />
       ) : (
         <>
           {can('answer') && pendingQuestions && (
@@ -236,10 +237,32 @@ function MoveBack({ workflow, busy, onMove }: { workflow: Workflow; busy: boolea
   )
 }
 
-function StartForm({ ticketId, busy, onStart }: { ticketId: string; busy: boolean; onStart: (body: Parameters<typeof startTicket>[1]) => Promise<boolean> }) {
+function StartForm({ projectId, ticketId, busy, onStart }: { projectId: string; ticketId: string; busy: boolean; onStart: (body: Parameters<typeof startTicket>[1]) => Promise<boolean> }) {
   const [providers, setProviders] = useState<ProviderStatus[]>([])
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
   const [baseBranch, setBaseBranch] = useState('')
+  const [branches, setBranches] = useState<BranchList | null>(null)
+  const [fetching, setFetching] = useState(false)
+  const [branchError, setBranchError] = useState<string | null>(null)
+
+  useEffect(() => {
+    gitBranches(projectId).then(setBranches).catch(() => setBranchError('Could not list branches. Enter a base ref or fetch again.'))
+  }, [projectId])
+
+  const fetchBranches = async () => {
+    setFetching(true)
+    setBranchError(null)
+    setPreview(null)
+    try {
+      await gitFetch(projectId)
+      setBranches(await gitBranches(projectId))
+    } catch (e) {
+      setBranchError(e instanceof Error ? e.message : 'Fetch failed.')
+    } finally {
+      setFetching(false)
+    }
+  }
+
   const [reuse, setReuse] = useState(false)
   const [code, setCode] = useState<ProviderKind | ''>('')
   const [review, setReview] = useState<ProviderKind | ''>('')
@@ -247,10 +270,16 @@ function StartForm({ ticketId, busy, onStart }: { ticketId: string; busy: boolea
   const [previewError, setPreviewError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (fetching) {
+      return
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => {
       previewStart(ticketId, { workspaceMode: mode, baseBranch: baseBranch.trim() || undefined, reuseExisting: reuse }, controller.signal)
         .then((p) => {
+          if (controller.signal.aborted) {
+            return
+          }
           setPreview(p)
           setPreviewError(null)
         })
@@ -268,7 +297,7 @@ function StartForm({ ticketId, busy, onStart }: { ticketId: string; busy: boolea
       clearTimeout(timer)
       controller.abort()
     }
-  }, [ticketId, mode, baseBranch, reuse])
+  }, [ticketId, mode, baseBranch, reuse, fetching])
 
   const problems = previewError ? [previewError] : (preview?.problems ?? [])
 
@@ -284,7 +313,7 @@ function StartForm({ ticketId, busy, onStart }: { ticketId: string; busy: boolea
   const submit = (e: FormEvent) => {
     e.preventDefault()
 
-    if (!code) {
+    if (!code || !preview || problems.length || fetching || busy) {
       return
     }
 
@@ -303,18 +332,48 @@ function StartForm({ ticketId, busy, onStart }: { ticketId: string; busy: boolea
       <fieldset className="flex flex-col gap-1.5">
         <legend className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Workspace</legend>
         <label className="flex items-center gap-2">
-          <input type="radio" name="mode" checked={mode === 'worktree'} onChange={() => setMode('worktree')} /> Separate worktree (recommended)
+          <input type="radio" name="mode" checked={mode === 'worktree'} onChange={() => {
+            setPreview(null)
+            setMode('worktree')
+          }} /> Separate worktree (recommended)
         </label>
         <label className="flex items-center gap-2">
-          <input type="radio" name="mode" checked={mode === 'localBranch'} onChange={() => setMode('localBranch')} /> Branch in my checkout
+          <input type="radio" name="mode" checked={mode === 'localBranch'} onChange={() => {
+            setPreview(null)
+            setMode('localBranch')
+          }} /> Branch in my checkout
         </label>
         {mode === 'localBranch' && <p className="text-[12px] text-warning">The agent will write directly into your working folder.</p>}
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-muted-foreground">Base branch (empty = default branch)</span>
-          <input value={baseBranch} onChange={(e) => setBaseBranch(e.target.value)} className="h-8 rounded-card border border-border bg-background px-2 font-mono text-[12px]" />
+          <input list="ticket-base-refs" value={baseBranch} onChange={(e) => {
+            setPreview(null)
+            setBaseBranch(e.target.value)
+          }} className="h-8 rounded-card border border-border bg-background px-2 font-mono text-[12px]" />
         </label>
+        <datalist id="ticket-base-refs">
+          {branches?.local?.map((b) => <option key={b.name} value={b.name} />)}
+        </datalist>
+        <div className="flex items-center gap-2">
+          <select aria-label="Remote base branch" className="h-8 min-w-0 flex-1 rounded-card border border-border bg-background px-2"
+            value={branches?.remote?.some((b) => b.name === baseBranch) ? baseBranch : ''}
+            onChange={(e) => {
+              setPreview(null)
+              setBaseBranch(e.target.value)
+            }}>
+            <option value="">Choose a remote base…</option>
+            {branches?.remote?.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+          </select>
+          <button type="button" className="h-8 rounded-card border border-border px-2" disabled={fetching || busy} onClick={() => void fetchBranches()}>
+            {fetching ? 'Fetching…' : 'Fetch branches'}
+          </button>
+        </div>
+        {branchError && <p role="alert" className="text-danger">{branchError}</p>}
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={reuse} onChange={(e) => setReuse(e.target.checked)} /> Reuse an existing branch/worktree for this ticket
+          <input type="checkbox" checked={reuse} onChange={(e) => {
+            setPreview(null)
+            setReuse(e.target.checked)
+          }} /> Reuse an existing branch/worktree for this ticket
         </label>
       </fieldset>
       <section aria-label="Workspace preview" className="flex flex-col gap-1 rounded-card border border-border p-2 text-[12px]">
@@ -376,7 +435,7 @@ function StartForm({ ticketId, busy, onStart }: { ticketId: string; busy: boolea
       </fieldset>
       <button
         type="submit"
-        disabled={busy || !code || problems.length > 0}
+        disabled={busy || !code || !preview || fetching || problems.length > 0}
         className="inline-flex h-8 items-center justify-center gap-1.5 rounded-card bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
       >
         {busy ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-3.5" />}
