@@ -40,7 +40,10 @@ jobs:
           npm run lint
           npm run test -- --run
           npm run build
+          npx playwright install --only-shell chromium
       - name: .NET — build & test
+        env:
+          KANBANSHIFT_E2E: "1"
         run: |
           dotnet format whitespace kanban-shift.slnx --verify-no-changes
           dotnet restore kanban-shift.slnx --locked-mode

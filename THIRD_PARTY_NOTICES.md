@@ -24,5 +24,6 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 Full license texts are reproduced in the release package under `licenses/`.
 
 ## Build & test only (not shipped)
+Playwright and playwright-core 1.66.0 (Microsoft, Apache-2.0), used with a separately installed Chromium headless shell for browser tests.
 Vite, TypeScript, ESLint, typescript-eslint, Vitest, jsdom, Testing Library, xUnit v3 — MIT / Apache-2.0 / BSD.
 The npm production license check runs in CI (`license-checker-rseidelsohn --onlyAllow …`).

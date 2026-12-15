@@ -49,8 +49,10 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "prerelease=$($version.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
       - name: Test
+        env:
+          KANBANSHIFT_E2E: "1"
         run: |
-          cd web && npm ci && npm run lint && npm run test -- --run && cd ..
+          cd web && npm ci && npm run lint && npm run test -- --run && npm run build && npx playwright install --only-shell chromium && cd ..
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet test --solution kanban-shift.slnx -c Release --no-restore
           cd packaging/npm && npm test
