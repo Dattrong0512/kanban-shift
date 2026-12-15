@@ -448,11 +448,11 @@ Event có giá trị audit/recovery (status change, step, review, verification, 
 ## 14. Jira / Atlassian MCP & Agent MCP Proxy
 
 - **McpHub:** quản lý kết nối Streamable HTTP tới `https://mcp.atlassian.com/v2/mcp` (OAuth 2.1 qua browser — redirect về `http://127.0.0.1:<port>/oauth/callback`; hoặc API token nếu org cho phép), token **và DCR client** trong Credential Manager (`ITokenCache`), refresh do SDK/KanbanShift xử lý; **một `McpClient` dùng lâu dài cho mỗi site** + token bucket chung đọc `X-Ratelimit-*` (đã xác minh — [báo cáo](poc/atlassian-mcp.md)) — **chỉ** cho credential Atlassian của KanbanShift (khác D5 vốn nói về subscription của AI provider).
-- **JiraMcpAdapter:** `searchJiraIssuesUsingJql` (`nextPageToken`), `getJiraIssue` view `evidence` + `fields` tường minh (custom field ánh xạ tên → id), `listJiraIssueComments`, `executeRead listJiraIssueChangelogs`; batch `key in (...) AND updated >= …` (**đã xác minh**); field vắng mặt = rỗng; `updated` chỉ chính xác đến phút nên watermark lùi 1 phút và khử trùng lặp bằng hash nội dung; map `{statusCode}` → `JiraError`; rate-limit/backoff; cache TTL + invalidation theo hash nội dung. Ghi ngược lên Jira chỉ qua `executeWrite` do backend gọi sau khi người dùng xác nhận.
+- **JiraMcpAdapter:** `searchJiraIssuesUsingJql` (`nextPageToken`), `getJiraIssue` view `evidence` + `fields` tường minh (custom field ánh xạ tên → id), `listJiraIssueComments`, `executeRead listJiraIssueChangelogs`; batch `key in (...) AND updated >= …` (**đã xác minh**); field vắng mặt = rỗng; `updated` chỉ chính xác đến phút nên watermark lùi 1 phút và khử trùng lặp bằng hash nội dung; map `{statusCode}` → `JiraError`; rate-limit/backoff; cache TTL + invalidation theo hash nội dung.
 - **AC parser (D30):** custom field hoặc heading; bullet/checklist/numbered/Given-When-Then; normalize + hash; matching qua versions.
 - **ADF/HTML → Markdown** sanitize; nội dung lưu như untrusted.
 - **Agent MCP Proxy (D14):** endpoint `/mcp/agent` dùng `ModelContextProtocol.AspNetCore`; bearer token ngẫu nhiên theo session (in-memory, hết hạn khi session kết thúc); tool công bố = allowlist read-only của Atlassian **theo tên tool và tên operation `executeRead`** (luôn ẩn `discover`, `executeWrite`, `executeDestructive`, `search`; tool mới mặc định bị chặn; ép view `compact`/`evidence`, cắt output) + tool nội bộ `kanbanshift_get_ticket_context`, `kanbanshift_get_plan`, `kanbanshift_get_findings`, `kanbanshift_get_test_output`; mọi call log + redact + cache + source reference; **không có write tool**.
-- **Write-back lên Jira** (comment, status sync): chỉ qua UI, luôn xác nhận.
+- Jira/Confluence chỉ đọc ở cả gateway, UI và MCP Proxy.
 
 ---
 

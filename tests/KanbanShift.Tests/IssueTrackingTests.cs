@@ -11,6 +11,21 @@ namespace KanbanShift.Tests;
 
 public class IssueTrackingTests
 {
+    [Theory]
+    [InlineData("executeWrite")]
+    [InlineData("executeDestructive")]
+    [InlineData("addCommentToJiraIssue")]
+    [InlineData("transitionJiraIssue")]
+    public async Task Gateway_rejects_mutations_before_contacting_Atlassian(string tool)
+    {
+        await using var ctx = await SetupAsync();
+        var gateway = ctx.F.App.Services.GetRequiredService<JiraGateway>();
+        var auth = new JiraAuth("unconnected", JiraAuthKind.Oauth, null);
+        var error = await Assert.ThrowsAsync<JiraException>(() =>
+            gateway.CallAsync(auth, tool, new Dictionary<string, object?>(), CancellationToken.None));
+        Assert.Equal("read_only", error.Code);
+    }
+
     internal sealed record Ctx(HostFixture F, FakeAtlassianMcp Fake, string Cookie, string Csrf) : IAsyncDisposable
     {
         public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null)

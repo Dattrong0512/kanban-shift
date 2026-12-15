@@ -100,6 +100,13 @@ internal sealed class JiraGateway : IAsyncDisposable
 
     public async Task<JiraToolResult> CallAsync(JiraAuth auth, string tool, IReadOnlyDictionary<string, object?> arguments, CancellationToken ct)
     {
+        // Enforce read-only access even for an API token with broader permissions.
+        if (tool is not ("getAccessibleAtlassianResources" or "atlassianUserInfo" or "searchJiraIssuesUsingJql" or "getJiraIssue"
+            or "listJiraIssueComments" or "getConfluenceContent" or "searchConfluence" or "executeRead"))
+        {
+            throw new JiraException("read_only", "KanbanShift only reads Jira and Confluence.", 403);
+        }
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(_options.CallTimeout);
         var client = await GetClientAsync(auth, cts.Token).ConfigureAwait(false);

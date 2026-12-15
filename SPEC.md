@@ -152,13 +152,13 @@ Phase chỉ xác định thứ tự triển khai, không loại bỏ tính năng
 - Shared MCP Client tái sử dụng cho MCP server khác. `IIssueTrackerAdapter` với `JiraMcpAdapter` là implementation đầu tiên.
 - Backend gọi trực tiếp MCP tools cho import, refresh, Ticket Watcher — không gọi AI cho sync. AI Agent chỉ gọi MCP tools khi cần context (ticket, AC, Confluence, linked issues, subtasks, related tickets, comments, requirement conflicts) trong Explain, Plan, Implement, Review.
 - Lazy tool discovery; không inject mọi tool schema vào prompt; cache có TTL + invalidation; không fetch lại tài liệu không đổi; chỉ đưa phần cần thiết của Confluence vào context.
-- MCP config riêng theo project; read-only mặc định; allowlist tools, enforce ở backend; mọi write cần người dùng xác nhận; Jira/Confluence là untrusted data; không expose credential cho agent; lưu source reference cho requirements.
+- Jira và Confluence chỉ đọc. Backend giới hạn tool theo allowlist. Dữ liệu không đáng tin cậy, không chuyển credential cho agent và luôn lưu nguồn yêu cầu.
 - **Không** có Jira REST adapter song song trong Phase 1; chỉ bổ sung REST nếu MCP thiếu capability cho sync/Ticket Watcher. Không Python, Docker, uvx hoặc Node sidecar.
 - **PoC — đã xác minh** ([docs/poc/atlassian-mcp.md](docs/poc/atlassian-mcp.md)):
   - Server `atlassian-mcp-server`, protocol `2026-07-28`, 19 tools.
   - **OAuth 2.1 + Dynamic Client Registration + PKCE S256** chạy được bằng `ModelContextProtocol.Core` (`ClientOAuthOptions`). Redirect loopback `http://127.0.0.1:<port ngẫu nhiên>/oauth/callback` mở trình duyệt hệ thống; người dùng tự đăng nhập. Không cần client_id đăng ký sẵn.
   - Lưu **cả token lẫn DCR client** trong Credential Manager (qua `ITokenCache`). Disconnect xóa cả hai. Kết nối lại bằng token cache mất ~0.6s.
-  - **Scope tối thiểu Phase 1 (chỉ đọc):** `read:me read:account offline_access read:jira:agent-interface search:jira:agent-interface read:confluence:agent-interface search:confluence:agent-interface`. Write scope chỉ xin bổ sung (incremental consent) khi người dùng bật Jira write.
+  - **Scope tối thiểu Phase 1 (chỉ đọc):** `read:me read:account offline_access read:jira:agent-interface search:jira:agent-interface read:confluence:agent-interface search:confluence:agent-interface`.
   - Khi có nhiều site, chọn site qua `getAccessibleAtlassianResources` và lưu `cloudId` theo project.
   - **Tool dùng cho sync:**
     - `searchJiraIssuesUsingJql`: phân trang `nextPageToken`/`isLast`, tối đa 100 kết quả/trang.
@@ -171,8 +171,8 @@ Phase chỉ xác định thứ tự triển khai, không loại bỏ tính năng
   - **Rate limit:** header `X-Ratelimit-Limit` (100), `-Remaining`, `-Reset` (epoch); cửa sổ ≤60s.
     - Backend giữ **một `McpClient` dùng lâu dài cho mỗi site** và một **token bucket dùng chung** cho import, Watcher và Proxy.
     - Khi `Remaining` thấp hoặc gặp `429`/`Retry-After`, hoãn Watcher trước; thao tác do người dùng kích hoạt được ưu tiên.
-  - **Chưa kiểm chứng, theo dõi ở M-Jira:** refresh token khi hết hạn, luồng API token, xác nhận server từ chối ghi khi chỉ có read scope (PoC không gọi tool ghi).
-- **Ghi ngược lên Jira** (publish comment/summary, chuyển trạng thái) chỉ do **backend** thực hiện qua `executeWrite`, sau khi người dùng xác nhận trong UI. Agent không bao giờ được gọi tool ghi. **`executeDestructive` không bao giờ được dùng.**
+  - **Chưa kiểm chứng, theo dõi ở M-Jira:** refresh token khi hết hạn, luồng API token.
+- KanbanShift không yêu cầu quyền ghi, thêm bình luận hay đổi trạng thái Jira. Mọi thay đổi workflow và tài liệu chỉ lưu cục bộ.
 
 ### D14. KanbanShift MCP Proxy cho AI Agent
 
@@ -185,7 +185,7 @@ Phase chỉ xác định thứ tự triển khai, không loại bỏ tính năng
     - **Luôn ẩn:** `discover` (mở ra hơn 127 operation), `executeWrite`, `executeDestructive`, `search` (Rovo, tốn credit), các tool Beta (people/work/graph/Loom).
     - Tool mới xuất hiện phía server **mặc định bị chặn**.
   - Proxy **ép view `compact`/`evidence`** và cắt output vượt ngưỡng để giới hạn token; output được bọc thành khối dữ liệu không tin cậy.
-  - **Tool ghi không bao giờ được công bố cho agent.** Ghi ngược lên Jira chỉ qua UI KanbanShift, luôn có xác nhận người dùng.
+- Không cung cấp tool ghi cho agent hoặc giao diện.
 - Khi spawn agent, sinh MCP config tạm chỉ trỏ tới proxy và **tắt MCP global của người dùng** (Claude Code: `--mcp-config <json> --strict-mcp-config` — **đã xác minh**, `mcp_status` chỉ liệt kê server proxy; Codex: **không có strict mode ở home mặc định** — override `mcp_servers` chỉ gộp thêm; proxy được khai báo trong `config.toml` của `CODEX_HOME` riêng (D5), header bearer theo session — **đã xác minh** chỉ còn server `kanbanshift`).
 - Phase 2: project-specific MCP servers cũng đi qua proxy này.
 
@@ -408,7 +408,7 @@ kanban-shift/
 - **AC là điều kiện nghiệm thu** mà AI phải đáp ứng để ticket được chuyển sang Done (nền tảng của gate D11).
 - **Ưu tiên lấy trực tiếp từ Jira, tách xác định, không LLM call:** nguồn AC cấu hình theo project — một custom field cụ thể (chọn theo **tên hiển thị** từ `customFields` của view `evidence` — MCP trả về ánh xạ tên → `{id, value}`; lưu bằng **`id`** vì tên có thể đổi) **hoặc** một heading trong description (mặc định khớp `Acceptance Criteria`, `AC`, `Tiêu chí chấp nhận`). Mỗi bullet / checklist item / mục đánh số / khối Given-When-Then là một AC.
 - **ID ổn định qua ticket versions:** mỗi AC có `AC-<n>` + normalized content hash. Version mới: hash trùng → giữ ID; khác nhỏ cùng vị trí → `modified`, giữ ID, lưu diff; mới hoàn toàn → ID mới tiếp theo (**không tái sử dụng ID**); bị xóa → `removed`.
-- **Jira thiếu AC:** bước **Explain** đề xuất danh sách AC trong structured output → ticket `AwaitingUser` → người dùng sửa và **xác nhận** trong UI. AC loại này gắn nhãn "KanbanShift-defined", không ghi ngược lên Jira trừ khi người dùng chủ động publish (có xác nhận).
+- **Jira thiếu AC:** bước **Explain** đề xuất danh sách AC trong structured output → ticket `AwaitingUser` → người dùng sửa và **xác nhận** trong UI. AC loại này gắn nhãn "KanbanShift-defined", không ghi ngược lên Jira.
 - **Không có AC đã xác nhận → không vào Plan.**
 - Comment không phải nguồn AC (nhất quán D23); agent vẫn đọc comment qua MCP để lấy context.
 
@@ -1035,7 +1035,7 @@ Các tính năng:
 - Import ticket vào Kanban Board.
 - Refresh ticket information.
 - Đồng bộ trạng thái khi được cấu hình.
-- Publish summary hoặc comment trở lại Jira khi được cho phép (backend gọi `executeWrite` sau khi người dùng xác nhận, xin write scope bổ sung lần đầu — D13).
+- AC, plan và kết quả review chỉ lưu cục bộ.
 
 Jira integration phải được thiết kế dưới dạng adapter để có thể hỗ trợ GitHub Issues, Linear hoặc Azure DevOps trong tương lai.
 

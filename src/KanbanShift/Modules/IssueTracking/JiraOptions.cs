@@ -5,7 +5,7 @@ public sealed class JiraOptions
 {
     public Uri Endpoint { get; init; } = new("https://mcp.atlassian.com/v2/mcp");
 
-    /// <summary>Read-only scopes (D14). Write scopes are requested later by incremental consent, never here.</summary>
+    /// <summary>Read-only scopes. KanbanShift never requests write access.</summary>
     public IReadOnlyList<string> Scopes { get; init; } =
     [
         "read:me",
