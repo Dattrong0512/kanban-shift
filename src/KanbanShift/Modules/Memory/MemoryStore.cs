@@ -13,7 +13,7 @@ using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Modules.Memory;
 
-internal sealed partial class MemoryStore(SqliteDatabase db, SecretRedactor redactor, TimeProvider time) : IMemory, IEventHandler
+internal sealed partial class MemoryStore(MemoryVectors vectors, SqliteDatabase db, SecretRedactor redactor, TimeProvider time) : IMemory, IEventHandler
 {
     [GeneratedRegex(@"[\p{L}\p{N}]+")]
     private static partial Regex Words();
@@ -174,7 +174,29 @@ internal sealed partial class MemoryStore(SqliteDatabase db, SecretRedactor reda
             WHERE project_id=@project AND (@verified=0 OR state='verified') AND merged_into IS NULL
             {(search ? "AND memory_fts MATCH @match ORDER BY rank," : "ORDER BY")} m.updated_at DESC,m.rowid DESC LIMIT 100
             """, new { project, verified, match }, cancellationToken: ct)).ConfigureAwait(false);
-        return rows.ToList();
+        var lexical = rows.ToList();
+        if (!search)
+        {
+            return lexical;
+        }
+
+        var semantic = await vectors.FindAsync(project, query!, ct).ConfigureAwait(false);
+        return Fuse(lexical, semantic);
+    }
+
+    internal static List<MemoryItem> Fuse(List<MemoryItem> lexical, List<MemoryItem> semantic)
+    {
+        var scores = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var list in new[] { lexical, semantic })
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                var id = list[i].Id;
+                scores[id] = scores.GetValueOrDefault(id) + 1.0 / (61 + i);
+            }
+        }
+
+        return [.. lexical.Concat(semantic).DistinctBy(m => m.Id).OrderByDescending(m => scores[m.Id]).Take(100)];
     }
 
     public async Task<IReadOnlyList<string>> RecallAsync(string projectId, string query, CancellationToken ct = default)

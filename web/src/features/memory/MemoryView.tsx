@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Archive, BookOpen, CheckCircle2, GitMerge, PencilLine, Search, XCircle } from 'lucide-react'
 import { api } from '../../lib/api'
+import { EmbeddingSettings } from './EmbeddingSettings'
 
 interface Entry {
   id: string
@@ -72,6 +73,7 @@ export function MemoryView({ projectId }: { projectId: string }) {
       <div className="mx-auto flex max-w-3xl flex-col gap-3">
         <h1 className="flex items-center gap-2 text-[18px] font-semibold"><BookOpen size={18} /> Project memory</h1>
         <p className="text-muted-foreground">Only verified entries can appear in a workflow brief. Edits require verification again.</p>
+        <EmbeddingSettings path={path} refresh={refresh} />
         <label className="flex items-center gap-2"><Search size={16} />
           <input aria-label="Search memory" className={field + ' flex-1'} placeholder="Search project knowledge…" value={query} onChange={(e) => setQuery(e.target.value)} />
           <button className={button} onClick={refresh}>Refresh</button>

@@ -13,6 +13,7 @@ public sealed class MemoryModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)
     {
+        services.AddSingleton<MemoryVectors>();
         services.AddSingleton<MemoryStore>();
         services.AddSingleton<IMemory>(sp => sp.GetRequiredService<MemoryStore>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<MemoryStore>());
@@ -21,6 +22,24 @@ public sealed class MemoryModule : IAppModule
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
         var group = api.MapGroup("/projects/{projectId}/memory");
+        group.MapGet("/embeddings", (string projectId, MemoryVectors vectors, CancellationToken ct) => vectors.ProfileAsync(projectId, ct));
+        group.MapPut("/embeddings", async (string projectId, VectorRequest request, IProjectsFacade projects, MemoryVectors vectors, CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return Results.NotFound();
+            }
+
+            try
+            {
+                await vectors.ConfigureAsync(projectId, request, ct).ConfigureAwait(false);
+                return Results.Ok(await vectors.ProfileAsync(projectId, ct).ConfigureAwait(false));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or ArgumentException)
+            {
+                return Results.Json(new { error = "Embedding setup failed. Check the endpoint, disk space and download integrity." }, statusCode: 400);
+            }
+        });
         group.MapGet("", async (string projectId, string? q, MemoryStore store, CancellationToken ct) =>
             Results.Ok(await store.ListAsync(projectId, q, false, ct).ConfigureAwait(false)));
         group.MapPost("", async (string projectId, MemoryChange change, MemoryStore store, IProjectsFacade projects, CancellationToken ct) =>

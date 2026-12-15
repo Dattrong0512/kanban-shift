@@ -44,6 +44,20 @@
     <EmbeddedResource Include="Infrastructure\Migrations\*.sql" LogicalName="Migrations/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <Target Name="EmbedVectorExtension" BeforeTargets="PrepareForBuild" DependsOnTargets="BuildWeb">
+    <PropertyGroup>
+      <VectorLibrary>$(WebDir)\node_modules\sqlite-vec-windows-x64\vec0.dll</VectorLibrary>
+    </PropertyGroup>
+    <Exec Condition="!Exists('$(VectorLibrary)')" Command="npm ci --no-audit --no-fund" WorkingDirectory="$(WebDir)" />
+    <GetFileHash Files="$(VectorLibrary)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="VectorHash" />
+    </GetFileHash>
+    <Error Condition="'$(VectorHash)' != 'FCF98662A7AD9DCE394B96A88F91032047823831B951C76636787C312A6476E6'" Text="Invalid sqlite-vec digest" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(VectorLibrary)" LogicalName="native/vec0.dll" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="VerifyNativeSqlite" AfterTargets="ResolvePackageAssets">
     <ItemGroup>
       <SqliteNative Include="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' == 'e_sqlite3.dll'" />

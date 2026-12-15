@@ -93,12 +93,12 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 
 ## Phase 2 — Complete MVP
 
-- [ ] **PoC-Embedding** (D22): Model2Vec `potion-multilingual-128m` trong C# (native lookup + pooling hoặc ONNX Runtime), tokenizer compatibility, INT8, chất lượng retrieval Việt/Anh/cross-language/thuật ngữ, dedup, cold-start, throughput, RAM peak/idle, disk size, license; baseline Multilingual-E5-small INT8.
-- [ ] Embedding providers: Local (mặc định, tải theo yêu cầu, pin revision + SHA-256, lazy load/unload), OpenAI-compatible, None; fallback FTS5, không fallback sang paid API.
-- [ ] Memory pipeline: normalize → hash → exact dup → semantic candidates → link/version; provenance; zero LLM call bổ sung.
+- [ ] [PoC-Embedding](docs/poc/memory.md) — Model2Vec F32, so sánh tokenizer và thử INT8. Còn benchmark E5, RAM và đánh giá tập lớn.
+- [x] Embeddings theo project. Mặc định chỉ FTS đến khi chọn tải Model2Vec hoặc bật API tương thích OpenAI. Key lưu trong Windows Credential Manager, không tự chuyển sang API trả phí.
+- [ ] Memory pipeline đã có hash, dedup chính xác, version, nguồn, xác minh thủ công. Còn gợi ý liên kết semantic.
 - [x] Tìm kiếm FTS5 trên nội dung gốc và VietFold. Chỉ đưa mục đã xác minh vào brief theo ngân sách.
-- [ ] sqlite-vec lazy-load theo connection cần vector, kiểm SHA-256, `EnableExtensions(false)` sau khi load.
-- [ ] Hybrid search: FTS5 + sqlite-vec + RRF, metadata/project/version filtering, context budget.
+- [x] sqlite-vec 0.1.9 nhúng, kiểm SHA-256 lúc build và khi nạp trên kết nối đọc riêng, tắt quyền load extension sau khi nạp.
+- [x] Hybrid search ghép FTS5 và sqlite-vec bằng RRF, chỉ đưa nội dung đã xác minh của project và đúng hash vào brief giới hạn.
 - [x] Project Memory — thêm, xác minh, sửa, gộp nguồn và lưu trữ theo project, có lịch sử revision.
 - [x] Ticket Watcher — scheduler chung, Disabled mặc định, Notify Only, Auto Update, chu kỳ 1–1440 phút (mặc định 5). Giới hạn hiện tại là refresh theo ticket, chưa batch theo watermark.
 - [x] Ticket Version History — so sánh tiêu đề, mô tả, AC, plan, thay đổi code/docs giữa hai bản review thành công. Git tree có thể bị dọn bởi garbage collection, UI báo khi thiếu snapshot.
