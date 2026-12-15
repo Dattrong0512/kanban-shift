@@ -28,7 +28,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] Repository skeleton theo D21 (1 project, Modules/ + Infrastructure/, web/, tests/, docs/), `.gitignore` (mục 17), secret scanning pre-commit/CI.
 - [x] Architecture tests cho ranh giới module; SQL migration runner (`schema_migrations`).
 - [x] License (D19): `LICENSE` Apache-2.0, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md` + `CLAUDE.md`/`AGENTS.md` với luật clean-room Kandev, CI license check NuGet/npm.
-- [ ] Packaging (D31): csproj single-file (không nén, không R2R, không trim), MSBuild target build Vite, embedded frontend + fonts, pin version + SHA-256 native deps, license check, không commit binaries. — **Rà 2026-12-15, đã có:** single-file không nén/R2R/trim, target MSBuild `npm ci && npm run build`, frontend + fonts tự host (`@fontsource`) nhúng làm resource, version pin qua `Directory.Packages.props`/`package-lock.json`, license check npm + NuGet, `.gitignore` chặn binary; publish chỉ 1 file (kiểm trong `package.ps1`). **Còn:** NuGet lock file có content hash (`packages.lock.json` + `RestoreLockedMode`) cho `e_sqlite3`; SHA-256 của `vec0.dll` (M8).
+- [x] Packaging (D31) — single-file Windows x64, Vite và fonts nhúng. NuGet lock file cho cả bốn project, CI và release restore locked, kiểm SHA-256 của e_sqlite3.dll trước khi build. sqlite-vec thuộc M8.
 - [x] `VietFold` dùng chung (D29) + định dạng branch slug tách riêng; test tiếng Việt có dấu/không dấu.
 - [x] Host: ASP.NET Core trên `127.0.0.1`, embedded frontend, app data dir `%LOCALAPPDATA%\KanbanShift\` (D29), startup sequence (mục 15), kiểm tra `LongPathsEnabled`.
 - [x] Local security (D12): bootstrap token → cookie, Host/Origin validation, antiforgery, CSP/headers, Named Mutex + Named Pipe.

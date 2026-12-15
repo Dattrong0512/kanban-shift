@@ -10,6 +10,8 @@
     <TreatWarningsAsErrors Condition="'$(CI)' == 'true'">true</TreatWarningsAsErrors>
     <!-- Windows x64 only (D2). Plain -windows TFM (no version) avoids pulling the ~25 MB WinRT projection assembly. -->
     <Deterministic>true</Deterministic>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
     <Company>KanbanShift contributors</Company>
     <Product>KanbanShift</Product>
     <Copyright>Copyright KanbanShift contributors. Licensed under Apache-2.0.</Copyright>

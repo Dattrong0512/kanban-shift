@@ -44,6 +44,17 @@
     <EmbeddedResource Include="Infrastructure\Migrations\*.sql" LogicalName="Migrations/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <Target Name="VerifyNativeSqlite" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <SqliteNative Include="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' == 'e_sqlite3.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(SqliteNative)' == ''" Text="Missing Windows SQLite native library." />
+    <GetFileHash Files="@(SqliteNative)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="SqliteNativeHash" />
+    </GetFileHash>
+    <Error Condition="'$(SqliteNativeHash)' != '6AD8E149F8CE3ED3716402B4B3A2268EBBDC7B64391B5FAFED747E03BB1B9418'" Text="Unexpected SHA-256 for e_sqlite3.dll." />
+  </Target>
+
   <!-- D31: `dotnet publish` builds the web app first (skip with -p:SkipWeb=true). -->
   <Target Name="BuildWeb" BeforeTargets="BeforeBuild" Condition="'$(_IsPublishing)' == 'true' And '$(SkipWeb)' != 'true'">
     <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(WebDir)" />

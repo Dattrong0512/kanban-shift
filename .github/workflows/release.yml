@@ -51,7 +51,8 @@ jobs:
       - name: Test
         run: |
           cd web && npm ci && npm run lint && npm run test -- --run && cd ..
-          dotnet test --solution kanban-shift.slnx -c Release
+          dotnet restore kanban-shift.slnx --locked-mode
+          dotnet test --solution kanban-shift.slnx -c Release --no-restore
           cd packaging/npm && npm test
       - name: License check (npm production deps)
         working-directory: web
