@@ -33,6 +33,8 @@ public sealed record TicketCardDto(
 /// <summary>AC in a version. State: active (unchanged), added (new in this version), modified, removed.</summary>
 public sealed record AcDto(string Key, string Text, string State);
 
+public sealed record RequirementDto(string Title, string Description, IReadOnlyList<AcDto> Criteria);
+
 public sealed record TicketVersionDto(int Number, string? ChangeSummary, long CreatedAt);
 
 public sealed record TicketDetailDto(
@@ -63,6 +65,8 @@ public sealed record TicketDetailDto(
 /// <summary>Public facade of the Tickets module (D21).</summary>
 public interface ITickets
 {
+    Task<RequirementDto?> VersionAsync(string ticketId, int number, CancellationToken ct = default);
+
     Task<IReadOnlyList<ImportResult>> ImportAsync(string projectId, IReadOnlyList<string> issueKeys, CancellationToken ct = default);
 
     Task<ImportResult?> RefreshAsync(string ticketId, CancellationToken ct = default);

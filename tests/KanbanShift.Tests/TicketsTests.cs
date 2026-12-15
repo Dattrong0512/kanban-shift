@@ -189,6 +189,11 @@ public class TicketsApiTests
         var updated = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh");
         Assert.Equal("updated", updated.GetProperty("outcome").GetString());
         Assert.Equal(2, updated.GetProperty("version").GetInt32());
+        var compare = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/compare?from=1&to=2");
+        Assert.DoesNotContain("Export the audit log", compare.GetProperty("before").GetProperty("requirement").GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Export the audit log", compare.GetProperty("after").GetProperty("requirement").GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.Contains("completed code review", compare.GetProperty("warning").GetString(), StringComparison.Ordinal);
+        await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/compare?from=1&to=999", expected: HttpStatusCode.NotFound);
 
         var v2 = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
         var ac = v2.GetProperty("acceptanceCriteria").EnumerateArray()

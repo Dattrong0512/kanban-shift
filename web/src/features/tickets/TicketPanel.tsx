@@ -4,6 +4,7 @@ import { ApiError } from '../../lib/api'
 import { getTicket, getTicketComments, refreshTicket, removeTicket, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { TICKET_EVENTS } from './useTickets'
+import { CompareVersions } from './CompareVersions'
 import { Markdown } from '../../components/Markdown'
 
 const AC_STATE: Record<AcState, { icon: LucideIcon; label: string; tone: string }> = {
@@ -215,6 +216,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
 
       <section aria-label="Versions" className="p-3">
         <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Versions</h3>
+        {ticket.versions.length > 1 && <CompareVersions key={ticket.version} ticket={ticket} />}
         <ol className="flex flex-col gap-1 text-[12px]">
           {ticket.versions.map((v) => (
             <li key={v.number} className="flex gap-2">

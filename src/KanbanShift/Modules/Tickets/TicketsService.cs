@@ -496,6 +496,24 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             r.Last_Activity_At))];
     }
 
+    private sealed record Snapshot(string Id, string Title, string Description);
+
+    public async Task<RequirementDto?> VersionAsync(string ticketId, int number, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var version = await c.QuerySingleOrDefaultAsync<Snapshot>(new CommandDefinition("""
+            SELECT v.id,v.title,v.description FROM ticket_versions v JOIN tickets t ON v.ticket_id=t.id
+            WHERE v.ticket_id=@ticketId AND v.number=@number AND t.removed_at IS NULL
+            """, new { ticketId, number }, cancellationToken: ct)).ConfigureAwait(false);
+        if (version is null)
+        {
+            return null;
+        }
+
+        var ac = await ReadAcAsync(c, null, version.Id, ct).ConfigureAwait(false);
+        return new RequirementDto(version.Title, version.Description, [.. ac.Where(a => a.State != "removed").Select(a => new AcDto(a.Ac_Key, a.Text, a.State))]);
+    }
+
     public async Task<TicketDetailDto?> GetAsync(string ticketId, CancellationToken ct = default)
     {
         var ticket = await ReadTicketAsync(ticketId, ct).ConfigureAwait(false);

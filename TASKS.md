@@ -101,7 +101,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [ ] Hybrid search: FTS5 + sqlite-vec + RRF, metadata/project/version filtering, context budget.
 - [x] Project Memory — thêm, xác minh, sửa, gộp nguồn và lưu trữ theo project, có lịch sử revision.
 - [ ] Ticket Watcher: scheduler chung, interval cấu hình (mặc định 5 phút), modes Disabled/Notify Only/Auto Update, change detection.
-- [ ] Ticket Version History: snapshots, versions, code diff/doc diff, compare versions UI.
+- [x] Ticket Version History — so sánh tiêu đề, mô tả, AC, plan, thay đổi code/docs giữa hai bản review thành công. Git tree có thể bị dọn bởi garbage collection, UI báo khi thiếu snapshot.
 - [ ] Automatic code/doc update khi requirements đổi, theo guardrails D23: phân loại theo field, comment allowlist/`[REQ]`, auto chỉ đến Plan Review → AwaitingUser → Approve & Implement, debounce 15 phút, giới hạn auto-run/ngày, xếp hàng khi đang bận.
 - [ ] Hook Engine (D25): Global + Repository Hooks, provider-agnostic, order Global → Repository, override/disable, dedup per event, repo hook suggestions + Trust theo content hash (definition + script), blocking/non-blocking, env làm sạch, execution history; đủ 14 hook events.
 - [ ] Project-specific Skills, MCP Servers (qua MCP Proxy D14).

@@ -12,6 +12,8 @@ public interface IWorkspaces
     /// <summary>Uncommitted changes of one file in a ticket workspace (HEAD ↔ working tree).</summary>
     Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default);
 
+    Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default);
+
     Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default);
 
     /// <summary>Working-tree status of a ticket workspace (D26 delivery).</summary>

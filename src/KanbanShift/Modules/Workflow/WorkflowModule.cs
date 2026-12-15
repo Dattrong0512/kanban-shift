@@ -77,6 +77,8 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.AnswerAsync(ticketId, body.Answers, ct)));
         g.MapPut("/reviews/{reviewId}/findings/{findingId}", (string ticketId, string reviewId, string findingId, FindingMarkRequest body,
             WorkflowEngine engine, CancellationToken ct) => Run(() => engine.MarkFindingAsync(ticketId, reviewId, findingId, body.Resolved, ct)));
+        g.MapGet("/compare", (string ticketId, int from, int to, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.CompareAsync(ticketId, from, to, ct)));
         g.MapGet("/git/status", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspaceStatusAsync(ticketId, ct)));
         g.MapGet("/git/publish/preview", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>

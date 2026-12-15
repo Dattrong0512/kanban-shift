@@ -17,6 +17,10 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
     public Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
         Wrap(() => diff.GetFileDiffAsync(workspacePath, mode, baseRef, path, ct));
 
+    public Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default) =>
+        Wrap(() => GitRunner.RunCheckedAsync(workspacePath, ["diff", "--no-ext-diff", "--no-textconv", before, after, "--"],
+            "diff_failed", readOnly: true, ct: ct));
+
     public Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
         Wrap(() => diff.GetSummaryAsync(workspacePath, mode, baseRef, ct));
 
