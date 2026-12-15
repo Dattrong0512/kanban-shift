@@ -21,6 +21,7 @@ public sealed class SessionsModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.TryAddSingleton(new SessionOptions());
+        services.AddSingleton<IHookPolicy, HookPolicy>();
         services.AddSingleton<PermissionRules>();
         services.AddSingleton<WorkspaceLeases>();
         services.AddSingleton<IWorkspaceLeases>(sp => sp.GetRequiredService<WorkspaceLeases>());

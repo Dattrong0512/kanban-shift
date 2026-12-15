@@ -103,8 +103,8 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] Ticket Watcher — scheduler chung, Disabled mặc định, Notify Only, Auto Update, chu kỳ 1–1440 phút (mặc định 5). Giới hạn hiện tại là refresh theo ticket, chưa batch theo watermark.
 - [x] Ticket Version History — so sánh tiêu đề, mô tả, AC, plan, thay đổi code/docs giữa hai bản review thành công. Git tree có thể bị dọn bởi garbage collection, UI báo khi thiếu snapshot.
 - [ ] Auto Update — có debounce 15 phút, giới hạn theo ngày, bỏ qua workspace bận, chỉ lập plan đến Plan Review, chờ Approve & Implement. Còn phân loại comment theo account ID hoặc [REQ].
-- [ ] Hook Engine (D25): Global + Repository Hooks, provider-agnostic, order Global → Repository, override/disable, dedup per event, repo hook suggestions + Trust theo content hash (definition + script), blocking/non-blocking, env làm sạch, execution history; đủ 14 hook events.
-- [ ] Project-specific Skills, MCP Servers (qua MCP Proxy D14).
+- [ ] Hook Engine — 14 sự kiện, Global → Repository, ghi đè theo tên, duyệt theo hash, lệnh nội tuyến giới hạn và lịch sử. Còn gợi ý từ repo và kiểm hash script tham chiếu.
+- [x] Project Skills — nhập SKILL.md theo bước/provider. Project MCP Servers qua MCP Proxy, chỉ cấp từng tool read-only đã duyệt.
 - [ ] Gemini CLI, OpenCode adapters.
 - [x] npm launcher (`npx kanban-shift@latest`) — `packaging/npm`; publish khi có tag + `NPM_TOKEN`.
 - [x] WinGet manifest (`Dattrong0512.KanbanShift`, portable) + release workflow; CLI `doctor`/`status`/`stop`/`update`/`.`; onboarding screen.

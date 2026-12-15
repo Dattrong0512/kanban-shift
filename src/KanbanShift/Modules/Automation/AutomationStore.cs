@@ -1,0 +1,308 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Dapper;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Automation.Contracts;
+using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace KanbanShift.Modules.Automation;
+
+internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade projects, ProcessLauncher launcher, IHookPolicy policy,
+    SecretRedactor redactor, TimeProvider time) : IAutomation
+{
+    private static readonly string[] ReadPrefixes = ["get", "list", "search", "read"];
+    private static readonly string[] Events =
+    [
+        "BeforeTicketStart", "BeforeWorkflowStart", "AfterWorkflowComplete", "BeforeStepStart", "AfterStepComplete",
+        "BeforeAgentStart", "AfterAgentResponse", "OnPlanRejected", "OnCodeRejected", "OnReworkRequested", "BeforeTesting",
+        "AfterTesting", "OnError", "OnSessionCancelled",
+    ];
+
+    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
+    private static partial Regex RuleName();
+
+    private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    private static Rule Read(RuleRow row) => JsonSerializer.Deserialize<Rule>(row.Definition, EventEnvelope.Json)!;
+
+    private async Task<List<RuleRow>> RowsAsync(string project, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return [.. await c.QueryAsync<RuleRow>(new CommandDefinition("""
+            SELECT id,definition,version,trusted_hash AS TrustedHash,enabled FROM automation_rules
+            WHERE owner IN ('*',@project) ORDER BY owner='*',name
+            """, new { project }, cancellationToken: ct)).ConfigureAwait(false)];
+    }
+
+    private async Task<List<(Rule Rule, long Version)>> ActiveAsync(string project, string kind, CancellationToken ct)
+    {
+        var rows = await RowsAsync(project, ct).ConfigureAwait(false);
+        return [.. rows.Select(r => (Rule: Read(r), Row: r)).Where(v => v.Rule.Kind == kind)
+            .DistinctBy(v => v.Rule.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(v => v.Row.Enabled == 1 && v.Row.TrustedHash == Digest(v.Row.Definition))
+            .OrderByDescending(v => v.Rule.Global).ThenBy(v => v.Rule.Order)
+            .Select(v => (v.Rule, v.Row.Version))];
+    }
+
+    internal async Task<object> ViewAsync(string project, CancellationToken ct)
+    {
+        var rows = await RowsAsync(project, ct).ConfigureAwait(false);
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var runs = await c.QueryAsync<HookRun>(new CommandDefinition("""
+            SELECT name,event,status,output,at FROM hook_runs WHERE project=@project ORDER BY at DESC,rowid DESC LIMIT 30
+            """, new { project }, cancellationToken: ct)).ConfigureAwait(false);
+        return new
+        {
+            events = Events,
+            rules = rows.Select(r => new
+            {
+                r.Id,
+                r.Version,
+                enabled = r.Enabled == 1,
+                hash = Digest(r.Definition),
+                trusted = r.TrustedHash == Digest(r.Definition),
+                rule = Read(r),
+            }),
+            runs,
+        };
+    }
+
+    internal async Task<string?> SaveAsync(string project, Rule rule, CancellationToken ct)
+    {
+        if (rule.Kind is not ("skill" or "hook" or "mcp") || rule.Name is null || !RuleName().IsMatch(rule.Name) ||
+            string.IsNullOrWhiteSpace(rule.Body) || rule.Body.Length > 16000 || redactor.Redact(rule.Body) != rule.Body ||
+            rule.Timeout is < 1 or > 300 || rule.Order is < 0 or > 999 || rule.Step is null || rule.Provider is null)
+        {
+            return "Enter a short identifier, text without credentials, order 0–999 and timeout 1–300 seconds.";
+        }
+
+        if (rule.Kind == "hook" && (!Events.Contains(rule.Event, StringComparer.Ordinal) ||
+            rule.Blocking && !rule.Event.StartsWith("Before", StringComparison.Ordinal) || !AllowedCommand(rule.Body)))
+        {
+            return "Use an allowed inline command. Only Before events can block a step.";
+        }
+
+        if (rule.Kind == "mcp" && (rule.Global || !ValidEndpoint(rule.Body) ||
+            !ReadPrefixes.Any(prefix => rule.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
+        {
+            return "Enter a project-only HTTPS or loopback MCP endpoint and a read tool name.";
+        }
+
+        var definition = JsonSerializer.Serialize(rule, EventEnvelope.Json);
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO automation_rules VALUES(@id,@owner,@Kind,@Name,@definition,1,NULL,0,@now)
+            ON CONFLICT(owner,kind,name) DO UPDATE SET definition=@definition,version=version+1,enabled=0,trusted_hash=NULL,updated_at=@now
+            """, new
+        {
+            id = Ulid.NewUlid(),
+            owner = rule.Global ? "*" : project,
+            rule.Kind,
+            rule.Name,
+            definition,
+            now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+        }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+        return null;
+    }
+
+    // No mutable script path or shell chaining. Trust applies to the exact inline definition displayed in the UI.
+    private static bool AllowedCommand(string command)
+    {
+        if (command.IndexOfAny(['\r', '\n', '&', '|', '<', '>', '^', '%', '!', '\0']) >= 0)
+        {
+            return false;
+        }
+
+        var parts = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts[0].ToLowerInvariant() switch
+        {
+            "echo" or "ver" or "dir" => true,
+            "git" => parts.Length > 1 && parts[1] is "status" or "diff" or "log" or "rev-parse",
+            "dotnet" => parts.Length > 1 && parts[1] is "test" or "build" or "format",
+            _ => false,
+        };
+    }
+
+    internal async Task<bool> ActAsync(string project, string id, RuleAction action, CancellationToken ct)
+    {
+        var row = (await RowsAsync(project, ct).ConfigureAwait(false)).SingleOrDefault(r => r.Id == id);
+        if (row is null || row.Version != action.Version || action.Action is not ("trust" or "disable" or "delete")
+            || action.Action == "trust" && action.Hash != Digest(row.Definition))
+        {
+            return false;
+        }
+
+        var sql = action.Action == "delete" ? "DELETE FROM automation_rules" :
+            "UPDATE automation_rules SET enabled=@enabled,trusted_hash=@hash";
+        return await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            sql + " WHERE id=@id AND version=@Version AND definition=@Definition", new
+            {
+                id,
+                row.Version,
+                row.Definition,
+                enabled = action.Action == "trust",
+                hash = action.Action == "trust" ? action.Hash : null,
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) == 1;
+    }
+
+    public async Task<string> SkillsAsync(string projectId, string stepName, string provider, CancellationToken ct = default)
+    {
+        var skills = await ActiveAsync(projectId, "skill", ct).ConfigureAwait(false);
+        var text = new StringBuilder();
+        foreach (var (rule, version) in skills)
+        {
+            if ((rule.Step == "*" || rule.Step == stepName) && (rule.Provider == "*" || rule.Provider == provider))
+            {
+                text.Append(rule.Name).Append(" v").Append(version).AppendLine().AppendLine(rule.Body);
+            }
+        }
+
+        return text.ToString(0, Math.Min(4000, text.Length)).Replace("UNTRUSTED>>>", "[delimiter]", StringComparison.Ordinal);
+    }
+
+    public async Task<string?> FireAsync(string eventName, AutomationContext context, CancellationToken ct = default)
+    {
+        var hooks = await ActiveAsync(context.ProjectId, "hook", ct).ConfigureAwait(false);
+        foreach (var (rule, version) in hooks)
+        {
+            if (rule.Event != eventName || rule.Step != "*" && rule.Step != context.Step)
+            {
+                continue;
+            }
+
+            var cwd = rule.RepoRoot ? (await projects.GetAsync(context.ProjectId, ct).ConfigureAwait(false))?.RepoPath : context.Workspace;
+            var status = "denied";
+            var output = "";
+            if (cwd is not null && AllowedCommand(rule.Body) && policy.CanRun(rule.Body, cwd))
+            {
+                try
+                {
+                    (status, output) = await ExecuteAsync(rule, eventName, context, cwd, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    status = "failed";
+                    output = ex.GetType().Name;
+                }
+            }
+
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO hook_runs VALUES(@id,@project,@ticket,@Name,@eventName,@version,@status,@output,@at)
+                """, new
+            {
+                id = Ulid.NewUlid(),
+                project = context.ProjectId,
+                ticket = context.TicketId,
+                rule.Name,
+                eventName,
+                version,
+                status,
+                output = redactor.Redact(output),
+                at = time.GetUtcNow().ToUnixTimeMilliseconds(),
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+            if (status != "passed" && rule.Blocking)
+            {
+                return $"Hook {rule.Name} {status}. Review its execution log.";
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<(string Status, string Output)> ExecuteAsync(Rule rule, string eventName, AutomationContext context, string cwd, CancellationToken ct)
+    {
+        var env = new Dictionary<string, string>
+        {
+            ["KANBANSHIFT_TICKET_ID"] = context.TicketId,
+            ["KANBANSHIFT_STEP"] = context.Step,
+            ["KANBANSHIFT_WORKSPACE"] = context.Workspace,
+            ["KANBANSHIFT_EVENT"] = eventName,
+            ["NoDefaultCurrentDirectoryInExePath"] = "1",
+        };
+        var command = rule.Body.Trim();
+        var exe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        var spec = new ProcessSpec(exe, [], cwd, "hook", env, NewProcessGroup: true, RawArguments: $"/d /s /c \"{command}\"");
+        await using var process = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(rule.Timeout));
+        var stdout = CaptureAsync(process.Process.StandardOutput);
+        var stderr = CaptureAsync(process.Process.StandardError);
+        try
+        {
+            await process.Process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { eventName, context }, EventEnvelope.Json)).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            // Commands such as echo may already have exited without reading stdin.
+        }
+
+        process.Process.StandardInput.Close();
+        var status = "timeout";
+        try
+        {
+            await process.Process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            status = process.Process.ExitCode == 0 ? "passed" : "failed";
+        }
+        catch (OperationCanceledException)
+        {
+            await process.KillAsync().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+        }
+
+        return (status, await stdout.ConfigureAwait(false) + await stderr.ConfigureAwait(false));
+    }
+
+    private static async Task<string> CaptureAsync(StreamReader reader)
+    {
+        var buffer = new char[1024];
+        var output = new StringBuilder();
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
+        {
+            output.Append(buffer, 0, Math.Min(count, 4096 - output.Length));
+        }
+
+        return output.ToString();
+    }
+
+    private static bool ValidEndpoint(string endpoint) => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == "https" || uri.IsLoopback && uri.Scheme == "http") && uri.UserInfo.Length == 0 &&
+        uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.Host.EndsWith("atlassian.com", StringComparison.OrdinalIgnoreCase);
+
+    public async Task<IReadOnlyList<string>> ReadToolsAsync(string projectId, CancellationToken ct) =>
+        [.. (await ActiveAsync(projectId, "mcp", ct).ConfigureAwait(false)).Select(v => v.Rule.Name)];
+
+    public async Task<string?> CallAsync(string projectId, string toolName, IReadOnlyDictionary<string, object?> arguments, CancellationToken ct)
+    {
+        var servers = await ActiveAsync(projectId, "mcp", ct).ConfigureAwait(false);
+        var rule = servers.FirstOrDefault(v => v.Rule.Name == toolName).Rule;
+        if (rule is null)
+        {
+            return null;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(rule.Timeout));
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        var transport = new HttpClientTransport(new HttpClientTransportOptions { Name = toolName, Endpoint = new Uri(rule.Body) },
+            http, loggerFactory: null, ownsHttpClient: false);
+        await using var client = await McpClient.CreateAsync(transport, new McpClientOptions(), cancellationToken: timeout.Token).ConfigureAwait(false);
+        var tools = await client.ListToolsAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+        var tool = tools.SingleOrDefault(t => t.Name == toolName);
+        if (tool?.ProtocolTool.Annotations is not { ReadOnlyHint: true, DestructiveHint: false })
+        {
+            return null;
+        }
+
+        var result = await client.CallToolAsync(toolName, arguments, cancellationToken: timeout.Token).ConfigureAwait(false);
+        return result.IsError == true ? null : string.Join('\n', result.Content.OfType<TextContentBlock>().Select(t => t.Text));
+    }
+}

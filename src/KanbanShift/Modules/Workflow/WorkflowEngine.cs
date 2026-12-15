@@ -40,6 +40,7 @@ internal sealed partial class WorkflowEngine(
     ITickets tickets,
     IProjectsFacade projects,
     IWorkspaces workspaces,
+    KanbanShift.Modules.Automation.Contracts.IAutomation automation,
     KanbanShift.Modules.Memory.Contracts.IMemory memory,
     ISessions sessions,
     IWorkspaceLeases leases,
@@ -176,6 +177,11 @@ internal sealed partial class WorkflowEngine(
                 var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
                 throw new WorkflowException("local_branch_busy",
                     $"{key} is already working on a Local Branch in this repository. Finish it or move it back to Backlog, or start this ticket in a worktree.");
+            }
+
+            if (await automation.FireAsync("BeforeTicketStart", new(project.Id, ticketId, project.RepoPath, "backlog"), ct).ConfigureAwait(false) is { } problem)
+            {
+                throw new WorkflowException("hook_failed", problem);
             }
 
             // BeforeTicketStart (confirmed by the user in the dialog): create or reuse the workspace first.
@@ -348,6 +354,11 @@ internal sealed partial class WorkflowEngine(
         }
 
         await ExecuteAsync(ticketId, command, action, "user", before, ct).ConfigureAwait(false);
+        if (command is ReworkCommand or CancelCommand && await ReadRowAsync(ticketId, ct).ConfigureAwait(false) is { Workspace_Path: { } hookPath } hookRow)
+        {
+            await automation.FireAsync(command is ReworkCommand ? "OnReworkRequested" : "OnSessionCancelled",
+                new(hookRow.Project_Id, ticketId, hookPath, hookRow.Col), ct).ConfigureAwait(false);
+        }
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
     }
 

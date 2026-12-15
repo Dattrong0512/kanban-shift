@@ -20,6 +20,8 @@ namespace KanbanShift.Modules.McpProxy;
 internal sealed class AgentMcpHandlers(
     IIssueTracker tracker,
     ITickets tickets,
+    KanbanShift.Modules.Automation.Contracts.IAutomation automation,
+    KanbanShift.Modules.Memory.Contracts.IMemory memory,
     IWorkflow workflow,
     IHttpContextAccessor http,
     SecretRedactor redactor,
@@ -35,6 +37,7 @@ internal sealed class AgentMcpHandlers(
     /// <summary>D24 channel 2: KanbanShift's own artifacts of the session's ticket, read-only.</summary>
     private static readonly (string Name, string Description)[] OwnTools =
     [
+        ("kanbanshift_search_memory", "Verified memories relevant to this ticket."),
         (TicketContextTool, "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids."),
         (PlanTool, "The current KanbanShift plan of this ticket (version, status, markdown and how each acceptance criterion is addressed)."),
         (FindingsTool, "The latest plan/code review results of this ticket: verdict, gate problems and findings with file/line."),
@@ -45,7 +48,7 @@ internal sealed class AgentMcpHandlers(
 
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, string Text)> _cache = new(StringComparer.Ordinal);
 
-    public ValueTask<ListToolsResult> ListToolsAsync()
+    public async ValueTask<ListToolsResult> ListToolsAsync()
     {
         var tools = AgentToolPolicy.Tools
             .Select(t => new Tool
@@ -71,10 +74,22 @@ internal sealed class AgentMcpHandlers(
                 },
             }))
             .ToList();
-        return ValueTask.FromResult(new ListToolsResult
+        if (http.HttpContext?.Items[typeof(AgentGrant)] is AgentGrant grant)
         {
-            Tools = tools,
-        });
+            var names = await automation.ReadToolsAsync(grant.ProjectId, http.HttpContext.RequestAborted).ConfigureAwait(false);
+            foreach (var name in names)
+            {
+                tools.Add(new Tool
+                {
+                    Name = "project_" + name,
+                    Description = "Approved project read tool " + name,
+                    InputSchema = JsonElement.Parse("""{"type":"object","additionalProperties":true}"""),
+                    Annotations = new ToolAnnotations { ReadOnlyHint = true, DestructiveHint = false },
+                });
+            }
+        }
+
+        return new ListToolsResult { Tools = tools };
     }
 
     public async ValueTask<CallToolResult> CallToolAsync(CallToolRequestParams? request, CancellationToken ct)
@@ -90,6 +105,32 @@ internal sealed class AgentMcpHandlers(
         var outcome = "ok";
         try
         {
+            if (name == "kanbanshift_search_memory")
+            {
+                if (grant.TicketId is null || await tickets.GetAsync(grant.TicketId, ct).ConfigureAwait(false) is not { } ticket || ticket.ProjectId != grant.ProjectId)
+                {
+                    return Error("Ticket not available.");
+                }
+
+                var facts = await memory.RecallAsync(grant.ProjectId, ticket.Title + " " + ticket.Description, ct).ConfigureAwait(false);
+                return Ok(Wrap(name, ticket.IssueKey, string.Join('\n', facts)));
+            }
+
+            if (name.StartsWith("project_", StringComparison.Ordinal))
+            {
+                try
+                {
+                    var arguments = request?.Arguments?.ToDictionary(x => x.Key, x => (object?)x.Value) ?? [];
+                    var textResult = await automation.CallAsync(grant.ProjectId, name[8..], arguments, ct).ConfigureAwait(false);
+                    return textResult is null ? Error("Project tool is unavailable or not read-only.") : Ok(Wrap(name, null, textResult));
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
+                {
+                    outcome = "upstream_error";
+                    return Error("Project tool unavailable.");
+                }
+            }
+
             if (name == TicketContextTool)
             {
                 return await TicketContextAsync(grant, ct).ConfigureAwait(false);

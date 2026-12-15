@@ -60,6 +60,13 @@ try {
   await page.getByText('Đăng nhập bằng email', { exact: true }).waitFor()
   await button('Archive').click()
   await page.getByText(/archived · manual · v3/).waitFor()
+  await button('Automation').click()
+  await page.getByLabel('Name', { exact: true }).fill('login-guide')
+  await page.getByLabel('Definition').fill('Test keyboard navigation on sign in.')
+  await button('Save for review').click()
+  await page.getByText(/login-guide · skill · Project · v1 · Disabled/).click()
+  await button('Trust and enable').click()
+  await page.getByText(/login-guide · skill · Project · v1 · Enabled/).waitFor()
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

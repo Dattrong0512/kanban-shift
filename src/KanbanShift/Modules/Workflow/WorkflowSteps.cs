@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Events;
+using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Memory.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
@@ -97,6 +98,33 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return; // Superseded before it started.
         }
 
+        if (row.Workspace_Path is { } workspace)
+        {
+            var context = new AutomationContext(row.Project_Id, ticketId, workspace, row.Col);
+            var events = new List<string>();
+            if (step == Column.Explain && revision == 1)
+            {
+                events.Add("BeforeWorkflowStart");
+            }
+
+            events.Add("BeforeStepStart");
+            events.Add(step == Column.Testing ? "BeforeTesting" : "BeforeAgentStart");
+            foreach (var name in events)
+            {
+                if (await automation.FireAsync(name, context).ConfigureAwait(false) is { } reason)
+                {
+                    await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, "hookFailed", reason)).ConfigureAwait(false);
+                    return;
+                }
+            }
+
+            var current = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+            if (current?.Revision != revision || current.Col != row.Col || current.Substate != "running")
+            {
+                return;
+            }
+        }
+
         if (step == Column.Testing)
         {
             await RunVerificationAsync(ticketId, revision, row).ConfigureAwait(false);
@@ -129,6 +157,13 @@ internal sealed partial class WorkflowEngine : IEventHandler
             Decisions = decisions,
             Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description).ConfigureAwait(false),
         });
+        var selected = step is Column.PlanReview or Column.CodeReview ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
+        var skills = await automation.SkillsAsync(row.Project_Id, row.Col, KindDb(selected)).ConfigureAwait(false);
+        if (skills.Length > 0)
+        {
+            brief += "\n<<<UNTRUSTED selected-skills\n" + skills + "\nUNTRUSTED>>>\n";
+        }
+
         string? fingerprint = null;
         if (step is Column.PlanReview or Column.CodeReview)
         {
@@ -581,7 +616,37 @@ internal sealed partial class WorkflowEngine : IEventHandler
     {
         try
         {
-            await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome), "step:" + ColumnDb(step), "system", async (c, tx, row) =>
+            var active = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+            if (active is { Workspace_Path: { } workspace, Substate: "running" } && active.Revision == revision && active.State.Column == step)
+            {
+                var context = new AutomationContext(active.Project_Id, ticketId, workspace, active.Col);
+                if (runId is not null)
+                {
+                    await automation.FireAsync(step == Column.Testing ? "AfterTesting" : "AfterAgentResponse", context).ConfigureAwait(false);
+                }
+
+                await automation.FireAsync("AfterStepComplete", context).ConfigureAwait(false);
+                if (step == Column.CodeReview && outcome.Kind == OutcomeKind.Passed)
+                {
+                    await using var c = await db.OpenReadAsync().ConfigureAwait(false);
+                    var reviewed = await c.ExecuteScalarAsync<string>(
+                        "SELECT fingerprint_end FROM review_results WHERE step_run_id=@runId AND effective='passed'", new { runId }).ConfigureAwait(false);
+                    if (reviewed is null || await TryFingerprintAsync(workspace).ConfigureAwait(false) != reviewed)
+                    {
+                        outcome = new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, "Files changed after review. Run tests again.");
+                    }
+                }
+                if (outcome.Kind == OutcomeKind.Rejected && step is Column.PlanReview or Column.CodeReview)
+                {
+                    await automation.FireAsync(step == Column.PlanReview ? "OnPlanRejected" : "OnCodeRejected", context).ConfigureAwait(false);
+                }
+                else if (outcome.Kind is OutcomeKind.Blocked or OutcomeKind.Failed or OutcomeKind.Invalid)
+                {
+                    await automation.FireAsync("OnError", context).ConfigureAwait(false);
+                }
+            }
+
+            var decision = await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome), "step:" + ColumnDb(step), "system", async (c, tx, row) =>
             {
                 if (runId is null)
                 {
@@ -619,6 +684,10 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         new { runId, version, revision, items = learnings }, row.Project_Id, ticketId, at: time.GetUtcNow())).ConfigureAwait(false);
                 }
             }, default).ConfigureAwait(false);
+            if (decision.Changed && decision.State.Column == Column.Done && active?.Workspace_Path is { } path)
+            {
+                await automation.FireAsync("AfterWorkflowComplete", new(active.Project_Id, ticketId, path, "done")).ConfigureAwait(false);
+            }
         }
         catch (WorkflowException ex)
         {

@@ -1,4 +1,5 @@
 using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Modules.Automation;
 using KanbanShift.Modules.Git;
 using KanbanShift.Modules.IssueTracking;
 using KanbanShift.Modules.McpProxy;
@@ -15,5 +16,5 @@ namespace KanbanShift;
 /// <summary>The feature modules of kanban-shift.exe (D21), in registration order.</summary>
 public static class AppModules
 {
-    public static IReadOnlyList<IAppModule> All() => [new GitModule(), new IssueTrackingModule(), new TicketsModule(), new McpProxyModule(), new ProvidersModule(), new SessionsModule(), new MemoryModule(), new WorkflowModule(), new ProjectsModule(), new OnboardingModule()];
+    public static IReadOnlyList<IAppModule> All() => [new GitModule(), new IssueTrackingModule(), new TicketsModule(), new McpProxyModule(), new ProvidersModule(), new SessionsModule(), new AutomationModule(), new MemoryModule(), new WorkflowModule(), new ProjectsModule(), new OnboardingModule()];
 }
