@@ -24,7 +24,11 @@ public sealed partial class MigrationRunner(SqliteDatabase db)
         foreach (var name in assembly.GetManifestResourceNames())
         {
             var m = FileName().Match(name);
-            if (!m.Success) continue;
+            if (!m.Success)
+            {
+                continue;
+            }
+
             using var stream = assembly.GetManifestResourceStream(name)!;
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var sql = reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -32,7 +36,13 @@ public sealed partial class MigrationRunner(SqliteDatabase db)
         }
         list.Sort((a, b) => a.Version.CompareTo(b.Version));
         for (var i = 1; i < list.Count; i++)
-            if (list[i].Version == list[i - 1].Version) throw new InvalidOperationException($"Duplicate migration version {list[i].Version}.");
+        {
+            if (list[i].Version == list[i - 1].Version)
+            {
+                throw new InvalidOperationException($"Duplicate migration version {list[i].Version}.");
+            }
+        }
+
         return list;
     }
 
@@ -66,9 +76,12 @@ public sealed partial class MigrationRunner(SqliteDatabase db)
             if (applied.TryGetValue(m.Version, out var existing))
             {
                 if (!string.Equals(existing, m.Checksum, StringComparison.Ordinal))
+                {
                     throw new MigrationChecksumException(
                         $"Migration {m.Version:D4}_{m.Name} was modified after it was applied (checksum {existing[..12]}… ≠ {m.Checksum[..12]}…). " +
                         "Applied migrations are immutable: add a new migration instead.");
+                }
+
                 continue;
             }
             await db.WriteAsync(async (c, tx) =>
@@ -76,7 +89,13 @@ public sealed partial class MigrationRunner(SqliteDatabase db)
                 await c.ExecuteAsync(new CommandDefinition(m.Sql, transaction: tx, cancellationToken: ct)).ConfigureAwait(false);
                 await c.ExecuteAsync(new CommandDefinition(
                     "INSERT INTO schema_migrations(version, name, checksum, applied_at) VALUES (@v, @n, @c, @t)",
-                    new { v = m.Version, n = m.Name, c = m.Checksum, t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
+                    new
+                    {
+                        v = m.Version,
+                        n = m.Name,
+                        c = m.Checksum,
+                        t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    },
                     tx, cancellationToken: ct)).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
             ran.Add(m.Version);

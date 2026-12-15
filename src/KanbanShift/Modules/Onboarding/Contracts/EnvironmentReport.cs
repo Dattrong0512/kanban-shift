@@ -1,6 +1,9 @@
 namespace KanbanShift.Modules.Onboarding.Contracts;
 
-public enum CheckState { Ok, Warning, Missing, Error }
+public enum CheckState
+{
+    Ok, Warning, Missing, Error
+}
 
 public sealed record EnvironmentCheck(string Id, string Label, CheckState State, string Summary, string? Detail = null, string? Fix = null);
 

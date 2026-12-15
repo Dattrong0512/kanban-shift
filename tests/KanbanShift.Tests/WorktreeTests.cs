@@ -1,0 +1,109 @@
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Modules.Git;
+using KanbanShift.Modules.Git.Contracts;
+
+namespace KanbanShift.Tests;
+
+public class WorktreeTests
+{
+    private static WorktreeService Service() => new(new GitService(new SecretRedactor()));
+
+    private static WorkspaceRequest Ticket(WorkspaceMode mode = WorkspaceMode.Worktree, bool reuse = false) =>
+        new("PROJ-102", "Sửa lỗi đăng nhập", mode, null, reuse);
+
+    [Fact]
+    public async Task Preview_uses_the_vietnamese_slug_and_ticket_folder_without_creating_anything()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var root = Path.Combine(repo.Root, "wt");
+
+        var preview = await Service().PreviewAsync(repo.Path, root, "abc123", Ticket());
+
+        Assert.Equal("PROJ-102-sua-loi-dang-nhap", preview.Branch);
+        Assert.Equal(Path.Combine(root, "abc123", "PROJ-102"), preview.Path);
+        Assert.Empty(preview.Problems);
+        Assert.Contains("git worktree add -b PROJ-102-sua-loi-dang-nhap", preview.Commands[0], StringComparison.Ordinal);
+        Assert.False(Directory.Exists(preview.Path));
+        Assert.DoesNotContain("PROJ-102", await repo.GitAsync("branch"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_then_reuse_and_detect_collisions()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var root = Path.Combine(repo.Root, "wt");
+        var worktrees = Service();
+
+        var created = await worktrees.CreateAsync(repo.Path, root, "abc123", Ticket());
+
+        Assert.False(created.Reused);
+        Assert.True(File.Exists(Path.Combine(created.Path, "README.md")));
+        Assert.Equal(created.Branch, (await GitTestRepo.RunAsync(created.Path, "branch", "--show-current")).Trim());
+
+        var again = await Assert.ThrowsAsync<GitOperationException>(() => worktrees.CreateAsync(repo.Path, root, "abc123", Ticket()));
+        Assert.Equal("exists", again.Code);
+        Assert.True((await worktrees.CreateAsync(repo.Path, root, "abc123", Ticket(reuse: true))).Reused);
+
+        // The branch is now checked out in the worktree, so a local-branch workspace for it must refuse.
+        var local = await worktrees.PreviewAsync(repo.Path, root, "abc123", Ticket(WorkspaceMode.LocalBranch));
+        Assert.Contains(local.Problems, p => p.Contains("already checked out", StringComparison.Ordinal));
+
+        var list = await worktrees.ListAsync(repo.Path);
+        Assert.Equal(2, list.Count);
+        Assert.True(list[0].IsMain);
+    }
+
+    [Fact]
+    public async Task Remove_is_blocked_while_dirty_or_unpushed_and_keeps_the_branch()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var root = Path.Combine(repo.Root, "wt");
+        var worktrees = Service();
+        var created = await worktrees.CreateAsync(repo.Path, root, "abc123", Ticket());
+
+        File.WriteAllText(Path.Combine(created.Path, "work.txt"), "wip");
+        var dirty = await Assert.ThrowsAsync<GitOperationException>(() => worktrees.RemoveAsync(repo.Path, created.Path));
+        Assert.Equal("dirty", dirty.Code);
+
+        await GitTestRepo.RunAsync(created.Path, "add", "-A");
+        await GitTestRepo.RunAsync(created.Path, "commit", "-q", "-m", "work");
+        var unpushed = await Assert.ThrowsAsync<GitOperationException>(() => worktrees.RemoveAsync(repo.Path, created.Path));
+        Assert.Equal("unpushed", unpushed.Code);
+
+        await GitTestRepo.RunAsync(created.Path, "push", "-q", "-u", "origin", created.Branch);
+        await worktrees.RemoveAsync(repo.Path, created.Path);
+
+        Assert.False(Directory.Exists(created.Path));
+        Assert.Contains(created.Branch, await repo.GitAsync("branch"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Local_branch_mode_refuses_a_dirty_main_tree_and_main_cannot_be_removed()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        repo.Write("src/app.txt", "dirty");
+        var worktrees = Service();
+
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() =>
+            worktrees.CreateAsync(repo.Path, Path.Combine(repo.Root, "wt"), "abc123", Ticket(WorkspaceMode.LocalBranch)));
+        Assert.Equal("preview_problems", ex.Code);
+
+        var main = await Assert.ThrowsAsync<GitOperationException>(() => worktrees.RemoveAsync(repo.Path, repo.Path));
+        Assert.Equal("main_worktree", main.Code);
+    }
+
+    [Theory]
+    [InlineData("proj-1")]
+    [InlineData("PROJ")]
+    [InlineData("--force")]
+    [InlineData("PROJ-1; rm")]
+    public async Task Invalid_ticket_keys_are_rejected(string key)
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() =>
+            Service().PreviewAsync(repo.Path, repo.Root, "abc123", new WorkspaceRequest(key, "t", WorkspaceMode.Worktree, null, false)));
+
+        Assert.Equal("invalid_issue_key", ex.Code);
+    }
+}

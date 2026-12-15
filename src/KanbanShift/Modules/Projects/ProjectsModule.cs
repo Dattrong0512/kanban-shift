@@ -21,7 +21,14 @@ public sealed class ProjectsModule : IAppModule
         {
             var r = await p.AddAsync(body.Path ?? "", body.Name, ct).ConfigureAwait(false);
             if (r.Project is null)
-                return Results.Json(new { error = r.Error, code = r.ErrorCode }, statusCode: r.ErrorCode == "duplicate" ? 409 : 400);
+            {
+                return Results.Json(new
+                {
+                    error = r.Error,
+                    code = r.ErrorCode
+                }, statusCode: r.ErrorCode == "duplicate" ? 409 : 400);
+            }
+
             launch.ClearSuggestion();
             return Results.Created($"/api/projects/{r.Project.Id}", r.Project);
         });

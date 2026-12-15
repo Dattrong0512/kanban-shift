@@ -22,12 +22,24 @@ public static class CliCommands
         var report = await new EnvironmentChecker(new GitFacade(), new ProvidersFacade()).CheckAsync().ConfigureAwait(false);
         foreach (var c in report.Checks)
         {
-            var mark = c.State switch { CheckState.Ok => "[ok]  ", CheckState.Warning => "[warn]", CheckState.Missing => "[miss]", _ => "[FAIL]" };
+            var mark = c.State switch
+            {
+                CheckState.Ok => "[ok]  ",
+                CheckState.Warning => "[warn]",
+                CheckState.Missing => "[miss]",
+                _ => "[FAIL]"
+            };
             o.WriteLine($"  {mark} {c.Label,-14} {c.Summary}{(c.Detail is null ? "" : $"  ({c.Detail})")}");
-            if (c.Fix is not null && c.State != CheckState.Ok) o.WriteLine($"         fix: {c.Fix}");
+            if (c.Fix is not null && c.State != CheckState.Ok)
+            {
+                o.WriteLine($"         fix: {c.Fix}");
+            }
         }
         o.WriteLine();
-        using var status = await InstancePipeClient.SendAsync(identity, new { command = "status" }, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        using var status = await InstancePipeClient.SendAsync(identity, new
+        {
+            command = "status"
+        }, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
         o.WriteLine(InstancePipeClient.IsOk(status)
             ? $"  Server: running at {status!.RootElement.GetProperty("url").GetString()}"
             : "  Server: not running");
@@ -39,7 +51,10 @@ public static class CliCommands
 
     public static async Task<int> StatusAsync(TextWriter o, InstanceIdentity identity)
     {
-        using var doc = await InstancePipeClient.SendAsync(identity, new { command = "status" }, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+        using var doc = await InstancePipeClient.SendAsync(identity, new
+        {
+            command = "status"
+        }, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         if (!InstancePipeClient.IsOk(doc))
         {
             o.WriteLine("KanbanShift is not running.");
@@ -58,7 +73,10 @@ public static class CliCommands
 
     public static async Task<int> StopAsync(TextWriter o, InstanceIdentity identity)
     {
-        using var doc = await InstancePipeClient.SendAsync(identity, new { command = "stop" }, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+        using var doc = await InstancePipeClient.SendAsync(identity, new
+        {
+            command = "stop"
+        }, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         if (!InstancePipeClient.IsOk(doc))
         {
             o.WriteLine("KanbanShift is not running.");

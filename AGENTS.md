@@ -14,6 +14,12 @@ Read `SPEC.md` §0 (Locked Decisions D1–D31) and `docs/IMPLEMENTATION-PLAN.md`
 - Persistence: SQLite + Dapper, embedded `NNNN_name.sql` migrations, single writer connection (P-2), ULID ids, Unix-ms timestamps.
 - Infrastructure lives in `Infrastructure/` (Sqlite, Events, Jobs, Processes, Credentials, Realtime, Security, Redaction, Text, Windows).
 
+## Code style
+- C#: Allman braces, one statement per line, braces on every `if`/`else`/`for`/`foreach`/`while` (even one-liners),
+  no `try { … } catch { … }` on one line, blank line between logical blocks. Enforced by `.editorconfig`
+  (`EnforceCodeStyleInBuild`; warnings are errors in CI). Run `dotnet format kanban-shift.slnx` before committing.
+- TypeScript/React: one statement per line, braces on every `if`; keep components small and typed.
+
 ## Working
 - Build: `dotnet build kanban-shift.slnx` · Test: `dotnet test kanban-shift.slnx` · Web: `cd web && npm ci && npm run dev`.
 - Publish: `dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o publish` (builds the web app automatically).

@@ -9,21 +9,42 @@ public static partial class FolderPicker
 
     public static async Task<string?> PickAsync(string title, CancellationToken ct = default)
     {
-        if (!OperatingSystem.IsWindows()) return null;
-        if (!await OneAtATime.WaitAsync(0, ct).ConfigureAwait(false)) return null; // a dialog is already open
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        if (!await OneAtATime.WaitAsync(0, ct).ConfigureAwait(false))
+        {
+            return null; // a dialog is already open
+        }
+
         try
         {
             var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
-                try { tcs.TrySetResult(Show(title)); }
-                catch (Exception ex) when (ex is COMException or InvalidCastException) { tcs.TrySetResult(null); }
-            }) { IsBackground = true, Name = "FolderPicker" };
+                try
+                {
+                    tcs.TrySetResult(Show(title));
+                }
+                catch (Exception ex) when (ex is COMException or InvalidCastException)
+                {
+                    tcs.TrySetResult(null);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "FolderPicker"
+            };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             return await tcs.Task.ConfigureAwait(false);
         }
-        finally { OneAtATime.Release(); }
+        finally
+        {
+            OneAtATime.Release();
+        }
     }
 
     private static string? Show(string title)
@@ -35,17 +56,33 @@ public static partial class FolderPicker
             dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
             dialog.SetTitle(title);
             var hr = dialog.Show(User32.GetForegroundWindow());
-            if (hr != 0) return null; // ERROR_CANCELLED or failure
+            if (hr != 0)
+            {
+                return null; // ERROR_CANCELLED or failure
+            }
+
             dialog.GetResult(out var item);
             try
             {
                 item.GetDisplayName(SIGDN_FILESYSPATH, out var ptr);
-                try { return Marshal.PtrToStringUni(ptr); }
-                finally { Marshal.FreeCoTaskMem(ptr); }
+                try
+                {
+                    return Marshal.PtrToStringUni(ptr);
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(ptr);
+                }
             }
-            finally { Marshal.ReleaseComObject(item); }
+            finally
+            {
+                Marshal.ReleaseComObject(item);
+            }
         }
-        finally { Marshal.ReleaseComObject(dialog); }
+        finally
+        {
+            Marshal.ReleaseComObject(dialog);
+        }
     }
 
     private const uint FOS_PICKFOLDERS = 0x20, FOS_FORCEFILESYSTEM = 0x40, FOS_PATHMUSTEXIST = 0x800;

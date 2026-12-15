@@ -13,7 +13,11 @@ public sealed class JobObject : IDisposable
     public JobObject()
     {
         _handle = Kernel32.CreateJobObjectW(0, null);
-        if (_handle == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        if (_handle == 0)
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
+
         var info = new Kernel32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
         {
             BasicLimitInformation = new() { LimitFlags = Kernel32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE },
@@ -24,23 +28,32 @@ public sealed class JobObject : IDisposable
         {
             Marshal.StructureToPtr(info, ptr, false);
             if (!Kernel32.SetInformationJobObject(_handle, Kernel32.JobObjectExtendedLimitInformation, ptr, (uint)size))
+            {
                 throw new Win32Exception(Marshal.GetLastPInvokeError());
+            }
         }
-        finally { Marshal.FreeHGlobal(ptr); }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+        }
     }
 
     public void Assign(SafeProcessHandle process)
     {
         ObjectDisposedException.ThrowIf(_handle == 0, this);
         if (!Kernel32.AssignProcessToJobObject(_handle, process.DangerousGetHandle()))
+        {
             throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
     }
 
     /// <summary>Put the current process in this job: every child and grandchild inherits it (app-level job).</summary>
     public void AssignCurrentProcess()
     {
         if (!Kernel32.AssignProcessToJobObject(_handle, Kernel32.GetCurrentProcess()))
+        {
             throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
     }
 
     public bool Contains(int pid)
@@ -57,18 +70,31 @@ public sealed class JobObject : IDisposable
         try
         {
             if (!Kernel32.QueryInformationJobObject(_handle, Kernel32.JobObjectBasicProcessIdList, buf, (uint)size, out _))
+            {
                 throw new Win32Exception(Marshal.GetLastPInvokeError());
+            }
+
             var count = Marshal.ReadInt32(buf, 4);
             var ids = new int[count];
-            for (var i = 0; i < count; i++) ids[i] = (int)Marshal.ReadIntPtr(buf, 8 + (i * nint.Size));
+            for (var i = 0; i < count; i++)
+            {
+                ids[i] = (int)Marshal.ReadIntPtr(buf, 8 + (i * nint.Size));
+            }
+
             return ids;
         }
-        finally { Marshal.FreeHGlobal(buf); }
+        finally
+        {
+            Marshal.FreeHGlobal(buf);
+        }
     }
 
     public void Terminate(uint exitCode = 1)
     {
-        if (_handle != 0) Kernel32.TerminateJobObject(_handle, exitCode);
+        if (_handle != 0)
+        {
+            Kernel32.TerminateJobObject(_handle, exitCode);
+        }
     }
 
     public void Dispose()
@@ -93,9 +119,21 @@ public static class ProcessInfo
     public static long? CreationTimeUtcTicks(int pid)
     {
         using var h = Open(pid);
-        if (h is null) return null;
-        if (!Kernel32.GetProcessTimes(h.DangerousGetHandle(), out var creation, out _, out _, out _)) return null;
-        if (Kernel32.GetExitCodeProcess(h.DangerousGetHandle(), out var code) && code != Kernel32.STILL_ACTIVE) return null;
+        if (h is null)
+        {
+            return null;
+        }
+
+        if (!Kernel32.GetProcessTimes(h.DangerousGetHandle(), out var creation, out _, out _, out _))
+        {
+            return null;
+        }
+
+        if (Kernel32.GetExitCodeProcess(h.DangerousGetHandle(), out var code) && code != Kernel32.STILL_ACTIVE)
+        {
+            return null;
+        }
+
         return DateTime.FromFileTimeUtc(creation).Ticks;
     }
 

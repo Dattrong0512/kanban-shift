@@ -114,6 +114,7 @@ export function App() {
         if (currentId === id) setCurrentId(null)
       }}
       onLogout={() => void logout().finally(() => setAuth('unauthenticated'))}
+      realtime={rt}
     />
   )
 }

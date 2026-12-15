@@ -18,3 +18,20 @@ csharp_style_var_for_built_in_types = true:suggestion
 dotnet_style_require_accessibility_modifiers = for_non_interface_members:warning
 # internal-by-default modules (D21)
 dotnet_diagnostic.CA1515.severity = none
+
+# --- Readability (project convention): Allman braces, one statement per line, braces on every if/else/for/while ---
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+csharp_new_line_before_members_in_object_initializers = true
+csharp_new_line_before_members_in_anonymous_types = true
+csharp_preserve_single_line_blocks = true   # keeps `{ get; }`; one-line statement blocks are still split (preserve_single_line_statements)
+csharp_preserve_single_line_statements = false
+csharp_prefer_braces = true:warning
+dotnet_diagnostic.IDE0011.severity = warning
+# expression-bodied members stay allowed for one-line getters/forwarders
+csharp_style_expression_bodied_methods = when_on_single_line:silent
+csharp_style_expression_bodied_properties = true:silent
+# Services are DI singletons by design; methods that happen not to touch fields stay instance methods.
+dotnet_diagnostic.CA1822.severity = none

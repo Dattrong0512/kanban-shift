@@ -63,7 +63,10 @@ public static class KanbanShiftHost
         s.AddSingleton<AppInfo>();
         s.AddSingleton(options.Launch ?? new LaunchContext());
         var modules = options.Modules ?? [];
-        foreach (var m in modules) m.ConfigureServices(s);
+        foreach (var m in modules)
+        {
+            m.ConfigureServices(s);
+        }
 
         // API JSON: camelCase enums as strings ("ok", "claudeCode") for the UI.
         s.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
@@ -74,7 +77,10 @@ public static class KanbanShiftHost
         s.AddHostedService<OutboxDispatcher>();
         s.AddHostedService<JobWorker>();
         s.AddHostedService<SystemStatusPublisher>();
-        if (options.RunPipeServer) s.AddHostedService<InstancePipeServer>();
+        if (options.RunPipeServer)
+        {
+            s.AddHostedService<InstancePipeServer>();
+        }
 
         var app = builder.Build();
 
@@ -95,14 +101,19 @@ public static class KanbanShiftHost
             OnPrepareResponse = ctx =>
             {
                 if (ctx.Context.Request.Path.StartsWithSegments("/assets", StringComparison.Ordinal))
+                {
                     ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                }
             },
         });
 
         app.MapHub<AppHub>("/hubs/app");
         ApiEndpoints.Map(app);
         var api = app.MapGroup("/api");
-        foreach (var m in modules) m.MapEndpoints(api);
+        foreach (var m in modules)
+        {
+            m.MapEndpoints(api);
+        }
 
         // SPA fallback for client-side routes (never for /api or /hubs).
         app.MapFallback(async ctx =>
@@ -113,7 +124,12 @@ public static class KanbanShiftHost
                 return;
             }
             var index = spa.GetFileInfo("index.html");
-            if (!index.Exists) { ctx.Response.StatusCode = StatusCodes.Status404NotFound; await ctx.Response.WriteAsync("UI not built.").ConfigureAwait(false); return; }
+            if (!index.Exists)
+            {
+                ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                await ctx.Response.WriteAsync("UI not built.").ConfigureAwait(false);
+                return;
+            }
             ctx.Response.ContentType = "text/html; charset=utf-8";
             ctx.Response.Headers.CacheControl = "no-cache";
             await using var stream = index.CreateReadStream();
@@ -125,8 +141,15 @@ public static class KanbanShiftHost
 
     private static IFileProvider EmbeddedSpa()
     {
-        try { return new ManifestEmbeddedFileProvider(Assembly.GetExecutingAssembly(), "wwwroot"); }
-        catch (InvalidOperationException) { return new NullFileProvider(); } // UI not built (backend-only dev/test)
+        try
+        {
+            return new ManifestEmbeddedFileProvider(Assembly.GetExecutingAssembly(), "wwwroot");
+        }
+        catch (InvalidOperationException)
+        {
+            // UI not built (backend-only dev/test)
+            return new NullFileProvider();
+        }
     }
 
     /// <summary>Startup steps that must finish before serving (plan §19): migrations, process registry recovery.</summary>
@@ -135,8 +158,15 @@ public static class KanbanShiftHost
         var sp = app.Services;
         var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Startup");
         var applied = await sp.GetRequiredService<MigrationRunner>().MigrateAsync(ct: ct).ConfigureAwait(false);
-        if (applied.Count > 0) log.LogInformation("Applied migrations: {Versions}", string.Join(", ", applied));
+        if (applied.Count > 0)
+        {
+            log.LogInformation("Applied migrations: {Versions}", string.Join(", ", applied));
+        }
+
         var orphans = await sp.GetRequiredService<ProcessRegistry>().RecoverAsync(ct).ConfigureAwait(false);
-        if (orphans.Count > 0) log.LogInformation("Process registry recovery: {Count} stale entries resolved.", orphans.Count);
+        if (orphans.Count > 0)
+        {
+            log.LogInformation("Process registry recovery: {Count} stale entries resolved.", orphans.Count);
+        }
     }
 }

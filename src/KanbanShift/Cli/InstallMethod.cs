@@ -1,6 +1,9 @@
 namespace KanbanShift.Cli;
 
-public enum InstallKind { Npx, WinGet, Portable }
+public enum InstallKind
+{
+    Npx, WinGet, Portable
+}
 
 public static class InstallMethod
 {
@@ -8,10 +11,17 @@ public static class InstallMethod
     public static InstallKind Detect(string? exePath, Func<string, string?>? env = null)
     {
         env ??= Environment.GetEnvironmentVariable;
-        if (string.Equals(env("KANBANSHIFT_LAUNCHER"), "npm", StringComparison.OrdinalIgnoreCase)) return InstallKind.Npx;
+        if (string.Equals(env("KANBANSHIFT_LAUNCHER"), "npm", StringComparison.OrdinalIgnoreCase))
+        {
+            return InstallKind.Npx;
+        }
+
         if (exePath is not null && (exePath.Contains(@"\WinGet\Packages\", StringComparison.OrdinalIgnoreCase)
                                     || exePath.Contains(@"\WinGet\Links\", StringComparison.OrdinalIgnoreCase)))
+        {
             return InstallKind.WinGet;
+        }
+
         return InstallKind.Portable;
     }
 

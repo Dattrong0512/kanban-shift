@@ -38,10 +38,11 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 
 ### Projects & Git
 - [x] Project selector: Add (chọn folder, nhận diện Git) / Switch / Remove (không xóa source).
-- [ ] Git Manager: branch list, switch, upstream/ahead/behind, fetch theo yêu cầu, Publish Branch (`push -u`, không force).
-- [ ] Workspace fingerprint (D6): copy index → `add -A` → `write-tree`, fallback `read-tree HEAD`, coalesce 1/workspace, cảnh báo untracked > 50 MB; filesystem watcher có debounce; test submodule/symlink/LFS/sparse checkout.
-- [ ] Changes panel: staged/unstaged/untracked, diff Current Branch và Main (merge-base).
-- [ ] BeforeTicketStart hook: dialog, branch naming (slug D29: `đ`, NFD, 50 ký tự, `check-ref-format`), Worktree tại `wt\<projectShortId>\<TICKET-ID>` + `core.longpaths`, Local Branch, remote tùy chọn, Reuse existing.
+- [x] Git Manager: branch list, switch, upstream/ahead/behind, fetch theo yêu cầu, Publish Branch (`push -u`, không force).
+- [x] Workspace fingerprint (D6): copy index → `add -A` → `write-tree`, fallback `read-tree HEAD`, coalesce 1/workspace, cảnh báo untracked > 50 MB; filesystem watcher có debounce.
+- [ ] Test fingerprint với submodule/symlink/LFS/sparse checkout (PoC F5 — chưa kiểm).
+- [x] Changes panel: staged/unstaged/untracked, diff Current Branch và Main (merge-base).
+- [ ] BeforeTicketStart hook — **phần Git xong** (API preview/create/reuse/remove, slug D29, `wt\<projectShortId>\<TICKET-ID>`, Local Branch); còn dialog UI (cần ticket ở M3/M5) và remote tùy chọn. `core.longpaths` chỉ bật theo từng lệnh (`-c`), không ghi config: dialog, branch naming (slug D29: `đ`, NFD, 50 ký tự, `check-ref-format`), Worktree tại `wt\<projectShortId>\<TICKET-ID>` + `core.longpaths`, Local Branch, remote tùy chọn, Reuse existing.
 - [x] Cảnh báo repo nằm trong OneDrive/Dropbox khi Add Project.
 
 ### Jira (MCP-first, D13)
@@ -68,7 +69,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [ ] `learnings[]` trong structured output mỗi step + persist learning candidates (evidence, provenance, project scope, version) (D22). Chưa xử lý pipeline.
 - [ ] Chat-driven rework (D8) và manual edit detection (D7).
 - [ ] Revision/fingerprint gating trước Done; bỏ qua completion event cũ.
-- [ ] Git delivery (D26): Commit dialog (chọn file, message template, chạy pre-commit hook), Push (không force), Copy PR description, delivery status trên card, Remove worktree có guard.
+- [ ] Git delivery (D26) — **đã có:** commit theo file chọn (hook chạy, hiện output khi lỗi), Push/Publish không force + quét secret, Remove worktree có guard. **Còn:** message template theo ticket, Copy PR description, delivery status trên card (cần ticket).
 
 ### UI (D3, `ui-ux-pro-max`)
 - [x] Design system: tokens dark/light, status colors + icon, typography, density.

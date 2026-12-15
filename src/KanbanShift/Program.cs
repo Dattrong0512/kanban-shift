@@ -12,7 +12,14 @@ using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Security;
 using Microsoft.Extensions.DependencyInjection;
 
-try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { /* no console attached */ }
+try
+{
+    Console.OutputEncoding = Encoding.UTF8;
+}
+catch (IOException)
+{
+    // No console attached (e.g. started without a terminal).
+}
 
 var cli = CliArgs.Parse(args, Environment.CurrentDirectory);
 var identity = new InstanceIdentity();
@@ -20,7 +27,11 @@ var identity = new InstanceIdentity();
 switch (cli.Command)
 {
     case CliCommand.Help:
-        if (cli.Error is not null) Console.Error.WriteLine(cli.Error + Environment.NewLine);
+        if (cli.Error is not null)
+        {
+            Console.Error.WriteLine(cli.Error + Environment.NewLine);
+        }
+
         Console.WriteLine(CliArgs.HelpText);
         return cli.Error is null ? CliCommands.ExitOk : CliCommands.ExitUsage;
     case CliCommand.Version:
@@ -64,20 +75,33 @@ await app.StartAsync();
 var endpoint = app.Services.GetRequiredService<LocalEndpoint>();
 Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (data: {paths.Root})");
 Console.WriteLine("Stop with Ctrl+C or `kanban-shift stop`.");
-if (!cli.NoBrowser) app.Services.GetRequiredService<BrowserLauncher>().OpenNewSession();
-else Console.WriteLine("Browser not opened (--no-browser). Run kanban-shift again to open a tab.");
+if (!cli.NoBrowser)
+{
+    app.Services.GetRequiredService<BrowserLauncher>().OpenNewSession();
+}
+else
+{
+    Console.WriteLine("Browser not opened (--no-browser). Run kanban-shift again to open a tab.");
+}
 
 await app.WaitForShutdownAsync();
 return CliCommands.ExitOk;
 
 static bool PortIsFree(int port)
 {
-    if (port is <= 0 or > 65535) return false;
+    if (port is <= 0 or > 65535)
+    {
+        return false;
+    }
+
     try
     {
         using var l = new TcpListener(IPAddress.Loopback, port);
         l.Start();
         return true;
     }
-    catch (SocketException) { return false; }
+    catch (SocketException)
+    {
+        return false;
+    }
 }

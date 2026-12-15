@@ -22,7 +22,11 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         ArgumentException.ThrowIfNullOrEmpty(secret);
         var target = Target(kind, id);
         var blob = Encoding.UTF8.GetBytes(secret);
-        if (blob.Length > MaxBlobBytes) throw new ArgumentException("Secret too large for Credential Manager.", nameof(secret));
+        if (blob.Length > MaxBlobBytes)
+        {
+            throw new ArgumentException("Secret too large for Credential Manager.", nameof(secret));
+        }
+
         var handle = GCHandle.Alloc(blob, GCHandleType.Pinned);
         try
         {
@@ -37,7 +41,10 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
             };
             try
             {
-                if (!CredWriteW(ref cred, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                if (!CredWriteW(ref cred, 0))
+                {
+                    throw new Win32Exception(Marshal.GetLastPInvokeError());
+                }
             }
             finally
             {
@@ -57,26 +64,41 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         if (!CredReadW(Target(kind, id), CRED_TYPE_GENERIC, 0, out var ptr))
         {
             var err = Marshal.GetLastPInvokeError();
-            if (err == ERROR_NOT_FOUND) return null;
+            if (err == ERROR_NOT_FOUND)
+            {
+                return null;
+            }
+
             throw new Win32Exception(err);
         }
         try
         {
             var cred = Marshal.PtrToStructure<CREDENTIALW>(ptr);
-            if (cred.CredentialBlobSize == 0) return string.Empty;
+            if (cred.CredentialBlobSize == 0)
+            {
+                return string.Empty;
+            }
+
             var bytes = new byte[cred.CredentialBlobSize];
             Marshal.Copy(cred.CredentialBlob, bytes, 0, bytes.Length);
             var s = Encoding.UTF8.GetString(bytes);
             Array.Clear(bytes);
             return s;
         }
-        finally { CredFree(ptr); }
+        finally
+        {
+            CredFree(ptr);
+        }
     }
 
     /// <returns>true when a credential was deleted.</returns>
     public bool Delete(string kind, string id)
     {
-        if (CredDeleteW(Target(kind, id), CRED_TYPE_GENERIC, 0)) return true;
+        if (CredDeleteW(Target(kind, id), CRED_TYPE_GENERIC, 0))
+        {
+            return true;
+        }
+
         var err = Marshal.GetLastPInvokeError();
         return err == ERROR_NOT_FOUND ? false : throw new Win32Exception(err);
     }

@@ -23,10 +23,19 @@ public static class ChildEnvironment
         foreach (DictionaryEntry e in Environment.GetEnvironmentVariables())
         {
             var key = (string)e.Key;
-            if (Allowed.Contains(key)) result[key] = (string?)e.Value ?? string.Empty;
+            if (Allowed.Contains(key))
+            {
+                result[key] = (string?)e.Value ?? string.Empty;
+            }
         }
         if (inject is not null)
-            foreach (var (k, v) in inject) result[k] = v;
+        {
+            foreach (var (k, v) in inject)
+            {
+                result[k] = v;
+            }
+        }
+
         return result;
     }
 }

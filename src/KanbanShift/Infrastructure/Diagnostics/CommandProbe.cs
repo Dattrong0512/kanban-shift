@@ -21,13 +21,25 @@ public static class CommandProbe
         foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             string full;
-            try { full = Path.GetFullPath(dir.Trim('"')); }
-            catch (ArgumentException) { continue; }
-            catch (NotSupportedException) { continue; }
+            try
+            {
+                full = Path.GetFullPath(dir.Trim('"'));
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+            catch (NotSupportedException)
+            {
+                continue;
+            }
             foreach (var ext in ordered)
             {
                 var candidate = Path.Combine(full, name + ext.ToLowerInvariant());
-                if (File.Exists(candidate)) return candidate;
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
             }
         }
         return null;
@@ -37,7 +49,11 @@ public static class CommandProbe
         CancellationToken ct = default)
     {
         var exe = Path.IsPathRooted(name) ? name : Find(name);
-        if (exe is null) return new ProbeResult(false, null, null, null);
+        if (exe is null)
+        {
+            return new ProbeResult(false, null, null, null);
+        }
+
         var psi = new ProcessStartInfo(exe)
         {
             RedirectStandardOutput = true,
@@ -49,26 +65,47 @@ public static class CommandProbe
             StandardErrorEncoding = Encoding.UTF8,
             WorkingDirectory = workingDirectory ?? Environment.CurrentDirectory,
         };
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
         psi.Environment["NO_COLOR"] = "1";
         try
         {
             using var p = Process.Start(psi);
-            if (p is null) return new ProbeResult(true, exe, null, null);
+            if (p is null)
+            {
+                return new ProbeResult(true, exe, null, null);
+            }
+
             p.StandardInput.Close();
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(timeout);
             var stdout = p.StandardOutput.ReadToEndAsync(cts.Token);
             var stderr = p.StandardError.ReadToEndAsync(cts.Token);
-            try { await p.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
+            try
+            {
+                await p.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            }
             catch (OperationCanceledException)
             {
-                try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                try
+                {
+                    p.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
                 return new ProbeResult(true, exe, null, null);
             }
             var output = (await stdout.ConfigureAwait(false)).Trim();
-            if (output.Length == 0) output = (await stderr.ConfigureAwait(false)).Trim();
+            if (output.Length == 0)
+            {
+                output = (await stderr.ConfigureAwait(false)).Trim();
+            }
+
             return new ProbeResult(true, exe, output, p.ExitCode);
         }
         catch (System.ComponentModel.Win32Exception)

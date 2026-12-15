@@ -44,8 +44,13 @@ public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
         int? value = null;
         if (OperatingSystem.IsWindows())
         {
-            try { value = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled", null) as int?; }
-            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { }
+            try
+            {
+                value = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled", null) as int?;
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
+            {
+            }
         }
         return value == 1
             ? new EnvironmentCheck("longpaths", "Long paths", CheckState.Ok, "Enabled")

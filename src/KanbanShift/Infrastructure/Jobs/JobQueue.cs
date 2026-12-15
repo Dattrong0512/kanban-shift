@@ -37,7 +37,11 @@ public sealed class JobQueue(SqliteDatabase db, JobSignal signal, TimeProvider t
         int maxAttempts = 5, CancellationToken ct = default)
     {
         var id = await db.WriteAsync((c, tx) => EnqueueAsync(c, tx, kind, payload, dedupeKey, delay, maxAttempts, ct), ct).ConfigureAwait(false);
-        if (id is not null) signal.Notify();
+        if (id is not null)
+        {
+            signal.Notify();
+        }
+
         return id;
     }
 
@@ -53,15 +57,27 @@ public sealed class JobQueue(SqliteDatabase db, JobSignal signal, TimeProvider t
             VALUES (@id, @kind, @payload, @dedupeKey, 'pending', @runAfter, @maxAttempts, @now)
             ON CONFLICT DO NOTHING
             """,
-            new { id, kind, payload = JsonSerializer.Serialize(payload, EventEnvelope.Json), dedupeKey,
-                  runAfter = now + (long)(delay ?? TimeSpan.Zero).TotalMilliseconds, maxAttempts, now },
+            new
+            {
+                id,
+                kind,
+                payload = JsonSerializer.Serialize(payload, EventEnvelope.Json),
+                dedupeKey,
+                runAfter = now + (long)(delay ?? TimeSpan.Zero).TotalMilliseconds,
+                maxAttempts,
+                now
+            },
             tx, cancellationToken: ct)).ConfigureAwait(false);
         return inserted == 1 ? id : null;
     }
 
     internal async Task<Job?> ClaimAsync(IReadOnlyCollection<string> kinds, TimeSpan lease, CancellationToken ct)
     {
-        if (kinds.Count == 0) return null;
+        if (kinds.Count == 0)
+        {
+            return null;
+        }
+
         var now = time.GetUtcNow().ToUnixTimeMilliseconds();
         return await db.WriteAsync((c, tx) => c.QuerySingleOrDefaultAsync<Job>(new CommandDefinition(
             """
@@ -70,13 +86,22 @@ public sealed class JobQueue(SqliteDatabase db, JobSignal signal, TimeProvider t
                         ORDER BY run_after, id LIMIT 1)
             RETURNING id AS Id, kind AS Kind, payload_json AS PayloadJson, attempts AS Attempts, max_attempts AS MaxAttempts
             """,
-            new { now, lockedUntil = now + (long)lease.TotalMilliseconds, kinds }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+            new
+            {
+                now,
+                lockedUntil = now + (long)lease.TotalMilliseconds,
+                kinds
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
     }
 
     internal Task CompleteAsync(string id, CancellationToken ct) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "UPDATE jobs SET status = 'succeeded', locked_until = NULL, last_error = NULL, finished_at = @now WHERE id = @id",
-            new { id, now = time.GetUtcNow().ToUnixTimeMilliseconds() }, tx, cancellationToken: ct)), ct);
+            new
+            {
+                id,
+                now = time.GetUtcNow().ToUnixTimeMilliseconds()
+            }, tx, cancellationToken: ct)), ct);
 
     internal Task FailAsync(Job job, string error, CancellationToken ct)
     {
@@ -88,8 +113,15 @@ public sealed class JobQueue(SqliteDatabase db, JobSignal signal, TimeProvider t
                             finished_at = CASE WHEN @final THEN @now ELSE NULL END
             WHERE id = @id
             """,
-            new { id = job.Id, status = final ? "failed" : "pending", error, final, now,
-                  runAfter = now + (long)Backoff(job.Attempts).TotalMilliseconds }, tx, cancellationToken: ct)), ct);
+            new
+            {
+                id = job.Id,
+                status = final ? "failed" : "pending",
+                error,
+                final,
+                now,
+                runAfter = now + (long)Backoff(job.Attempts).TotalMilliseconds
+            }, tx, cancellationToken: ct)), ct);
     }
 
     /// <summary>attempt 1 → 2s, 2 → 4s, 3 → 8s … capped at 10 minutes.</summary>

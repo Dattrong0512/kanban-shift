@@ -1,0 +1,126 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ChangesPanel } from './ChangesPanel'
+import { DiffView } from './DiffView'
+import type { GitStatusState } from './useGitStatus'
+import { changedPaths, type WorkingTreeStatus } from '../../lib/git'
+
+const status: WorkingTreeStatus = {
+  branch: 'feature/login',
+  detached: false,
+  headSha: 'abc1234',
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  hasCommits: true,
+  lastFetchedAt: null,
+  hasTrackedChanges: true,
+  isClean: false,
+  files: [
+    { path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: '.', kind: 'staged' },
+    { path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: 'M', kind: 'unstaged' },
+    { path: 'src/b.ts', originalPath: null, indexStatus: '.', worktreeStatus: 'D', kind: 'unstaged' },
+    { path: 'new.txt', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
+  ],
+}
+
+function gitState(overrides: Partial<GitStatusState> = {}): GitStatusState {
+  return { status, error: null, version: 1, refresh: vi.fn(), setStatus: vi.fn(), ...overrides }
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('changedPaths', () => {
+  it('lists each path once in group order', () => {
+    expect(changedPaths(status)).toEqual(['src/a.ts', 'src/b.ts', 'new.txt'])
+  })
+})
+
+describe('DiffView', () => {
+  it('renders additions and deletions with +/− marks, hides headers', () => {
+    render(
+      <DiffView
+        diff={{
+          path: 'a.txt',
+          oldPath: null,
+          binary: false,
+          tooLarge: false,
+          untracked: false,
+          lines: 5,
+          patch: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n',
+        }}
+      />,
+    )
+    expect(screen.getByText('old')).toBeInTheDocument()
+    expect(screen.getByText('new')).toBeInTheDocument()
+    expect(screen.getByText('−')).toBeInTheDocument()
+    expect(screen.getByText('diff --git a/a.txt b/a.txt').parentElement).toHaveClass('hidden')
+  })
+
+  it('explains binary and too-large files', () => {
+    const { rerender } = render(<DiffView diff={{ path: 'x', oldPath: null, binary: true, tooLarge: false, untracked: false, lines: 0, patch: '' }} />)
+    expect(screen.getByText(/Binary file/)).toBeInTheDocument()
+    rerender(<DiffView diff={{ path: 'x', oldPath: null, binary: false, tooLarge: true, untracked: false, lines: 0, patch: '' }} />)
+    expect(screen.getByText(/too large/)).toBeInTheDocument()
+  })
+})
+
+describe('ChangesPanel', () => {
+  it('commits only the checked files with the message', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(json({ sha: 'deadbeef00', summary: 'PROJ-1: fix', hookOutput: '' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const state = gitState()
+    render(<ChangesPanel projectId="p1" git={state} />)
+
+    fireEvent.click(screen.getByLabelText('Include new.txt in commit'))
+    fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'PROJ-1: fix' } })
+    fireEvent.click(screen.getByRole('button', { name: /Commit 2 files/ }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Committed deadbee'))
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/api/projects/p1/git/commit')
+    expect(JSON.parse(String(init?.body))).toEqual({ message: 'PROJ-1: fix', paths: ['src/a.ts', 'src/b.ts'] })
+    expect(state.refresh).toHaveBeenCalled()
+  })
+
+  it('shows hook output when the commit is rejected', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(json({ error: 'The commit did not go through', code: 'commit_failed', detail: 'eslint: 3 errors' }, 422)),
+    )
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+    fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'x' } })
+    fireEvent.click(screen.getByRole('button', { name: /Commit 3 files/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('eslint: 3 errors')
+  })
+
+  it('requires reviewing secret warnings before publishing', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValueOnce(
+      json({
+        branch: 'feature/login',
+        remote: 'origin',
+        hasUpstream: false,
+        remoteBranchExists: false,
+        commitsToPush: 2,
+        command: 'git push -u origin feature/login',
+        secretWarnings: ['config.txt: token = [REDACTED]'],
+      }),
+    )
+    fetchMock.mockResolvedValueOnce(json({ branch: 'feature/login', remote: 'origin', output: '' }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    expect(await screen.findByText('git push -u origin feature/login')).toBeInTheDocument()
+    const confirm = screen.getAllByRole('button', { name: 'Publish' }).at(-1)!
+    expect(confirm).toBeDisabled()
+
+    fireEvent.click(screen.getByLabelText(/I reviewed these/))
+    fireEvent.click(confirm)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Pushed feature/login to origin'))
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ remote: null, acknowledgeSecrets: true })
+  })
+})

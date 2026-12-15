@@ -28,9 +28,15 @@ public sealed class OutboxDispatcher(
             try
             {
                 var delivered = await DispatchPendingAsync(stoppingToken).ConfigureAwait(false);
-                if (delivered == 0) await signal.WaitAsync(PollInterval, stoppingToken).ConfigureAwait(false);
+                if (delivered == 0)
+                {
+                    await signal.WaitAsync(PollInterval, stoppingToken).ConfigureAwait(false);
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex)
             {
                 logger.LogError("Outbox dispatch loop failed: {Error}", redactor.Redact(ex.Message));
@@ -63,8 +69,15 @@ public sealed class OutboxDispatcher(
             string? error = null;
             foreach (var h in _handlers)
             {
-                if (!h.CanHandle(envelope.Type)) continue;
-                try { await h.HandleAsync(envelope, ct).ConfigureAwait(false); }
+                if (!h.CanHandle(envelope.Type))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await h.HandleAsync(envelope, ct).ConfigureAwait(false);
+                }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     error = $"{h.GetType().Name}: {redactor.Redact(ex.Message)}";
@@ -76,7 +89,11 @@ public sealed class OutboxDispatcher(
             if (error is null)
             {
                 await db.WriteAsync((c, tx) => c.ExecuteAsync(
-                    "UPDATE outbox SET dispatched_at = @now WHERE id = @id", new { now, id = row.OutboxId }, tx), ct).ConfigureAwait(false);
+                    "UPDATE outbox SET dispatched_at = @now WHERE id = @id", new
+                    {
+                        now,
+                        id = row.OutboxId
+                    }, tx), ct).ConfigureAwait(false);
                 processed++;
                 continue;
             }
@@ -85,9 +102,19 @@ public sealed class OutboxDispatcher(
             var dead = attempts >= MaxAttempts;
             await db.WriteAsync((c, tx) => c.ExecuteAsync(
                 "UPDATE outbox SET attempts = @attempts, last_error = @err, dispatched_at = @dispatched WHERE id = @id",
-                new { attempts, err = dead ? "DEAD: " + error : error, dispatched = dead ? now : (long?)null, id = row.OutboxId }, tx), ct).ConfigureAwait(false);
+                new
+                {
+                    attempts,
+                    err = dead ? "DEAD: " + error : error,
+                    dispatched = dead ? now : (long?)null,
+                    id = row.OutboxId
+                }, tx), ct).ConfigureAwait(false);
             logger.LogWarning("Event {Type} {Id} failed (attempt {Attempt}{Dead}): {Error}", envelope.Type, envelope.Id, attempts, dead ? ", dead-lettered" : "", error);
-            if (dead) { processed++; continue; }
+            if (dead)
+            {
+                processed++;
+                continue;
+            }
             break; // keep ordering: retry this event on the next pass
         }
         return processed;

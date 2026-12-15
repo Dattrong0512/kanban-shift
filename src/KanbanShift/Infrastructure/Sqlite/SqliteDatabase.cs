@@ -59,7 +59,11 @@ public sealed class SqliteDatabase : IAsyncDisposable
 
     private async Task<SqliteConnection> GetWriterAsync(CancellationToken ct)
     {
-        if (_writer is not null) return _writer;
+        if (_writer is not null)
+        {
+            return _writer;
+        }
+
         Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
         var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
@@ -68,7 +72,9 @@ public sealed class SqliteDatabase : IAsyncDisposable
             cmd.CommandText = "PRAGMA journal_mode=WAL;";
             var mode = (string?)await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
             if (!string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+            {
                 throw new InvalidOperationException($"SQLite refused WAL mode (got '{mode}').");
+            }
         }
         await ApplyPragmasAsync(c, ct).ConfigureAwait(false);
         _writer = c;

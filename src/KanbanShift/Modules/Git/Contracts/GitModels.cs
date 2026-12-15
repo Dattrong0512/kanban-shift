@@ -1,0 +1,98 @@
+namespace KanbanShift.Modules.Git.Contracts;
+
+public enum FileChangeKind
+{
+    Staged,
+    Unstaged,
+    Untracked,
+    Conflicted,
+}
+
+/// <param name="IndexStatus">Porcelain X (staged) status letter, '.' when unchanged.</param>
+/// <param name="WorktreeStatus">Porcelain Y (unstaged) status letter, '.' when unchanged.</param>
+public sealed record FileChange(string Path, string? OriginalPath, char IndexStatus, char WorktreeStatus, FileChangeKind Kind);
+
+public sealed record WorkingTreeStatus(
+    string? Branch,
+    bool Detached,
+    string? HeadSha,
+    string? Upstream,
+    int Ahead,
+    int Behind,
+    bool HasCommits,
+    IReadOnlyList<FileChange> Files,
+    long? LastFetchedAt)
+{
+    public bool HasTrackedChanges => Files.Any(f => f.Kind != FileChangeKind.Untracked);
+
+    public bool IsClean => Files.Count == 0;
+}
+
+public sealed record BranchInfo(
+    string Name,
+    bool IsCurrent,
+    string? Upstream,
+    int Ahead,
+    int Behind,
+    bool UpstreamGone,
+    string? WorktreePath,
+    long CommittedAt,
+    string Subject);
+
+public sealed record RemoteBranchInfo(string Name, string Remote, string ShortName, bool HasLocal);
+
+public sealed record BranchList(string? Current, IReadOnlyList<BranchInfo> Local, IReadOnlyList<RemoteBranchInfo> Remote);
+
+public sealed record PublishPreview(
+    string Branch,
+    string Remote,
+    bool HasUpstream,
+    bool RemoteBranchExists,
+    int CommitsToPush,
+    string Command,
+    IReadOnlyList<string> SecretWarnings);
+
+public sealed record PushResult(string Branch, string Remote, string Output);
+
+public sealed record CommitResult(string Sha, string Summary, string HookOutput);
+
+public enum DiffMode
+{
+    Current,
+    Base,
+}
+
+public sealed record DiffFile(string Path, string? OldPath, char Status, int Additions, int Deletions, bool Binary);
+
+public sealed record DiffSummary(DiffMode Mode, string BaseRef, string? MergeBase, IReadOnlyList<DiffFile> Files, IReadOnlyList<string> Untracked);
+
+public sealed record FileDiff(string Path, string? OldPath, bool Binary, bool TooLarge, bool Untracked, string Patch, int Lines);
+
+public sealed record LargeFile(string Path, long Bytes);
+
+public sealed record Fingerprint(string Tree, long ComputedAt, IReadOnlyList<LargeFile> LargeUntracked);
+
+public sealed record WorktreeInfo(string Path, string? Branch, string? HeadSha, bool IsMain, bool Locked, bool Prunable);
+
+public enum WorkspaceMode
+{
+    Worktree,
+    LocalBranch,
+}
+
+public sealed record WorkspaceRequest(string IssueKey, string? Title, WorkspaceMode Mode, string? BaseBranch, bool ReuseExisting);
+
+public sealed record WorkspacePreview(
+    string Branch,
+    string Path,
+    WorkspaceMode Mode,
+    string BaseBranch,
+    bool BranchExists,
+    bool PathExists,
+    string? BranchCheckedOutAt,
+    bool CanReuse,
+    bool MainTreeDirty,
+    IReadOnlyList<string> Commands,
+    IReadOnlyList<string> Problems);
+
+public sealed record WorkspaceResult(string Branch, string Path, WorkspaceMode Mode, bool Reused);

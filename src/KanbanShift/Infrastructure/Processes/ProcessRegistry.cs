@@ -21,7 +21,17 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
             INSERT INTO processes(id, kind, pid, process_start_time, session_id, workspace_id, command_line_redacted, status, started_at)
             VALUES (@id, @kind, @pid, @startTicks, @sessionId, @workspaceId, @commandLineRedacted, 'running', @now)
             """,
-            new { id, kind, pid, startTicks, sessionId, workspaceId, commandLineRedacted, now = time.GetUtcNow().ToUnixTimeMilliseconds() },
+            new
+            {
+                id,
+                kind,
+                pid,
+                startTicks,
+                sessionId,
+                workspaceId,
+                commandLineRedacted,
+                now = time.GetUtcNow().ToUnixTimeMilliseconds()
+            },
             tx, cancellationToken: ct)), ct).ConfigureAwait(false);
         return id;
     }
@@ -29,7 +39,13 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
     public Task MarkEndedAsync(string id, string status, int? exitCode) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(
             "UPDATE processes SET status = @status, exit_code = @exitCode, ended_at = @now WHERE id = @id AND status = 'running'",
-            new { id, status, exitCode, now = time.GetUtcNow().ToUnixTimeMilliseconds() }, tx));
+            new
+            {
+                id,
+                status,
+                exitCode,
+                now = time.GetUtcNow().ToUnixTimeMilliseconds()
+            }, tx));
 
     public async Task<IReadOnlyList<OrphanDecision>> RecoverAsync(CancellationToken ct = default)
     {
@@ -46,8 +62,16 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
             var pid = (int)pid64;
             var now = ProcessInfo.CreationTimeUtcTicks(pid);
             string status, decision;
-            if (now is null) { status = "gone"; decision = "gone"; }
-            else if (now.Value != startTicks) { status = "gone"; decision = "pid-reused-not-killed"; }
+            if (now is null)
+            {
+                status = "gone";
+                decision = "gone";
+            }
+            else if (now.Value != startTicks)
+            {
+                status = "gone";
+                decision = "pid-reused-not-killed";
+            }
             else
             {
                 try
@@ -55,16 +79,21 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
                     using var p = System.Diagnostics.Process.GetProcessById(pid);
                     p.Kill(entireProcessTree: true);
                     await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-                    status = "orphan_killed"; decision = "killed";
+                    status = "orphan_killed";
+                    decision = "killed";
                 }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or TimeoutException)
                 {
-                    status = "gone"; decision = "gone";
+                    status = "gone";
+                    decision = "gone";
                 }
             }
             await MarkEndedAsync(id, status, null).ConfigureAwait(false);
             decisions.Add(new OrphanDecision(id, pid, kind, decision));
-            if (decision == "killed") logger.LogWarning("Killed orphan {Kind} process {Pid} left by a previous run.", kind, pid);
+            if (decision == "killed")
+            {
+                logger.LogWarning("Killed orphan {Kind} process {Pid} left by a previous run.", kind, pid);
+            }
         }
         return decisions;
     }

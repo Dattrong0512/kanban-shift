@@ -12,14 +12,20 @@ public static class VietFold
 {
     public static string Fold(string? text)
     {
-        if (string.IsNullOrEmpty(text)) return string.Empty;
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
         var pre = text.Replace('đ', 'd').Replace('Đ', 'D');
         var decomposed = pre.Normalize(NormalizationForm.FormD);
         var sb = new StringBuilder(decomposed.Length);
         foreach (var ch in decomposed)
         {
             if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+            {
                 sb.Append(ch);
+            }
         }
         return sb.ToString().Normalize(NormalizationForm.FormC).ToLowerInvariant();
     }

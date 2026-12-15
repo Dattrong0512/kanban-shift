@@ -50,7 +50,10 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
                 await Reject(ctx, StatusCodes.Status401Unauthorized, "not authenticated").ConfigureAwait(false);
                 return;
             }
-            if (session is not null) ctx.Items[typeof(BrowserSession)] = session;
+            if (session is not null)
+            {
+                ctx.Items[typeof(BrowserSession)] = session;
+            }
 
             if (isApi && unsafeMethod && !publicAuth && !FixedTimeEquals(req.Headers[CsrfHeader].ToString(), session!.CsrfToken))
             {
@@ -77,7 +80,9 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
         h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()";
         if (ctx.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
             || ctx.Request.Path.StartsWithSegments("/auth", StringComparison.OrdinalIgnoreCase))
+        {
             h.CacheControl = "no-store";
+        }
     }
 
     private static bool FixedTimeEquals(string a, string b) =>
@@ -86,6 +91,9 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
     private static Task Reject(HttpContext ctx, int status, string error)
     {
         ctx.Response.StatusCode = status;
-        return ctx.Response.WriteAsJsonAsync(new { error });
+        return ctx.Response.WriteAsJsonAsync(new
+        {
+            error
+        });
     }
 }

@@ -24,7 +24,12 @@ public class MigrationTests
         Assert.Equal("wal", await c.ExecuteScalarAsync<string>("PRAGMA journal_mode"));
         Assert.Equal(1, await c.ExecuteScalarAsync<long>("PRAGMA foreign_keys"));
         foreach (var table in new[] { "events", "outbox", "jobs", "processes", "execution_logs", "schema_migrations" })
-            Assert.Equal(1, await c.ExecuteScalarAsync<long>("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=@table", new { table }));
+        {
+            Assert.Equal(1, await c.ExecuteScalarAsync<long>("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=@table", new
+            {
+                table
+            }));
+        }
     }
 
     [Fact]
@@ -63,7 +68,10 @@ public class MigrationTests
     {
         await using var t = await TestDb.CreateAsync();
         await Task.WhenAll(Enumerable.Range(0, 200).Select(i => t.Db.WriteAsync((c, tx) =>
-            c.ExecuteAsync("INSERT INTO execution_logs(scope, level, message, at) VALUES ('t', 'info', @m, 0)", new { m = $"m{i}" }, tx))));
+            c.ExecuteAsync("INSERT INTO execution_logs(scope, level, message, at) VALUES ('t', 'info', @m, 0)", new
+            {
+                m = $"m{i}"
+            }, tx))));
         await using var r = await t.Db.OpenReadAsync();
         Assert.Equal(200, await r.ExecuteScalarAsync<long>("SELECT count(*) FROM execution_logs"));
     }
@@ -77,7 +85,11 @@ public class OutboxTests
         public bool CanHandle(string eventType) => eventType.StartsWith("Test", StringComparison.Ordinal);
         public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
         {
-            if (onHandle is not null) await onHandle(envelope);
+            if (onHandle is not null)
+            {
+                await onHandle(envelope);
+            }
+
             Seen.Add(envelope);
         }
     }
@@ -90,7 +102,10 @@ public class OutboxTests
     {
         await using var t = await TestDb.CreateAsync();
         var rec = new Recorder();
-        var e = EventEnvelope.Create("TestHappened", new { n = 1 }, projectId: "P1");
+        var e = EventEnvelope.Create("TestHappened", new
+        {
+            n = 1
+        }, projectId: "P1");
         await t.Db.WriteAsync((c, tx) => EventStore.AppendAsync(c, tx, e));
 
         var d = Dispatcher(t.Db, rec);
@@ -107,7 +122,9 @@ public class OutboxTests
         await using var t = await TestDb.CreateAsync();
         await Assert.ThrowsAsync<InvalidOperationException>(() => t.Db.WriteAsync(async (c, tx) =>
         {
-            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestLost", new { }));
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestLost", new
+            {
+            }));
             throw new InvalidOperationException("business rule failed");
         }));
         await using var r = await t.Db.OpenReadAsync();
@@ -122,8 +139,12 @@ public class OutboxTests
         var failing = new Recorder(e => e.Type == "TestBad" ? throw new InvalidOperationException("boom token=sk-ant-api03-SECRETSECRET") : Task.CompletedTask);
         await t.Db.WriteAsync(async (c, tx) =>
         {
-            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestBad", new { }));
-            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestGood", new { }));
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestBad", new
+            {
+            }));
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create("TestGood", new
+            {
+            }));
         });
         var d = Dispatcher(t.Db, failing);
         for (var i = 0; i < OutboxDispatcher.MaxAttempts - 1; i++)
@@ -150,12 +171,21 @@ public class JobQueueTests
     {
         await using var t = await TestDb.CreateAsync();
         var q = new JobQueue(t.Db, new JobSignal(), new ManualTime(T0));
-        Assert.NotNull(await q.EnqueueAsync("k", new { a = 1 }, dedupeKey: "ticket:1"));
-        Assert.Null(await q.EnqueueAsync("k", new { a = 2 }, dedupeKey: "ticket:1"));
+        Assert.NotNull(await q.EnqueueAsync("k", new
+        {
+            a = 1
+        }, dedupeKey: "ticket:1"));
+        Assert.Null(await q.EnqueueAsync("k", new
+        {
+            a = 2
+        }, dedupeKey: "ticket:1"));
         var job = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
         Assert.NotNull(job);
         await q.CompleteAsync(job!.Id, default);
-        Assert.NotNull(await q.EnqueueAsync("k", new { a = 3 }, dedupeKey: "ticket:1")); // finished → key free again
+        Assert.NotNull(await q.EnqueueAsync("k", new
+        {
+            a = 3
+        }, dedupeKey: "ticket:1")); // finished → key free again
     }
 
     [Fact]
@@ -164,7 +194,9 @@ public class JobQueueTests
         await using var t = await TestDb.CreateAsync();
         var time = new ManualTime(T0);
         var q = new JobQueue(t.Db, new JobSignal(), time);
-        await q.EnqueueAsync("k", new { }, maxAttempts: 2);
+        await q.EnqueueAsync("k", new
+        {
+        }, maxAttempts: 2);
 
         var j1 = await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default);
         await q.FailAsync(j1!, "e1", default);
@@ -185,14 +217,16 @@ public class JobQueueTests
     {
         await using var t = await TestDb.CreateAsync();
         var q = new JobQueue(t.Db, new JobSignal(), new ManualTime(T0));
-        await q.EnqueueAsync("k", new { });
+        await q.EnqueueAsync("k", new
+        {
+        });
         Assert.NotNull(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
         Assert.Equal(1, await q.RecoverAbandonedAsync());
         Assert.NotNull(await q.ClaimAsync(["k"], TimeSpan.FromMinutes(1), default));
     }
 
     [Fact]
-    public void Backoff_doubles_and_is_capped() 
+    public void Backoff_doubles_and_is_capped()
     {
         Assert.Equal(TimeSpan.FromSeconds(2), JobQueue.Backoff(1));
         Assert.Equal(TimeSpan.FromSeconds(8), JobQueue.Backoff(3));
@@ -207,7 +241,11 @@ public class JobQueueTests
         public Task HandleAsync(Job job, CancellationToken ct)
         {
             Assert.Equal(7, job.Payload<JsonElement>().GetProperty("n").GetInt32());
-            if (Interlocked.Increment(ref Calls) == 1) Done.SetResult();
+            if (Interlocked.Increment(ref Calls) == 1)
+            {
+                Done.SetResult();
+            }
+
             return Task.CompletedTask;
         }
     }
@@ -221,7 +259,10 @@ public class JobQueueTests
         var h = new CountingHandler();
         var worker = new JobWorker(q, signal, [h], new SecretRedactor(), NullLogger<JobWorker>.Instance);
         await worker.StartAsync(default);
-        await q.EnqueueAsync("count", new { n = 7 });
+        await q.EnqueueAsync("count", new
+        {
+            n = 7
+        });
         await h.Done.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await Task.Delay(200);
         await worker.StopAsync(default);

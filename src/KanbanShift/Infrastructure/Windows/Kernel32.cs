@@ -25,7 +25,10 @@ internal static partial class Kernel32
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct IO_COUNTERS { public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes; }
+    internal struct IO_COUNTERS
+    {
+        public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION

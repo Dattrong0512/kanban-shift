@@ -15,11 +15,23 @@ public static class BranchSlug
         var lastDash = true;
         foreach (var ch in folded)
         {
-            if (ch is >= 'a' and <= 'z' or >= '0' and <= '9') { sb.Append(ch); lastDash = false; }
-            else if (!lastDash) { sb.Append('-'); lastDash = true; }
+            if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
+            {
+                sb.Append(ch);
+                lastDash = false;
+            }
+            else if (!lastDash)
+            {
+                sb.Append('-');
+                lastDash = true;
+            }
         }
         var slug = sb.ToString().Trim('-');
-        if (slug.Length <= maxLength) return slug;
+        if (slug.Length <= maxLength)
+        {
+            return slug;
+        }
+
         var cut = slug[..maxLength];
         var boundary = cut.LastIndexOf('-');
         return (boundary > 0 ? cut[..boundary] : cut).Trim('-');

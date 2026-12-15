@@ -13,7 +13,11 @@ public static class Ulid
     {
         Span<byte> bytes = stackalloc byte[16];
         var ms = (ulong)time.ToUnixTimeMilliseconds();
-        for (var i = 5; i >= 0; i--) { bytes[i] = (byte)(ms & 0xFF); ms >>= 8; }
+        for (var i = 5; i >= 0; i--)
+        {
+            bytes[i] = (byte)(ms & 0xFF);
+            ms >>= 8;
+        }
         RandomNumberGenerator.Fill(bytes[6..]);
         return Encode(bytes);
     }
@@ -35,12 +39,20 @@ public static class Ulid
     public static long TimestampMs(string ulid)
     {
         ArgumentException.ThrowIfNullOrEmpty(ulid);
-        if (ulid.Length != 26) throw new FormatException("ULID must be 26 characters.");
+        if (ulid.Length != 26)
+        {
+            throw new FormatException("ULID must be 26 characters.");
+        }
+
         long ms = 0;
         for (var i = 0; i < 10; i++)
         {
             var v = Alphabet.IndexOf(char.ToUpperInvariant(ulid[i]));
-            if (v < 0) throw new FormatException("Invalid ULID character.");
+            if (v < 0)
+            {
+                throw new FormatException("Invalid ULID character.");
+            }
+
             ms = (ms << 5) | (uint)v;
         }
         return ms;

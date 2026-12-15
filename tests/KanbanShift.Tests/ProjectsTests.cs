@@ -22,7 +22,11 @@ public class ProjectsTests
         var (cookie, csrf) = await f.LoginAsync();
         using var c = f.Client();
         var req = new HttpRequestMessage(method, path);
-        if (body is not null) req.Content = JsonContent.Create(body);
+        if (body is not null)
+        {
+            req.Content = JsonContent.Create(body);
+        }
+
         req.Headers.Add("Cookie", cookie);
         req.Headers.Add("Origin", f.Origin);
         req.Headers.Add(LocalSecurityMiddleware.CsrfHeader, csrf);
@@ -36,13 +40,19 @@ public class ProjectsTests
         var repo = await InitRepoAsync(dir);
         await using var f = await HostFixture.StartAsync();
 
-        using var created = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = Path.Combine(repo, "src") });
+        using var created = await SendAsync(f, HttpMethod.Post, "/api/projects", new
+        {
+            path = Path.Combine(repo, "src")
+        });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var project = await created.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("my-repo", project.GetProperty("name").GetString());
         Assert.Equal(repo, project.GetProperty("repoPath").GetString(), ignoreCase: true);
 
-        using var dup = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = repo.ToUpperInvariant() });
+        using var dup = await SendAsync(f, HttpMethod.Post, "/api/projects", new
+        {
+            path = repo.ToUpperInvariant()
+        });
         Assert.Equal(HttpStatusCode.Conflict, dup.StatusCode);
 
         using var list = await SendAsync(f, HttpMethod.Get, "/api/projects");
@@ -55,11 +65,17 @@ public class ProjectsTests
     {
         using var dir = new TempDir();
         await using var f = await HostFixture.StartAsync();
-        using var notGit = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = dir.Path });
+        using var notGit = await SendAsync(f, HttpMethod.Post, "/api/projects", new
+        {
+            path = dir.Path
+        });
         Assert.Equal(HttpStatusCode.BadRequest, notGit.StatusCode);
         Assert.Equal("not_git", (await notGit.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
 
-        using var missing = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = Path.Combine(dir.Path, "nope") });
+        using var missing = await SendAsync(f, HttpMethod.Post, "/api/projects", new
+        {
+            path = Path.Combine(dir.Path, "nope")
+        });
         Assert.Equal("path_missing", (await missing.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
     }
 
@@ -69,7 +85,10 @@ public class ProjectsTests
         using var dir = new TempDir();
         var repo = await InitRepoAsync(dir);
         await using var f = await HostFixture.StartAsync();
-        using var created = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = repo });
+        using var created = await SendAsync(f, HttpMethod.Post, "/api/projects", new
+        {
+            path = repo
+        });
         var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
 
         using var del = await SendAsync(f, HttpMethod.Delete, $"/api/projects/{id}");
@@ -77,7 +96,10 @@ public class ProjectsTests
         Assert.True(Directory.Exists(Path.Combine(repo, ".git")));
         Assert.True(Directory.Exists(Path.Combine(repo, "src")));
 
-        using var again = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = repo });
+        using var again = await SendAsync(f, HttpMethod.Post, "/api/projects", new
+        {
+            path = repo
+        });
         Assert.Equal(HttpStatusCode.Created, again.StatusCode);
     }
 
@@ -98,7 +120,10 @@ public class ProjectsTests
         Assert.Equal(repo, pending.GetProperty("repoRoot").GetString(), ignoreCase: true);
         Assert.False(pending.GetProperty("alreadyAdded").GetBoolean());
 
-        using var add = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = pending.GetProperty("repoRoot").GetString() });
+        using var add = await SendAsync(f, HttpMethod.Post, "/api/projects", new
+        {
+            path = pending.GetProperty("repoRoot").GetString()
+        });
         Assert.Equal(HttpStatusCode.Created, add.StatusCode);
         using var after = await SendAsync(f, HttpMethod.Get, "/api/onboarding");
         Assert.Equal(JsonValueKind.Null, (await after.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("pendingProject").ValueKind);
@@ -128,7 +153,10 @@ public class InstancePipeCommandTests
     public async Task Status_reports_url_without_secrets_and_open_browser_forwards_the_folder()
     {
         await using var f = await HostFixture.StartAsync();
-        using var status = await InstancePipeClient.SendAsync(f.Identity, new { command = "status" }, TimeSpan.FromSeconds(5));
+        using var status = await InstancePipeClient.SendAsync(f.Identity, new
+        {
+            command = "status"
+        }, TimeSpan.FromSeconds(5));
         Assert.True(InstancePipeClient.IsOk(status));
         Assert.Equal(f.Origin, status!.RootElement.GetProperty("url").GetString());
         Assert.DoesNotContain("#t=", status.RootElement.GetRawText(), StringComparison.Ordinal);
@@ -143,7 +171,10 @@ public class InstancePipeCommandTests
     {
         await using var f = await HostFixture.StartAsync();
         var lifetime = f.App.Lifetime;
-        using var reply = await InstancePipeClient.SendAsync(f.Identity, new { command = "stop" }, TimeSpan.FromSeconds(5));
+        using var reply = await InstancePipeClient.SendAsync(f.Identity, new
+        {
+            command = "stop"
+        }, TimeSpan.FromSeconds(5));
         Assert.True(InstancePipeClient.IsOk(reply));
         var stopped = new TaskCompletionSource();
         lifetime.ApplicationStopping.Register(() => stopped.TrySetResult());

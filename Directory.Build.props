@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <!-- .editorconfig style rules (braces, layout) are build warnings → errors in CI -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors Condition="'$(CI)' == 'true'">true</TreatWarningsAsErrors>
     <!-- Windows x64 only (D2). Plain -windows TFM (no version) avoids pulling the ~25 MB WinRT projection assembly. -->
     <Deterministic>true</Deterministic>

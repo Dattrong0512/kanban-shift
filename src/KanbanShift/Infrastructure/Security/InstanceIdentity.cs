@@ -33,7 +33,11 @@ public sealed class SingleInstance : IDisposable
     private readonly Mutex _mutex;
     private bool _owned;
 
-    private SingleInstance(Mutex mutex, bool owned) { _mutex = mutex; _owned = owned; }
+    private SingleInstance(Mutex mutex, bool owned)
+    {
+        _mutex = mutex;
+        _owned = owned;
+    }
 
     public bool IsPrimary => _owned;
 
@@ -41,14 +45,25 @@ public sealed class SingleInstance : IDisposable
     {
         var mutex = new Mutex(initiallyOwned: false, identity.MutexName);
         bool owned;
-        try { owned = mutex.WaitOne(TimeSpan.Zero); }
-        catch (AbandonedMutexException) { owned = true; } // previous instance crashed: we take over
+        try
+        {
+            owned = mutex.WaitOne(TimeSpan.Zero);
+        }
+        catch (AbandonedMutexException)
+        {
+            // previous instance crashed: we take over
+            owned = true;
+        }
         return new SingleInstance(mutex, owned);
     }
 
     public void Dispose()
     {
-        if (_owned) { _mutex.ReleaseMutex(); _owned = false; }
+        if (_owned)
+        {
+            _mutex.ReleaseMutex();
+            _owned = false;
+        }
         _mutex.Dispose();
     }
 }

@@ -23,7 +23,11 @@ public sealed class BootstrapTokens(TimeProvider time, SecretRedactor redactor)
     /// <summary>Atomic: of N concurrent calls with the same token at most one returns true.</summary>
     public bool TryConsume(string? token)
     {
-        if (string.IsNullOrEmpty(token) || token.Length > 128) return false;
+        if (string.IsNullOrEmpty(token) || token.Length > 128)
+        {
+            return false;
+        }
+
         return _pending.TryRemove(Hash(token), out var expires) && time.GetUtcNow() <= expires;
     }
 
@@ -31,7 +35,12 @@ public sealed class BootstrapTokens(TimeProvider time, SecretRedactor redactor)
     {
         var now = time.GetUtcNow();
         foreach (var (k, exp) in _pending)
-            if (exp < now) _pending.TryRemove(k, out _);
+        {
+            if (exp < now)
+            {
+                _pending.TryRemove(k, out _);
+            }
+        }
     }
 
     internal static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
@@ -61,7 +70,10 @@ public sealed class SessionStore(TimeProvider time, SecretRedactor redactor)
 
     public void Remove(string? sessionId)
     {
-        if (!string.IsNullOrEmpty(sessionId)) _sessions.TryRemove(BootstrapTokens.Hash(sessionId), out _);
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            _sessions.TryRemove(BootstrapTokens.Hash(sessionId), out _);
+        }
     }
 
     public int Count => _sessions.Count;

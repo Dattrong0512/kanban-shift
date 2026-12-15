@@ -25,7 +25,7 @@ public sealed class HostFixture : IAsyncDisposable
     public static async Task<HostFixture> StartAsync()
     {
         var f = new HostFixture();
-        f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) f.OpenedUrls.Add(url); }, Time: f.Time,
+        f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) { f.OpenedUrls.Add(url); } }, Time: f.Time,
             Modules: AppModules.All(), Launch: f.Launch));
         f._dir.AppPaths.EnsureCreated();
         await KanbanShiftHost.InitializeAsync(f.App);
@@ -40,9 +40,21 @@ public sealed class HostFixture : IAsyncDisposable
     public HttpRequestMessage Post(string path, object? body = null, string? origin = "default", string? cookie = null, string? csrf = null)
     {
         var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body ?? new { }) };
-        if (origin is not null) req.Headers.Add("Origin", origin == "default" ? Origin : origin);
-        if (cookie is not null) req.Headers.Add("Cookie", cookie);
-        if (csrf is not null) req.Headers.Add(LocalSecurityMiddleware.CsrfHeader, csrf);
+        if (origin is not null)
+        {
+            req.Headers.Add("Origin", origin == "default" ? Origin : origin);
+        }
+
+        if (cookie is not null)
+        {
+            req.Headers.Add("Cookie", cookie);
+        }
+
+        if (csrf is not null)
+        {
+            req.Headers.Add(LocalSecurityMiddleware.CsrfHeader, csrf);
+        }
+
         return req;
     }
 
@@ -50,7 +62,10 @@ public sealed class HostFixture : IAsyncDisposable
     public async Task<(string Cookie, string Csrf)> LoginAsync()
     {
         using var c = Client();
-        using var res = await c.SendAsync(Post("/api/auth/exchange", new { token = IssueToken() }));
+        using var res = await c.SendAsync(Post("/api/auth/exchange", new
+        {
+            token = IssueToken()
+        }));
         res.EnsureSuccessStatusCode();
         var setCookie = res.Headers.GetValues("Set-Cookie").Single();
         var csrf = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("csrfToken").GetString()!;
@@ -109,7 +124,10 @@ public class SecurityTests
     {
         await using var f = await HostFixture.StartAsync();
         using var c = f.Client();
-        using var res = await c.SendAsync(f.Post("/api/auth/exchange", new { token = f.IssueToken() }, origin));
+        using var res = await c.SendAsync(f.Post("/api/auth/exchange", new
+        {
+            token = f.IssueToken()
+        }, origin));
         Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
     }
 
@@ -119,7 +137,10 @@ public class SecurityTests
         await using var f = await HostFixture.StartAsync();
         using var c = f.Client();
         var token = f.IssueToken();
-        using var ok = await c.SendAsync(f.Post("/api/auth/exchange", new { token }));
+        using var ok = await c.SendAsync(f.Post("/api/auth/exchange", new
+        {
+            token
+        }));
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         var cookie = ok.Headers.GetValues("Set-Cookie").Single().ToLowerInvariant();
         Assert.Contains("httponly", cookie, StringComparison.Ordinal);
@@ -128,7 +149,10 @@ public class SecurityTests
         Assert.DoesNotContain("domain=", cookie, StringComparison.Ordinal);
         Assert.Equal("no-store", ok.Headers.CacheControl?.ToString());
 
-        using var replay = await c.SendAsync(f.Post("/api/auth/exchange", new { token }));
+        using var replay = await c.SendAsync(f.Post("/api/auth/exchange", new
+        {
+            token
+        }));
         Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
     }
 
@@ -139,7 +163,10 @@ public class SecurityTests
         using var c = f.Client();
         var token = f.IssueToken();
         f.Time.Advance(BootstrapTokens.Lifetime + TimeSpan.FromSeconds(1));
-        using var res = await c.SendAsync(f.Post("/api/auth/exchange", new { token }));
+        using var res = await c.SendAsync(f.Post("/api/auth/exchange", new
+        {
+            token
+        }));
         Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
     }
 
@@ -151,7 +178,10 @@ public class SecurityTests
         var results = await Task.WhenAll(Enumerable.Range(0, 25).Select(async _ =>
         {
             using var c = f.Client();
-            using var res = await c.SendAsync(f.Post("/api/auth/exchange", new { token }));
+            using var res = await c.SendAsync(f.Post("/api/auth/exchange", new
+            {
+                token
+            }));
             return res.StatusCode;
         }));
         Assert.Equal(1, results.Count(s => s == HttpStatusCode.OK));
@@ -243,16 +273,24 @@ public class SecurityTests
             .Build();
 
         await using (var bad = Hub("http://evil.example"))
+        {
             await Assert.ThrowsAnyAsync<Exception>(() => bad.StartAsync());
+        }
 
         await using var hub = Hub(f.Origin);
         var received = new TaskCompletionSource<JsonElement[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         hub.On<JsonElement[]>("events", batch =>
         {
-            if (batch.Any(e => e.GetProperty("type").GetString() == "TestPing")) received.TrySetResult(batch);
+            if (batch.Any(e => e.GetProperty("type").GetString() == "TestPing"))
+            {
+                received.TrySetResult(batch);
+            }
         });
         await hub.StartAsync();
-        await f.App.Services.GetRequiredService<EventStore>().PublishAsync(EventEnvelope.Create("TestPing", new { hello = "đăng nhập" }));
+        await f.App.Services.GetRequiredService<EventStore>().PublishAsync(EventEnvelope.Create("TestPing", new
+        {
+            hello = "đăng nhập"
+        }));
         var batch = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var ping = batch.First(e => e.GetProperty("type").GetString() == "TestPing");
         Assert.Equal("đăng nhập", ping.GetProperty("payload").GetProperty("hello").GetString());
@@ -290,7 +328,11 @@ public class SingleInstanceTests
         await using var f = await HostFixture.StartAsync();
         Assert.True(await InstancePipeClient.SendOpenBrowserAsync(f.Identity, TimeSpan.FromSeconds(5)));
         string url;
-        lock (f.OpenedUrls) url = Assert.Single(f.OpenedUrls);
+        lock (f.OpenedUrls)
+        {
+            url = Assert.Single(f.OpenedUrls);
+        }
+
         Assert.StartsWith(f.Origin + "/auth#t=", url, StringComparison.Ordinal);
 
         await using var client = new System.IO.Pipes.NamedPipeClientStream(".", f.Identity.PipeName, System.IO.Pipes.PipeDirection.InOut,

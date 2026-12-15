@@ -17,21 +17,33 @@ public sealed partial class SecretRedactor
     /// <summary>Register an exact secret value; every later occurrence is masked.</summary>
     public void Register(string? secret)
     {
-        if (!string.IsNullOrEmpty(secret) && secret.Length >= MinKnownSecretLength) _known.TryAdd(secret, 0);
+        if (!string.IsNullOrEmpty(secret) && secret.Length >= MinKnownSecretLength)
+        {
+            _known.TryAdd(secret, 0);
+        }
     }
 
     public void Unregister(string? secret)
     {
-        if (!string.IsNullOrEmpty(secret)) _known.TryRemove(secret, out _);
+        if (!string.IsNullOrEmpty(secret))
+        {
+            _known.TryRemove(secret, out _);
+        }
     }
 
     public string Redact(string? text)
     {
-        if (string.IsNullOrEmpty(text)) return text ?? string.Empty;
+        if (string.IsNullOrEmpty(text))
+        {
+            return text ?? string.Empty;
+        }
+
         var s = text;
         // Longest first so a secret containing another registered secret is fully masked.
         foreach (var secret in _known.Keys.OrderByDescending(k => k.Length))
+        {
             s = s.Replace(secret, Mask, StringComparison.Ordinal);
+        }
 
         s = PrivateKeyBlock().Replace(s, Mask);
         s = AuthorizationHeader().Replace(s, m => m.Groups[1].Value + Mask);

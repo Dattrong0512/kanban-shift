@@ -48,13 +48,20 @@ public class ProcessTests
         await using var p = await launcher.StartAsync(new ProcessSpec(Cmd, ["/c", "ping -n 60 127.0.0.1 > nul"], Path.GetTempPath(), "test"));
         var deadline = DateTime.UtcNow.AddSeconds(10);
         int[] tree;
-        while ((tree = p.Job.ProcessIds()).Length < 2 && DateTime.UtcNow < deadline) await Task.Delay(50);
+        while ((tree = p.Job.ProcessIds()).Length < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+        }
+
         Assert.True(tree.Length >= 2, "expected cmd + ping in the session job");
 
         await p.KillAsync();
         Assert.All(tree, pid => Assert.False(ProcessInfo.IsAlive(pid)));
         await using var r = await t.Db.OpenReadAsync();
-        Assert.Equal("killed", await Dapper.SqlMapper.ExecuteScalarAsync<string>(r, "SELECT status FROM processes WHERE id=@id", new { id = p.RegistryId }));
+        Assert.Equal("killed", await Dapper.SqlMapper.ExecuteScalarAsync<string>(r, "SELECT status FROM processes WHERE id=@id", new
+        {
+            id = p.RegistryId
+        }));
     }
 
     [Fact]

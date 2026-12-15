@@ -14,7 +14,10 @@ public sealed class GitFacade
     public async Task<GitInstallation> DetectAsync(CancellationToken ct = default)
     {
         var r = await CommandProbe.RunAsync("git", ["--version"], Timeout, ct: ct).ConfigureAwait(false);
-        if (!r.Found) return new GitInstallation(false, null, null);
+        if (!r.Found)
+        {
+            return new GitInstallation(false, null, null);
+        }
         // "git version 2.47.1.windows.1" → "2.47.1.windows.1"
         var version = r.Output?.Replace("git version", "", StringComparison.OrdinalIgnoreCase).Trim();
         return new GitInstallation(r.ExitCode == 0, version, r.Path);
@@ -23,9 +26,17 @@ public sealed class GitFacade
     /// <summary>Returns the repository containing <paramref name="path"/>, or null when it is not inside a work tree.</summary>
     public async Task<RepositoryInfo?> FindRepositoryAsync(string path, CancellationToken ct = default)
     {
-        if (!Directory.Exists(path)) return null;
+        if (!Directory.Exists(path))
+        {
+            return null;
+        }
+
         var top = await CommandProbe.RunAsync("git", ["rev-parse", "--show-toplevel"], Timeout, path, ct).ConfigureAwait(false);
-        if (top.ExitCode != 0 || string.IsNullOrWhiteSpace(top.Output)) return null;
+        if (top.ExitCode != 0 || string.IsNullOrWhiteSpace(top.Output))
+        {
+            return null;
+        }
+
         var root = Path.GetFullPath(top.Output.Split('\n')[0].Trim());
         var branch = await CommandProbe.RunAsync("git", ["branch", "--show-current"], Timeout, root, ct).ConfigureAwait(false);
         return new RepositoryInfo(root, branch.ExitCode == 0 && !string.IsNullOrWhiteSpace(branch.Output) ? branch.Output.Trim() : null, false);

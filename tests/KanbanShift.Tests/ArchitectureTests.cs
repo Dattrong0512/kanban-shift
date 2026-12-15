@@ -15,7 +15,11 @@ public partial class ArchitectureTests
     private static string FindSrc()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "kanban-shift.slnx"))) dir = dir.Parent;
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "kanban-shift.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
         return Path.Combine(dir?.FullName ?? throw new InvalidOperationException("repo root not found"), "src", "KanbanShift");
     }
 
@@ -46,7 +50,9 @@ public partial class ArchitectureTests
                 var target = m.Groups[1].Value;
                 var rest = m.Groups[2].Value;
                 if (target != own && !rest.StartsWith(".Contracts", StringComparison.Ordinal))
+                {
                     offenders.Add($"{Path.GetRelativePath(Src, file)} → Modules.{target}{rest}");
+                }
             }
         }
         Assert.Empty(offenders);

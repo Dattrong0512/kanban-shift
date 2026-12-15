@@ -45,12 +45,26 @@ public sealed class ManagedProcess : IAsyncDisposable
     /// </summary>
     public async Task StopAsync(TimeSpan grace, CancellationToken ct = default)
     {
-        if (Process.HasExited) { await FinishAsync("exited").ConfigureAwait(false); return; }
-        if (Spec.NewProcessGroup) Kernel32.GenerateConsoleCtrlEvent(Kernel32.CTRL_BREAK_EVENT, (uint)Process.Id);
+        if (Process.HasExited)
+        {
+            await FinishAsync("exited").ConfigureAwait(false);
+            return;
+        }
+        if (Spec.NewProcessGroup)
+        {
+            Kernel32.GenerateConsoleCtrlEvent(Kernel32.CTRL_BREAK_EVENT, (uint)Process.Id);
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(grace);
-        try { await Process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) { /* grace elapsed */ }
+        try
+        {
+            await Process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // grace elapsed
+        }
         await KillAsync().ConfigureAwait(false);
     }
 
@@ -59,21 +73,38 @@ public sealed class ManagedProcess : IAsyncDisposable
     {
         _killRequested = !Process.HasExited;
         Job.Terminate();
-        try { await Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch (TimeoutException) { }
+        try
+        {
+            await Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
         await FinishAsync(_killRequested ? "killed" : "exited").ConfigureAwait(false);
     }
 
     internal async Task FinishAsync(string status)
     {
-        if (Interlocked.Exchange(ref _finished, 1) == 1) return;
+        if (Interlocked.Exchange(ref _finished, 1) == 1)
+        {
+            return;
+        }
+
         int? exitCode = Process.HasExited ? Process.ExitCode : null;
         await _registry.MarkEndedAsync(RegistryId, status, exitCode).ConfigureAwait(false);
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (!Process.HasExited) await KillAsync().ConfigureAwait(false);
-        else await FinishAsync("exited").ConfigureAwait(false);
+        if (!Process.HasExited)
+        {
+            await KillAsync().ConfigureAwait(false);
+        }
+        else
+        {
+            await FinishAsync("exited").ConfigureAwait(false);
+        }
+
         Job.Dispose();
         Process.Dispose();
     }
@@ -102,9 +133,16 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             InheritedHandles = [],
             CreateNewProcessGroup = spec.NewProcessGroup,
         };
-        foreach (var a in spec.Arguments) psi.ArgumentList.Add(a);
+        foreach (var a in spec.Arguments)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
         psi.Environment.Clear();
-        foreach (var (k, v) in ChildEnvironment.Build(spec.InjectEnvironment)) psi.Environment[k] = v;
+        foreach (var (k, v) in ChildEnvironment.Build(spec.InjectEnvironment))
+        {
+            psi.Environment[k] = v;
+        }
 
         var job = new JobObject();
         Process? p = null;

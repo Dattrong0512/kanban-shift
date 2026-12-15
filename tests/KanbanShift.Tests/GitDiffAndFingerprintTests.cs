@@ -1,0 +1,147 @@
+using KanbanShift.Modules.Git;
+using KanbanShift.Modules.Git.Contracts;
+
+namespace KanbanShift.Tests;
+
+public class GitDiffTests
+{
+    [Fact]
+    public async Task Current_mode_shows_working_changes_renames_and_untracked()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        repo.Write("src/app.txt", "one\nTWO\nthree\nfour\n");
+        await repo.GitAsync("mv", "README.md", "README-renamed.md");
+        repo.Write("fresh.txt", "a\nb\n");
+
+        var summary = await new GitDiffService().GetSummaryAsync(repo.Path, DiffMode.Current, null);
+
+        var app = Assert.Single(summary.Files, f => f.Path == "src/app.txt");
+        Assert.Equal((2, 1), (app.Additions, app.Deletions));
+        Assert.Contains(summary.Files, f => f.Path == "README-renamed.md" && f.OldPath == "README.md" && f.Status == 'R');
+        Assert.Equal(["fresh.txt"], summary.Untracked);
+    }
+
+    [Fact]
+    public async Task Base_mode_diffs_against_the_merge_base_with_main()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        await repo.GitAsync("switch", "-q", "-c", "feature");
+        repo.Write("feature.txt", "x\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "feature work");
+
+        // main moves on after the branch point; those changes must not show up.
+        await repo.GitAsync("switch", "-q", "main");
+        repo.Write("main-only.txt", "m");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "main moves");
+        await repo.GitAsync("switch", "-q", "feature");
+        repo.Write("src/app.txt", "edited\n");
+
+        var diff = new GitDiffService();
+        var current = await diff.GetSummaryAsync(repo.Path, DiffMode.Current, null);
+        var against = await diff.GetSummaryAsync(repo.Path, DiffMode.Base, "main");
+
+        Assert.Equal(["src/app.txt"], current.Files.Select(f => f.Path));
+        Assert.Equal(["feature.txt", "src/app.txt"], against.Files.Select(f => f.Path));
+        Assert.Equal("main", against.BaseRef);
+        Assert.NotNull(against.MergeBase);
+        Assert.Equal('A', against.Files[0].Status);
+    }
+
+    [Fact]
+    public async Task File_diff_handles_tracked_untracked_binary_large_and_traversal()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        repo.Write("src/app.txt", "one\nTWO\nthree\n");
+        repo.Write("notes.txt", "hello\nworld\n");
+        File.WriteAllBytes(Path.Combine(repo.Path, "blob.bin"), [1, 0, 2, 0, 3]);
+        repo.Write("big.txt", new string('x', (int)GitDiffService.MaxFileBytes + 10));
+        var diff = new GitDiffService();
+
+        var tracked = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "src/app.txt");
+        Assert.Contains("-two", tracked.Patch, StringComparison.Ordinal);
+        Assert.Contains("+TWO", tracked.Patch, StringComparison.Ordinal);
+
+        var untracked = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "notes.txt");
+        Assert.True(untracked.Untracked);
+        Assert.Contains("+world", untracked.Patch, StringComparison.Ordinal);
+
+        Assert.True((await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "blob.bin")).Binary);
+        Assert.True((await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "big.txt")).TooLarge);
+
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "../x"));
+        Assert.Equal("invalid_path", ex.Code);
+    }
+
+    [Fact]
+    public async Task Repository_without_commits_diffs_against_the_empty_tree()
+    {
+        using var dir = new TempDir();
+        await GitTestRepo.RunAsync(dir.Path, "init", "-q", "-b", "main");
+        File.WriteAllText(Path.Combine(dir.Path, "a.txt"), "a");
+        await GitTestRepo.RunAsync(dir.Path, "add", "a.txt");
+
+        var summary = await new GitDiffService().GetSummaryAsync(dir.Path, DiffMode.Current, null);
+
+        Assert.Equal('A', Assert.Single(summary.Files).Status);
+    }
+}
+
+public class FingerprintTests
+{
+    private static FingerprintService Service() => new(TimeProvider.System);
+
+    [Fact]
+    public async Task Clean_tree_equals_head_tree_and_changes_round_trip()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        using var fp = Service();
+        var head = (await repo.GitAsync("rev-parse", "HEAD^{tree}")).Trim();
+
+        var clean = await fp.ComputeAsync(repo.Path);
+        Assert.Equal(head, clean.Tree);
+
+        repo.Write("src/app.txt", "changed\n");
+        var changed = await fp.ComputeAsync(repo.Path);
+        Assert.NotEqual(head, changed.Tree);
+
+        repo.Write("src/app.txt", "one\ntwo\nthree\n");
+        Assert.Equal(head, (await fp.ComputeAsync(repo.Path)).Tree);
+    }
+
+    [Fact]
+    public async Task Untracked_counts_ignored_does_not_and_real_index_is_untouched()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        repo.Write(".gitignore", "bin/\n");
+        await repo.GitAsync("add", ".gitignore");
+        await repo.GitAsync("commit", "-q", "-m", "ignore");
+        using var fp = Service();
+        var indexPath = Path.Combine(repo.Path, ".git", "index");
+        var before = await File.ReadAllBytesAsync(indexPath);
+        var baseline = (await fp.ComputeAsync(repo.Path)).Tree;
+
+        repo.Write("bin/output.dll", "ignored");
+        Assert.Equal(baseline, (await fp.ComputeAsync(repo.Path)).Tree);
+
+        repo.Write("new.txt", "untracked");
+        Assert.NotEqual(baseline, (await fp.ComputeAsync(repo.Path)).Tree);
+
+        Assert.Equal(before, await File.ReadAllBytesAsync(indexPath));
+        Assert.Empty(Directory.GetFiles(Path.Combine(repo.Path, ".git"), "ks-fp-*"));
+    }
+
+    [Fact]
+    public async Task Concurrent_requests_are_coalesced_and_agree()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        repo.Write("x.txt", "x");
+        using var fp = Service();
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => fp.ComputeAsync(repo.Path)));
+
+        Assert.Single(results.Select(r => r.Tree).Distinct());
+        Assert.True(results.Select(r => r.ComputedAt).Distinct().Count() <= 2, "at most one running + one coalesced run");
+    }
+}

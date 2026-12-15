@@ -94,9 +94,10 @@ Legend: ✅ done · 🚧 in progress · 🗓️ planned
 | **Onboarding & CLI** | Environment check, `kanban-shift .` repository detection, `doctor` / `status` / `stop` / `update` | ✅ |
 | | Install via npx launcher, WinGet manifest or portable EXE (release pipeline) | ✅ |
 | **Projects & Git** | Add / switch / remove projects (Git detection, OneDrive/Dropbox warning) | ✅ |
-| | Branch selector, ahead/behind, fetch, publish branch | 🗓️ M2 |
-| | Worktree or local-branch per ticket, Vietnamese-aware branch slugs | 🗓️ M2 |
-| | Changes panel with diff vs. current branch and vs. main | 🗓️ M2 |
+| | Branch menu: ahead/behind, on-demand fetch, switch, check out remote branches, publish (never forced) | ✅ |
+| | Changes panel: staged/unstaged/untracked, diff vs. HEAD and vs. merge-base, commit selected files (hooks run), push with secret scan | ✅ |
+| | Live refresh from a debounced file watcher; workspace fingerprint (D6) | ✅ |
+| | Worktree or local-branch per ticket, Vietnamese-aware branch slugs (API; dialog arrives with tickets) | 🚧 M2/M5 |
 | **Jira** | Atlassian Remote MCP client, JQL search, import, refresh, AC extraction | 🗓️ M3 |
 | | Read-only MCP proxy for agents (strict allowlist, per-session bearer token) | 🗓️ M3 |
 | **Agents** | Claude Code and Codex adapters, subscription and API-key profiles | 🗓️ M4 |
@@ -153,6 +154,8 @@ KanbanShift detects the Git repository you are in (even from a subfolder), offer
 dashboard. If KanbanShift is already running, the command just opens a new tab with that suggestion.
 
 ![Onboarding: environment check, connections and project detection](docs/screenshots/onboarding.jpg)
+
+![Changes panel: branch menu, working-tree files, live diff, commit and publish](docs/screenshots/changes-panel.jpg)
 
 ### Commands
 
@@ -267,7 +270,7 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 |---|---|---|
 | Phase 0 | Verification PoCs: Claude Code, Codex, Atlassian MCP, packaging, process, fingerprint | ✅ |
 | **M1 Foundation** | Host, security, SQLite, events/outbox/jobs, process manager, credentials, app shell | ✅ |
-| M2 Projects & Git | Project selector ✅ · branches, worktrees, fingerprint, diff, commit/push | 🚧 |
+| M2 Projects & Git | Projects, branches, diff, commit/push, fingerprint, worktree API ✅ · BeforeTicketStart dialog (needs tickets) | 🚧 |
 | M3 Jira MCP | MCP client, Jira adapter, AC parser, agent MCP proxy | 🗓️ |
 | M4 Providers & Chat | Claude Code / Codex adapters, sessions, streaming chat, approvals | 🗓️ |
 | M5+ Workflow | State machine, review gates, verification, delivery | 🗓️ |

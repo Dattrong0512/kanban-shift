@@ -41,7 +41,10 @@ export class Realtime {
       .build()
     this.connection.on('events', (batch: EventEnvelope[]) => this.listeners.forEach((l) => l(batch)))
     this.connection.onreconnecting(() => this.setStatus('reconnecting'))
-    this.connection.onreconnected(() => this.setStatus('connected'))
+    this.connection.onreconnected(() => {
+      this.setStatus('connected')
+      void this.resubscribe()
+    })
     // Automatic reconnect gave up (e.g. server restarted): keep retrying until stopped or unauthorized.
     this.connection.onclose(() => {
       this.setStatus('disconnected')
@@ -50,6 +53,7 @@ export class Realtime {
   }
 
   private stopped = false
+  private readonly projects = new Set<string>()
   private retry: ReturnType<typeof setTimeout> | undefined
 
   private scheduleRetry() {
@@ -67,6 +71,7 @@ export class Realtime {
     try {
       await this.connection.start()
       this.setStatus('connected')
+      await this.resubscribe()
     } catch (err) {
       // Sessions are in-memory (D12): after a server restart the cookie is no longer valid.
       if (String(err).includes("Status code '401'")) {
@@ -84,6 +89,29 @@ export class Realtime {
     clearTimeout(this.retry)
     this.retry = undefined
     return this.connection.stop()
+  }
+
+  /** Join the project's realtime group (GitChanged, project events). Survives reconnects. */
+  subscribeProject(projectId: string) {
+    this.projects.add(projectId)
+
+    if (this.connection.state === HubConnectionState.Connected) {
+      void this.connection.invoke('SubscribeProject', projectId).catch(() => undefined)
+    }
+
+    return () => {
+      this.projects.delete(projectId)
+
+      if (this.connection.state === HubConnectionState.Connected) {
+        void this.connection.invoke('UnsubscribeProject', projectId).catch(() => undefined)
+      }
+    }
+  }
+
+  private async resubscribe() {
+    for (const id of this.projects) {
+      await this.connection.invoke('SubscribeProject', id).catch(() => undefined)
+    }
   }
 
   subscribe(listener: Listener) {
@@ -123,4 +151,25 @@ export function useSystemStatus(rt: Realtime | null): SystemStatus | null {
     })
   }, [rt])
   return status
+}
+
+/** Calls `onChange` (debounced by the server, 500 ms) whenever the project's working tree changes on disk. */
+export function useGitChanged(rt: Realtime | null, projectId: string | null, onChange: () => void) {
+  useEffect(() => {
+    if (!rt || !projectId) {
+      return undefined
+    }
+
+    const leave = rt.subscribeProject(projectId)
+    const unsubscribe = rt.subscribe((batch) => {
+      if (batch.some((e) => e.type === 'GitChanged' && e.projectId === projectId)) {
+        onChange()
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      leave()
+    }
+  }, [rt, projectId, onChange])
 }

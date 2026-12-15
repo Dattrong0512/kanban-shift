@@ -20,7 +20,17 @@ public sealed class EventStore(SqliteDatabase db, OutboxSignal signal)
             VALUES (@Id, @Type, @ProjectId, @TicketId, @SessionId, @WorkflowRunId, @PayloadJson, @At);
             INSERT INTO outbox(event_id) VALUES (@Id);
             """,
-            new { e.Id, e.Type, e.ProjectId, e.TicketId, e.SessionId, e.WorkflowRunId, PayloadJson = e.Payload.GetRawText(), e.At },
+            new
+            {
+                e.Id,
+                e.Type,
+                e.ProjectId,
+                e.TicketId,
+                e.SessionId,
+                e.WorkflowRunId,
+                PayloadJson = e.Payload.GetRawText(),
+                e.At
+            },
             tx, cancellationToken: ct)).ConfigureAwait(false);
     }
 
@@ -45,7 +55,14 @@ public sealed class OutboxSignal : IDisposable
 
     public void Notify()
     {
-        try { _signal.Release(); } catch (SemaphoreFullException) { /* already signalled */ }
+        try
+        {
+            _signal.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // already signalled
+        }
     }
 
     public Task<bool> WaitAsync(TimeSpan timeout, CancellationToken ct) => _signal.WaitAsync(timeout, ct);

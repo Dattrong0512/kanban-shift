@@ -12,14 +12,25 @@ public sealed class LaunchContext
 
     public void SuggestProject(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        try { Volatile.Write(ref _pendingProjectPath, Path.GetFullPath(path)); }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Volatile.Write(ref _pendingProjectPath, Path.GetFullPath(path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+        }
     }
 
     public void ClearSuggestion(string? path = null)
     {
         if (path is null || string.Equals(path, PendingProjectPath, StringComparison.OrdinalIgnoreCase))
+        {
             Volatile.Write(ref _pendingProjectPath, null);
+        }
     }
 }

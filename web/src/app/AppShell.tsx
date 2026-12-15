@@ -3,7 +3,6 @@ import {
   ChevronsLeft,
   ChevronsRight,
   FolderGit2,
-  GitBranch,
   KanbanSquare,
   LogOut,
   Moon,
@@ -19,6 +18,10 @@ import {
 import { Board } from '../features/board/Board'
 import { ProjectsView } from '../features/projects/ProjectsView'
 import type { Project } from '../lib/types'
+import type { Realtime } from '../lib/realtime'
+import { BranchMenu } from '../features/git/BranchMenu'
+import { ChangesPanel } from '../features/git/ChangesPanel'
+import { useGitStatus } from '../features/git/useGitStatus'
 import { ResizeHandle } from '../components/ResizeHandle'
 import type { ConnectionStatus, SystemStatus } from '../lib/realtime'
 import { applyTheme, loadTheme, type Theme } from '../lib/theme'
@@ -42,6 +45,7 @@ interface Props {
   onAddProject?: () => void
   onRemoveProject?: (id: string) => Promise<void>
   onLogout?: () => void
+  realtime?: Realtime | null
 }
 
 function isTyping(target: EventTarget | null) {
@@ -58,12 +62,15 @@ export function AppShell({
   onAddProject,
   onRemoveProject,
   onLogout,
+  realtime = null,
 }: Props) {
   const [view, setView] = useState<View>('board')
   const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
   const [theme, setTheme] = useState<Theme>(loadTheme)
+  const [panelTab, setPanelTab] = useState<'changes' | 'ticket'>('changes')
+  const git = useGitStatus(currentProject?.id ?? null, realtime)
 
   useEffect(() => applyTheme(theme), [theme])
 
@@ -110,12 +117,7 @@ export function AppShell({
               ))}
               <option value="__add">+ Add project…</option>
             </select>
-            {currentProject?.currentBranch && (
-              <span className="inline-flex items-center gap-1 font-mono text-[12px] text-muted-foreground" title="Current branch">
-                <GitBranch aria-hidden="true" className="size-3.5" />
-                {currentProject.currentBranch}
-              </span>
-            )}
+            {currentProject && <BranchMenu projectId={currentProject.id} git={git} />}
           </>
         ) : (
           <span className="text-muted-foreground">No project selected</span>
@@ -197,12 +199,31 @@ export function AppShell({
                 // Width via CSSOM (allowed by CSP style-src 'self'; inline style attributes are not needed).
                 if (el) el.style.width = `${panelWidth}px`
               }}
-              className="flex shrink-0 flex-col border-l border-border bg-surface"
+              className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
             >
-              <div className="flex h-9 items-center border-b border-border px-3 text-[13px] font-semibold">Ticket</div>
-              <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
-                Select a ticket to see its chat, plan, changes and results.
+              <div role="tablist" aria-label="Panel" className="flex h-9 shrink-0 items-end gap-1 border-b border-border px-2">
+                {(['changes', 'ticket'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    role="tab"
+                    aria-selected={panelTab === t}
+                    onClick={() => setPanelTab(t)}
+                    className={`h-8 border-b-2 px-2 text-[13px] ${
+                      panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'
+                    }`}
+                  >
+                    {t === 'changes' ? `Changes${git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : 'Ticket'}
+                  </button>
+                ))}
               </div>
+              {panelTab === 'changes' && currentProject ? (
+                <ChangesPanel projectId={currentProject.id} git={git} />
+              ) : (
+                <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
+                  {panelTab === 'changes' ? 'Add a project to see its changes.' : 'Select a ticket to see its chat, plan and results.'}
+                </div>
+              )}
             </aside>
           </>
         )}

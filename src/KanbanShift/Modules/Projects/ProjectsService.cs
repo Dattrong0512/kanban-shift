@@ -20,7 +20,11 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
             $"SELECT {Columns} FROM projects WHERE removed_at IS NULL ORDER BY COALESCE(last_opened_at, created_at) DESC", cancellationToken: ct))
             .ConfigureAwait(false);
         var result = new List<ProjectDto>();
-        foreach (var r in rows) result.Add(await ToDtoAsync(r, ct).ConfigureAwait(false));
+        foreach (var r in rows)
+        {
+            result.Add(await ToDtoAsync(r, ct).ConfigureAwait(false));
+        }
+
         return result;
     }
 
@@ -28,27 +32,47 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var row = await c.QuerySingleOrDefaultAsync<Row>(new CommandDefinition(
-            $"SELECT {Columns} FROM projects WHERE id = @id AND removed_at IS NULL", new { id }, cancellationToken: ct)).ConfigureAwait(false);
+            $"SELECT {Columns} FROM projects WHERE id = @id AND removed_at IS NULL", new
+            {
+                id
+            }, cancellationToken: ct)).ConfigureAwait(false);
         return row is null ? null : await ToDtoAsync(row, ct).ConfigureAwait(false);
     }
 
     public async Task<AddProjectResult> AddAsync(string path, string? name = null, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(path)) return Fail("Choose a folder.", "path_required");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return Fail("Choose a folder.", "path_required");
+        }
+
         string full;
-        try { full = Path.GetFullPath(path.Trim().Trim('"')); }
+        try
+        {
+            full = Path.GetFullPath(path.Trim().Trim('"'));
+        }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return Fail("That is not a valid Windows path.", "path_invalid");
         }
-        if (!Directory.Exists(full)) return Fail("The folder does not exist.", "path_missing");
+        if (!Directory.Exists(full))
+        {
+            return Fail("The folder does not exist.", "path_missing");
+        }
 
         var repo = await git.FindRepositoryAsync(full, ct).ConfigureAwait(false);
-        if (repo is null) return Fail("This folder is not inside a Git repository. Run `git init` first or pick the repository folder.", "not_git");
+        if (repo is null)
+        {
+            return Fail("This folder is not inside a Git repository. Run `git init` first or pick the repository folder.", "not_git");
+        }
 
         var root = repo.Root.Replace('/', '\\');
         var displayName = string.IsNullOrWhiteSpace(name) ? new DirectoryInfo(root).Name : name.Trim();
-        if (displayName.Length > 100) displayName = displayName[..100];
+        if (displayName.Length > 100)
+        {
+            displayName = displayName[..100];
+        }
+
         var now = time.GetUtcNow();
         var id = Ulid.NewUlid(now);
         var synced = SyncedFoldersProbe.IsSynced(root);
@@ -56,21 +80,43 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
         var inserted = await db.WriteAsync(async (c, tx) =>
         {
             var exists = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                "SELECT COUNT(*) FROM projects WHERE repo_path = @root COLLATE NOCASE AND removed_at IS NULL", new { root }, tx, cancellationToken: ct))
+                "SELECT COUNT(*) FROM projects WHERE repo_path = @root COLLATE NOCASE AND removed_at IS NULL", new
+                {
+                    root
+                }, tx, cancellationToken: ct))
                 .ConfigureAwait(false);
-            if (exists > 0) return false;
+            if (exists > 0)
+            {
+                return false;
+            }
+
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO projects(id, name, repo_path, default_base_branch, in_synced_folder, created_at, last_opened_at)
                 VALUES (@id, @displayName, @root, NULL, @synced, @at, @at)
-                """, new { id, displayName, root, synced = synced ? 1 : 0, at = now.ToUnixTimeMilliseconds() }, tx, cancellationToken: ct))
+                """, new
+                {
+                    id,
+                    displayName,
+                    root,
+                    synced = synced ? 1 : 0,
+                    at = now.ToUnixTimeMilliseconds()
+                }, tx, cancellationToken: ct))
                 .ConfigureAwait(false);
-            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProjectEvents.Added, new { id, name = displayName }, projectId: id, at: now), ct)
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProjectEvents.Added, new
+            {
+                id,
+                name = displayName
+            }, projectId: id, at: now), ct)
                 .ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
 
-        if (!inserted) return Fail("This repository is already a project.", "duplicate");
+        if (!inserted)
+        {
+            return Fail("This repository is already a project.", "duplicate");
+        }
+
         outbox.Notify();
         return new AddProjectResult(new ProjectDto(id, displayName, root, repo.CurrentBranch, synced, now.ToUnixTimeMilliseconds(),
             now.ToUnixTimeMilliseconds()), null, null);
@@ -83,20 +129,38 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
         var removed = await db.WriteAsync(async (c, tx) =>
         {
             var n = await c.ExecuteAsync(new CommandDefinition(
-                "UPDATE projects SET removed_at = @at WHERE id = @id AND removed_at IS NULL", new { id, at = now.ToUnixTimeMilliseconds() }, tx,
+                "UPDATE projects SET removed_at = @at WHERE id = @id AND removed_at IS NULL", new
+                {
+                    id,
+                    at = now.ToUnixTimeMilliseconds()
+                }, tx,
                 cancellationToken: ct)).ConfigureAwait(false);
             if (n == 1)
-                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProjectEvents.Removed, new { id }, projectId: id, at: now), ct).ConfigureAwait(false);
+            {
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProjectEvents.Removed, new
+                {
+                    id
+                }, projectId: id, at: now), ct).ConfigureAwait(false);
+            }
+
             return n == 1;
         }, ct).ConfigureAwait(false);
-        if (removed) outbox.Notify();
+        if (removed)
+        {
+            outbox.Notify();
+        }
+
         return removed;
     }
 
     public Task<bool> MarkOpenedAsync(string id, CancellationToken ct = default) =>
         db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition(
             "UPDATE projects SET last_opened_at = @at WHERE id = @id AND removed_at IS NULL",
-            new { id, at = time.GetUtcNow().ToUnixTimeMilliseconds() }, tx, cancellationToken: ct)).ConfigureAwait(false) == 1, ct);
+            new
+            {
+                id,
+                at = time.GetUtcNow().ToUnixTimeMilliseconds()
+            }, tx, cancellationToken: ct)).ConfigureAwait(false) == 1, ct);
 
     private async Task<ProjectDto> ToDtoAsync(Row r, CancellationToken ct)
     {

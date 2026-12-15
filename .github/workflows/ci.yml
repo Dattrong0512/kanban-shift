@@ -42,6 +42,7 @@ jobs:
           npm run build
       - name: .NET — build & test
         run: |
+          dotnet format whitespace kanban-shift.slnx --verify-no-changes
           dotnet build kanban-shift.slnx -c Release
           dotnet test --solution kanban-shift.slnx -c Release --no-build
       - name: npm launcher tests

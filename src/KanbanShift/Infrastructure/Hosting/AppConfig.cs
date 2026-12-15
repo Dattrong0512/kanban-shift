@@ -16,6 +16,9 @@ public sealed record AppConfig(int PreferredPort = AppConfig.DefaultPort)
                 ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), Options) ?? new AppConfig()
                 : new AppConfig();
         }
-        catch (JsonException) { return new AppConfig(); }
+        catch (JsonException)
+        {
+            return new AppConfig();
+        }
     }
 }

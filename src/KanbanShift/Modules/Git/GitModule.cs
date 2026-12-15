@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Git.Contracts;
 using Microsoft.AspNetCore.Routing;
@@ -7,6 +8,17 @@ namespace KanbanShift.Modules.Git;
 
 public sealed class GitModule : IAppModule
 {
-    public void ConfigureServices(IServiceCollection services) => services.AddSingleton<GitFacade>();
-    public void MapEndpoints(IEndpointRouteBuilder api) { }
+    public void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<GitFacade>();
+        services.AddSingleton<GitService>();
+        services.AddSingleton<GitDiffService>();
+        services.AddSingleton<FingerprintService>();
+        services.AddSingleton<WorktreeService>();
+        services.AddSingleton<RepoWatcher>();
+        services.AddHostedService(sp => sp.GetRequiredService<RepoWatcher>());
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<RepoWatcher>());
+    }
+
+    public void MapEndpoints(IEndpointRouteBuilder api) => GitEndpoints.Map(api);
 }

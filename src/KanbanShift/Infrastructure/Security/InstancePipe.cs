@@ -33,7 +33,10 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                 await server.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
                 await server.FlushAsync(timeout.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or UnauthorizedAccessException)
             {
                 logger.LogDebug("Instance pipe client error: {Error}", ex.Message);
@@ -48,9 +51,16 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
         while (read < buffer.Length)
         {
             var n = await s.ReadAsync(buffer.AsMemory(read), ct).ConfigureAwait(false);
-            if (n == 0) break;
+            if (n == 0)
+            {
+                break;
+            }
+
             read += n;
-            if (Array.IndexOf(buffer, (byte)'\n', 0, read) >= 0) break;
+            if (Array.IndexOf(buffer, (byte)'\n', 0, read) >= 0)
+            {
+                break;
+            }
         }
         string? command = null, projectPath = null;
         try
@@ -62,7 +72,9 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                 projectPath = doc.RootElement.TryGetProperty("projectPath", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
             }
         }
-        catch (JsonException) { }
+        catch (JsonException)
+        {
+        }
 
         switch (command)
         {
@@ -74,8 +86,13 @@ public sealed class InstancePipeServer(InstanceIdentity identity, BrowserLaunche
                 var snap = info.Snapshot();
                 return JsonSerializer.Serialize(new
                 {
-                    ok = true, version = snap.Version, pid = Environment.ProcessId, url = endpoint.Origin, startedAt = snap.StartedAt,
-                    workingSetMb = snap.WorkingSetMb, dataRoot = info.Paths.Root,
+                    ok = true,
+                    version = snap.Version,
+                    pid = Environment.ProcessId,
+                    url = endpoint.Origin,
+                    startedAt = snap.StartedAt,
+                    workingSetMb = snap.WorkingSetMb,
+                    dataRoot = info.Paths.Root,
                 });
             case "stop":
                 logger.LogInformation("Stop requested over the instance pipe.");
@@ -92,7 +109,11 @@ public static class InstancePipeClient
     /// <returns>true when the running instance accepted the request.</returns>
     public static async Task<bool> SendOpenBrowserAsync(InstanceIdentity identity, TimeSpan timeout, string? projectPath = null)
     {
-        using var doc = await SendAsync(identity, new { command = "open-browser", projectPath }, timeout).ConfigureAwait(false);
+        using var doc = await SendAsync(identity, new
+        {
+            command = "open-browser",
+            projectPath
+        }, timeout).ConfigureAwait(false);
         return IsOk(doc);
     }
 
@@ -106,7 +127,11 @@ public static class InstancePipeClient
             using var cts = new CancellationTokenSource(timeout);
             await client.ConnectAsync(cts.Token).ConfigureAwait(false);
             var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n");
-            if (bytes.Length > InstancePipeServer.MaxRequestBytes) return null;
+            if (bytes.Length > InstancePipeServer.MaxRequestBytes)
+            {
+                return null;
+            }
+
             await client.WriteAsync(bytes, cts.Token).ConfigureAwait(false);
             await client.FlushAsync(cts.Token).ConfigureAwait(false);
             using var reader = new StreamReader(client, Encoding.UTF8);

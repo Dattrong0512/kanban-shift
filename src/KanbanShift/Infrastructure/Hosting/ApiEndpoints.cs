@@ -17,7 +17,14 @@ internal static class ApiEndpoints
         // POST /api/auth/exchange { token } → session cookie + CSRF token (D12). Single-use, 60 s.
         auth.MapPost("/exchange", (ExchangeRequest body, HttpContext ctx, BootstrapTokens tokens, SessionStore sessions, InstanceIdentity identity) =>
         {
-            if (!tokens.TryConsume(body.Token)) return Results.Json(new { error = "invalid or expired token" }, statusCode: StatusCodes.Status401Unauthorized);
+            if (!tokens.TryConsume(body.Token))
+            {
+                return Results.Json(new
+                {
+                    error = "invalid or expired token"
+                }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
             var (id, session) = sessions.Create();
             ctx.Response.Cookies.Append(identity.CookieName, id, new CookieOptions
             {
@@ -27,14 +34,24 @@ internal static class ApiEndpoints
                 Secure = false, // plain http on loopback
                 IsEssential = true,
             });
-            return Results.Ok(new { csrfToken = session.CsrfToken });
+            return Results.Ok(new
+            {
+                csrfToken = session.CsrfToken
+            });
         });
 
         // GET /api/auth/session → lets a reloaded page recover its CSRF token (same-origin only; no CORS).
         auth.MapGet("/session", (HttpContext ctx) =>
             ctx.Items.TryGetValue(typeof(BrowserSession), out var s) && s is BrowserSession session
-                ? Results.Ok(new { authenticated = true, csrfToken = session.CsrfToken })
-                : Results.Ok(new { authenticated = false }));
+                ? Results.Ok(new
+                {
+                    authenticated = true,
+                    csrfToken = session.CsrfToken
+                })
+                : Results.Ok(new
+                {
+                    authenticated = false
+                }));
 
         auth.MapPost("/logout", (HttpContext ctx, SessionStore sessions, InstanceIdentity identity) =>
         {

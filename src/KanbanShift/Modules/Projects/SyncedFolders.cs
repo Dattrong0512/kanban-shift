@@ -14,7 +14,9 @@ public static class SyncedFoldersProbe
         {
             var root = env(name);
             if (!string.IsNullOrWhiteSpace(root) && full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+            {
                 return true;
+            }
         }
         return Markers.Any(m => full.Contains(m, StringComparison.OrdinalIgnoreCase));
     }

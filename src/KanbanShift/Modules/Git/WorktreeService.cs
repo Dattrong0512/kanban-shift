@@ -1,0 +1,242 @@
+using System.Text.RegularExpressions;
+using KanbanShift.Infrastructure.Text;
+using KanbanShift.Modules.Git.Contracts;
+
+namespace KanbanShift.Modules.Git;
+
+/// <summary>
+/// Git side of the BeforeTicketStart hook (D29, plan §13): one branch per ticket, either in its own worktree at
+/// <c>&lt;root&gt;\&lt;projectShortId&gt;\&lt;TICKET-ID&gt;</c> or as a local branch in the main checkout.
+/// Preview shows exactly what will run; nothing is created on preview or cancel. Removal is guarded (D26).
+/// </summary>
+internal sealed partial class WorktreeService(GitService git)
+{
+    public async Task<IReadOnlyList<WorktreeInfo>> ListAsync(string repo, CancellationToken ct = default)
+    {
+        var output = await GitRunner
+            .RunCheckedAsync(repo, ["worktree", "list", "--porcelain", "-z"], "worktree_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var result = new List<WorktreeInfo>();
+        string? path = null;
+        string? head = null;
+        string? branch = null;
+        var locked = false;
+        var prunable = false;
+
+        void Flush()
+        {
+            if (path is not null)
+            {
+                result.Add(new WorktreeInfo(path, branch, head, result.Count == 0, locked, prunable));
+            }
+
+            path = null;
+            head = null;
+            branch = null;
+            locked = false;
+            prunable = false;
+        }
+
+        foreach (var field in output.Split('\0'))
+        {
+            if (field.Length == 0)
+            {
+                Flush();
+                continue;
+            }
+
+            if (field.StartsWith("worktree ", StringComparison.Ordinal))
+            {
+                path = Path.GetFullPath(field[9..]);
+            }
+            else if (field.StartsWith("HEAD ", StringComparison.Ordinal))
+            {
+                head = field[5..];
+            }
+            else if (field.StartsWith("branch refs/heads/", StringComparison.Ordinal))
+            {
+                branch = field[18..];
+            }
+            else if (field.StartsWith("locked", StringComparison.Ordinal))
+            {
+                locked = true;
+            }
+            else if (field.StartsWith("prunable", StringComparison.Ordinal))
+            {
+                prunable = true;
+            }
+        }
+
+        Flush();
+        return result;
+    }
+
+    public async Task<WorkspacePreview> PreviewAsync(string repo, string worktreeRoot, string projectShortId, WorkspaceRequest request,
+        CancellationToken ct = default)
+    {
+        var issueKey = request.IssueKey?.Trim() ?? "";
+
+        if (!IssueKeyPattern().IsMatch(issueKey))
+        {
+            throw new GitOperationException("invalid_issue_key", "Ticket keys look like PROJ-102.");
+        }
+
+        var branch = await GitRefs.ValidateBranchNameAsync(repo, BranchSlug.ForTicket(issueKey, request.Title), ct).ConfigureAwait(false);
+        var baseBranch = string.IsNullOrWhiteSpace(request.BaseBranch)
+            ? await GitDiffService.DetectDefaultBaseAsync(repo, ct).ConfigureAwait(false)
+            : request.BaseBranch.Trim();
+
+        var problems = new List<string>();
+        var baseExists = await GitRunner
+            .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", baseBranch + "^{commit}"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var branches = await git.GetBranchesAsync(repo, ct).ConfigureAwait(false);
+        var existing = branches.Local.FirstOrDefault(b => b.Name == branch);
+
+        if (existing is null && !baseExists.Ok)
+        {
+            problems.Add($"Base branch '{baseBranch}' does not exist. Refresh (fetch) or choose another base.");
+        }
+
+        var worktrees = await ListAsync(repo, ct).ConfigureAwait(false);
+        var path = request.Mode == WorkspaceMode.Worktree
+            ? Path.GetFullPath(Path.Combine(worktreeRoot, projectShortId, issueKey))
+            : Path.GetFullPath(repo);
+
+        var pathExists = request.Mode == WorkspaceMode.Worktree && Directory.Exists(path);
+        var registered = worktrees.FirstOrDefault(w => SamePath(w.Path, path));
+        var checkedOutAt = worktrees.FirstOrDefault(w => w.Branch == branch)?.Path;
+        var canReuse = request.Mode == WorkspaceMode.Worktree && registered is not null && registered.Branch == branch;
+        var mainDirty = false;
+        var commands = new List<string>();
+
+        if (request.Mode == WorkspaceMode.Worktree)
+        {
+            if (canReuse)
+            {
+                commands.Add($"(reuse existing worktree {path})");
+            }
+            else
+            {
+                if (pathExists)
+                {
+                    problems.Add($"The folder {path} already exists and is not this ticket's worktree.");
+                }
+
+                if (checkedOutAt is not null)
+                {
+                    problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
+                }
+
+                commands.Add(existing is not null
+                    ? $"git worktree add \"{path}\" {branch}"
+                    : $"git worktree add -b {branch} \"{path}\" {baseBranch}");
+            }
+        }
+        else
+        {
+            var status = await git.GetStatusAsync(repo, ct).ConfigureAwait(false);
+            mainDirty = status.HasTrackedChanges;
+
+            if (mainDirty)
+            {
+                problems.Add("The main working tree has uncommitted changes. Commit them or use a worktree.");
+            }
+
+            if (checkedOutAt is not null && !SamePath(checkedOutAt, repo))
+            {
+                problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
+            }
+
+            commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} {baseBranch}");
+        }
+
+        return new WorkspacePreview(branch, path, request.Mode, baseBranch, existing is not null, pathExists, checkedOutAt, canReuse,
+            mainDirty, commands, problems);
+    }
+
+    public async Task<WorkspaceResult> CreateAsync(string repo, string worktreeRoot, string projectShortId, WorkspaceRequest request,
+        CancellationToken ct = default)
+    {
+        var preview = await PreviewAsync(repo, worktreeRoot, projectShortId, request, ct).ConfigureAwait(false);
+
+        if (preview.CanReuse)
+        {
+            if (!request.ReuseExisting)
+            {
+                throw new GitOperationException("exists", "This ticket already has a worktree. Choose “Reuse existing”.");
+            }
+
+            return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: true);
+        }
+
+        if (preview.Problems.Count > 0)
+        {
+            throw new GitOperationException("preview_problems", preview.Problems[0], string.Join('\n', preview.Problems));
+        }
+
+        if (preview.Mode == WorkspaceMode.Worktree)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(preview.Path)!);
+
+            string[] args = preview.BranchExists
+                ? ["worktree", "add", preview.Path, preview.Branch]
+                : ["worktree", "add", "-b", preview.Branch, preview.Path, preview.BaseBranch];
+
+            await GitRunner.RunCheckedAsync(repo, args, "worktree_failed", GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
+        }
+        else
+        {
+            string[] args = preview.BranchExists
+                ? ["switch", preview.Branch]
+                : ["switch", "--create", preview.Branch, preview.BaseBranch];
+
+            await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
+        }
+
+        return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: false);
+    }
+
+    /// <summary>Manual removal only (D26): blocked while the worktree has uncommitted changes or unpushed commits. Branch is kept.</summary>
+    public async Task RemoveAsync(string repo, string worktreePath, CancellationToken ct = default)
+    {
+        var worktrees = await ListAsync(repo, ct).ConfigureAwait(false);
+        var target = worktrees.FirstOrDefault(w => SamePath(w.Path, worktreePath))
+            ?? throw new GitOperationException("unknown_worktree", "That folder is not a worktree of this repository.");
+
+        if (target.IsMain)
+        {
+            throw new GitOperationException("main_worktree", "The main working tree cannot be removed.");
+        }
+
+        if (Directory.Exists(target.Path))
+        {
+            var status = await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false);
+
+            if (!status.IsClean)
+            {
+                throw new GitOperationException("dirty", "The worktree has uncommitted changes. Commit or discard them first.");
+            }
+
+            var unpushed = await GitRunner
+                .RunAsync(target.Path, ["rev-list", "--count", "HEAD", "--not", "--remotes"], readOnly: true, ct: ct)
+                .ConfigureAwait(false);
+
+            if (unpushed.Ok && int.TryParse(unpushed.Stdout.Trim(), out var count) && count > 0)
+            {
+                throw new GitOperationException("unpushed", $"The branch has {count} commit(s) that are not on any remote. Push them first.");
+            }
+        }
+
+        await GitRunner.RunCheckedAsync(repo, ["worktree", "remove", target.Path], "worktree_failed", ct: ct).ConfigureAwait(false);
+        await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
+    }
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    [GeneratedRegex(@"^[A-Z][A-Z0-9_]{0,19}-[1-9][0-9]{0,8}$")]
+    private static partial Regex IssueKeyPattern();
+}

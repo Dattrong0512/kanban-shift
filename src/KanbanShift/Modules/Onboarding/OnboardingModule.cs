@@ -31,13 +31,22 @@ public sealed class OnboardingModule : IAppModule
                 pending = new PendingProject(path, root, repo?.CurrentBranch, existing is not null, existing?.Id);
             }
             var report = await reportTask.ConfigureAwait(false);
-            return Results.Ok(new { checks = report.Checks, healthy = report.Healthy, projectCount = list.Count, pendingProject = pending });
+            return Results.Ok(new
+            {
+                checks = report.Checks,
+                healthy = report.Healthy,
+                projectCount = list.Count,
+                pendingProject = pending
+            });
         });
 
         api.MapPost("/onboarding/dismiss-suggestion", (LaunchContext launch) => { launch.ClearSuggestion(); return Results.NoContent(); });
 
         // Native folder picker on the user's desktop (the server *is* the user's local process). Returns null when cancelled.
         api.MapPost("/system/pick-folder", async (CancellationToken ct) =>
-            Results.Ok(new { path = await FolderPicker.PickAsync("Select a Git repository", ct).ConfigureAwait(false) }));
+            Results.Ok(new
+            {
+                path = await FolderPicker.PickAsync("Select a Git repository", ct).ConfigureAwait(false)
+            }));
     }
 }

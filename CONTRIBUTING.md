@@ -10,6 +10,10 @@ Thanks for helping! KanbanShift is Apache-2.0 licensed.
 - .NET SDK 11.0.1xx (`global.json`), Node.js 22, Git for Windows.
 - `pip install pre-commit && pre-commit install` — runs gitleaks secret scanning on each commit.
 
+## Code style
+Readable over compact: Allman braces, one statement per line, braces on every `if` (see `AGENTS.md`). The build fails
+in CI on style violations; `dotnet format kanban-shift.slnx` fixes most of them.
+
 ## Checks
 ```powershell
 dotnet build kanban-shift.slnx

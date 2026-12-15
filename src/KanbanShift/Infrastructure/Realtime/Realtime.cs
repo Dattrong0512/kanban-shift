@@ -36,9 +36,20 @@ public sealed class RealtimeBatcher(IHubContext<AppHub> hub) : BackgroundService
 
     public void Enqueue(EventEnvelope e)
     {
-        if (e.TicketId is not null) _queue.Writer.TryWrite((AppHub.TicketGroup(e.TicketId), e));
-        if (e.ProjectId is not null) _queue.Writer.TryWrite((AppHub.ProjectGroup(e.ProjectId), e));
-        if (e.TicketId is null && e.ProjectId is null) _queue.Writer.TryWrite((AppHub.GlobalGroup, e));
+        if (e.TicketId is not null)
+        {
+            _queue.Writer.TryWrite((AppHub.TicketGroup(e.TicketId), e));
+        }
+
+        if (e.ProjectId is not null)
+        {
+            _queue.Writer.TryWrite((AppHub.ProjectGroup(e.ProjectId), e));
+        }
+
+        if (e.TicketId is null && e.ProjectId is null)
+        {
+            _queue.Writer.TryWrite((AppHub.GlobalGroup, e));
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,11 +60,18 @@ public sealed class RealtimeBatcher(IHubContext<AppHub> hub) : BackgroundService
             await Task.Delay(FlushInterval, stoppingToken).ConfigureAwait(false);
             while (_queue.Reader.TryRead(out var item))
             {
-                if (!batch.TryGetValue(item.Group, out var list)) batch[item.Group] = list = [];
+                if (!batch.TryGetValue(item.Group, out var list))
+                {
+                    batch[item.Group] = list = [];
+                }
+
                 list.Add(item.Envelope);
             }
             foreach (var (group, list) in batch)
+            {
                 await hub.Clients.Group(group).SendAsync("events", list, stoppingToken).ConfigureAwait(false);
+            }
+
             batch.Clear();
         }
     }

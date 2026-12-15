@@ -32,7 +32,10 @@ public class RedactorTests
             """;
         var output = _r.Redact(input);
         foreach (var leaked in new[] { "abc.def.ghi", "tok-123456", "ref-987654", "hunter22", "MIIEow" })
+        {
             Assert.DoesNotContain(leaked, output, StringComparison.Ordinal);
+        }
+
         Assert.Contains("\"note\":\"keep\"", output, StringComparison.Ordinal);
     }
 

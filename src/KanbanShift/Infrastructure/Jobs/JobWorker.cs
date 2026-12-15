@@ -22,10 +22,20 @@ public sealed class JobWorker(JobQueue queue, JobSignal signal, IEnumerable<IJob
             try
             {
                 var started = 0;
-                while (await TryStartOneAsync(stoppingToken).ConfigureAwait(false)) started++;
-                if (started == 0) await signal.WaitAsync(PollInterval, stoppingToken).ConfigureAwait(false);
+                while (await TryStartOneAsync(stoppingToken).ConfigureAwait(false))
+                {
+                    started++;
+                }
+
+                if (started == 0)
+                {
+                    await signal.WaitAsync(PollInterval, stoppingToken).ConfigureAwait(false);
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex)
             {
                 logger.LogError("Job loop failed: {Error}", redactor.Redact(ex.Message));
@@ -38,10 +48,21 @@ public sealed class JobWorker(JobQueue queue, JobSignal signal, IEnumerable<IJob
     {
         string[] free;
         lock (_gate)
+        {
             free = _handlers.Values.Where(h => _running.GetValueOrDefault(h.Kind) < h.MaxConcurrency).Select(h => h.Kind).ToArray();
+        }
+
         var job = await queue.ClaimAsync(free, Lease, ct).ConfigureAwait(false);
-        if (job is null) return false;
-        lock (_gate) _running[job.Kind] = _running.GetValueOrDefault(job.Kind) + 1;
+        if (job is null)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            _running[job.Kind] = _running.GetValueOrDefault(job.Kind) + 1;
+        }
+
         _ = Task.Run(() => RunAsync(job, ct), CancellationToken.None);
         return true;
     }
@@ -61,7 +82,11 @@ public sealed class JobWorker(JobQueue queue, JobSignal signal, IEnumerable<IJob
         }
         finally
         {
-            lock (_gate) _running[job.Kind]--;
+            lock (_gate)
+            {
+                _running[job.Kind]--;
+            }
+
             signal.Notify();
         }
     }

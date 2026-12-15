@@ -34,6 +34,8 @@ public sealed class AppPaths
     public void EnsureCreated()
     {
         foreach (var dir in new[] { Root, Data, Extensions, Models, Providers, Runtime, Worktrees, Sessions, Artifacts, Logs })
+        {
             Directory.CreateDirectory(dir);
+        }
     }
 }

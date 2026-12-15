@@ -1,0 +1,361 @@
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Modules.Git.Contracts;
+
+namespace KanbanShift.Modules.Git;
+
+/// <summary>Status, branches, fetch, switch, publish/push and commit for one working tree (plan §13, D26).</summary>
+internal sealed class GitService(SecretRedactor redactor)
+{
+    private const int MaxSecretWarnings = 10;
+
+    public async Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default)
+    {
+        var output = await GitRunner
+            .RunCheckedAsync(repo, ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"], "status_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var lastFetch = await GetLastFetchTimeAsync(repo, ct).ConfigureAwait(false);
+        return GitStatusParser.Parse(output, lastFetch);
+    }
+
+    public async Task<BranchList> GetBranchesAsync(string repo, CancellationToken ct = default)
+    {
+        const string format = "%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)%00"
+            + "%(worktreepath)%00%(committerdate:unix)%00%(symref)%00%(subject)";
+
+        var output = await GitRunner
+            .RunCheckedAsync(repo, ["for-each-ref", "--format=" + format, "refs/heads", "refs/remotes"], "branches_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var local = new List<BranchInfo>();
+        var remote = new List<RemoteBranchInfo>();
+        string? current = null;
+
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.TrimEnd('\r').Split('\0');
+
+            if (f.Length < 9)
+            {
+                continue;
+            }
+
+            var refName = f[0];
+            var shortName = f[1];
+
+            if (refName.StartsWith("refs/heads/", StringComparison.Ordinal))
+            {
+                var (ahead, behind, gone) = ParseTrack(f[3]);
+                var isCurrent = f[4] == "*";
+
+                if (isCurrent)
+                {
+                    current = shortName;
+                }
+
+                local.Add(new BranchInfo(
+                    shortName,
+                    isCurrent,
+                    f[2].Length > 0 ? f[2] : null,
+                    ahead,
+                    behind,
+                    gone,
+                    f[5].Length > 0 ? f[5].Replace('/', '\\') : null,
+                    long.TryParse(f[6], out var at) ? at * 1000 : 0,
+                    f[8]));
+            }
+            else if (refName.StartsWith("refs/remotes/", StringComparison.Ordinal) && f[7].Length == 0)
+            {
+                // "origin/feature/x" → remote "origin", branch "feature/x". Symbolic refs (origin/HEAD) are skipped.
+                var slash = shortName.IndexOf('/', StringComparison.Ordinal);
+
+                if (slash <= 0)
+                {
+                    continue;
+                }
+
+                remote.Add(new RemoteBranchInfo(shortName, shortName[..slash], shortName[(slash + 1)..], false));
+            }
+        }
+
+        var localNames = local.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+        var tracked = local.Where(b => b.Upstream is not null).Select(b => b.Upstream!).ToHashSet(StringComparer.Ordinal);
+        var remoteWithFlags = remote
+            .Select(r => r with { HasLocal = tracked.Contains(r.Name) || localNames.Contains(r.ShortName) })
+            .ToList();
+
+        return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags);
+    }
+
+    /// <summary>On-demand fetch of all remotes (never polled, plan §13).</summary>
+    public async Task FetchAsync(string repo, CancellationToken ct = default)
+    {
+        await GitRunner
+            .RunCheckedAsync(repo, ["fetch", "--all", "--prune", "--quiet"], "fetch_failed", GitRunner.NetworkTimeout, ct: ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Switches the main working tree to a local branch, or creates a local tracking branch for a remote one.
+    /// Refuses when tracked files are modified (no auto stash, plan §13) or the branch is checked out in another worktree.
+    /// </summary>
+    public async Task<WorkingTreeStatus> SwitchAsync(string repo, string branch, string? fromRemote, CancellationToken ct = default)
+    {
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (status.HasTrackedChanges)
+        {
+            throw new GitOperationException("dirty", "Commit or discard your changes before switching branches. KanbanShift never stashes for you.");
+        }
+
+        if (fromRemote is not null)
+        {
+            var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
+            var remoteBranch = branches.Remote.FirstOrDefault(r => r.Name == fromRemote)
+                ?? throw new GitOperationException("unknown_ref", $"Remote branch '{fromRemote}' was not found. Refresh to fetch.");
+
+            var localName = await GitRefs.ValidateBranchNameAsync(repo, branch, ct).ConfigureAwait(false);
+
+            if (branches.Local.Any(b => b.Name == localName))
+            {
+                throw new GitOperationException("branch_exists", $"A local branch '{localName}' already exists.");
+            }
+
+            await GitRunner
+                .RunCheckedAsync(repo, ["switch", "--create", localName, "--track", remoteBranch.Name], "switch_failed", ct: ct)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            var name = await GitRefs.ValidateBranchNameAsync(repo, branch, ct).ConfigureAwait(false);
+            var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
+            var target = branches.Local.FirstOrDefault(b => b.Name == name)
+                ?? throw new GitOperationException("unknown_ref", $"Branch '{name}' does not exist.");
+
+            var root = Path.GetFullPath(repo).TrimEnd('\\');
+
+            if (target.WorktreePath is not null && !string.Equals(Path.GetFullPath(target.WorktreePath).TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new GitOperationException("checked_out_elsewhere", $"'{name}' is checked out in another worktree: {target.WorktreePath}");
+            }
+
+            await GitRunner.RunCheckedAsync(repo, ["switch", name], "switch_failed", ct: ct).ConfigureAwait(false);
+        }
+
+        return await GetStatusAsync(repo, ct).ConfigureAwait(false);
+    }
+
+    public async Task<PublishPreview> PreviewPublishAsync(string repo, string? remoteOverride, CancellationToken ct = default)
+    {
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (status.Branch is null)
+        {
+            throw new GitOperationException("detached", "Check out a branch before publishing.");
+        }
+
+        if (!status.HasCommits)
+        {
+            throw new GitOperationException("no_commits", "Make a first commit before publishing.");
+        }
+
+        var remote = await ResolveRemoteAsync(repo, status, remoteOverride, ct).ConfigureAwait(false);
+        var hasUpstream = status.Upstream is not null;
+
+        var remoteRef = $"refs/remotes/{remote}/{status.Branch}";
+        var exists = await GitRunner.RunAsync(repo, ["show-ref", "--verify", "--quiet", remoteRef], readOnly: true, ct: ct).ConfigureAwait(false);
+
+        // Commits that the remote does not have yet.
+        string[] rangeArgs = hasUpstream ? ["@{upstream}..HEAD"] : ["HEAD", "--not", $"--remotes={remote}"];
+        var count = await GitRunner.RunAsync(repo, ["rev-list", "--count", .. rangeArgs], readOnly: true, ct: ct).ConfigureAwait(false);
+        _ = int.TryParse(count.Stdout.Trim(), out var commitsToPush);
+
+        var warnings = await ScanOutgoingForSecretsAsync(repo, hasUpstream, remote, ct).ConfigureAwait(false);
+        var command = hasUpstream ? "git push" : $"git push -u {remote} {status.Branch}";
+
+        return new PublishPreview(status.Branch, remote, hasUpstream, exists.Ok, commitsToPush, command, warnings);
+    }
+
+    /// <summary>
+    /// <c>git push -u &lt;remote&gt; &lt;branch&gt;</c> the first time, plain <c>git push</c> afterwards. Never forced (D26).
+    /// Outgoing commits that look like they contain secrets need <paramref name="acknowledgeSecrets"/>.
+    /// </summary>
+    public async Task<PushResult> PushAsync(string repo, string? remoteOverride, bool acknowledgeSecrets, CancellationToken ct = default)
+    {
+        var preview = await PreviewPublishAsync(repo, remoteOverride, ct).ConfigureAwait(false);
+
+        if (preview.SecretWarnings.Count > 0 && !acknowledgeSecrets)
+        {
+            throw new GitOperationException("secrets_detected", "The commits to push look like they contain secrets. Review them first.",
+                string.Join('\n', preview.SecretWarnings));
+        }
+
+        string[] args = preview.HasUpstream ? ["push"] : ["push", "--set-upstream", preview.Remote, preview.Branch];
+        var result = await GitRunner.RunAsync(repo, args, GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
+
+        if (!result.Ok)
+        {
+            var rejected = result.Stderr.Contains("[rejected]", StringComparison.Ordinal) || result.Stderr.Contains("non-fast-forward", StringComparison.Ordinal);
+            var code = rejected ? "push_rejected" : "push_failed";
+            var message = rejected ? "The remote has commits you do not have. Pull or rebase in your terminal, then push again (no force push)." : result.Message;
+            throw new GitOperationException(code, message, result.Stderr);
+        }
+
+        return new PushResult(preview.Branch, preview.Remote, result.Stderr.Trim());
+    }
+
+    /// <summary>
+    /// Commits exactly the selected paths (staged or not, including new and deleted files). Repository hooks run (no --no-verify).
+    /// </summary>
+    public async Task<CommitResult> CommitAsync(string repo, string message, IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            throw new GitOperationException("message_required", "Write a commit message.");
+        }
+
+        if (message.Length > 10_000)
+        {
+            throw new GitOperationException("message_too_long", "The commit message is too long.");
+        }
+
+        if (paths.Count == 0)
+        {
+            throw new GitOperationException("nothing_selected", "Select at least one file to commit.");
+        }
+
+        var relative = paths.Select(p => GitRefs.NormalizeRelativePath(repo, p)).Distinct(StringComparer.Ordinal).ToList();
+
+        // Stage new/modified/deleted versions of exactly these paths, then commit only them (--only is implied by pathspec).
+        await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", .. relative], "stage_failed", ct: ct).ConfigureAwait(false);
+
+        var commit = await GitRunner
+            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. relative], GitRunner.HookTimeout, ct: ct)
+            .ConfigureAwait(false);
+
+        if (!commit.Ok)
+        {
+            var output = (commit.Stdout + "\n" + commit.Stderr).Trim();
+            throw new GitOperationException("commit_failed", "The commit did not go through (a pre-commit hook may have failed).", output);
+        }
+
+        var sha = await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "commit_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+        var summary = message.Trim().Split('\n')[0];
+        return new CommitResult(sha.Trim(), summary, (commit.Stdout + commit.Stderr).Trim());
+    }
+
+    private static async Task<string> ResolveRemoteAsync(string repo, WorkingTreeStatus status, string? remoteOverride, CancellationToken ct)
+    {
+        var remotes = (await GitRunner.RunCheckedAsync(repo, ["remote"], "no_remote", readOnly: true, ct: ct).ConfigureAwait(false))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+
+        if (remotes.Count == 0)
+        {
+            throw new GitOperationException("no_remote", "This repository has no remote. Add one with `git remote add origin <url>`.");
+        }
+
+        if (remoteOverride is not null)
+        {
+            return remotes.Contains(remoteOverride, StringComparer.Ordinal)
+                ? remoteOverride
+                : throw new GitOperationException("unknown_remote", $"Remote '{remoteOverride}' does not exist.");
+        }
+
+        if (status.Upstream is not null)
+        {
+            var slash = status.Upstream.IndexOf('/', StringComparison.Ordinal);
+
+            if (slash > 0 && remotes.Contains(status.Upstream[..slash], StringComparer.Ordinal))
+            {
+                return status.Upstream[..slash];
+            }
+        }
+
+        return remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes[0];
+    }
+
+    /// <summary>Quick scan of added lines in outgoing commits with the app's secret patterns (plan §13).</summary>
+    private async Task<IReadOnlyList<string>> ScanOutgoingForSecretsAsync(string repo, bool hasUpstream, string remote, CancellationToken ct)
+    {
+        string[] args = hasUpstream
+            ? ["log", "--patch", "--no-color", "--format=", "@{upstream}..HEAD"]
+            : ["log", "--patch", "--no-color", "--format=", "HEAD", "--not", $"--remotes={remote}"];
+
+        var result = await GitRunner.RunAsync(repo, args, readOnly: true, ct: ct).ConfigureAwait(false);
+
+        if (!result.Ok)
+        {
+            return [];
+        }
+
+        var warnings = new List<string>();
+        string? file = null;
+
+        foreach (var line in result.Stdout.Split('\n'))
+        {
+            if (line.StartsWith("+++ b/", StringComparison.Ordinal))
+            {
+                file = line[6..].TrimEnd('\r');
+                continue;
+            }
+
+            if (!line.StartsWith('+') || line.StartsWith("+++", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (redactor.Redact(line) != line)
+            {
+                warnings.Add($"{file ?? "?"}: {redactor.Redact(line.TrimEnd('\r'))[1..].Trim()}");
+
+                if (warnings.Count >= MaxSecretWarnings)
+                {
+                    break;
+                }
+            }
+        }
+
+        return warnings;
+    }
+
+    private static async Task<long?> GetLastFetchTimeAsync(string repo, CancellationToken ct)
+    {
+        var commonDir = await GitRunner
+            .RunAsync(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        if (!commonDir.Ok)
+        {
+            return null;
+        }
+
+        var fetchHead = new FileInfo(Path.Combine(commonDir.Stdout.Trim(), "FETCH_HEAD"));
+        return fetchHead.Exists ? new DateTimeOffset(fetchHead.LastWriteTimeUtc).ToUnixTimeMilliseconds() : null;
+    }
+
+    private static (int Ahead, int Behind, bool Gone) ParseTrack(string track)
+    {
+        if (track == "gone")
+        {
+            return (0, 0, true);
+        }
+
+        var ahead = 0;
+        var behind = 0;
+
+        foreach (var part in track.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part.StartsWith("ahead ", StringComparison.Ordinal))
+            {
+                _ = int.TryParse(part[6..], out ahead);
+            }
+            else if (part.StartsWith("behind ", StringComparison.Ordinal))
+            {
+                _ = int.TryParse(part[7..], out behind);
+            }
+        }
+
+        return (ahead, behind, false);
+    }
+}
