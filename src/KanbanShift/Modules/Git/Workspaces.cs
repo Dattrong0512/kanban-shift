@@ -3,7 +3,7 @@ using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
 
-internal sealed class Workspaces(WorktreeService worktrees, FingerprintService fingerprints, AppPaths paths) : IWorkspaces
+internal sealed class Workspaces(WorktreeService worktrees, FingerprintService fingerprints, GitDiffService diff, AppPaths paths) : IWorkspaces
 {
     public Task<WorkspacePreview> PreviewAsync(string repoPath, string projectId, WorkspaceRequest request, CancellationToken ct = default) =>
         Wrap(() => worktrees.PreviewAsync(repoPath, paths.Worktrees, GitEndpoints.ShortId(projectId), request, ct));
@@ -13,6 +13,9 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
 
     public Task<Fingerprint> FingerprintAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => fingerprints.ComputeAsync(workspacePath, ct));
+
+    public Task<FileDiff> FileDiffAsync(string workspacePath, string path, CancellationToken ct = default) =>
+        Wrap(() => diff.GetFileDiffAsync(workspacePath, DiffMode.Current, null, path, ct));
 
     private static async Task<T> Wrap<T>(Func<Task<T>> action)
     {

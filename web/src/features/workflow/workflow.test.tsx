@@ -122,6 +122,7 @@ describe('WorkflowPanel', () => {
           acceptanceCriteria: [],
           gateProblems: ['AC-2 is not met'],
           createdAt: 1,
+          resolved: [],
         },
       ],
     })
@@ -131,6 +132,9 @@ describe('WorkflowPanel', () => {
     expect(await screen.findByText('Blocked')).toBeInTheDocument()
     expect(screen.getByText('Changes requested')).toBeInTheDocument()
     expect(screen.getByText('AC-2 is not met')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'src/login.ts:4' })).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mark F1 resolved' }))
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/reviews/r1/findings/F1']).toEqual({ resolved: true }))
     fireEvent.click(screen.getByRole('button', { name: /Retry step/ }))
     await waitFor(() => expect(Object.keys(bodies)).toContain('/api/tickets/t1/workflow/retry'))
 

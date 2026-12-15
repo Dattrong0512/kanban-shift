@@ -241,4 +241,49 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/changeCode']).toEqual({ text: 'Use OAuth' }))
     await waitFor(() => expect(modeSelect).toHaveValue('ask'))
   })
+
+  it('shows an earlier session read-only when picked in the session selector', async () => {
+    const latest = session({ id: 's2', status: 'idle', mode: 'ask', createdAt: 2 })
+    const older = session({ id: 's1', status: 'completed', mode: 'write', createdAt: 1 })
+    const loaded: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([latest, older]))
+        }
+
+        if (url.startsWith('/api/sessions/')) {
+          const id = url.split('/').pop()!
+          loaded.push(id)
+          return Promise.resolve(
+            json(
+              detail({
+                session: id === 's1' ? older : latest,
+                messages: [{ id: `m-${id}`, seq: 1, seqLast: 1, role: 'user', content: `message of ${id}`, status: 'complete', createdAt: 1, completedAt: 1 }],
+              }),
+            ),
+          )
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    expect(await screen.findByText('message of s2')).toBeInTheDocument()
+    const selector = screen.getByRole('combobox', { name: 'Session' })
+    expect(screen.getByRole('option', { name: /^#1 · Workflow step/ })).toBeInTheDocument()
+    fireEvent.change(selector, { target: { value: 's1' } })
+
+    expect(await screen.findByText('message of s1')).toBeInTheDocument()
+    expect(loaded).toContain('s1')
+    expect(screen.getByText(/Viewing an earlier session/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'hi' } })
+    expect(screen.getByRole('button', { name: /Continue|Send|Ask/ })).toBeDisabled()
+  })
 })

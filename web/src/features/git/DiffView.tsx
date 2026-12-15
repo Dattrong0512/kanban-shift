@@ -77,7 +77,7 @@ const MARK: Record<Kind, string> = { add: '+', del: '−', ctx: ' ', hunk: '' }
 const num = 'w-10 shrink-0 select-none pr-2 text-right text-muted-foreground'
 
 /** Text-only diff (never HTML) with +/− marks and line numbers, so changes are not colour-only. Unified or side by side. */
-export function DiffView({ diff }: { diff: FileDiff }) {
+export function DiffView({ diff, highlightLine }: { diff: FileDiff; highlightLine?: number }) {
   const [split, setSplit] = useState(false)
 
   if (diff.binary) {
@@ -129,7 +129,12 @@ export function DiffView({ diff }: { diff: FileDiff }) {
                   {line.text}
                 </div>
               ) : (
-                <div key={i} className={`flex whitespace-pre px-1 ${TONE[line.kind]}`}>
+                <div
+                  key={i}
+                  ref={line.newNo === highlightLine ? (el) => el?.scrollIntoView({ block: 'center' }) : undefined}
+                  aria-current={line.newNo === highlightLine ? 'true' : undefined}
+                  className={`flex whitespace-pre px-1 ${TONE[line.kind]} ${line.newNo === highlightLine ? 'outline outline-1 outline-ring' : ''}`}
+                >
                   <span className={num}>{line.oldNo ?? ''}</span>
                   <span className={num}>{line.newNo ?? ''}</span>
                   <span aria-hidden="true" className="w-4 shrink-0 select-none text-muted-foreground">

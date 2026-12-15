@@ -63,6 +63,10 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.StartTicketAsync(ticketId, body, ct)));
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
+        g.MapPut("/reviews/{reviewId}/findings/{findingId}", (string ticketId, string reviewId, string findingId, FindingMarkRequest body,
+            WorkflowEngine engine, CancellationToken ct) => Run(() => engine.MarkFindingAsync(ticketId, reviewId, findingId, body.Resolved, ct)));
+        g.MapGet("/diff", (string ticketId, string? path, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", ct)));
         g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", ct)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>

@@ -9,6 +9,7 @@ import {
   confirmAc,
   dragTicket,
   editPlan,
+  markFinding,
   getWorkflow,
   startTicket,
   workflowAction,
@@ -161,7 +162,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
               onSave={(markdown) => run(() => editPlan(ticketId, markdown))}
             />
           )}
-          <WorkflowResults workflow={workflow} />
+          <WorkflowResults workflow={workflow} busy={busy} onMark={(reviewId, findingId, resolved) => void run(() => markFinding(ticketId, reviewId, findingId, resolved))} />
         </>
       )}
     </div>

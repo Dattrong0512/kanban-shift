@@ -53,6 +53,14 @@ type ChatMode = 'ask' | 'changeCode' | 'changeScope'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
 
+/** Scroll position per session, kept while the user switches tickets or tabs (the panel remounts). */
+const scrollMemory = new Map<string, { top: number; pinned: boolean }>()
+
+function sessionLabel(s: Session, index: number, total: number): string {
+  const when = new Date(s.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return `#${total - index} · ${SESSION_MODE[s.mode] ?? s.mode} · ${STATUS[s.status].label} · ${when}`
+}
+
 const isTurnRunning = (s: SessionStatus) => s === 'starting' || s === 'running' || s === 'awaitingApproval'
 
 function usable(p: ProviderStatus) {
@@ -78,7 +86,8 @@ interface Props {
 
 /** Chat tab: Ask the ticket's agent (read-only), stream the reply, steer/queue/interrupt, answer approvals. */
 export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
-  const { chat, loading, error: loadError, reload } = useTicketSession(ticketId, realtime)
+  const [viewSessionId, setViewSessionId] = useState<string | null>(null)
+  const { chat, sessions, loading, error: loadError, reload } = useTicketSession(ticketId, realtime, viewSessionId)
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
   const [mode, setMode] = useState<ChatMode>('ask')
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
@@ -117,8 +126,26 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const rework = mode !== 'ask'
 
   const session = chat?.detail.session ?? null
+  // Viewing an earlier session is read-only: messages always go to the ticket's latest session.
+  const viewingOld = viewSessionId !== null && sessions.length > 0 && sessions[0]!.id !== viewSessionId
   const active = session !== null && isActive(session.status)
   const running = session !== null && isTurnRunning(session.status)
+
+  const sessionId = session?.id ?? null
+
+  // Restore where the user was in this session before the panel was closed.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    const memory = sessionId ? scrollMemory.get(sessionId) : undefined
+
+    if (el && memory) {
+      pinned.current = memory.pinned
+
+      if (!memory.pinned) {
+        el.scrollTop = memory.top
+      }
+    }
+  }, [sessionId])
 
   // Keep the newest output in view unless the user scrolled up to read.
   useLayoutEffect(() => {
@@ -148,7 +175,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const send = async (delivery: MessageDelivery) => {
     const value = text.trim()
 
-    if (!value || busy || askBlocked) {
+    if (!value || busy || askBlocked || viewingOld) {
       return
     }
 
@@ -204,7 +231,9 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
 
   const askLabel = !session || !active ? (session && provider === session.provider ? 'Continue' : 'Ask') : running ? (session.steering === 'inject' ? 'Steer' : 'Queue') : 'Send'
   const primaryLabel = mode === 'changeCode' ? 'Change code' : mode === 'changeScope' ? 'Change scope' : askLabel
-  const primaryHint = rework
+  const primaryHint = viewingOld
+    ? 'Viewing an earlier session (read-only). Choose Latest session to chat.'
+    : rework
     ? mode === 'changeCode'
       ? 'Starts a new revision: back to Implement with your request.'
       : 'Starts a new revision: back to Plan with your request.'
@@ -240,8 +269,25 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             {session.model && <span className="font-mono"> · {session.model}</span>}
             <span> · {SESSION_MODE[session.mode] ?? session.mode}</span>
           </span>
+          {sessions.length > 1 && (
+            <label className="flex items-center gap-1 text-muted-foreground">
+              <span className="sr-only">Session</span>
+              <select
+                value={viewSessionId ?? ''}
+                onChange={(e) => setViewSessionId(e.target.value || null)}
+                className="h-7 max-w-[260px] rounded-card border border-border bg-background px-1.5 text-[12px] text-foreground"
+              >
+                <option value="">Latest session</option>
+                {sessions.map((s, i) => (
+                  <option key={s.id} value={s.id}>
+                    {sessionLabel(s, i, sessions.length)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="ml-auto flex gap-1">
-            {running && (
+            {running && !viewingOld && (
               <button
                 type="button"
                 onClick={() => void run(() => interruptSession(session.id), 'Could not interrupt.')}
@@ -251,7 +297,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
                 <Square aria-hidden="true" className="size-3.5" /> Interrupt
               </button>
             )}
-            {active && (
+            {active && !viewingOld && (
               <button
                 type="button"
                 onClick={() => void run(() => stopSession(session.id), 'Could not stop the session.')}
@@ -275,6 +321,10 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
         onScroll={(e) => {
           const el = e.currentTarget
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+
+          if (sessionId) {
+            scrollMemory.set(sessionId, { top: el.scrollTop, pinned: pinned.current })
+          }
         }}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
       >
@@ -357,7 +407,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             )}
             <button
               type="submit"
-              disabled={busy || askBlocked || text.trim().length === 0 || (!rework && !active && !session && !provider)}
+              disabled={busy || askBlocked || viewingOld || text.trim().length === 0 || (!rework && !active && !session && !provider)}
               className="inline-flex h-8 items-center gap-1.5 rounded-card bg-primary px-3 text-[13px] font-semibold text-primary-foreground disabled:opacity-50"
             >
               {busy ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Send aria-hidden="true" className="size-3.5" />}

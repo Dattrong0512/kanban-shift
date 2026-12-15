@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import { getSession, listTicketSessions, replaySession, type SessionEvent } from '../../lib/sessions'
+import { getSession, listTicketSessions, replaySession, type Session, type SessionEvent } from '../../lib/sessions'
 import { applyEvent, fromDetail, type ChatState } from './chatState'
 
 export interface TicketSession {
   /** Latest session of the ticket with its streamed state; null when the ticket has none yet. */
   chat: ChatState | null
+  /** Every session of the ticket, newest first (for the session selector). */
+  sessions: Session[]
   loading: boolean
   error: string | null
   reload: () => Promise<void>
@@ -16,8 +18,10 @@ export interface TicketSession {
  * The ticket's latest agent session: REST snapshot + live `SessionEvent`s from the ticket group, applied in seq order.
  * A seq gap (or a reconnect) replays `afterSeq`; when the server's buffer no longer covers it, the snapshot is reloaded.
  */
-export function useTicketSession(ticketId: string, rt: Realtime | null): TicketSession {
+/** `pinnedSessionId` shows that session instead of following the latest one. */
+export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSessionId: string | null = null): TicketSession {
   const [chat, setChat] = useState<ChatState | null>(null)
+  const [sessions, setSessions] = useState<Session[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const current = useRef<ChatState | null>(null)
@@ -34,7 +38,14 @@ export function useTicketSession(ticketId: string, rt: Realtime | null): TicketS
     const mine = ++generation.current
 
     return listTicketSessions(ticketId)
-      .then((sessions) => (sessions[0] ? getSession(sessions[0].id) : null))
+      .then((list) => {
+        if (mine === generation.current) {
+          setSessions(list)
+        }
+
+        const target = (pinnedSessionId ? list.find((s) => s.id === pinnedSessionId) : undefined) ?? list[0]
+        return target ? getSession(target.id) : null
+      })
       .then((detail) => {
         if (mine === generation.current) {
           publish(detail ? fromDetail(detail) : null)
@@ -48,7 +59,7 @@ export function useTicketSession(ticketId: string, rt: Realtime | null): TicketS
           setLoading(false)
         }
       })
-  }, [ticketId, publish])
+  }, [ticketId, pinnedSessionId, publish])
 
   const catchUp = useCallback(async () => {
     const state = current.current
@@ -159,5 +170,5 @@ export function useTicketSession(ticketId: string, rt: Realtime | null): TicketS
     }
   }, [rt, ticketId, catchUp, reload, publish])
 
-  return { chat, loading, error, reload }
+  return { chat, sessions, loading, error, reload }
 }

@@ -92,7 +92,11 @@ public sealed record ReviewResultDto(
     IReadOnlyList<ReviewFindingDto> Findings,
     IReadOnlyList<ReviewAcResultDto> AcceptanceCriteria,
     IReadOnlyList<string> GateProblems,
-    long CreatedAt);
+    long CreatedAt)
+{
+    /// <summary>Finding ids the user ticked as resolved. Tracking only: never changes the gate (D11).</summary>
+    public IReadOnlyList<string> Resolved { get; init; } = [];
+}
 
 public sealed record VerificationCommandDto(string Id, string Name, string Command, string Cwd, int TimeoutSeconds, bool Required, string Source,
     string Status);
@@ -161,6 +165,8 @@ public sealed record WorkflowCardDto(
     string? LastTest,
     string? LastCodeReview,
     long UpdatedAt);
+
+public sealed record FindingMarkRequest(bool Resolved);
 
 public interface IWorkflow
 {

@@ -114,6 +114,12 @@ public sealed class WorkflowTests
         Assert.Equal("form", await File.ReadAllTextAsync(Path.Combine(workspace, "login.txt")));
         Assert.False(File.Exists(Path.Combine(env.Repo.Path, "login.txt")), "the agent works in the ticket's worktree, not the user's checkout");
 
+        // Findings UI: a file's diff comes from the ticket's workspace, not the project checkout.
+        var fileDiff = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow/diff?path=login.txt");
+        Assert.True(fileDiff.GetProperty("untracked").GetBoolean());
+        Assert.Contains("+form", fileDiff.GetProperty("patch").GetString(), StringComparison.Ordinal);
+        await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow/diff?path=..%2Fx", expected: HttpStatusCode.BadRequest);
+
         // Plan/explain steps are read-only; implement is the only writing step (D8, D11).
         var spawns = env.Claude.Log().Where(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--json-schema")).ToList();
         Assert.Equal(4, spawns.Count);
@@ -177,6 +183,15 @@ public sealed class WorkflowTests
         Assert.Equal(["passed", "rejected"], reviews.Select(r => r.GetProperty("effective").GetString()));
         Assert.Equal(1, w.GetProperty("budget").GetProperty("planReviewUsed").GetInt32());
         Assert.Equal(1, w.GetProperty("revision").GetInt32());
+        // Ticking a finding is tracking only: it is stored per review and never changes the gate.
+        var rejected = reviews[1].GetProperty("id").GetString();
+        var marked = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F1", new { resolved = true });
+        Assert.Equal(["F1"], marked.GetProperty("reviews")[1].GetProperty("resolved").EnumerateArray().Select(r => r.GetString()));
+        Assert.Equal("rejected", marked.GetProperty("reviews")[1].GetProperty("effective").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F9", new { resolved = true }, HttpStatusCode.NotFound);
+        var unmarked = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/reviews/{rejected}/findings/F1", new { resolved = false });
+        Assert.Empty(unmarked.GetProperty("reviews")[1].GetProperty("resolved").EnumerateArray());
+
         var secondPlan = w.GetProperty("steps").EnumerateArray().First(s => s.GetProperty("step").GetString() == "plan");
         Assert.Contains("Wrong password path missing", secondPlan.GetProperty("note").GetString(), StringComparison.Ordinal);
         Assert.Equal(2, w.GetProperty("plan").GetProperty("version").GetInt32());

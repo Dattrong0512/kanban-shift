@@ -1,4 +1,5 @@
 import { api } from './api'
+import type { FileDiff } from './git'
 import type { ProviderKind } from './providers'
 
 export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
@@ -82,6 +83,7 @@ export interface ReviewResult {
   acceptanceCriteria: { criterionId: string; status: 'met' | 'not_met' | 'unclear'; evidence: string }[]
   gateProblems: string[]
   createdAt: number
+  resolved: string[]
 }
 
 export interface TestCommandResult {
@@ -214,3 +216,13 @@ export function moveTargets(column: Column, substate: Substate | null): Column[]
   const backward = back.filter((c) => c !== 'testing' && c !== 'codeReview')
   return retest ? [...backward, 'testing'] : back
 }
+
+export const markFinding = (ticketId: string, reviewId: string, findingId: string, resolved: boolean) =>
+  api<Workflow>(`${base(ticketId)}/reviews/${encodeURIComponent(reviewId)}/findings/${encodeURIComponent(findingId)}`, {
+    method: 'PUT',
+    body: { resolved },
+  })
+
+/** Uncommitted diff of one file in the ticket's workspace (not the project checkout). */
+export const workspaceDiff = (ticketId: string, path: string) =>
+  api<FileDiff>(`${base(ticketId)}/diff?${new URLSearchParams({ path }).toString()}`)

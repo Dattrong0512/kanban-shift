@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle2, Clock, MinusCircle, XCircle, type LucideIc
 import { columnLabel, type ReviewResult, type StepRun, type TestResult, type Workflow } from '../../lib/workflow'
 import { AnsiText } from '../../components/AnsiText'
 import { Markdown } from '../../components/Markdown'
+import { FindingsList } from './FindingsList'
 
 const EFFECTIVE: Record<ReviewResult['effective'], { icon: LucideIcon; label: string; tone: string }> = {
   passed: { icon: CheckCircle2, label: 'Passed', tone: 'text-success' },
@@ -18,8 +19,14 @@ const STEP_STATUS: Record<string, { icon: LucideIcon; tone: string }> = {
   blocked: { icon: AlertTriangle, tone: 'text-danger' },
 }
 
-/** Plan, AC, review results and the step history of the ticket. Agent text is shown as plain text. */
-export function WorkflowResults({ workflow }: { workflow: Workflow }) {
+interface Props {
+  workflow: Workflow
+  busy?: boolean
+  onMark?: (reviewId: string, findingId: string, resolved: boolean) => void
+}
+
+/** AC, test and review results and the step history of the ticket. Agent text is sanitized Markdown. */
+export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: Props) {
   const ac = workflow.acceptanceCriteria
 
   return (
@@ -74,25 +81,7 @@ export function WorkflowResults({ workflow }: { workflow: Workflow }) {
                       ))}
                     </ul>
                   )}
-                  {r.findings.length > 0 && (
-                    <ul className="mt-1 flex flex-col gap-0.5">
-                      {r.findings.map((f) => (
-                        <li key={f.id}>
-                          <span className={`font-mono ${f.severity === 'blocker' || f.severity === 'major' ? 'text-danger' : 'text-muted-foreground'}`}>
-                            [{f.severity}]
-                          </span>{' '}
-                          {f.title}
-                          {f.file && (
-                            <span className="font-mono text-muted-foreground">
-                              {' '}
-                              ({f.file}
-                              {f.line ? `:${f.line}` : ''})
-                            </span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {r.findings.length > 0 && <FindingsList ticketId={workflow.ticketId} review={r} busy={busy} onMark={(id, v) => onMark(r.id, id, v)} />}
                 </li>
               )
             })}

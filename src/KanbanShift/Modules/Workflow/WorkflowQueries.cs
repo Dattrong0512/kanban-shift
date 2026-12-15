@@ -67,6 +67,16 @@ internal sealed partial class WorkflowEngine
                 r.Summary, Parse<List<ReviewFindingDto>>(r.Findings_Json), Parse<List<ReviewAcResultDto>>(r.Ac_Json),
                 Parse<List<string>>(r.Gate_Problems_Json), r.Created_At))
             .ToList();
+        if (reviews.Count > 0)
+        {
+            var marks = (await c.QueryAsync<(string ReviewId, string FindingId)>(new CommandDefinition(
+                "SELECT review_id, finding_id FROM finding_marks WHERE review_id IN @ids", new
+                {
+                    ids = reviews.Select(r => r.Id).ToArray(),
+                }, cancellationToken: ct)).ConfigureAwait(false)).ToLookup(m => m.ReviewId, m => m.FindingId);
+            reviews = [.. reviews.Select(r => r with { Resolved = [.. marks[r.Id]] })];
+        }
+
         var tests = await ReadTestsAsync(c, ticketId, ct).ConfigureAwait(false);
         var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ct).ConfigureAwait(false);
         var plan = await ReadPlanAsync(ticketId, null, ct).ConfigureAwait(false);
