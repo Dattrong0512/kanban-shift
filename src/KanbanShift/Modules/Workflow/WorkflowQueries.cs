@@ -169,6 +169,7 @@ internal sealed partial class WorkflowEngine
         var row = await c.QueryFirstOrDefaultAsync<AcRow>(new CommandDefinition(
             $"""
              SELECT ticket_version, source, status, items_json FROM workflow_ac WHERE ticket_id = @ticketId
+             AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)
              {(confirmedOnly ? "AND status = 'confirmed'" : "")} ORDER BY ticket_version DESC LIMIT 1
              """, new
             {

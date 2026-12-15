@@ -56,7 +56,7 @@ internal sealed partial class WorkflowEngine(
     private const string Columns = """
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
         invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
-        pending_ticket_version
+        pending_ticket_version, auto_version
         """;
 
     internal sealed record Row(
@@ -81,11 +81,11 @@ internal sealed partial class WorkflowEngine(
         string? Review_Profile_Id,
         long? Started_At,
         long Updated_At,
-        long? Pending_Ticket_Version)
+        long? Pending_Ticket_Version, long? Auto_Version)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
             new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
-            (int?)Pending_Ticket_Version);
+            (int?)Pending_Ticket_Version, (int?)Auto_Version);
     }
 
     // ================================================================ hosted service: crash recovery (D9)
@@ -304,9 +304,34 @@ internal sealed partial class WorkflowEngine(
             "changeScope" => new ReworkCommand(true, RequireText(text)),
             "drag" => new DragCommand(target ?? throw new WorkflowException("invalid", "Choose a column.")),
             "continue" => new ContinueCommand(),
+            "approveImplementation" => new ApproveImplementationCommand(),
             _ => throw new WorkflowException("unknown_action", "Unknown workflow action."),
         };
         Func<SqliteConnection, SqliteTransaction, Row, Task>? before = null;
+        if (command is ApproveImplementationCommand)
+        {
+            var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
+            var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+            var plan = await ReadPlanAsync(ticketId, "approved", ct).ConfigureAwait(false);
+            if (ticket is null || row?.Auto_Version != ticket.Version || plan?.TicketVersion != ticket.Version
+                || row.Workspace_Path is not { } path || !(await TicketTreeAsync(row, path, ct).ConfigureAwait(false)).IsClean)
+            {
+                throw new WorkflowException("stale_plan", "Check the ticket version, approved plan and workspace before implementing.");
+            }
+
+            before = async (c, tx, current) =>
+            {
+                var fingerprint = await c.ExecuteScalarAsync<string>(new CommandDefinition("""
+                    SELECT fingerprint_end FROM review_results WHERE ticket_id=@ticketId AND revision=@revision AND plan_version=@version
+                    AND ticket_version=@ticketVersion AND effective='passed' AND kind='plan' ORDER BY rowid DESC LIMIT 1
+                    """, new { ticketId, revision = current.Revision, version = plan.Version, ticketVersion = ticket.Version }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (current.Revision != row.Revision || fingerprint is null || fingerprint != (await workspaces.FingerprintAsync(path, ct).ConfigureAwait(false)).Tree)
+                {
+                    throw new WorkflowException("stale_plan", "The workspace changed after plan review.");
+                }
+            };
+        }
+
         if (command is ContinueCommand)
         {
             // D30: continuing after a requirement change confirms the new version's Jira AC (as Start did for the first one).
@@ -315,6 +340,10 @@ internal sealed partial class WorkflowEngine(
             if (jiraAc.Count > 0)
             {
                 before = (c, tx, _) => UpsertAcAsync(c, tx, ticketId, ticket.Version, "jira", "confirmed", jiraAc, ct);
+            }
+            else
+            {
+                before = (c, tx, _) => UpsertAcAsync(c, tx, ticketId, ticket.Version, "kanbanshift", "proposed", [], ct);
             }
         }
 
@@ -369,7 +398,7 @@ internal sealed partial class WorkflowEngine(
                           ?? throw new WorkflowException("not_started", "This ticket has not been started.");
                 var state = row.State;
                 var hasAc = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                    "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed'", new
+                    "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed' AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)", new
                     {
                         ticketId,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
@@ -379,7 +408,7 @@ internal sealed partial class WorkflowEngine(
                     if (command is ConfirmAcCommand or StartCommand or ContinueCommand)
                     {
                         hasAc = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                            "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed'", new
+                            "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed' AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)", new
                             {
                                 ticketId,
                             }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
@@ -455,7 +484,7 @@ internal sealed partial class WorkflowEngine(
             """
             UPDATE ticket_workflow SET col = @col, substate = @substate, reason = @reason, detail = @detail, revision = @revision,
                 used_plan_review = @pr, used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
-                pending_ticket_version = @pending, updated_at = @now
+                pending_ticket_version = @pending, auto_version = @automatic, updated_at = @now
             WHERE ticket_id = @ticketId
             """, new
             {
@@ -471,6 +500,7 @@ internal sealed partial class WorkflowEngine(
                 im = to.Used.Implementation,
                 inv = to.InvalidRetries,
                 pending = to.PendingTicketVersion,
+                automatic = to.AutoVersion,
                 now,
             }, tx, cancellationToken: ct)).ConfigureAwait(false);
         if (from.Column != to.Column || from.Substate != to.Substate || from.Reason != to.Reason || from.Revision != to.Revision)

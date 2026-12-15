@@ -17,7 +17,7 @@ internal sealed record WorkflowState(
     int Revision,
     Budget Used,
     int InvalidRetries,
-    int? PendingTicketVersion = null)
+    int? PendingTicketVersion = null, int? AutoVersion = null)
 {
     public static readonly WorkflowState New = new(Column.Backlog, Substate.Idle, null, null, 1, Budget.Fresh, 0);
 
@@ -88,6 +88,8 @@ internal sealed record TicketChangedCommand(int Version) : WorkflowCommand;
 
 /// <summary>D23: the user reviewed the changed requirement and continues (re-plan).</summary>
 internal sealed record ContinueCommand : WorkflowCommand;
+internal sealed record AutoPlanCommand(int Version) : WorkflowCommand;
+internal sealed record ApproveImplementationCommand : WorkflowCommand;
 
 /// <summary>D7: after manual changes the workspace is back to the code that passed tests and review.</summary>
 internal sealed record ManualRevertCommand : WorkflowCommand;
@@ -132,6 +134,15 @@ internal static class WorkflowDecider
 
     public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
     {
+        AutoPlanCommand auto when s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } =>
+            Run(s with { AutoVersion = auto.Version }, Column.Plan, "Re-plan the updated requirement. Do not implement without explicit approval."),
+        ApproveImplementationCommand when s is
+        {
+            Column: Column.PlanReview, Substate: Substate.AwaitingUser,
+            Reason: "approveImplementation", AutoVersion: not null
+        } => Run(s with { AutoVersion = null }, Column.Implement),
+        ReworkCommand { Scope: false } when s.AutoVersion is not null =>
+            Decision.Reject(s, "approval_required", "Approve the reviewed plan before implementing."),
         StartCommand => Start(s),
         StepCompletedCommand c => StepCompleted(s, c, ctx),
         ConfirmAcCommand => ConfirmAc(s),
@@ -189,7 +200,15 @@ internal static class WorkflowDecider
             actions.Add("runTests");
         }
 
-        actions.Add("changeCode");
+        if (s.AutoVersion is null)
+        {
+            actions.Add("changeCode");
+        }
+        else if (s.Reason == "approveImplementation")
+        {
+            actions.Add("approveImplementation");
+        }
+
         actions.Add("changeScope");
         return actions;
     }
@@ -244,6 +263,9 @@ internal static class WorkflowDecider
             (Column.Explain, OutcomeKind.Passed or OutcomeKind.NeedsAcConfirmation) =>
                 new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc, o.Detail), []),
             (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview),
+            (Column.PlanReview, OutcomeKind.Passed) when s.AutoVersion is not null =>
+                new Decision(next.To(Column.PlanReview, Substate.AwaitingUser, "approveImplementation",
+                    "Review the plan for this Jira version before allowing any code changes."), []),
             (Column.PlanReview, OutcomeKind.Passed) => Run(next, Column.Implement),
             (Column.PlanReview or Column.CodeReview, OutcomeKind.NeedsAnswer) =>
                 new Decision(next.To(s.Column, Substate.AwaitingUser, WorkflowReasons.ReviewQuestion, o.Detail), []),
@@ -376,7 +398,7 @@ internal static class WorkflowDecider
         var next = NewRevision(s);
         if (target == Column.Backlog)
         {
-            return new Decision(next.To(Column.Backlog, Substate.Idle), effects);
+            return new Decision(next.To(Column.Backlog, Substate.Idle) with { AutoVersion = null }, effects);
         }
 
         effects.Add(new StartStepEffect(target));
@@ -441,8 +463,8 @@ internal static class WorkflowDecider
             effects.Add(new InvalidateResultsEffect());
         }
 
-        // D27: a new ticket version is a new revision. Auto Update is off: nothing runs until the user continues.
-        var next = NewRevision(s) with { PendingTicketVersion = null };
+        // D27: a new ticket version is a new revision. The watcher must recheck eligibility before starting a plan.
+        var next = NewRevision(s) with { PendingTicketVersion = null, AutoVersion = null };
         return new Decision(next.To(Column.Plan, Substate.AwaitingUser, WorkflowReasons.TicketChanged,
             $"The Jira requirement changed (version {version}). Review the ticket and acceptance criteria, then continue to plan again."), effects);
     }

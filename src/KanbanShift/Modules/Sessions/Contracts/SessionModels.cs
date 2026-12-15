@@ -96,6 +96,8 @@ public interface ISessions
 {
     Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default);
 
+    Task<IReadOnlyList<SessionDto>> ListForTicketAsync(string ticketId, CancellationToken ct = default);
+
     Task<SessionDto?> GetAsync(string sessionId, CancellationToken ct = default);
 
     Task<SessionDetailDto?> GetDetailAsync(string sessionId, CancellationToken ct = default);

@@ -4,6 +4,7 @@ import { ApiError } from '../../lib/api'
 import { getTicket, getTicketComments, refreshTicket, removeTicket, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { TICKET_EVENTS } from './useTickets'
+import { TicketWatch } from './TicketWatch'
 import { CompareVersions } from './CompareVersions'
 import { Markdown } from '../../components/Markdown'
 
@@ -150,6 +151,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
         )}
       </header>
 
+      <TicketWatch ticketId={ticket.id} />
       <section aria-label="Acceptance criteria" className="border-b border-border p-3">
         <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Acceptance criteria ({activeAc})</h3>
         {ticket.acceptanceCriteria.length === 0 ? (

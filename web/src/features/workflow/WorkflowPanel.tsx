@@ -139,6 +139,9 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
           {can('retry') && (
             <ActionButton icon={RotateCcw} label="Retry step" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'retry'))} />
           )}
+          {can('approveImplementation') && (
+            <ActionButton icon={Play} label="Approve & Implement" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'approveImplementation'))} />
+          )}
           {can('continue') && (
             <ActionButton icon={FastForward} label="Continue with new requirement" busy={busy} onClick={() => void run(() => workflowAction(ticketId, 'continue'))} />
           )}

@@ -100,9 +100,9 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [ ] sqlite-vec lazy-load theo connection cần vector, kiểm SHA-256, `EnableExtensions(false)` sau khi load.
 - [ ] Hybrid search: FTS5 + sqlite-vec + RRF, metadata/project/version filtering, context budget.
 - [x] Project Memory — thêm, xác minh, sửa, gộp nguồn và lưu trữ theo project, có lịch sử revision.
-- [ ] Ticket Watcher: scheduler chung, interval cấu hình (mặc định 5 phút), modes Disabled/Notify Only/Auto Update, change detection.
+- [x] Ticket Watcher — scheduler chung, Disabled mặc định, Notify Only, Auto Update, chu kỳ 1–1440 phút (mặc định 5). Giới hạn hiện tại là refresh theo ticket, chưa batch theo watermark.
 - [x] Ticket Version History — so sánh tiêu đề, mô tả, AC, plan, thay đổi code/docs giữa hai bản review thành công. Git tree có thể bị dọn bởi garbage collection, UI báo khi thiếu snapshot.
-- [ ] Automatic code/doc update khi requirements đổi, theo guardrails D23: phân loại theo field, comment allowlist/`[REQ]`, auto chỉ đến Plan Review → AwaitingUser → Approve & Implement, debounce 15 phút, giới hạn auto-run/ngày, xếp hàng khi đang bận.
+- [ ] Auto Update — có debounce 15 phút, giới hạn theo ngày, bỏ qua workspace bận, chỉ lập plan đến Plan Review, chờ Approve & Implement. Còn phân loại comment theo account ID hoặc [REQ].
 - [ ] Hook Engine (D25): Global + Repository Hooks, provider-agnostic, order Global → Repository, override/disable, dedup per event, repo hook suggestions + Trust theo content hash (definition + script), blocking/non-blocking, env làm sạch, execution history; đủ 14 hook events.
 - [ ] Project-specific Skills, MCP Servers (qua MCP Proxy D14).
 - [ ] Gemini CLI, OpenCode adapters.

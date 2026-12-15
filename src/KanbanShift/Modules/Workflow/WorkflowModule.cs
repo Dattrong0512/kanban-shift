@@ -28,6 +28,8 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddSingleton<TicketWatcher>();
+        services.AddHostedService(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddSingleton<ManualChangeWatcher>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddHostedService(sp => sp.GetRequiredService<ManualChangeWatcher>());
@@ -77,6 +79,22 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.AnswerAsync(ticketId, body.Answers, ct)));
         g.MapPut("/reviews/{reviewId}/findings/{findingId}", (string ticketId, string reviewId, string findingId, FindingMarkRequest body,
             WorkflowEngine engine, CancellationToken ct) => Run(() => engine.MarkFindingAsync(ticketId, reviewId, findingId, body.Resolved, ct)));
+        g.MapGet("/watch", (string ticketId, TicketWatcher watcher, CancellationToken ct) => watcher.GetAsync(ticketId, ct));
+        g.MapPut("/watch", async (string ticketId, WatchRequest request, TicketWatcher watcher, Tickets.Contracts.ITickets tickets, CancellationToken ct) =>
+        {
+            if (request.Mode is not ("disabled" or "notify" or "auto") || request.Minutes is < 1 or > 1440 || request.DailyLimit is < 1 or > 20)
+            {
+                return Results.BadRequest();
+            }
+
+            if (await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) is null)
+            {
+                return Results.NotFound();
+            }
+
+            await watcher.SaveAsync(ticketId, request, ct).ConfigureAwait(false);
+            return Results.Ok(await watcher.GetAsync(ticketId, ct).ConfigureAwait(false));
+        });
         g.MapGet("/compare", (string ticketId, int from, int to, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.CompareAsync(ticketId, from, to, ct)));
         g.MapGet("/git/status", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
