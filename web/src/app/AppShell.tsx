@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronsLeft,
   GitCompare,
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { Board } from '../features/board/Board'
 import { useWorkflowCards } from '../features/board/useWorkflowCards'
+import { announcement } from '../features/board/announce'
 import { ApiError } from '../lib/api'
 import { dragTicket, type Column } from '../lib/workflow'
 import { ProjectsView } from '../features/projects/ProjectsView'
@@ -87,6 +88,17 @@ export function AppShell({
   const board = useTickets(currentProject?.id ?? null, realtime)
   const workflows = useWorkflowCards(currentProject?.id ?? null, realtime)
   const [boardError, setBoardError] = useState<string | null>(null)
+  const [announced, setAnnounced] = useState('')
+  const previousCards = useRef(workflows)
+
+  useEffect(() => {
+    const text = announcement(previousCards.current, workflows, board.tickets)
+    previousCards.current = workflows
+
+    if (text) {
+      setAnnounced(text)
+    }
+  }, [workflows, board.tickets])
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const selectedTicketId = selection && selection.projectId === currentProject?.id ? selection.ticketId : null
   const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
@@ -203,6 +215,9 @@ export function AppShell({
   return (
     <>
       <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
+      <p role="status" aria-label="Ticket updates" className="sr-only">
+        {announced}
+      </p>
       <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)_var(--layout-statusbar)]">
         {/* Top bar */}
         <header className="flex items-center gap-3 border-b border-border bg-surface px-3">
