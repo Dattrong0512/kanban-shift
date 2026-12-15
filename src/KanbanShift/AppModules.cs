@@ -4,11 +4,12 @@ using KanbanShift.Modules.IssueTracking;
 using KanbanShift.Modules.Onboarding;
 using KanbanShift.Modules.Projects;
 using KanbanShift.Modules.Providers;
+using KanbanShift.Modules.Tickets;
 
 namespace KanbanShift;
 
 /// <summary>The feature modules of kanban-shift.exe (D21), in registration order.</summary>
 public static class AppModules
 {
-    public static IReadOnlyList<IAppModule> All() => [new GitModule(), new IssueTrackingModule(), new ProvidersModule(), new ProjectsModule(), new OnboardingModule()];
+    public static IReadOnlyList<IAppModule> All() => [new GitModule(), new IssueTrackingModule(), new TicketsModule(), new ProvidersModule(), new ProjectsModule(), new OnboardingModule()];
 }

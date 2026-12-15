@@ -67,6 +67,12 @@ public interface IIssueTracker
     /// <summary>One issue in the <c>evidence</c> view (description as markdown, customFields name → {id, value}).</summary>
     Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default);
 
+    /// <summary>Fetches an issue (evidence view) and extracts AC with the project's AC source (D30).</summary>
+    Task<JiraIssueContent> FetchIssueContentAsync(string projectId, string issueKey, CancellationToken ct = default);
+
+    /// <summary>Custom fields of a sample issue, for choosing the AC field.</summary>
+    Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default);
+
     Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default);
 
     /// <summary>Raw read-only tool call for the Agent MCP Proxy; the caller enforces the allowlist. cloudId is injected.</summary>
@@ -74,6 +80,27 @@ public interface IIssueTracker
 }
 
 public sealed record JiraToolResult(bool IsError, string Text);
+
+public sealed record JiraFieldDto(string Id, string Name, bool HasValue);
+
+/// <summary>
+/// An issue reduced to what KanbanShift imports: requirement text (summary, description, AC) and board metadata.
+/// <see cref="Raw"/> is the evidence-view payload kept as the snapshot.
+/// </summary>
+public sealed record JiraIssueContent(
+    string Key,
+    string Summary,
+    string Description,
+    string? IssueType,
+    string? Priority,
+    string? Status,
+    IReadOnlyList<string> Labels,
+    string? Updated,
+    IReadOnlyList<string> AcceptanceCriteria,
+    bool AcFound,
+    string AcSourceKind,
+    string? BrowseUrl,
+    JsonElement Raw);
 
 public static class IssueTrackingEvents
 {

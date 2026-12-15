@@ -355,6 +355,48 @@ internal sealed partial class JiraConnectionService(
         }, ct).ConfigureAwait(false);
     }
 
+    public async Task<JiraIssueContent> FetchIssueContentAsync(string projectId, string issueKey, CancellationToken ct = default)
+    {
+        var settings = await GetProjectSettingsAsync(projectId, ct).ConfigureAwait(false);
+        var site = (await ReadGlobalAsync(ct).ConfigureAwait(false))?.Site_Url;
+        var raw = await GetIssueAsync(issueKey, ct).ConfigureAwait(false);
+        var fields = raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("fields", out var f) ? f : raw;
+        var key = JiraJson.String(raw, "key") ?? issueKey;
+        var description = fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("description", out var d)
+            ? AcceptanceCriteriaParser.TextOf(d)
+            : "";
+        var (ac, found) = AcceptanceCriteriaParser.Extract(raw, description, settings.AcSource);
+        var labels = new List<string>();
+        if (fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("labels", out var l) && l.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in l.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } label)
+                {
+                    labels.Add(label);
+                }
+            }
+        }
+
+        return new JiraIssueContent(
+            key,
+            JiraJson.String(fields, "summary") ?? "",
+            description,
+            JiraJson.Named(fields, "issuetype"),
+            JiraJson.Named(fields, "priority"),
+            JiraJson.Named(fields, "status"),
+            labels,
+            JiraJson.String(fields, "updated"),
+            ac,
+            found,
+            settings.AcSource.Kind,
+            site is null ? null : $"{site.TrimEnd('/')}/browse/{Uri.EscapeDataString(key)}",
+            raw);
+    }
+
+    public async Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default) =>
+        AcceptanceCriteriaParser.ListCustomFields(await GetIssueAsync(issueKey, ct).ConfigureAwait(false));
+
     public async Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default)
     {
         var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
