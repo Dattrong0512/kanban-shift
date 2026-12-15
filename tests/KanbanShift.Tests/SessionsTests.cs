@@ -127,6 +127,25 @@ public sealed class SessionsTests
     [Theory]
     [InlineData("claudeCode")]
     [InlineData("codex")]
+    public async Task Recorded_cli_stream_is_parsed_into_a_completed_reply(string provider)
+    {
+        await using var env = await SetupAsync();
+        var codex = provider == "codex";
+        var file = codex ? "codex-0.175.0.json" : "claude-code-2.1.346.json";
+        var events = JsonElement.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", file)));
+        WorkflowTests.Script(codex ? env.Codex : env.Claude, new { events });
+        var started = await StartAsync(env, provider, "Replay the recorded turn");
+        var id = started.GetProperty("id").GetString()!;
+        var detail = await WaitAsync(env, id, d => Status(d) is "idle" or "failed", "recorded turn");
+        Assert.Equal("idle", Status(detail));
+        Assert.Equal(new string('x', codex ? 39 : 5), Assert.Single(Assistant(detail)));
+        Assert.Single(Events(detail, "turnCompleted"));
+        Assert.Equal(JsonValueKind.Object, detail.GetProperty("session").GetProperty("usage").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
     public async Task A_session_streams_the_reply_persists_it_and_goes_idle(string provider)
     {
         await using var env = await SetupAsync();

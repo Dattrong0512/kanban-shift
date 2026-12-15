@@ -121,6 +121,11 @@ internal static class FakeCodex
             var scenario = FakeIo.Scenario((_developerInstructions ?? "") + "\n" + prompt);
             var turnId = Guid.NewGuid().ToString();
             Reply(id, new JsonObject { ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = "inProgress" } });
+            if (FakeIo.Replay(scenario))
+            {
+                return;
+            }
+
             Notify("turn/started", new JsonObject { ["threadId"] = _threadId, ["turn"] = new JsonObject { ["id"] = turnId } });
 
             // Quota report as recorded in PoC-Codex; [rate-limited] = the 5h window is used up and the turn fails.

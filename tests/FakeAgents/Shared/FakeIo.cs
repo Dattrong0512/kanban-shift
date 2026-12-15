@@ -62,6 +62,21 @@ internal static class FakeIo
         return servers is null ? null : new JsonArray([.. servers.Select(s => (JsonNode)JsonValue.Create(s.Key)!)]);
     }
 
+    public static bool Replay(JsonObject? scenario)
+    {
+        if (scenario?["events"] is not JsonArray events)
+        {
+            return false;
+        }
+
+        foreach (var message in events.OfType<JsonObject>())
+        {
+            Send(message);
+        }
+
+        return true;
+    }
+
     public static void Send(JsonNode message)
     {
         var bytes = Encoding.UTF8.GetBytes(message.ToJsonString() + "\n");

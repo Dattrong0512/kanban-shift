@@ -123,6 +123,11 @@ internal static class FakeClaude
         {
             var system = FakeIo.ArgValue(args, "--append-system-prompt") ?? "";
             var scenario = FakeIo.Scenario(system + "\n" + prompt);
+            if (FakeIo.Replay(scenario))
+            {
+                return;
+            }
+
             if (!_initSent)
             {
                 _initSent = true;

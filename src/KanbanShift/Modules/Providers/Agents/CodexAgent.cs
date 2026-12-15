@@ -25,6 +25,7 @@ internal sealed class CodexAgent : IAgentSession
     private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Dictionary<string, JsonNode> _approvalIds = [];
     private string? _turnId;
+    private JsonNode? _turnUsage;
     private string? _lastMessage;
 
     private CodexAgent(CodexRpc rpc, AgentSessionSpec spec, string threadId, ILogger log)
@@ -247,6 +248,7 @@ internal sealed class CodexAgent : IAgentSession
         switch (method)
         {
             case "turn/started":
+                _turnUsage = null;
                 _turnId = Str(p?["turn"]?["id"]) ?? _turnId;
                 break;
             case "item/agentMessage/delta":
@@ -268,9 +270,10 @@ internal sealed class CodexAgent : IAgentSession
                 HandleItemCompleted(p?["item"] as JsonObject);
                 break;
             case "thread/tokenUsage/updated":
+                _turnUsage = p?["tokenUsage"]?.DeepClone();
                 Emit(new AgentEvent(AgentEventKind.Usage)
                 {
-                    Usage = p?["tokenUsage"]?.DeepClone(),
+                    Usage = _turnUsage,
                 });
                 break;
             case "account/rateLimits/updated":
@@ -372,6 +375,7 @@ internal sealed class CodexAgent : IAgentSession
         Emit(new AgentEvent(AgentEventKind.TurnCompleted)
         {
             Status = status,
+            Usage = _turnUsage,
             Structured = structured,
             IsError = status == "failed",
             Text = message,

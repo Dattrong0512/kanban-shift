@@ -81,7 +81,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 ### Test infrastructure (D20)
 - [x] `fake-agent.exe` (stream-json + app-server JSON-RPC, kịch bản YAML) và fake MCP server. — Rà 2026-12-15: xong dưới dạng `tests/FakeAgents` (FakeClaude stream-json, FakeCodex app-server JSON-RPC; kịch bản JSON `fake-scenario.json` thay cho YAML) + `FakeAtlassianMcp`.
 - [x] E2E workflow tests với fake agent + repo Git tạm. — Rà 2026-12-15: xong (`WorkflowTests`, `VerificationTests`, `ReviewDialogueTest`, `SessionsTests`: host thật + fake agent + repo Git tạm).
-- [ ] Contract tests từ transcript CLI thật đã redact; CLI version compatibility matrix. — Rà 2026-12-15: chưa có (test provider hiện dùng fake CLI, chưa dùng transcript thật).
+- [x] Replay transcript stream đã loại dữ liệu cá nhân cho Claude Code và Codex, xem [ma trận CLI](docs/cli-compatibility.md).
 - [ ] Playwright E2E với backend fake agent; Vitest cho frontend logic. — Rà 2026-12-15: Vitest xong (14 file, 53 test); Playwright chưa có.
 - [ ] Live smoke tests opt-in. — Rà 2026-12-15: chưa có.
 
