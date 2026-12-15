@@ -11,6 +11,7 @@ public sealed class SqliteDatabase : IAsyncDisposable
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private SqliteConnection? _writer;
+    private bool _disposed;
 
     public SqliteDatabase(string databasePath)
     {
@@ -42,6 +43,7 @@ public sealed class SqliteDatabase : IAsyncDisposable
         await _writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             var c = await GetWriterAsync(ct).ConfigureAwait(false);
             using var tx = c.BeginTransaction(deferred: false); // BEGIN IMMEDIATE
             var result = await work(c, tx).ConfigureAwait(false);
@@ -88,14 +90,27 @@ public sealed class SqliteDatabase : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>Waits (bounded) for an in-flight write so a background task never loses its transaction mid-way; later writes throw.</summary>
     public async ValueTask DisposeAsync()
     {
-        if (_writer is not null)
+        var acquired = await _writeGate.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        try
         {
-            await _writer.DisposeAsync().ConfigureAwait(false);
-            _writer = null;
+            _disposed = true;
+            if (_writer is not null)
+            {
+                await _writer.DisposeAsync().ConfigureAwait(false);
+                _writer = null;
+            }
         }
-        _writeGate.Dispose();
+        finally
+        {
+            if (acquired)
+            {
+                _writeGate.Release();
+            }
+        }
+
         SqliteConnection.ClearAllPools();
     }
 }

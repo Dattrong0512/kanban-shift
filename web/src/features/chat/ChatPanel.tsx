@@ -1,0 +1,298 @@
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  CheckCircle2,
+  CircleDot,
+  Clock,
+  Hand,
+  Loader2,
+  PauseCircle,
+  Power,
+  Send,
+  Square,
+  StopCircle,
+  XCircle,
+  type LucideIcon,
+} from 'lucide-react'
+import { ApiError } from '../../lib/api'
+import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import type { Realtime } from '../../lib/realtime'
+import {
+  interruptSession,
+  isActive,
+  resolveApproval,
+  sendSessionMessage,
+  startTicketSession,
+  stopSession,
+  type MessageDelivery,
+  type Session,
+  type SessionStatus,
+} from '../../lib/sessions'
+import { ChatTimeline } from './ChatTimeline'
+import { useTicketSession } from './useTicketSession'
+
+const STATUS: Record<SessionStatus, { icon: LucideIcon; label: string; tone: string; spin?: boolean }> = {
+  queued: { icon: Clock, label: 'Queued', tone: 'text-muted-foreground' },
+  starting: { icon: Loader2, label: 'Starting', tone: 'text-running', spin: true },
+  running: { icon: Loader2, label: 'Working', tone: 'text-running', spin: true },
+  awaitingApproval: { icon: Hand, label: 'Needs approval', tone: 'text-warning' },
+  idle: { icon: CircleDot, label: 'Idle', tone: 'text-muted-foreground' },
+  completed: { icon: CheckCircle2, label: 'Ended', tone: 'text-muted-foreground' },
+  failed: { icon: XCircle, label: 'Failed', tone: 'text-danger' },
+  cancelled: { icon: StopCircle, label: 'Stopped', tone: 'text-muted-foreground' },
+  interrupted: { icon: PauseCircle, label: 'Interrupted', tone: 'text-warning' },
+}
+
+const PROVIDER_NAME: Record<ProviderKind, string> = { claudeCode: 'Claude Code', codex: 'Codex' }
+
+const isTurnRunning = (s: SessionStatus) => s === 'starting' || s === 'running' || s === 'awaitingApproval'
+
+function usable(p: ProviderStatus) {
+  return p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
+}
+
+function SessionStatusBadge({ session }: { session: Session }) {
+  const s = STATUS[session.status]
+  const label = session.status === 'queued' && session.queuePosition ? `Queued #${session.queuePosition}` : s.label
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-badge border border-border px-1.5 py-px text-[12px] ${s.tone}`}>
+      <s.icon aria-hidden="true" className={`size-3.5 ${s.spin ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+      <span>{label}</span>
+    </span>
+  )
+}
+
+interface Props {
+  ticketId: string
+  realtime: Realtime | null
+}
+
+/** Chat tab: Ask the ticket's agent (read-only), stream the reply, steer/queue/interrupt, answer approvals. */
+export function ChatPanel({ ticketId, realtime }: Props) {
+  const { chat, loading, error: loadError, reload } = useTicketSession(ticketId, realtime)
+  const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
+  const [provider, setProvider] = useState<ProviderKind | ''>('')
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
+
+  useEffect(() => {
+    listProviders()
+      .then((list) => {
+        setProviders(list)
+        setProvider((current) => current || (list.find(usable)?.kind ?? ''))
+      })
+      .catch(() => setProviders([]))
+  }, [])
+
+  const session = chat?.detail.session ?? null
+  const active = session !== null && isActive(session.status)
+  const running = session !== null && isTurnRunning(session.status)
+
+  // Keep the newest output in view unless the user scrolled up to read.
+  useLayoutEffect(() => {
+    const el = scroller.current
+
+    if (el && pinned.current) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [chat])
+
+  const run = async (action: () => Promise<unknown>, fallback: string) => {
+    setBusy(true)
+    setError(null)
+
+    try {
+      await action()
+      await reload()
+      return true
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : fallback)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const send = async (delivery: MessageDelivery) => {
+    const value = text.trim()
+
+    if (!value || busy) {
+      return
+    }
+
+    const sameProvider = session !== null && (provider === '' || provider === session.provider)
+    const ok = await run(async () => {
+      if (session && (active || sameProvider)) {
+        await sendSessionMessage(session.id, value, delivery)
+      } else {
+        if (!provider) {
+          throw new ApiError(400, 'Choose an agent first. Set one up in Settings → Providers.')
+        }
+
+        await startTicketSession(ticketId, { provider, mode: 'ask', text: value })
+      }
+    }, 'Could not send the message.')
+
+    if (ok) {
+      setText('')
+      pinned.current = true
+    }
+  }
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    void send(running && session?.steering === 'inject' ? 'steer' : 'queue')
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault()
+      void send(running && session?.steering === 'inject' ? 'steer' : 'queue')
+    }
+  }
+
+  const primaryLabel = !session || !active ? (session && provider === session.provider ? 'Continue' : 'Ask') : running ? (session.steering === 'inject' ? 'Steer' : 'Queue') : 'Send'
+  const primaryHint =
+    running && session?.steering === 'inject'
+      ? 'Adds your message to the turn that is running.'
+      : running
+        ? 'Sends your message when the current turn ends.'
+        : undefined
+
+  if (loading && !chat) {
+    return (
+      <p className="flex items-center gap-2 p-3 text-muted-foreground">
+        <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> Loading conversation…
+      </p>
+    )
+  }
+
+  const usableProviders = (providers ?? []).filter(usable)
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {session && (
+        <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-[12px]">
+          <SessionStatusBadge session={session} />
+          <span className="text-muted-foreground">
+            {PROVIDER_NAME[session.provider]}
+            {session.model && <span className="font-mono"> · {session.model}</span>}
+            <span> · Ask (read-only)</span>
+          </span>
+          <div className="ml-auto flex gap-1">
+            {running && (
+              <button
+                type="button"
+                onClick={() => void run(() => interruptSession(session.id), 'Could not interrupt.')}
+                disabled={busy}
+                className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 font-semibold hover:bg-muted disabled:opacity-50"
+              >
+                <Square aria-hidden="true" className="size-3.5" /> Interrupt
+              </button>
+            )}
+            {active && (
+              <button
+                type="button"
+                onClick={() => void run(() => stopSession(session.id), 'Could not stop the session.')}
+                disabled={busy}
+                className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 font-semibold text-danger hover:bg-muted disabled:opacity-50"
+              >
+                <Power aria-hidden="true" className="size-3.5" /> End session
+              </button>
+            )}
+          </div>
+          {session.statusDetail && !active && (
+            <p role="status" className="w-full text-muted-foreground">
+              {session.statusDetail}
+            </p>
+          )}
+        </header>
+      )}
+
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+      >
+        {chat ? (
+          <ChatTimeline
+            detail={chat.detail}
+            busy={busy}
+            onDecide={(requestId, decision) => void run(() => resolveApproval(chat.detail.session.id, requestId, decision), 'Could not send your decision.')}
+          />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-muted-foreground">
+            <p className="text-[13px] font-semibold text-foreground">Ask the agent about this ticket</p>
+            <p className="text-[12px]">Ask mode is read-only: the agent can read the repository and the ticket but cannot change files.</p>
+          </div>
+        )}
+      </div>
+
+      <form onSubmit={onSubmit} className="flex flex-col gap-2 border-t border-border p-3">
+        {(loadError || error) && (
+          <p role="alert" className="flex items-start gap-1 text-[12px] text-danger">
+            <XCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> {error ?? loadError}
+          </p>
+        )}
+        <label htmlFor={`chat-input-${ticketId}`} className="sr-only">
+          Message to the agent
+        </label>
+        <textarea
+          id={`chat-input-${ticketId}`}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          rows={3}
+          placeholder={running ? 'Add to the current task…' : 'Ask about this ticket…'}
+          className="w-full resize-y rounded-card border border-border bg-background px-2 py-1.5 text-[13px] placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {!active && (
+            <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+              Agent
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value as ProviderKind)}
+                className="h-7 rounded-card border border-border bg-background px-1.5 text-[12px] text-foreground"
+              >
+                {usableProviders.length === 0 && <option value="">No agent ready</option>}
+                {usableProviders.map((p) => (
+                  <option key={p.kind} value={p.kind}>
+                    {p.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <span className="text-[12px] text-muted-foreground">{primaryHint ?? 'Ctrl+Enter to send'}</span>
+          <div className="ml-auto flex gap-2">
+            {running && session?.steering !== 'inject' && (
+              <button
+                type="button"
+                onClick={() => void send('interrupt')}
+                disabled={busy || text.trim().length === 0}
+                title="Interrupt the current turn, then send"
+                className="inline-flex h-8 items-center gap-1.5 rounded-card border border-border px-2.5 text-[13px] font-semibold hover:bg-muted disabled:opacity-50"
+              >
+                Stop &amp; send
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={busy || text.trim().length === 0 || (!active && !session && !provider)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-card bg-primary px-3 text-[13px] font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              {busy ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Send aria-hidden="true" className="size-3.5" />}
+              {primaryLabel}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  )
+}

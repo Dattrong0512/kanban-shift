@@ -1,0 +1,107 @@
+using System.Text.Json;
+using KanbanShift.Modules.Providers.Contracts;
+
+namespace KanbanShift.Modules.Sessions.Contracts;
+
+/// <summary>Plan §9 lifecycle. Idle = the process is alive and waits for the next message.</summary>
+public enum SessionStatus
+{
+    Queued,
+    Starting,
+    Running,
+    AwaitingApproval,
+    Idle,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+/// <summary>How a message sent while a turn runs is delivered (plan §8: no faked capability).</summary>
+public enum MessageDelivery
+{
+    /// <summary>Wait until the current turn ends.</summary>
+    Queue,
+
+    /// <summary>Inject into the running turn (Codex); falls back to Queue when the provider cannot.</summary>
+    Steer,
+
+    /// <summary>Interrupt the running turn, then send.</summary>
+    Interrupt,
+}
+
+public sealed record SessionDto(
+    string Id,
+    string ProjectId,
+    string? TicketId,
+    ProviderKind Provider,
+    string? ProfileId,
+    string? Model,
+    AgentMode Mode,
+    SessionStatus Status,
+    string? StatusCode,
+    string? StatusDetail,
+    long LastSeq,
+    SteeringMode Steering,
+    JsonElement? Usage,
+    long CreatedAt,
+    long? StartedAt,
+    long? EndedAt,
+    int? QueuePosition);
+
+public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
+
+/// <summary>One numbered session event. Types: userMessage, delta, message, started, toolStarted, toolCompleted,
+/// approvalRequested, approvalResolved, turnCompleted, usage, status, error.</summary>
+public sealed record SessionEventDto(long Seq, string Type, long At, JsonElement Data);
+
+public sealed record SessionDetailDto(SessionDto Session, IReadOnlyList<SessionMessageDto> Messages, IReadOnlyList<SessionEventDto> Events);
+
+/// <summary>Replay after a reconnect; <see cref="Gap"/> means the ring buffer no longer covers afterSeq: reload the snapshot.</summary>
+public sealed record SessionReplayDto(IReadOnlyList<SessionEventDto> Events, long LastSeq, bool Gap);
+
+public sealed record StartSessionRequest(
+    string TicketId,
+    ProviderKind Provider,
+    AgentMode Mode,
+    string Text,
+    string? ProfileId = null,
+    string? Model = null)
+{
+    /// <summary>Workflow steps (M5) run in their own workspace and pass their own brief and output schema.</summary>
+    public string? WorkspacePath { get; init; }
+    public string? SystemPrompt { get; init; }
+    public string? OutputJsonSchema { get; init; }
+}
+
+public sealed class SessionException(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}
+
+public static class SessionEventTypes
+{
+    /// <summary>Envelope type of every streamed session event (ticket group, not persisted in the event store).</summary>
+    public const string Event = "SessionEvent";
+
+    /// <summary>Status changes (project + ticket groups, persisted) for board badges and lists.</summary>
+    public const string Changed = "SessionChanged";
+}
+
+/// <summary>Public facade of the Sessions module (M4) used by the workflow engine (M5).</summary>
+public interface ISessions
+{
+    Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default);
+
+    Task<SessionDto?> GetAsync(string sessionId, CancellationToken ct = default);
+
+    Task<SessionDetailDto?> GetDetailAsync(string sessionId, CancellationToken ct = default);
+
+    Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default);
+
+    Task InterruptAsync(string sessionId, CancellationToken ct = default);
+
+    Task<SessionDto> StopAsync(string sessionId, CancellationToken ct = default);
+
+    Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, CancellationToken ct = default);
+}

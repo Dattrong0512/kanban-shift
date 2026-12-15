@@ -48,16 +48,16 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 ### Jira (MCP-first, D13)
 - [x] Shared MCP Client (C# MCP SDK, Streamable HTTP, OAuth/API token) — `JiraGateway`: OAuth DCR+PKCE loopback, API token Basic, token set trong Credential Manager (chia phần), rate limit X-Ratelimit/Retry-After.
 - [x] `IIssueTrackerAdapter` + `JiraMcpAdapter`: connect/test, select project, search/filter, ticket details, AC, comments, linked issues, import, refresh. — xong (connect/test/site, project key, JQL search phân trang, evidence view, comments, parent/subtask/issue links, import/refresh + version theo hash).
-- [ ] KanbanShift MCP Proxy (D14): endpoint `/mcp/agent` trên loopback, bearer token theo session, allowlist read-only, log/redact/cache/source reference; sinh MCP config tạm + strict mode khi spawn agent. — **xong proxy** (`IAgentMcpProxy.Grant/Revoke`, `kanbanshift_get_ticket_context`); còn sinh MCP config + strict mode khi spawn agent (M4), tool plan/findings/test output (M5).
+- [ ] KanbanShift MCP Proxy (D14): endpoint `/mcp/agent` trên loopback, bearer token theo session, allowlist read-only, log/redact/cache/source reference; sinh MCP config tạm + strict mode khi spawn agent. — **xong proxy** (`IAgentMcpProxy.Grant/Revoke`, `kanbanshift_get_ticket_context`); MCP config + strict mode khi spawn agent **xong M4b** (Claude `--strict-mcp-config`, Codex `mcp_servers` trong config); còn tool plan/findings/test output (M5).
 - [ ] Write-back lên Jira chỉ qua UI, có xác nhận người dùng.
 - [ ] AC extraction (D30) — **xong phần parser + ID**: cấu hình nguồn AC theo project (custom field / heading), parser xác định, ID `AC-<n>` ổn định theo hash qua versions; **còn (M5)**: Explain đề xuất khi thiếu → `AwaitingUser` → người dùng xác nhận; chặn Plan khi chưa có AC.
 
 ### Providers & Sessions
-- [ ] Provider adapter: Claude Code, Codex — capability declaration, detect install/login status, Subscription / API Key profile. — **xong M4a** (detect version/login/models/sandbox, CODEX_HOME riêng, profile + API key trong Credential Manager, fake `claude.exe`/`codex.exe` cho test); còn session adapter (M4b).
-- [ ] Subscription safeguards (D5): không có nút đăng nhập trong app (chỉ mở terminal chạy lệnh login chính thức), tối đa 1 session/provider subscription mặc định, hiển thị quota, dừng khi rate limit, Codex `clientInfo` attribution, `Blocked(ProviderPolicy)`.
+- [x] Provider adapter: Claude Code, Codex — capability declaration, detect install/login status, Subscription / API Key profile. — **xong M4a** (detect version/login/models/sandbox, CODEX_HOME riêng, profile + API key trong Credential Manager, fake `claude.exe`/`codex.exe` cho test) + **M4b** session adapter (Claude stream-json + control protocol, Codex app-server JSON-RPC).
+- [ ] Subscription safeguards (D5): không có nút đăng nhập trong app (chỉ mở terminal chạy lệnh login chính thức), tối đa 1 session/provider subscription mặc định, hiển thị quota, dừng khi rate limit, Codex `clientInfo` attribution, `Blocked(ProviderPolicy)`. — **xong:** không nút đăng nhập, giới hạn 1 session/provider subscription (`SessionOptions.MaxPerSubscriptionProvider`, session khác chờ FIFO, không chặn provider khác), auth hết hạn → dừng + Re-login. **Còn:** hiển thị quota, dừng khi rate limit, `Blocked(ProviderPolicy)`.
 - [ ] Permission policy 3 tầng (D15): allowlist/denylist theo project, map sang CLI permission flags, Approval Request UI (once/ticket/project/deny).
-- [ ] Normalized agent event model + `seq` (D18): adapter mapping, delta flush 1s/4KB, SignalR batching 50ms theo group ticket/project, replay `afterSeq`.
-- [ ] Agent session: start, stream, steer, cancel, resume, persist messages/tool calls, partial flag, Interrupted khi restart.
+- [x] Normalized agent event model + `seq` (D18): adapter mapping, delta flush 1s/4KB, SignalR batching 50ms theo group ticket/project, replay `afterSeq`. — xong M4b (ring buffer 2.000 event, replay ghép event đã lưu từ lần chạy trước, `gap` → client tải lại snapshot).
+- [x] Agent session: start, stream, steer, cancel, resume, persist messages/tool calls, partial flag, Interrupted khi restart. — xong M4b (REST `/api/tickets/{id}/sessions`, `/api/sessions/{id}/…`; steer Codex / queue Claude / stop & send; approvals; idle timeout → resume `--resume`/`thread/resume`; tắt app → `Interrupted` có ghi DB trước khi đóng; 14 test end-to-end với fake CLI).
 
 ### Workflow
 - [ ] State machine: Backlog → Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, transitions qua Workflow Engine (kể cả drag-and-drop).
@@ -75,7 +75,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] Design system: tokens dark/light, status colors + icon, typography, density.
 - [x] Shell: top bar, left sidebar, resizable right sidebar, status bar.
 - [ ] Kanban board (dnd-kit), ticket card.
-- [ ] Ticket chat (Kandev-inspired): streaming, markdown sanitize, tool calls, terminal output, diff, mode selector, approvals, findings, session selector, scroll persistence.
+- [ ] Ticket chat (Kandev-inspired): streaming, markdown sanitize, tool calls, terminal output, diff, mode selector, approvals, findings, session selector, scroll persistence. — **xong M4b:** tab Chat (Ask read-only): streaming theo seq + replay khi mất event/reconnect, tool call thu gọn, approval card (Allow once/Deny), Steer/Queue/Stop & send/Interrupt/End session, chọn agent sẵn sàng. **Còn:** markdown sanitize (cần dependency mới), terminal output, diff, mode Change code/Change scope (M5), findings, session selector, scroll persistence, Allow cho ticket/project (D15).
 - [ ] Provider settings, Jira/MCP settings, project settings. — **Provider settings xong** (Settings → Providers).
 
 ### Test infrastructure (D20)

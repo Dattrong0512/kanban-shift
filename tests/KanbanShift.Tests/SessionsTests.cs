@@ -1,0 +1,404 @@
+using System.Net;
+using System.Text.Json;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
+using static KanbanShift.Tests.IssueTrackingTests;
+
+namespace KanbanShift.Tests;
+
+/// <summary>M4b: agent sessions end to end against the fake claude.exe / codex.exe.</summary>
+public sealed class SessionsTests
+{
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
+
+    private sealed record Env(Ctx Ctx, GitTestRepo Repo, FakeAgent Claude, FakeAgent Codex, string ProjectId, string[] Tickets) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await Ctx.DisposeAsync();
+            Claude.Dispose();
+            Codex.Dispose();
+            Repo.Dispose();
+        }
+    }
+
+    private static async Task<Env> SetupAsync(SessionOptions? options = null, int tickets = 1)
+    {
+        var fake = await FakeAtlassianMcp.StartAsync();
+        var f = await HostFixture.StartAsync(s =>
+        {
+            s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
+            {
+                Endpoint = fake.Endpoint,
+                CallTimeout = TimeSpan.FromSeconds(20),
+            });
+            if (options is not null)
+            {
+                s.AddSingleton(options);
+            }
+        });
+        var (cookie, csrf) = await f.LoginAsync();
+        var ctx = new Ctx(f, fake, cookie, csrf);
+        var repo = await GitTestRepo.CreateAsync();
+        var claude = FakeAgent.Create(ProviderKind.ClaudeCode, new
+        {
+            loggedIn = true,
+        });
+        var codex = FakeAgent.Create(ProviderKind.Codex, new
+        {
+            loggedIn = true,
+        });
+
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new
+        {
+            path = repo.Path,
+        }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+        await ctx.ConnectAsync();
+        var keys = Enumerable.Range(1, tickets).Select(i => $"PROJ-{i}").ToArray();
+        foreach (var key in keys)
+        {
+            ctx.Fake.AddIssue(key, "Sign in " + key, "As a user I want to sign in.");
+        }
+
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = keys,
+        });
+        var ticketIds = imported.EnumerateArray().Select(t => t.GetProperty("ticketId").GetString()!).ToArray();
+        await ctx.JsonAsync(HttpMethod.Put, "/api/providers/claudeCode/path", new
+        {
+            path = claude.Exe,
+        });
+        await ctx.JsonAsync(HttpMethod.Put, "/api/providers/codex/path", new
+        {
+            path = codex.Exe,
+        });
+        return new Env(ctx, repo, claude, codex, projectId, ticketIds);
+    }
+
+    private static Task<JsonElement> StartAsync(Env env, string provider, string text, int ticket = 0, HttpStatusCode expected = HttpStatusCode.OK) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/sessions", new
+        {
+            provider,
+            mode = "ask",
+            text,
+        }, expected);
+
+    private static Task<JsonElement> DetailAsync(Env env, string sessionId) =>
+        env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{sessionId}");
+
+    private static string Status(JsonElement detail) => detail.GetProperty("session").GetProperty("status").GetString()!;
+
+    private static IEnumerable<JsonElement> Events(JsonElement detail, string type) =>
+        detail.GetProperty("events").EnumerateArray().Where(e => e.GetProperty("type").GetString() == type);
+
+    private static IEnumerable<string> Assistant(JsonElement detail) =>
+        detail.GetProperty("messages").EnumerateArray()
+            .Where(m => m.GetProperty("role").GetString() == "assistant")
+            .Select(m => m.GetProperty("content").GetString()!);
+
+    private static async Task<JsonElement> WaitAsync(Env env, string sessionId, Func<JsonElement, bool> done, string what)
+    {
+        var deadline = DateTime.UtcNow + WaitLimit;
+        JsonElement detail = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            detail = await DetailAsync(env, sessionId);
+            if (done(detail))
+            {
+                return detail;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"Session {sessionId} never reached: {what}. Last: {detail.GetRawText()}");
+    }
+
+    private static Task<JsonElement> WaitStatusAsync(Env env, string sessionId, string status) =>
+        WaitAsync(env, sessionId, d => Status(d) == status, "status " + status);
+
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    public async Task A_session_streams_the_reply_persists_it_and_goes_idle(string provider)
+    {
+        await using var env = await SetupAsync();
+        Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "sk-should-never-reach-the-child");
+        Environment.SetEnvironmentVariable("OPENAI_API_KEY", "sk-should-never-reach-the-child");
+
+        var started = await StartAsync(env, provider, "Explain the login flow");
+        var id = started.GetProperty("id").GetString()!;
+        Assert.Equal(provider, started.GetProperty("provider").GetString());
+
+        var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "idle with a reply");
+        Assert.Contains(Assistant(detail), m => m.Contains("Echo: Explain the login flow", StringComparison.Ordinal));
+        var user = detail.GetProperty("messages").EnumerateArray().First();
+        Assert.Equal("user", user.GetProperty("role").GetString());
+        Assert.Equal("Explain the login flow", user.GetProperty("content").GetString());
+        Assert.Equal("complete", user.GetProperty("status").GetString());
+
+        var seqs = detail.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("seq").GetInt64()).ToList();
+        Assert.Equal(seqs.Order(), seqs);
+        Assert.Equal(seqs.Count, seqs.Distinct().Count());
+        Assert.Single(Events(detail, "turnCompleted"));
+        Assert.Single(Events(detail, "started"));
+
+        // The prompt and the agent's environment: allowlisted, never the user's API keys.
+        var agent = provider == "codex" ? env.Codex : env.Claude;
+        var spawns = agent.Log().Where(e => e["cwd"]?.GetValue<string>() is { } cwd
+                                            && string.Equals(Path.GetFullPath(cwd).TrimEnd('\\'), Path.GetFullPath(env.Repo.Path).TrimEnd('\\'),
+                                                StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.NotEmpty(spawns);
+        Assert.All(agent.Log(), e => Assert.DoesNotContain(e["env"]!.AsArray(), n => n!.GetValue<string>() is "ANTHROPIC_API_KEY" or "OPENAI_API_KEY"));
+
+        // A follow-up continues the same session.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+        {
+            text = "And logout?",
+        });
+        detail = await WaitAsync(env, id, d => Assistant(d).Any(m => m.Contains("And logout?", StringComparison.Ordinal)) && Status(d) == "idle",
+            "second reply");
+        Assert.Equal(2, Events(detail, "turnCompleted").Count());
+
+        var list = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        Assert.Equal(id, Assert.Single(list.EnumerateArray()).GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task Tool_calls_are_reported_and_a_ticket_has_at_most_one_active_session()
+    {
+        await using var env = await SetupAsync();
+        var id = (await StartAsync(env, "claudeCode", "[tool] Read the readme")).GetProperty("id").GetString()!;
+
+        var busy = await StartAsync(env, "codex", "Another one", expected: HttpStatusCode.Conflict);
+        Assert.Equal("ticket_busy", busy.GetProperty("code").GetString());
+
+        var detail = await WaitStatusAsync(env, id, "idle");
+        var tool = Assert.Single(Events(detail, "toolStarted"));
+        Assert.Equal("Read", tool.GetProperty("data").GetProperty("name").GetString());
+        var done = Assert.Single(Events(detail, "toolCompleted"));
+        Assert.Contains("# readme", done.GetProperty("data").GetProperty("output").GetString(), StringComparison.Ordinal);
+
+        var stopped = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+        detail = await WaitStatusAsync(env, id, "cancelled");
+        Assert.Equal("stopped_by_user", detail.GetProperty("session").GetProperty("statusCode").GetString());
+        Assert.NotEqual(JsonValueKind.Undefined, stopped.ValueKind);
+
+        // Once stopped, a new session may start on the ticket.
+        var next = await StartAsync(env, "codex", "Fresh start");
+        await WaitStatusAsync(env, next.GetProperty("id").GetString()!, "idle");
+    }
+
+    [Theory]
+    [InlineData("claudeCode", "allow", "ran echo hi")]
+    [InlineData("claudeCode", "deny", "denied echo hi")]
+    [InlineData("codex", "allow", "ran echo hi")]
+    [InlineData("codex", "deny", "denied echo hi")]
+    public async Task Approvals_wait_for_the_user(string provider, string decision, string expected)
+    {
+        await using var env = await SetupAsync();
+        var id = (await StartAsync(env, provider, "Run it [approval:echo hi]")).GetProperty("id").GetString()!;
+
+        var detail = await WaitStatusAsync(env, id, "awaitingApproval");
+        var request = Assert.Single(Events(detail, "approvalRequested")).GetProperty("data");
+        var requestId = request.GetProperty("requestId").GetString()!;
+        Assert.Contains("echo hi", request.GetRawText(), StringComparison.Ordinal);
+
+        var unknown = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/nope", new
+        {
+            decision,
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("unknown_approval", unknown.GetProperty("code").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(requestId)}", new
+        {
+            decision,
+        });
+        detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "idle after approval");
+        Assert.Contains(Assistant(detail), m => m.Contains(expected, StringComparison.Ordinal));
+        Assert.Single(Events(detail, "approvalResolved"));
+
+        // Answering twice is rejected: the request is no longer pending.
+        var again = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(requestId)}", new
+        {
+            decision,
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("unknown_approval", again.GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    public async Task Interrupt_ends_the_running_turn_and_keeps_the_session(string provider)
+    {
+        await using var env = await SetupAsync();
+        var id = (await StartAsync(env, provider, "[slow] write a lot")).GetProperty("id").GetString()!;
+        await WaitAsync(env, id, d => Status(d) == "running" && d.GetProperty("messages").EnumerateArray()
+            .Any(m => m.GetProperty("role").GetString() == "assistant"), "streaming");
+
+        using (var res = await env.Ctx.SendAsync(HttpMethod.Post, $"/api/sessions/{id}/interrupt"))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, res.StatusCode);
+        }
+
+        var detail = await WaitStatusAsync(env, id, "idle");
+        var turn = Assert.Single(Events(detail, "turnCompleted")).GetProperty("data");
+        Assert.Equal("interrupted", turn.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Codex_steers_the_running_turn_while_Claude_queues_the_message()
+    {
+        await using var env = await SetupAsync(tickets: 2);
+        var codex = (await StartAsync(env, "codex", "[slow] plan it", ticket: 0)).GetProperty("id").GetString()!;
+        Assert.Equal("inject", (await DetailAsync(env, codex)).GetProperty("session").GetProperty("steering").GetString());
+        await WaitAsync(env, codex, d => Status(d) == "running" && Assistant(d).Any(), "codex streaming");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{codex}/messages", new
+        {
+            text = "use OAuth",
+            delivery = "steer",
+        });
+        var detail = await WaitAsync(env, codex, d => Status(d) == "idle" && Assistant(d).Any(), "codex steered");
+        Assert.Contains(Assistant(detail), m => m.Contains("STEERED: use OAuth", StringComparison.Ordinal));
+        Assert.Single(Events(detail, "turnCompleted"));
+
+        var claude = (await StartAsync(env, "claudeCode", "[slow] plan it", ticket: 1)).GetProperty("id").GetString()!;
+        Assert.Equal("queued", (await DetailAsync(env, claude)).GetProperty("session").GetProperty("steering").GetString());
+        await WaitAsync(env, claude, d => Status(d) == "running" && Assistant(d).Any(), "claude streaming");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{claude}/messages", new
+        {
+            text = "then summarise",
+            delivery = "steer",
+        });
+        var queued = await DetailAsync(env, claude);
+        Assert.Contains(queued.GetProperty("messages").EnumerateArray(),
+            m => m.GetProperty("content").GetString() == "then summarise" && m.GetProperty("status").GetString() == "queued");
+        detail = await WaitAsync(env, claude, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2, "claude queued turn");
+        Assert.Contains(Assistant(detail), m => m.Contains("Echo: then summarise", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Subscription_profiles_run_one_session_per_provider_and_the_rest_wait_in_order()
+    {
+        await using var env = await SetupAsync(tickets: 3);
+        var first = (await StartAsync(env, "claudeCode", "[slow] first", ticket: 0)).GetProperty("id").GetString()!;
+        await WaitAsync(env, first, d => Status(d) == "running", "first running");
+
+        var second = await StartAsync(env, "claudeCode", "second", ticket: 1);
+        Assert.Equal("queued", second.GetProperty("status").GetString());
+        Assert.Equal(1, second.GetProperty("queuePosition").GetInt32());
+
+        // Another provider is not blocked by Claude's subscription limit.
+        var codex = (await StartAsync(env, "codex", "third", ticket: 2)).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, codex, "idle");
+        Assert.Equal("queued", Status(await DetailAsync(env, second.GetProperty("id").GetString()!)));
+
+        // Stopping the first frees the slot.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{first}/stop");
+        await WaitStatusAsync(env, first, "cancelled");
+        var detail = await WaitAsync(env, second.GetProperty("id").GetString()!, d => Status(d) == "idle" && Assistant(d).Any(), "second ran");
+        Assert.Contains(Assistant(detail), m => m.Contains("Echo: second", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Idle_sessions_stop_and_the_next_message_resumes_the_cli_session()
+    {
+        await using var env = await SetupAsync(new SessionOptions
+        {
+            IdleTimeout = TimeSpan.FromSeconds(1),
+        });
+        var id = (await StartAsync(env, "claudeCode", "Remember the number 7")).GetProperty("id").GetString()!;
+        var detail = await WaitAsync(env, id, d => Status(d) == "completed", "idle timeout");
+        Assert.Equal("idle_timeout", detail.GetProperty("session").GetProperty("statusCode").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+        {
+            text = "Which number?",
+        });
+        await WaitAsync(env, id, d => Assistant(d).Any(m => m.Contains("Which number?", StringComparison.Ordinal)), "resumed reply");
+
+        var spawns = env.Claude.Log().Where(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "stream-json")
+                                                 && e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--input-format")).ToList();
+        Assert.True(spawns.Count >= 2, "expected a second spawn");
+        Assert.Contains(spawns.Last()["args"]!.AsArray(), a => a!.GetValue<string>() == "--resume");
+    }
+
+    [Fact]
+    public async Task Replay_after_seq_and_live_events_on_the_ticket_group()
+    {
+        await using var env = await SetupAsync();
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(env.Ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = env.Ctx.Cookie;
+                o.Headers["Origin"] = env.Ctx.F.Origin;
+            })
+            .Build();
+        var received = new List<JsonElement>();
+        var turnDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            lock (received)
+            {
+                foreach (var e in batch.Where(e => e.GetProperty("type").GetString() == "SessionEvent"))
+                {
+                    received.Add(e);
+                    if (e.GetProperty("payload").GetProperty("type").GetString() == "turnCompleted")
+                    {
+                        turnDone.TrySetResult();
+                    }
+                }
+            }
+        });
+        await hub.StartAsync();
+        await hub.InvokeAsync("SubscribeTicket", env.Tickets[0]);
+
+        var id = (await StartAsync(env, "codex", "Hello there")).GetProperty("id").GetString()!;
+        await turnDone.Task.WaitAsync(WaitLimit);
+        var detail = await WaitStatusAsync(env, id, "idle");
+
+        List<long> live;
+        lock (received)
+        {
+            live = [.. received.Select(e => e.GetProperty("payload").GetProperty("seq").GetInt64())];
+            Assert.Contains(received, e => e.GetProperty("payload").GetProperty("type").GetString() == "delta");
+        }
+
+        Assert.Equal(live.Order(), live);
+
+        var all = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{id}/events?afterSeq=0");
+        Assert.False(all.GetProperty("gap").GetBoolean());
+        var lastSeq = all.GetProperty("lastSeq").GetInt64();
+        Assert.Equal(detail.GetProperty("session").GetProperty("lastSeq").GetInt64(), lastSeq);
+        var replayed = all.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("seq").GetInt64()).ToList();
+        Assert.Equal(live.Where(s => s <= lastSeq), replayed.Where(s => live.Contains(s)));
+
+        var tail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{id}/events?afterSeq={replayed[^2]}");
+        Assert.Equal([replayed[^1]], tail.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("seq").GetInt64()));
+
+        var missing = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/sessions/nope", expected: HttpStatusCode.NotFound);
+        Assert.Equal("not_found", missing.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Stopping_the_app_interrupts_active_sessions()
+    {
+        var env = await SetupAsync();
+        await using (env)
+        {
+            var id = (await StartAsync(env, "claudeCode", "[slow] long")).GetProperty("id").GetString()!;
+            await WaitStatusAsync(env, id, "running");
+
+            var manager = env.Ctx.F.App.Services.GetRequiredService<SessionManager>();
+            await manager.StopAsync(CancellationToken.None);
+            var row = await manager.GetAsync(id);
+            Assert.NotNull(row);
+            Assert.Equal(KanbanShift.Modules.Sessions.Contracts.SessionStatus.Interrupted, row.Status);
+            Assert.Equal("app_stopped", row.StatusCode);
+        }
+    }
+}

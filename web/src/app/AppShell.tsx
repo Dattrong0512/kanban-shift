@@ -20,6 +20,7 @@ import { ProjectsView } from '../features/projects/ProjectsView'
 import { JiraView } from '../features/jira/JiraView'
 import { ProvidersSettings } from '../features/providers/ProvidersSettings'
 import { TicketPanel } from '../features/tickets/TicketPanel'
+import { ChatPanel } from '../features/chat/ChatPanel'
 import { useTickets } from '../features/tickets/useTickets'
 import type { Project } from '../lib/types'
 import type { Realtime } from '../lib/realtime'
@@ -73,7 +74,7 @@ export function AppShell({
   const [panelOpen, setPanelOpen] = useState(true)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
   const [theme, setTheme] = useState<Theme>(loadTheme)
-  const [panelTab, setPanelTab] = useState<'changes' | 'ticket'>('changes')
+  const [panelTab, setPanelTab] = useState<'changes' | 'ticket' | 'chat'>('changes')
   const git = useGitStatus(currentProject?.id ?? null, realtime)
   const board = useTickets(currentProject?.id ?? null, realtime)
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
@@ -222,7 +223,7 @@ export function AppShell({
               className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
             >
               <div role="tablist" aria-label="Panel" className="flex h-9 shrink-0 items-end gap-1 border-b border-border px-2">
-                {(['changes', 'ticket'] as const).map((t) => (
+                {(['changes', 'ticket', 'chat'] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -233,7 +234,7 @@ export function AppShell({
                       panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'
                     }`}
                   >
-                    {t === 'changes' ? `Changes${git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : 'Ticket'}
+                    {t === 'changes' ? `Changes${git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : t === 'ticket' ? 'Ticket' : 'Chat'}
                   </button>
                 ))}
               </div>
@@ -247,6 +248,8 @@ export function AppShell({
                   realtime={realtime}
                   onRemoved={() => setSelection(null)}
                 />
+              ) : panelTab === 'chat' && currentProject && selectedTicketId ? (
+                <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} realtime={realtime ?? null} />
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6 text-center text-muted-foreground">
                   {panelTab === 'changes' ? 'Add a project to see its changes.' : 'Select a ticket to see its chat, plan and results.'}

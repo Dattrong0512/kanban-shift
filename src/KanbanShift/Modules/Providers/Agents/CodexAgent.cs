@@ -1,0 +1,397 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Modules.Providers.Codex;
+using KanbanShift.Modules.Providers.Contracts;
+using Microsoft.Extensions.Logging;
+
+namespace KanbanShift.Modules.Providers.Agents;
+
+/// <summary>
+/// Codex over <c>codex app-server</c> JSON-RPC (PoC-Codex): isolated CODEX_HOME, sandbox readiness checked before every
+/// session (F7: an unconfigured sandbox fails open), real steering with <c>turn/steer</c>.
+/// </summary>
+internal sealed class CodexAgent : IAgentSession
+{
+    public static readonly AgentCapabilities Caps = new(SteeringMode.Inject, Resume: true, Interrupt: true, NativeStructuredOutput: true,
+        ApprovalRequests: true);
+
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(60);
+
+    private readonly CodexRpc _rpc;
+    private readonly AgentSessionSpec _spec;
+    private readonly ILogger _log;
+    private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly Dictionary<string, JsonNode> _approvalIds = [];
+    private string? _turnId;
+
+    private CodexAgent(CodexRpc rpc, AgentSessionSpec spec, string threadId, ILogger log)
+    {
+        _rpc = rpc;
+        _spec = spec;
+        _log = log;
+        CliSessionId = threadId;
+        _ = Task.Run(ReadLoopAsync);
+    }
+
+    public AgentCapabilities Capabilities => Caps;
+
+    public string? CliSessionId { get; }
+
+    public ChannelReader<AgentEvent> Events => _events.Reader;
+
+    public static async Task<CodexAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, string codexHome, ILogger log, CancellationToken ct)
+    {
+        var rpc = await CodexRpc.StartAsync(launcher, spec.Profile.ExecutablePath, codexHome, spec.WorkspacePath, spec.SessionId, null, ct)
+            .ConfigureAwait(false);
+        try
+        {
+            await rpc.InitializeAsync(ct).ConfigureAwait(false);
+            var readiness = await rpc.RequestAsync("windowsSandbox/readiness", new JsonObject(), RequestTimeout, ct).ConfigureAwait(false);
+            var sandbox = readiness?["status"]?.GetValue<string>();
+            if (sandbox != "ready")
+            {
+                throw new AgentStartException("sandbox_not_ready",
+                    $"The Codex Windows sandbox is not ready ({sandbox ?? "unknown"}). Open Settings → Providers → Codex and refresh after setting it up.");
+            }
+
+            var write = spec.Mode == AgentMode.Write;
+            var parameters = new JsonObject
+            {
+                ["cwd"] = spec.WorkspacePath,
+                ["model"] = spec.Model,
+                ["sandbox"] = write ? "workspace-write" : "read-only",
+                ["approvalPolicy"] = write ? "on-request" : "never",
+                ["developerInstructions"] = spec.SystemPrompt,
+                ["config"] = McpConfig(spec),
+            };
+            JsonNode? started;
+            if (spec.ResumeCliSessionId is not null)
+            {
+                parameters["threadId"] = spec.ResumeCliSessionId;
+                started = await rpc.RequestAsync("thread/resume", parameters, RequestTimeout, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                started = await rpc.RequestAsync("thread/start", parameters, RequestTimeout, ct).ConfigureAwait(false);
+            }
+
+            var threadId = started?["thread"]?["id"]?.GetValue<string>() ?? throw new AgentStartException("agent_error", "Codex did not return a thread id.");
+            var agent = new CodexAgent(rpc, spec, threadId, log);
+            agent.Emit(new AgentEvent(AgentEventKind.Started)
+            {
+                CliSessionId = threadId,
+                Model = started?["model"]?.GetValue<string>() ?? spec.Model,
+            });
+            return agent;
+        }
+        catch (CodexRpcException ex)
+        {
+            await rpc.DisposeAsync().ConfigureAwait(false);
+            throw new AgentStartException("agent_error", "Codex could not start the session: " + ex.Message);
+        }
+        catch
+        {
+            await rpc.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>D14: the only MCP server is the KanbanShift proxy, authenticated with the session's bearer token.</summary>
+    private static JsonObject McpConfig(AgentSessionSpec spec)
+    {
+        var servers = new JsonObject();
+        if (spec.McpEndpoint is not null && spec.McpToken is not null)
+        {
+            servers["kanbanshift"] = new JsonObject
+            {
+                ["url"] = spec.McpEndpoint.ToString(),
+                ["http_headers"] = new JsonObject
+                {
+                    ["Authorization"] = "Bearer " + spec.McpToken,
+                },
+            };
+        }
+
+        return new JsonObject
+        {
+            ["mcp_servers"] = servers,
+        };
+    }
+
+    public async Task SendAsync(string text, CancellationToken ct = default)
+    {
+        var parameters = new JsonObject
+        {
+            ["threadId"] = CliSessionId,
+            ["input"] = Input(text),
+        };
+        if (!string.IsNullOrWhiteSpace(_spec.OutputJsonSchema))
+        {
+            parameters["outputSchema"] = JsonNode.Parse(_spec.OutputJsonSchema);
+        }
+
+        var result = await Call("turn/start", parameters, ct).ConfigureAwait(false);
+        _turnId = result?["turn"]?["id"]?.GetValue<string>() ?? _turnId;
+    }
+
+    public Task SteerAsync(string text, CancellationToken ct = default) =>
+        Call("turn/steer", new JsonObject
+        {
+            ["threadId"] = CliSessionId,
+            ["expectedTurnId"] = _turnId,
+            ["input"] = Input(text),
+        }, ct);
+
+    public Task InterruptAsync(CancellationToken ct = default) =>
+        Call("turn/interrupt", new JsonObject
+        {
+            ["threadId"] = CliSessionId,
+            ["turnId"] = _turnId,
+        }, ct);
+
+    public async Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default)
+    {
+        JsonNode? id;
+        lock (_approvalIds)
+        {
+            _approvalIds.Remove(requestId, out id);
+        }
+
+        if (id is null)
+        {
+            throw new AgentStartException("unknown_approval", "That approval request is no longer pending.");
+        }
+
+        try
+        {
+            await _rpc.RespondAsync(id, new JsonObject
+            {
+                ["decision"] = decision == ApprovalDecision.Allow ? "accept" : "decline",
+            }).ConfigureAwait(false);
+        }
+        catch (CodexRpcException ex)
+        {
+            throw new AgentStartException("process_exited", ex.Message);
+        }
+    }
+
+    private async Task<JsonNode?> Call(string method, JsonObject parameters, CancellationToken ct)
+    {
+        try
+        {
+            return await _rpc.RequestAsync(method, parameters, RequestTimeout, ct).ConfigureAwait(false);
+        }
+        catch (CodexRpcException ex)
+        {
+            throw new AgentStartException(ex.Code == -1 ? "process_exited" : "agent_error", ex.Message);
+        }
+        catch (TimeoutException)
+        {
+            throw new AgentStartException("agent_error", $"Codex did not answer {method}.");
+        }
+    }
+
+    private static JsonArray Input(string text) =>
+        new(new JsonObject
+        {
+            ["type"] = "text",
+            ["text"] = text,
+        });
+
+    private async Task ReadLoopAsync()
+    {
+        try
+        {
+            await foreach (var msg in _rpc.Incoming.ReadAllAsync().ConfigureAwait(false))
+            {
+                Handle(msg);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException)
+        {
+            _log.LogDebug("Codex event loop ended: {Type}", ex.GetType().Name);
+        }
+
+        int? exitCode = null;
+        try
+        {
+            if (_rpc.Process.Process.HasExited)
+            {
+                exitCode = _rpc.Process.Process.ExitCode;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // Disposed.
+        }
+
+        Emit(new AgentEvent(AgentEventKind.Exited)
+        {
+            ExitCode = exitCode,
+        });
+        _events.Writer.TryComplete();
+    }
+
+    private void Handle(JsonObject msg)
+    {
+        var method = Str(msg["method"]);
+        var p = msg["params"] as JsonObject;
+        switch (method)
+        {
+            case "turn/started":
+                _turnId = Str(p?["turn"]?["id"]) ?? _turnId;
+                break;
+            case "item/agentMessage/delta":
+                Emit(new AgentEvent(AgentEventKind.MessageDelta)
+                {
+                    MessageId = Str(p?["itemId"]),
+                    Text = Str(p?["delta"]) ?? "",
+                });
+                break;
+            case "item/started" when Str(p?["item"]?["type"]) is "commandExecution" or "fileChange" or "mcpToolCall":
+                Emit(new AgentEvent(AgentEventKind.ToolStarted)
+                {
+                    CallId = Str(p?["item"]?["id"]),
+                    ToolName = Str(p?["item"]?["type"]),
+                    Input = ItemInput(p?["item"] as JsonObject),
+                });
+                break;
+            case "item/completed":
+                HandleItemCompleted(p?["item"] as JsonObject);
+                break;
+            case "thread/tokenUsage/updated":
+                Emit(new AgentEvent(AgentEventKind.Usage)
+                {
+                    Usage = p?["tokenUsage"]?.DeepClone(),
+                });
+                break;
+            case "account/rateLimits/updated":
+                Emit(new AgentEvent(AgentEventKind.Usage)
+                {
+                    Usage = new JsonObject
+                    {
+                        ["rateLimits"] = p?["rateLimits"]?.DeepClone(),
+                    },
+                });
+                break;
+            case "turn/completed":
+                HandleTurnCompleted(p?["turn"] as JsonObject);
+                break;
+            case "item/commandExecution/requestApproval" or "item/fileChange/requestApproval" or "execCommandApproval" or "applyPatchApproval":
+                HandleApproval(msg, method, p);
+                break;
+            default:
+                if (msg["id"] is { } unknownId)
+                {
+                    // An unexpected server request must still be answered so the turn does not hang.
+                    _ = _rpc.RespondAsync(unknownId, new JsonObject
+                    {
+                        ["decision"] = "decline",
+                    });
+                }
+
+                break;
+        }
+    }
+
+    private static JsonNode? ItemInput(JsonObject? item) =>
+        Str(item?["type"]) switch
+        {
+            "commandExecution" => new JsonObject
+            {
+                ["command"] = item?["command"]?.DeepClone(),
+            },
+            "fileChange" => new JsonObject
+            {
+                ["changes"] = item?["changes"]?.DeepClone(),
+            },
+            _ => item?.DeepClone(),
+        };
+
+    private void HandleItemCompleted(JsonObject? item)
+    {
+        switch (Str(item?["type"]))
+        {
+            case "agentMessage":
+                Emit(new AgentEvent(AgentEventKind.MessageCompleted)
+                {
+                    MessageId = Str(item?["id"]),
+                    Text = Str(item?["text"]) ?? "",
+                });
+                break;
+            case "commandExecution" or "fileChange" or "mcpToolCall":
+                var exit = item?["exitCode"] is JsonValue v && v.TryGetValue<int>(out var code) ? code : 0;
+                Emit(new AgentEvent(AgentEventKind.ToolCompleted)
+                {
+                    CallId = Str(item?["id"]),
+                    Text = Str(item?["aggregatedOutput"]),
+                    IsError = exit != 0 || Str(item?["status"]) is "failed" or "declined",
+                });
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void HandleTurnCompleted(JsonObject? turn)
+    {
+        var status = Str(turn?["status"]) switch
+        {
+            "completed" => "completed",
+            "interrupted" => "interrupted",
+            _ => "failed",
+        };
+        var error = turn?["error"] as JsonObject;
+        var message = Str(error?["message"]);
+        Emit(new AgentEvent(AgentEventKind.TurnCompleted)
+        {
+            Status = status,
+            IsError = status == "failed",
+            Text = message,
+            Code = status != "failed" ? null : Str(error?["codexErrorInfo"]) == "unauthorized" || ClaudeCodeAgent.LooksLikeAuthFailure(message)
+                ? "auth_expired"
+                : "agent_error",
+        });
+    }
+
+    private void HandleApproval(JsonObject msg, string? method, JsonObject? p)
+    {
+        if (msg["id"] is not { } id)
+        {
+            return;
+        }
+
+        var requestId = "codex-" + id.ToJsonString().Trim('"');
+        lock (_approvalIds)
+        {
+            _approvalIds[requestId] = id.DeepClone();
+        }
+
+        var isFile = method is "item/fileChange/requestApproval" or "applyPatchApproval";
+        Emit(new AgentEvent(AgentEventKind.ApprovalRequested)
+        {
+            RequestId = requestId,
+            ToolName = isFile ? "fileChange" : "commandExecution",
+            CallId = Str(p?["itemId"]),
+            Input = isFile
+                ? new JsonObject
+                {
+                    ["changes"] = p?["changes"]?.DeepClone(),
+                }
+                : new JsonObject
+                {
+                    ["command"] = p?["command"]?.DeepClone(),
+                    ["cwd"] = p?["cwd"]?.DeepClone(),
+                },
+            Description = Str(p?["reason"]),
+        });
+    }
+
+    private void Emit(AgentEvent e) => _events.Writer.TryWrite(e);
+
+    private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    public ValueTask DisposeAsync() => _rpc.DisposeAsync();
+}

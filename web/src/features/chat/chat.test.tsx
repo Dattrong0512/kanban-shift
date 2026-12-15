@@ -1,0 +1,199 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ProviderStatus } from '../../lib/providers'
+import type { Session, SessionDetail, SessionEvent } from '../../lib/sessions'
+import { ChatPanel } from './ChatPanel'
+import { applyEvent, fromDetail, timeline, type ChatState } from './chatState'
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+afterEach(() => vi.unstubAllGlobals())
+
+const session = (over: Partial<Session> = {}): Session => ({
+  id: 's1',
+  projectId: 'p1',
+  ticketId: 't1',
+  provider: 'claudeCode',
+  profileId: null,
+  model: 'sonnet',
+  mode: 'ask',
+  status: 'running',
+  statusCode: null,
+  statusDetail: null,
+  lastSeq: 1,
+  steering: 'queued',
+  usage: null,
+  createdAt: 1,
+  startedAt: 1,
+  endedAt: null,
+  queuePosition: null,
+  ...over,
+})
+
+const detail = (over: Partial<SessionDetail> = {}): SessionDetail => ({
+  session: session(),
+  messages: [{ id: 'm1', seq: 1, seqLast: 1, role: 'user', content: 'Explain login', status: 'complete', createdAt: 1, completedAt: 1 }],
+  events: [],
+  ...over,
+})
+
+const ev = (seq: number, type: string, data: Record<string, unknown> = {}): SessionEvent => ({ seq, type, at: seq, data })
+
+function apply(state: ChatState, ...events: SessionEvent[]) {
+  let next = state
+
+  for (const e of events) {
+    const r = applyEvent(next, e)
+
+    if (r === 'gap') {
+      throw new Error('unexpected gap')
+    }
+
+    next = r
+  }
+
+  return next
+}
+
+describe('chatState', () => {
+  it('streams deltas into one assistant message, then completes it', () => {
+    const s = apply(
+      fromDetail(detail()),
+      ev(2, 'delta', { messageId: 'a1', text: 'Hel' }),
+      ev(3, 'delta', { messageId: 'a1', text: 'lo' }),
+      ev(4, 'message', { messageId: 'a1', text: 'Hello' }),
+      ev(5, 'status', { status: 'idle' }),
+    )
+    const assistant = s.detail.messages.filter((m) => m.role === 'assistant')
+    expect(assistant).toHaveLength(1)
+    expect(assistant[0]).toMatchObject({ content: 'Hello', status: 'complete', seq: 2 })
+    expect(s.detail.session.status).toBe('idle')
+    expect(s.lastSeq).toBe(5)
+    // Transient stream events never land in the persisted event list.
+    expect(s.detail.events.map((e) => e.type)).toEqual(['status'])
+  })
+
+  it('ignores duplicates and reports a gap when a seq is missing', () => {
+    const s = apply(fromDetail(detail()), ev(2, 'delta', { messageId: 'a1', text: 'x' }))
+    expect(applyEvent(s, ev(2, 'delta', { messageId: 'a1', text: 'x' }))).toBe(s)
+    expect(applyEvent(s, ev(4, 'delta', { messageId: 'a1', text: 'y' }))).toBe('gap')
+  })
+
+  it('tracks queued user messages until they are sent', () => {
+    let s = apply(fromDetail(detail()), ev(2, 'userMessage', { messageId: 'u2', text: 'then summarise', status: 'queued' }))
+    expect(s.detail.messages.find((m) => m.id === 'u2')?.status).toBe('queued')
+    s = apply(s, ev(3, 'userMessageSent', { messageId: 'u2' }))
+    expect(s.detail.messages.find((m) => m.id === 'u2')?.status).toBe('complete')
+  })
+
+  it('merges tool start/complete and approval request/resolution in the timeline', () => {
+    const d = detail({
+      events: [
+        ev(2, 'toolStarted', { callId: 'c1', name: 'Read', input: { file_path: 'README.md' } }),
+        ev(3, 'toolCompleted', { callId: 'c1', output: '# readme', isError: false }),
+        ev(4, 'approvalRequested', { requestId: 'r1', toolName: 'Bash', input: { command: 'npm test' } }),
+        ev(5, 'approvalResolved', { requestId: 'r1', decision: 'deny' }),
+        ev(6, 'turnCompleted', { status: 'interrupted' }),
+      ],
+    })
+    const items = timeline(d)
+    expect(items.map((i) => i.kind)).toEqual(['message', 'tool', 'approval', 'notice'])
+    expect(items[1]).toMatchObject({ name: 'Read', output: '# readme', isError: false })
+    expect(items[2]).toMatchObject({ toolName: 'Bash', decision: 'deny' })
+  })
+})
+
+const claude: ProviderStatus = {
+  kind: 'claudeCode',
+  displayName: 'Claude Code',
+  installed: true,
+  executablePath: 'C:\\bin\\claude.exe',
+  pathOverridden: false,
+  version: '2.0.1',
+  verifiedVersion: '2.0.1',
+  versionVerified: true,
+  auth: { state: 'loggedIn', method: 'subscription', plan: 'pro', account: null, detail: null, checkedAt: 1 },
+  models: [],
+  profiles: [],
+  loginCommand: 'claude auth login',
+  installHint: '',
+  sandboxStatus: null,
+  detectedAt: 1,
+}
+
+describe('ChatPanel', () => {
+  it('starts an Ask session with the ready agent on Ctrl+Enter', async () => {
+    const bodies: Record<string, unknown> = {}
+    let started = false
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.body) {
+        bodies[url] = JSON.parse(String(init.body))
+      }
+
+      if (url === '/api/providers') {
+        return Promise.resolve(json([claude, { ...claude, kind: 'codex', displayName: 'Codex', installed: false }]))
+      }
+
+      if (url === '/api/tickets/t1/sessions' && init?.method === 'POST') {
+        started = true
+        return Promise.resolve(json(session({ status: 'queued' })))
+      }
+
+      if (url === '/api/tickets/t1/sessions') {
+        return Promise.resolve(json(started ? [session()] : []))
+      }
+
+      return Promise.resolve(json(detail()))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    expect(await screen.findByText('Ask the agent about this ticket')).toBeInTheDocument()
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+    expect(screen.queryByRole('option', { name: 'Codex' })).not.toBeInTheDocument()
+
+    const input = screen.getByLabelText('Message to the agent')
+    fireEvent.change(input, { target: { value: 'Explain login' } })
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+
+    await waitFor(() => expect(bodies['/api/tickets/t1/sessions']).toEqual({ provider: 'claudeCode', mode: 'ask', text: 'Explain login' }))
+    expect(await screen.findByText('Explain login')).toBeInTheDocument()
+    expect(screen.getByText('Working')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Interrupt/ })).toBeInTheDocument()
+    // Claude cannot steer a running turn: the composer offers Queue and Stop & send, never a fake "Steer".
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Stop & send/ })).toBeInTheDocument()
+  })
+
+  it('shows a pending approval and sends the decision', async () => {
+    const posted: string[] = []
+    const awaiting = detail({
+      session: session({ status: 'awaitingApproval', provider: 'codex', steering: 'inject' }),
+      events: [ev(2, 'approvalRequested', { requestId: 'r1', toolName: 'Bash', input: { command: 'npm test' } })],
+    })
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted.push(`${url} ${String(init.body)}`)
+      }
+
+      if (url === '/api/providers') {
+        return Promise.resolve(json([claude]))
+      }
+
+      if (url === '/api/tickets/t1/sessions') {
+        return Promise.resolve(json([awaiting.session]))
+      }
+
+      return Promise.resolve(json(awaiting))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    expect(await screen.findByText('Needs approval')).toBeInTheDocument()
+    expect(screen.getByText('npm test')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Steer/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Deny/ }))
+    await waitFor(() => expect(posted).toContain('/api/sessions/s1/approvals/r1 {"decision":"deny"}'))
+  })
+})

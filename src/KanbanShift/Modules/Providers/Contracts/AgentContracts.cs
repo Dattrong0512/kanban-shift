@@ -1,0 +1,115 @@
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+
+namespace KanbanShift.Modules.Providers.Contracts;
+
+/// <summary>Ask and Review are read-only (D8, D11); Write may change files in the workspace.</summary>
+public enum AgentMode
+{
+    Ask,
+    Write,
+    Review,
+}
+
+/// <summary>How a message sent during a running turn reaches the agent (plan §8: never faked).</summary>
+public enum SteeringMode
+{
+    None,
+    Queued,
+    Inject,
+}
+
+public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, bool Interrupt, bool NativeStructuredOutput, bool ApprovalRequests);
+
+/// <summary>Everything needed to spawn one provider process for a session.</summary>
+public sealed record AgentSessionSpec(
+    string SessionId,
+    string WorkspacePath,
+    AgentMode Mode,
+    ResolvedProfile Profile,
+    string? Model,
+    string? SystemPrompt,
+    string? OutputJsonSchema,
+    Uri? McpEndpoint,
+    string? McpToken,
+    string? ResumeCliSessionId);
+
+public enum AgentEventKind
+{
+    /// <summary>The CLI reported its own session/thread id (resume key) and model.</summary>
+    Started,
+    MessageDelta,
+    MessageCompleted,
+    ToolStarted,
+    ToolCompleted,
+    ApprovalRequested,
+    Usage,
+    TurnCompleted,
+    Error,
+    /// <summary>The provider process ended (no more events).</summary>
+    Exited,
+}
+
+/// <summary>Provider-neutral agent event (D18). Only the fields relevant to <see cref="Kind"/> are set.</summary>
+public sealed record AgentEvent(AgentEventKind Kind)
+{
+    public string? CliSessionId { get; init; }
+    public string? Model { get; init; }
+    public string? MessageId { get; init; }
+    public string? Text { get; init; }
+    public string? CallId { get; init; }
+    public string? ToolName { get; init; }
+    public JsonNode? Input { get; init; }
+    public bool? IsError { get; init; }
+    public string? RequestId { get; init; }
+    public string? Description { get; init; }
+
+    /// <summary>TurnCompleted: completed | interrupted | failed.</summary>
+    public string? Status { get; init; }
+
+    public JsonNode? Structured { get; init; }
+    public JsonNode? Usage { get; init; }
+
+    /// <summary>Error/TurnCompleted: machine code such as auth_expired, auth_source_mismatch, process_exited.</summary>
+    public string? Code { get; init; }
+
+    public int? ExitCode { get; init; }
+}
+
+public enum ApprovalDecision
+{
+    Allow,
+    Deny,
+}
+
+/// <summary>One running provider process (plan §8). Events end with <see cref="AgentEventKind.Exited"/>.</summary>
+public interface IAgentSession : IAsyncDisposable
+{
+    AgentCapabilities Capabilities { get; }
+
+    string? CliSessionId { get; }
+
+    ChannelReader<AgentEvent> Events { get; }
+
+    Task SendAsync(string text, CancellationToken ct = default);
+
+    /// <summary>Injects text into the running turn. Only valid when <see cref="AgentCapabilities.LiveSteering"/> is Inject.</summary>
+    Task SteerAsync(string text, CancellationToken ct = default);
+
+    Task InterruptAsync(CancellationToken ct = default);
+
+    Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default);
+}
+
+/// <summary>Starts provider processes; implemented by the Providers module, used by Sessions (M4) and the workflow (M5).</summary>
+public interface IAgentLauncher
+{
+    AgentCapabilities CapabilitiesOf(ProviderKind kind);
+
+    Task<IAgentSession> StartAsync(AgentSessionSpec spec, CancellationToken ct = default);
+}
+
+public sealed class AgentStartException(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}

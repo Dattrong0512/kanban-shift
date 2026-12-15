@@ -54,6 +54,7 @@ export class Realtime {
 
   private stopped = false
   private readonly projects = new Set<string>()
+  private readonly tickets = new Map<string, number>()
   private retry: ReturnType<typeof setTimeout> | undefined
 
   private scheduleRetry() {
@@ -108,9 +109,38 @@ export class Realtime {
     }
   }
 
+  /** Join the ticket's group (chat stream: SessionEvent). Reference-counted; survives reconnects. */
+  subscribeTicket(ticketId: string) {
+    const count = this.tickets.get(ticketId) ?? 0
+    this.tickets.set(ticketId, count + 1)
+
+    if (count === 0 && this.connection.state === HubConnectionState.Connected) {
+      void this.connection.invoke('SubscribeTicket', ticketId).catch(() => undefined)
+    }
+
+    return () => {
+      const left = (this.tickets.get(ticketId) ?? 1) - 1
+
+      if (left > 0) {
+        this.tickets.set(ticketId, left)
+        return
+      }
+
+      this.tickets.delete(ticketId)
+
+      if (this.connection.state === HubConnectionState.Connected) {
+        void this.connection.invoke('UnsubscribeTicket', ticketId).catch(() => undefined)
+      }
+    }
+  }
+
   private async resubscribe() {
     for (const id of this.projects) {
       await this.connection.invoke('SubscribeProject', id).catch(() => undefined)
+    }
+
+    for (const id of this.tickets.keys()) {
+      await this.connection.invoke('SubscribeTicket', id).catch(() => undefined)
     }
   }
 
