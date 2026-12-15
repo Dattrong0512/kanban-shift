@@ -26,6 +26,29 @@ public class CredentialStoreTests
         Assert.Null(store.Read("api-key", "p1"));
         Assert.False(store.Delete("api-key", "p1"));
     }
+
+    [Fact]
+    public void Large_secrets_are_split_into_parts_and_cleaned_up()
+    {
+        var store = new CredentialStore("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
+        var big = string.Concat(Enumerable.Repeat("tokên-🔑-", 900));
+        try
+        {
+            store.Write("oauth", "c1", big);
+            Assert.Equal(big, store.Read("oauth", "c1"));
+            store.Write("oauth", "c1", "small");
+            Assert.Equal("small", store.Read("oauth", "c1"));
+            Assert.Null(new CredentialStore(store.Target("oauth", "c1").Split('/')[0]).Read("oauth", "c1#2"));
+            store.Write("oauth", "c1", big);
+        }
+        finally
+        {
+            Assert.True(store.Delete("oauth", "c1"));
+        }
+
+        Assert.Null(store.Read("oauth", "c1"));
+        Assert.Null(store.Read("oauth", "c1#1"));
+    }
 }
 
 public class ProcessTests

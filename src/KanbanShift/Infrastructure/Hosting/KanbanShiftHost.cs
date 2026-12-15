@@ -21,7 +21,8 @@ using Microsoft.Extensions.Logging;
 namespace KanbanShift.Infrastructure.Hosting;
 
 public sealed record KanbanShiftHostOptions(AppPaths Paths, int Port, InstanceIdentity Identity, Action<string>? BrowserOpener = null,
-    bool RunPipeServer = true, TimeProvider? Time = null, IReadOnlyList<IAppModule>? Modules = null, LaunchContext? Launch = null);
+    bool RunPipeServer = true, TimeProvider? Time = null, IReadOnlyList<IAppModule>? Modules = null, LaunchContext? Launch = null,
+    Action<IServiceCollection>? ConfigureServices = null);
 
 /// <summary>Composition root shared by Program and integration tests.</summary>
 public static class KanbanShiftHost
@@ -60,6 +61,7 @@ public static class KanbanShiftHost
         s.AddSingleton<BootstrapTokens>();
         s.AddSingleton<SessionStore>();
         s.AddSingleton(sp => new BrowserLauncher(sp.GetRequiredService<BootstrapTokens>(), sp.GetRequiredService<LocalEndpoint>(), options.BrowserOpener));
+        s.AddSingleton(new ExternalBrowser(options.BrowserOpener));
         s.AddSingleton<AppInfo>();
         s.AddSingleton(options.Launch ?? new LaunchContext());
         var modules = options.Modules ?? [];
@@ -67,6 +69,9 @@ public static class KanbanShiftHost
         {
             m.ConfigureServices(s);
         }
+
+        // Test seam: later registrations win (fake MCP endpoints, isolated credential prefix).
+        options.ConfigureServices?.Invoke(s);
 
         // API JSON: camelCase enums as strings ("ok", "claudeCode") for the UI.
         s.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));

@@ -93,6 +93,26 @@ public sealed class BrowserLauncher(BootstrapTokens tokens, LocalEndpoint endpoi
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
 }
 
+/// <summary>Opens external https pages (Atlassian sign-in) in the system browser.</summary>
+public sealed class ExternalBrowser(Action<string>? opener = null)
+{
+    public void Open(Uri url)
+    {
+        if (url.Scheme != Uri.UriSchemeHttps && !url.IsLoopback)
+        {
+            throw new ArgumentException("Only https or loopback URLs can be opened.", nameof(url));
+        }
+
+        if (opener is not null)
+        {
+            opener(url.AbsoluteUri);
+            return;
+        }
+
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+    }
+}
+
 /// <summary>The canonical origin http://127.0.0.1:&lt;actual-port&gt; (set once Kestrel has bound).</summary>
 public sealed class LocalEndpoint
 {

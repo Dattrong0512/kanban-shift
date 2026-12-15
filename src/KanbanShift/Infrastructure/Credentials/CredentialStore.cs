@@ -21,12 +21,108 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     {
         ArgumentException.ThrowIfNullOrEmpty(secret);
         var target = Target(kind, id);
-        var blob = Encoding.UTF8.GetBytes(secret);
-        if (blob.Length > MaxBlobBytes)
+        var bytes = Encoding.UTF8.GetBytes(secret);
+        try
         {
-            throw new ArgumentException("Secret too large for Credential Manager.", nameof(secret));
+            var previousParts = ReadPartCount(target);
+            if (bytes.Length <= MaxBlobBytes)
+            {
+                WriteBlob(target, bytes);
+                DeleteParts(target, 1, previousParts);
+                return;
+            }
+
+            // Large secrets (OAuth token sets) are split into parts "<target>#1..n"; the main entry holds a marker.
+            var parts = (bytes.Length + MaxBlobBytes - 1) / MaxBlobBytes;
+            for (var i = 0; i < parts; i++)
+            {
+                var offset = i * MaxBlobBytes;
+                var length = Math.Min(MaxBlobBytes, bytes.Length - offset);
+                WriteBlob(PartTarget(target, i + 1), bytes.AsSpan(offset, length).ToArray());
+            }
+
+            WriteBlob(target, Encoding.UTF8.GetBytes(ChunkMarker + parts.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            DeleteParts(target, parts + 1, previousParts);
+        }
+        finally
+        {
+            Array.Clear(bytes);
+        }
+    }
+
+    public string? Read(string kind, string id)
+    {
+        var target = Target(kind, id);
+        var head = ReadBlob(target);
+        if (head is null)
+        {
+            return null;
         }
 
+        var parts = ParsePartCount(head);
+        if (parts == 0)
+        {
+            var single = Encoding.UTF8.GetString(head);
+            Array.Clear(head);
+            return single;
+        }
+
+        using var buffer = new MemoryStream();
+        for (var i = 1; i <= parts; i++)
+        {
+            var part = ReadBlob(PartTarget(target, i));
+            if (part is null)
+            {
+                return null;
+            }
+
+            buffer.Write(part);
+            Array.Clear(part);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+    }
+
+    /// <returns>true when a credential was deleted.</returns>
+    public bool Delete(string kind, string id)
+    {
+        var target = Target(kind, id);
+        DeleteParts(target, 1, ReadPartCount(target));
+        return DeleteTarget(target);
+    }
+
+    private const string ChunkMarker = "\u0000kanbanshift-parts:";
+
+    private static string PartTarget(string target, int index) => $"{target}#{index}";
+
+    private int ReadPartCount(string target)
+    {
+        var head = ReadBlob(target);
+        return head is null ? 0 : ParsePartCount(head);
+    }
+
+    private static int ParsePartCount(byte[] head)
+    {
+        var marker = Encoding.UTF8.GetBytes(ChunkMarker);
+        if (head.Length <= marker.Length || !head.AsSpan(0, marker.Length).SequenceEqual(marker))
+        {
+            return 0;
+        }
+
+        var text = Encoding.UTF8.GetString(head, marker.Length, head.Length - marker.Length);
+        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
+    }
+
+    private void DeleteParts(string target, int from, int to)
+    {
+        for (var i = from; i <= to; i++)
+        {
+            DeleteTarget(PartTarget(target, i));
+        }
+    }
+
+    private static void WriteBlob(string target, byte[] blob)
+    {
         var handle = GCHandle.Alloc(blob, GCHandleType.Pinned);
         try
         {
@@ -59,9 +155,9 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         }
     }
 
-    public string? Read(string kind, string id)
+    private static byte[]? ReadBlob(string target)
     {
-        if (!CredReadW(Target(kind, id), CRED_TYPE_GENERIC, 0, out var ptr))
+        if (!CredReadW(target, CRED_TYPE_GENERIC, 0, out var ptr))
         {
             var err = Marshal.GetLastPInvokeError();
             if (err == ERROR_NOT_FOUND)
@@ -71,19 +167,17 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
             throw new Win32Exception(err);
         }
+
         try
         {
             var cred = Marshal.PtrToStructure<CREDENTIALW>(ptr);
-            if (cred.CredentialBlobSize == 0)
+            var bytes = new byte[cred.CredentialBlobSize];
+            if (bytes.Length > 0)
             {
-                return string.Empty;
+                Marshal.Copy(cred.CredentialBlob, bytes, 0, bytes.Length);
             }
 
-            var bytes = new byte[cred.CredentialBlobSize];
-            Marshal.Copy(cred.CredentialBlob, bytes, 0, bytes.Length);
-            var s = Encoding.UTF8.GetString(bytes);
-            Array.Clear(bytes);
-            return s;
+            return bytes;
         }
         finally
         {
@@ -91,10 +185,9 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         }
     }
 
-    /// <returns>true when a credential was deleted.</returns>
-    public bool Delete(string kind, string id)
+    private static bool DeleteTarget(string target)
     {
-        if (CredDeleteW(Target(kind, id), CRED_TYPE_GENERIC, 0))
+        if (CredDeleteW(target, CRED_TYPE_GENERIC, 0))
         {
             return true;
         }

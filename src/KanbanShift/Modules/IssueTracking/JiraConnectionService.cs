@@ -1,0 +1,667 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Dapper;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Credentials;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.IssueTracking.Contracts;
+using Microsoft.Extensions.Logging;
+
+namespace KanbanShift.Modules.IssueTracking;
+
+/// <summary>
+/// The Atlassian connection (scope 'global') and per-project Jira settings (scope 'project'), plus the read-only
+/// Jira queries other modules use through <see cref="IIssueTracker"/>.
+/// </summary>
+internal sealed partial class JiraConnectionService(
+    SqliteDatabase db,
+    EventStore events,
+    OutboxSignal outbox,
+    CredentialStore credentials,
+    JiraGateway gateway,
+    JiraOptions options,
+    ExternalBrowser browser,
+    SecretRedactor redactor,
+    TimeProvider time,
+    ILogger<JiraConnectionService> log) : IIssueTracker, IDisposable
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly string[] SearchFields = ["summary", "status", "issuetype", "priority", "updated"];
+
+    private readonly Lock _lock = new();
+    private ConnectFlow? _flow;
+    private string? _lastFlowError;
+
+    private sealed class ConnectFlow(string id)
+    {
+        public string Id { get; } = id;
+
+        public CancellationTokenSource Cts { get; } = new();
+
+        public volatile string? AuthorizeUrl;
+    }
+
+    private sealed record Row(
+        string Id,
+        string? Site_Url,
+        string? Cloud_Id,
+        string? Auth_Kind,
+        string? Account_Email,
+        string Sites_Json,
+        string Status,
+        string? Status_Detail,
+        long? Last_Tested_At);
+
+    private sealed record ProjectRow(string? Jira_Project_Key, string Ac_Source_Json);
+
+    // ---------------------------------------------------------------- connection
+
+    public async Task<JiraConnectionDto> GetConnectionAsync(CancellationToken ct = default)
+    {
+        string? authorizeUrl = null;
+        var connecting = false;
+        string? flowError;
+        lock (_lock)
+        {
+            if (_flow is not null)
+            {
+                connecting = true;
+                authorizeUrl = _flow.AuthorizeUrl;
+            }
+
+            flowError = _lastFlowError;
+        }
+
+        var row = await ReadGlobalAsync(ct).ConfigureAwait(false);
+        if (connecting)
+        {
+            return ToDto(row) with
+            {
+                Status = JiraConnectionStatus.Connecting,
+                AuthorizeUrl = authorizeUrl,
+                Error = null,
+            };
+        }
+
+        if (row is null)
+        {
+            return Empty(flowError is null ? JiraConnectionStatus.Disconnected : JiraConnectionStatus.Error, flowError);
+        }
+
+        return ToDto(row);
+    }
+
+    /// <summary>Starts the browser sign-in (OAuth 2.1 + DCR + PKCE, loopback redirect) in the background.</summary>
+    public Task<JiraConnectionDto> StartOAuthAsync(CancellationToken ct = default)
+    {
+        ConnectFlow flow;
+        lock (_lock)
+        {
+            if (_flow is not null)
+            {
+                return GetConnectionAsync(ct);
+            }
+
+            flow = new ConnectFlow(Ulid.NewUlid(time.GetUtcNow()));
+            _flow = flow;
+            _lastFlowError = null;
+        }
+
+        _ = Task.Run(() => RunOAuthFlowAsync(flow), CancellationToken.None);
+        return GetConnectionAsync(ct);
+    }
+
+    public async Task<JiraConnectionDto> CancelConnectAsync(CancellationToken ct = default)
+    {
+        ConnectFlow? flow;
+        lock (_lock)
+        {
+            flow = _flow;
+        }
+
+        if (flow is not null)
+        {
+            await flow.Cts.CancelAsync().ConfigureAwait(false);
+        }
+
+        return await GetConnectionAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<JiraConnectionDto> ConnectApiTokenAsync(string? email, string? token, string? siteUrl, CancellationToken ct = default)
+    {
+        email = email?.Trim();
+        token = token?.Trim();
+        if (string.IsNullOrEmpty(email) || !email.Contains('@', StringComparison.Ordinal) || email.Length > 254)
+        {
+            throw new JiraException("invalid_email", "Enter the email address of your Atlassian account.");
+        }
+
+        if (string.IsNullOrEmpty(token) || token.Length > 2000)
+        {
+            throw new JiraException("invalid_token", "Paste an Atlassian API token.");
+        }
+
+        Uri? site = null;
+        if (!string.IsNullOrWhiteSpace(siteUrl))
+        {
+            site = ParseSiteUrl(siteUrl) ?? throw new JiraException("invalid_site", "Use your site address, for example https://your-team.atlassian.net.");
+        }
+
+        lock (_lock)
+        {
+            if (_flow is not null)
+            {
+                throw new JiraException("busy", "A Jira sign-in is already in progress.");
+            }
+        }
+
+        redactor.Register(token);
+        var id = Ulid.NewUlid(time.GetUtcNow());
+        credentials.Write(JiraGateway.ApiTokenKind, id, token);
+        var auth = new JiraAuth(id, JiraAuthKind.ApiToken, email);
+        try
+        {
+            await gateway.ConnectAsync(auth, null, null, ct).ConfigureAwait(false);
+            var sites = await ListSitesAsync(auth, ct).ConfigureAwait(false);
+            if (site is not null && !sites.Any(s => SameSite(s.Url, site)))
+            {
+                var cloudId = await ResolveCloudIdAsync(site, ct).ConfigureAwait(false)
+                              ?? throw new JiraException("invalid_site", "That Atlassian site could not be found.");
+                sites = [.. sites, new JiraSiteDto(cloudId, site.Host.Split('.')[0], site.GetLeftPart(UriPartial.Authority))];
+            }
+
+            await SaveGlobalAsync(id, JiraAuthKind.ApiToken, email, sites, site, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            credentials.Delete(JiraGateway.ApiTokenKind, id);
+            await gateway.ResetAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        lock (_lock)
+        {
+            _lastFlowError = null;
+        }
+
+        return await GetConnectionAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<JiraConnectionDto> TestAsync(CancellationToken ct = default)
+    {
+        var row = await ReadGlobalAsync(ct).ConfigureAwait(false) ?? throw NotConnected();
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        try
+        {
+            var sites = await ListSitesAsync(AuthOf(row), ct).ConfigureAwait(false);
+            if (sites.Count == 0)
+            {
+                sites = ReadSites(row.Sites_Json);
+            }
+
+            await UpdateGlobalAsync("UPDATE jira_connections SET status = 'connected', status_detail = NULL, sites_json = @sites, last_tested_at = @now, updated_at = @now WHERE id = @id",
+                new
+                {
+                    id = row.Id,
+                    sites = JsonSerializer.Serialize(sites, Json),
+                    now,
+                }, ct).ConfigureAwait(false);
+        }
+        catch (JiraException ex) when (ex.Code is not ("timeout" or "unreachable" or "rate_limited"))
+        {
+            await UpdateGlobalAsync("UPDATE jira_connections SET status = 'error', status_detail = @detail, last_tested_at = @now, updated_at = @now WHERE id = @id",
+                new
+                {
+                    id = row.Id,
+                    detail = ex.Message,
+                    now,
+                }, ct).ConfigureAwait(false);
+        }
+
+        return await GetConnectionAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<JiraConnectionDto> SelectSiteAsync(string? cloudId, CancellationToken ct = default)
+    {
+        var row = await ReadGlobalAsync(ct).ConfigureAwait(false) ?? throw NotConnected();
+        var site = ReadSites(row.Sites_Json).FirstOrDefault(s => s.CloudId == cloudId)
+                   ?? throw new JiraException("invalid_site", "Pick one of the sites this account can access.");
+        await UpdateGlobalAsync("UPDATE jira_connections SET cloud_id = @cloudId, site_url = @url, updated_at = @now WHERE id = @id",
+            new
+            {
+                id = row.Id,
+                cloudId = site.CloudId,
+                url = site.Url,
+                now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+            }, ct).ConfigureAwait(false);
+        return await GetConnectionAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task DisconnectAsync(CancellationToken ct = default)
+    {
+        await CancelConnectAsync(ct).ConfigureAwait(false);
+        var row = await ReadGlobalAsync(ct).ConfigureAwait(false);
+        await gateway.ResetAsync().ConfigureAwait(false);
+        if (row is null)
+        {
+            lock (_lock)
+            {
+                _lastFlowError = null;
+            }
+
+            return;
+        }
+
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition("DELETE FROM jira_connections WHERE id = @id", new
+            {
+                id = row.Id,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(IssueTrackingEvents.ConnectionChanged, new
+            {
+                status = "disconnected",
+            }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        DeleteCredentials(row.Id);
+        outbox.Notify();
+    }
+
+    // ---------------------------------------------------------------- project settings
+
+    public async Task<ProjectJiraSettingsDto> GetProjectSettingsAsync(string projectId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var row = await c.QuerySingleOrDefaultAsync<ProjectRow>(new CommandDefinition(
+            "SELECT jira_project_key, ac_source_json FROM jira_connections WHERE scope = 'project' AND project_id = @projectId",
+            new
+            {
+                projectId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return row is null
+            ? new ProjectJiraSettingsDto(null, AcSourceDto.Default)
+            : new ProjectJiraSettingsDto(row.Jira_Project_Key, ReadAcSource(row.Ac_Source_Json));
+    }
+
+    public async Task<ProjectJiraSettingsDto> SaveProjectSettingsAsync(string projectId, string? jiraProjectKey, AcSourceDto? acSource,
+        CancellationToken ct = default)
+    {
+        var key = string.IsNullOrWhiteSpace(jiraProjectKey) ? null : jiraProjectKey.Trim().ToUpperInvariant();
+        if (key is not null && !ProjectKeyRegex().IsMatch(key))
+        {
+            throw new JiraException("invalid_project_key", "A Jira project key looks like PROJ (letters, digits, underscore).");
+        }
+
+        var source = NormalizeAcSource(acSource ?? AcSourceDto.Default);
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO jira_connections(id, scope, project_id, jira_project_key, ac_source_json, created_at, updated_at)
+                VALUES (@id, 'project', @projectId, @key, @source, @now, @now)
+                ON CONFLICT(project_id) WHERE scope = 'project'
+                DO UPDATE SET jira_project_key = excluded.jira_project_key, ac_source_json = excluded.ac_source_json, updated_at = excluded.updated_at
+                """, new
+                {
+                    id = Ulid.NewUlid(time.GetUtcNow()),
+                    projectId,
+                    key,
+                    source = JsonSerializer.Serialize(source, Json),
+                    now,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        return new ProjectJiraSettingsDto(key, source);
+    }
+
+    // ---------------------------------------------------------------- read-only Jira queries
+
+    public async Task<JiraSearchPage> SearchAsync(string jql, string? nextPageToken, int maxResults, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(jql) || jql.Length > 4000)
+        {
+            throw new JiraException("invalid_jql", "Enter a JQL query.");
+        }
+
+        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        var args = new Dictionary<string, object?>
+        {
+            ["cloudId"] = cloudId,
+            ["jql"] = jql,
+            ["maxResults"] = Math.Clamp(maxResults, 1, 100),
+            ["fields"] = SearchFields,
+        };
+        if (!string.IsNullOrEmpty(nextPageToken))
+        {
+            args["nextPageToken"] = nextPageToken;
+        }
+
+        var json = await gateway.CallJsonAsync(auth, "searchJiraIssuesUsingJql", args, ct).ConfigureAwait(false);
+        return JiraJson.ParseSearchPage(json);
+    }
+
+    public async Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default)
+    {
+        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        return await gateway.CallJsonAsync(auth, "getJiraIssue", new Dictionary<string, object?>
+        {
+            ["cloudId"] = cloudId,
+            ["issueIdOrKey"] = issueKey,
+            ["view"] = "evidence",
+        }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default)
+    {
+        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        return await gateway.CallJsonAsync(auth, "listJiraIssueComments", new Dictionary<string, object?>
+        {
+            ["cloudId"] = cloudId,
+            ["issueIdOrKey"] = issueKey,
+            ["startAt"] = Math.Max(0, startAt),
+            ["maxResults"] = Math.Clamp(maxResults, 1, 100),
+        }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default)
+    {
+        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        var args = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (k, v) in arguments)
+        {
+            args[k] = v;
+        }
+
+        if (tool != "getAccessibleAtlassianResources" && tool != "atlassianUserInfo")
+        {
+            args["cloudId"] = cloudId;
+        }
+
+        return await gateway.CallAsync(auth, tool, args, ct).ConfigureAwait(false);
+    }
+
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            _flow?.Cts.Cancel();
+        }
+    }
+
+    // ---------------------------------------------------------------- internals
+
+    private async Task RunOAuthFlowAsync(ConnectFlow flow)
+    {
+        var auth = new JiraAuth(flow.Id, JiraAuthKind.Oauth, null);
+        string? error = null;
+        try
+        {
+            using var loopback = LoopbackAuthorization.Start();
+            await gateway.ConnectAsync(auth, (context, ct) => loopback.WaitAsync(context, url =>
+            {
+                flow.AuthorizeUrl = url.AbsoluteUri;
+                Publish("connecting");
+                browser.Open(url);
+            }, options.AuthorizationTimeout, ct), loopback.RedirectUri, flow.Cts.Token).ConfigureAwait(false);
+            var sites = await ListSitesAsync(auth, flow.Cts.Token).ConfigureAwait(false);
+            var email = await TryReadEmailAsync(auth, flow.Cts.Token).ConfigureAwait(false);
+            await SaveGlobalAsync(flow.Id, JiraAuthKind.Oauth, email, sites, null, flow.Cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (flow.Cts.IsCancellationRequested)
+        {
+            error = null;
+        }
+        catch (JiraException ex)
+        {
+            error = ex.Message;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Net.HttpListenerException or System.ComponentModel.Win32Exception)
+        {
+            log.LogWarning("Jira sign-in failed: {Type} {Message}", ex.GetType().Name, redactor.Redact(ex.Message));
+            error = "Jira sign-in failed: " + redactor.Redact(ex.Message);
+        }
+
+        if (error is not null || flow.Cts.IsCancellationRequested)
+        {
+            DeleteCredentials(flow.Id);
+            await gateway.ResetAsync().ConfigureAwait(false);
+        }
+
+        lock (_lock)
+        {
+            _flow = null;
+            _lastFlowError = error;
+        }
+
+        flow.Cts.Dispose();
+        Publish(error is null ? "updated" : "error");
+    }
+
+    private async Task<IReadOnlyList<JiraSiteDto>> ListSitesAsync(JiraAuth auth, CancellationToken ct)
+    {
+        var json = await gateway.CallJsonAsync(auth, "getAccessibleAtlassianResources", new Dictionary<string, object?>(), ct).ConfigureAwait(false);
+        return JiraJson.ParseSites(json);
+    }
+
+    private async Task<string?> TryReadEmailAsync(JiraAuth auth, CancellationToken ct)
+    {
+        try
+        {
+            var json = await gateway.CallJsonAsync(auth, "atlassianUserInfo", new Dictionary<string, object?>(), ct).ConfigureAwait(false);
+            return json.ValueKind == JsonValueKind.Object && json.TryGetProperty("email", out var e) && e.ValueKind == JsonValueKind.String
+                ? e.GetString()
+                : null;
+        }
+        catch (JiraException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<string?> ResolveCloudIdAsync(Uri site, CancellationToken ct)
+    {
+        if (options.TenantInfoResolver is { } resolver)
+        {
+            return await resolver(site, ct).ConfigureAwait(false);
+        }
+
+        using var http = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        try
+        {
+            var info = await http.GetFromJsonAsync<JsonElement>(new Uri(site, "/_edge/tenant_info"), ct).ConfigureAwait(false);
+            return info.TryGetProperty("cloudId", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private async Task SaveGlobalAsync(string id, JiraAuthKind kind, string? email, IReadOnlyList<JiraSiteDto> sites, Uri? preferredSite,
+        CancellationToken ct)
+    {
+        var chosen = preferredSite is null
+            ? sites.Count == 1 ? sites[0] : null
+            : sites.FirstOrDefault(s => SameSite(s.Url, preferredSite));
+        var now = time.GetUtcNow();
+        var previous = await db.WriteAsync(async (c, tx) =>
+        {
+            var old = await c.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+                "SELECT id FROM jira_connections WHERE scope = 'global'", transaction: tx, cancellationToken: ct)).ConfigureAwait(false);
+            await c.ExecuteAsync(new CommandDefinition("DELETE FROM jira_connections WHERE scope = 'global'", transaction: tx, cancellationToken: ct))
+                .ConfigureAwait(false);
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO jira_connections(id, scope, site_url, cloud_id, auth_kind, credential_ref, account_email, sites_json, status,
+                                             created_at, updated_at, last_tested_at)
+                VALUES (@id, 'global', @siteUrl, @cloudId, @authKind, @credentialRef, @email, @sites, 'connected', @now, @now, @now)
+                """, new
+                {
+                    id,
+                    siteUrl = chosen?.Url,
+                    cloudId = chosen?.CloudId,
+                    authKind = kind == JiraAuthKind.Oauth ? "oauth" : "apiToken",
+                    credentialRef = credentials.Target(kind == JiraAuthKind.Oauth ? CredentialTokenCache.Kind : JiraGateway.ApiTokenKind, id),
+                    email,
+                    sites = JsonSerializer.Serialize(sites, Json),
+                    now = now.ToUnixTimeMilliseconds(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(IssueTrackingEvents.ConnectionChanged, new
+            {
+                status = "connected",
+            }, at: now), ct).ConfigureAwait(false);
+            return old;
+        }, ct).ConfigureAwait(false);
+        if (previous is not null && previous != id)
+        {
+            DeleteCredentials(previous);
+        }
+
+        outbox.Notify();
+    }
+
+    private async Task UpdateGlobalAsync(string sql, object args, CancellationToken ct)
+    {
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(sql, args, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(IssueTrackingEvents.ConnectionChanged, new
+            {
+                status = "updated",
+            }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        outbox.Notify();
+    }
+
+    private void Publish(string status) =>
+        _ = events.PublishAsync(EventEnvelope.Create(IssueTrackingEvents.ConnectionChanged, new
+        {
+            status,
+        }, at: time.GetUtcNow()));
+
+    private async Task<(JiraAuth Auth, string CloudId)> RequireSiteAsync(CancellationToken ct)
+    {
+        var row = await ReadGlobalAsync(ct).ConfigureAwait(false) ?? throw NotConnected();
+        if (string.IsNullOrEmpty(row.Cloud_Id))
+        {
+            throw new JiraException("no_site", "Choose which Atlassian site to use in Jira settings.");
+        }
+
+        return (AuthOf(row), row.Cloud_Id);
+    }
+
+    private async Task<Row?> ReadGlobalAsync(CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QuerySingleOrDefaultAsync<Row>(new CommandDefinition(
+            """
+            SELECT id, site_url, cloud_id, auth_kind, account_email, sites_json, status, status_detail, last_tested_at
+            FROM jira_connections WHERE scope = 'global'
+            """, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
+    private void DeleteCredentials(string connectionId)
+    {
+        credentials.Delete(CredentialTokenCache.Kind, connectionId);
+        credentials.Delete(JiraGateway.ApiTokenKind, connectionId);
+    }
+
+    private static JiraAuth AuthOf(Row row) =>
+        new(row.Id, row.Auth_Kind == "apiToken" ? JiraAuthKind.ApiToken : JiraAuthKind.Oauth, row.Account_Email);
+
+    private static JiraConnectionDto ToDto(Row? row)
+    {
+        if (row is null)
+        {
+            return Empty(JiraConnectionStatus.Disconnected, null);
+        }
+
+        return new JiraConnectionDto(
+            row.Status == "error" ? JiraConnectionStatus.Error : JiraConnectionStatus.Connected,
+            row.Auth_Kind == "apiToken" ? JiraAuthKind.ApiToken : JiraAuthKind.Oauth,
+            row.Account_Email,
+            row.Cloud_Id,
+            row.Site_Url,
+            ReadSites(row.Sites_Json),
+            null,
+            row.Status_Detail,
+            row.Last_Tested_At);
+    }
+
+    private static JiraConnectionDto Empty(JiraConnectionStatus status, string? error) =>
+        new(status, null, null, null, null, [], null, error, null);
+
+    private static List<JiraSiteDto> ReadSites(string json) =>
+        JsonSerializer.Deserialize<List<JiraSiteDto>>(json, Json) ?? [];
+
+    private static AcSourceDto ReadAcSource(string json)
+    {
+        try
+        {
+            return NormalizeAcSource(JsonSerializer.Deserialize<AcSourceDto>(json, Json) ?? AcSourceDto.Default);
+        }
+        catch (JsonException)
+        {
+            return AcSourceDto.Default;
+        }
+    }
+
+    private static AcSourceDto NormalizeAcSource(AcSourceDto source)
+    {
+        switch (source.Kind)
+        {
+            case AcSourceDto.None:
+                return new AcSourceDto(AcSourceDto.None);
+            case AcSourceDto.Field:
+                if (string.IsNullOrWhiteSpace(source.FieldId) || source.FieldId.Length > 100)
+                {
+                    throw new JiraException("invalid_ac_source", "Pick the Jira field that holds acceptance criteria.");
+                }
+
+                return new AcSourceDto(AcSourceDto.Field, source.FieldId.Trim(), source.FieldName?.Trim());
+            case AcSourceDto.Heading:
+                var headings = (source.Headings ?? AcSourceDto.DefaultHeadings)
+                    .Select(h => h.Trim())
+                    .Where(h => h.Length is > 0 and <= 100)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(10)
+                    .ToList();
+                return new AcSourceDto(AcSourceDto.Heading, Headings: headings.Count == 0 ? AcSourceDto.DefaultHeadings : headings);
+            default:
+                throw new JiraException("invalid_ac_source", "AC source must be heading, field or none.");
+        }
+    }
+
+    private static Uri? ParseSiteUrl(string value)
+    {
+        var text = value.Trim();
+        if (!text.Contains("://", StringComparison.Ordinal))
+        {
+            text = "https://" + text;
+        }
+
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return null;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        var atlassian = host.EndsWith(".atlassian.net", StringComparison.Ordinal) || host.EndsWith(".jira.com", StringComparison.Ordinal);
+        return atlassian ? new Uri(uri.GetLeftPart(UriPartial.Authority)) : null;
+    }
+
+    private static bool SameSite(string url, Uri site) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && string.Equals(u.Host, site.Host, StringComparison.OrdinalIgnoreCase);
+
+    private static JiraException NotConnected() => new("not_connected", "Connect Jira first.");
+
+    [GeneratedRegex("^[A-Z][A-Z0-9_]{0,19}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ProjectKeyRegex();
+}

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using KanbanShift.Infrastructure.Credentials;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Redaction;
@@ -22,11 +23,18 @@ public sealed class HostFixture : IAsyncDisposable
     public LaunchContext Launch { get; } = new();
     public string Origin => App.Services.GetRequiredService<LocalEndpoint>().Origin;
 
-    public static async Task<HostFixture> StartAsync()
+    /// <summary>Isolated Credential Manager prefix so tests never touch the user's real KanbanShift secrets.</summary>
+    public CredentialStore Credentials { get; } = new("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
+
+    public static async Task<HostFixture> StartAsync(Action<IServiceCollection>? configure = null)
     {
         var f = new HostFixture();
         f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) { f.OpenedUrls.Add(url); } }, Time: f.Time,
-            Modules: AppModules.All(), Launch: f.Launch));
+            Modules: AppModules.All(), Launch: f.Launch, ConfigureServices: s =>
+            {
+                s.AddSingleton(f.Credentials);
+                configure?.Invoke(s);
+            }));
         f._dir.AppPaths.EnsureCreated();
         await KanbanShiftHost.InitializeAsync(f.App);
         await f.App.StartAsync();
@@ -198,7 +206,7 @@ public class SecurityTests
         info.Headers.Add("Cookie", cookie);
         using var infoRes = await c.SendAsync(info);
         Assert.Equal(HttpStatusCode.OK, infoRes.StatusCode);
-        Assert.Equal(2, (await infoRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("schemaVersion").GetInt64());
+        Assert.True((await infoRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("schemaVersion").GetInt64() >= 3);
 
         using var noCsrf = await c.SendAsync(f.Post("/api/auth/logout", cookie: cookie));
         Assert.Equal(HttpStatusCode.Forbidden, noCsrf.StatusCode);

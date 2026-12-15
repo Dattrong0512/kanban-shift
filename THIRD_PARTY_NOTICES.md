@@ -9,6 +9,7 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | Microsoft.Data.Sqlite, SQLitePCLRaw (`e_sqlite3`) | MIT / Apache-2.0 |
 | SQLite | Public Domain |
 | Dapper | Apache-2.0 |
+| ModelContextProtocol.Core, ModelContextProtocol, ModelContextProtocol.AspNetCore (official C# MCP SDK) | Apache-2.0 |
 | React, React DOM | MIT |
 | @microsoft/signalr | MIT |
 | lucide-react | ISC |
