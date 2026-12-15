@@ -52,6 +52,8 @@ internal sealed partial class SessionManager(
     IProjectsFacade projects,
     SecretRedactor redactor,
     SessionOptions options,
+    PermissionRules permissionRules,
+    IEnumerable<IApprovedCommandSource> approvedCommandSources,
     TimeProvider time,
     ILogger<SessionManager> log) : ISessions, IHostedService, IDisposable
 {
@@ -72,6 +74,9 @@ internal sealed partial class SessionManager(
         public string? TicketId { get; } = ticketId;
         public ProviderKind Kind { get; } = kind;
         public bool Subscription { get; init; }
+
+        /// <summary>The ticket workspace: writes inside it are allowed, outside denied (D15).</summary>
+        public string Workspace { get; init; } = string.Empty;
         public int RingCapacity { get; } = ringCapacity;
         public Queue<SessionEventDto> Ring { get; } = new();
         public CancellationTokenSource Life { get; } = new();
@@ -499,8 +504,15 @@ internal sealed partial class SessionManager(
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
     }
 
-    public async Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, CancellationToken ct = default)
+    public async Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, ApprovalScope scope = ApprovalScope.Once,
+        CancellationToken ct = default)
     {
+        var allow = decision != ApprovalDecision.Deny;
+        if (!allow)
+        {
+            scope = ApprovalScope.Once;
+        }
+
         var gate = Gate(sessionId);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -512,13 +524,14 @@ internal sealed partial class SessionManager(
 
             var pending = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                 """
-                UPDATE approval_requests SET status = @status, decided_by = 'user', resolved_at = @now
+                UPDATE approval_requests SET status = @status, decided_by = 'user', decision_scope = @scope, resolved_at = @now
                 WHERE session_id = @sessionId AND request_id = @requestId AND status = 'pending'
                 """, new
                 {
                     sessionId,
                     requestId,
-                    status = decision == ApprovalDecision.Allow ? "allowed" : "denied",
+                    status = allow ? "allowed" : "denied",
+                    scope = allow ? ScopeDb(scope) : null,
                     now = Now(),
                 }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
             if (pending == 0)
@@ -526,9 +539,16 @@ internal sealed partial class SessionManager(
                 throw new SessionException("unknown_approval", "That approval request is no longer pending.");
             }
 
+            if (scope != ApprovalScope.Once)
+            {
+                await RememberAsync(live, sessionId, requestId, scope, ct).ConfigureAwait(false);
+            }
+
+            // Codex can also remember for its own session (acceptForSession); the stored rule covers later sessions.
+            var agentDecision = !allow ? ApprovalDecision.Deny : scope == ApprovalScope.Once ? ApprovalDecision.Allow : ApprovalDecision.AllowForSession;
             try
             {
-                await agent.ResolveApprovalAsync(requestId, decision, null, ct).ConfigureAwait(false);
+                await agent.ResolveApprovalAsync(requestId, agentDecision, null, ct).ConfigureAwait(false);
             }
             catch (AgentStartException ex)
             {
@@ -538,7 +558,8 @@ internal sealed partial class SessionManager(
             await EmitAsync(live, "approvalResolved", new
             {
                 requestId,
-                decision = decision == ApprovalDecision.Allow ? "allow" : "deny",
+                decision = allow ? "allow" : "deny",
+                scope = allow ? ScopeDb(scope) : null,
                 decidedBy = "user",
             }, persist: true, ct).ConfigureAwait(false);
             await SetLiveStatusAsync(live, live.TurnActive ? SessionStatus.Running : SessionStatus.Idle, null, null, ct).ConfigureAwait(false);
@@ -550,6 +571,38 @@ internal sealed partial class SessionManager(
 
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
     }
+
+    /// <summary>"Allow for this ticket / project": store a rule per command segment (or the tool name) of the request.</summary>
+    private async Task RememberAsync(Live live, string sessionId, string requestId, ApprovalScope scope, CancellationToken ct)
+    {
+        if (scope == ApprovalScope.Ticket && live.TicketId is null)
+        {
+            throw new SessionException("invalid_scope", "This session has no ticket; allow it once or for the project.");
+        }
+
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var row = await c.QuerySingleAsync<(string? Tool, string Payload)>(new CommandDefinition(
+            "SELECT tool_name, payload_json FROM approval_requests WHERE session_id = @sessionId AND request_id = @requestId", new
+            {
+                sessionId,
+                requestId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        var context = await PolicyContextAsync(live, ct).ConfigureAwait(false);
+        var patterns = PermissionPolicy.RulePatterns(row.Tool, JsonNode.Parse(row.Payload), context);
+        var kind = PermissionPolicy.IsShellTool(row.Tool) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
+        foreach (var pattern in patterns)
+        {
+            await permissionRules.AddAsync(live.ProjectId, scope == ApprovalScope.Ticket ? live.TicketId : null, kind, pattern,
+                PermissionRuleDecision.Allow, "approval", ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string ScopeDb(ApprovalScope scope) => scope switch
+    {
+        ApprovalScope.Ticket => "ticket",
+        ApprovalScope.Project => "project",
+        _ => "once",
+    };
 
     // ================================================================ queue & launch
 
@@ -615,6 +668,7 @@ internal sealed partial class SessionManager(
                         Seq = row.Last_Seq,
                         BaseSeq = row.Last_Seq,
                         Subscription = subscription,
+                        Workspace = row.Workspace_Path,
                     };
                     _live[row.Id] = live;
                     await SetLiveStatusAsync(live, SessionStatus.Starting, null, null, default).ConfigureAwait(false);
@@ -1005,10 +1059,18 @@ internal sealed partial class SessionManager(
     {
         var requestId = e.RequestId ?? Ulid.NewUlid(time.GetUtcNow());
         var input = RedactJson(e.Input);
+        var context = await PolicyContextAsync(live, default).ConfigureAwait(false);
+        var policy = PermissionPolicy.Evaluate(e.ToolName, e.Input, context);
+        if (policy.Verdict != PolicyVerdict.Ask)
+        {
+            await DecideByPolicyAsync(live, requestId, e, input, policy).ConfigureAwait(false);
+            return;
+        }
+
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             """
-            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, created_at)
-            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, 'pending', @now)
+            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, policy_reason, created_at)
+            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, 'pending', @reason, @now)
             """, new
             {
                 id = Ulid.NewUlid(time.GetUtcNow()),
@@ -1017,6 +1079,7 @@ internal sealed partial class SessionManager(
                 requestId,
                 tool = e.ToolName,
                 payload = input?.ToJsonString() ?? "{}",
+                reason = policy.Reason,
                 now = Now(),
             }, tx))).ConfigureAwait(false);
         await EmitAsync(live, "approvalRequested", new
@@ -1026,8 +1089,66 @@ internal sealed partial class SessionManager(
             callId = e.CallId,
             input,
             description = e.Description is null ? null : redactor.Redact(e.Description),
+            reason = redactor.Redact(policy.Reason),
+            canRemember = live.TicketId is not null && PermissionPolicy.RulePatterns(e.ToolName, input, context).Count > 0,
         }, persist: true, default).ConfigureAwait(false);
         await SetLiveStatusAsync(live, SessionStatus.AwaitingApproval, null, null, default).ConfigureAwait(false);
+    }
+
+    /// <summary>D15 tiers 1 and 3: answered at once, recorded for audit; a denial is also shown in the chat.</summary>
+    private async Task DecideByPolicyAsync(Live live, string requestId, AgentEvent e, JsonNode? input, PolicyDecision policy)
+    {
+        var allow = policy.Verdict == PolicyVerdict.Allow;
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, decided_by,
+                                                    policy_reason, created_at, resolved_at)
+            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, @status, 'policy', @reason, @now, @now)
+            """, new
+            {
+                id = Ulid.NewUlid(time.GetUtcNow()),
+                session = live.Id,
+                ticket = live.TicketId,
+                requestId,
+                tool = e.ToolName,
+                payload = input?.ToJsonString() ?? "{}",
+                status = allow ? "allowed" : "denied",
+                reason = policy.Reason,
+                now = Now(),
+            }, tx))).ConfigureAwait(false);
+        try
+        {
+            await live.Agent!.ResolveApprovalAsync(requestId, allow ? ApprovalDecision.Allow : ApprovalDecision.Deny,
+                allow ? null : "KanbanShift permission policy: " + policy.Reason, default).ConfigureAwait(false);
+        }
+        catch (AgentStartException ex)
+        {
+            log.LogWarning("Could not answer a permission request of session {Session}: {Message}", live.Id, ex.Message);
+        }
+
+        if (!allow)
+        {
+            await EmitAsync(live, "policyDenied", new
+            {
+                requestId,
+                toolName = e.ToolName,
+                callId = e.CallId,
+                input,
+                reason = redactor.Redact(policy.Reason),
+            }, persist: true, default).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<PolicyContext> PolicyContextAsync(Live live, CancellationToken ct)
+    {
+        var approved = new List<string>();
+        foreach (var source in approvedCommandSources)
+        {
+            approved.AddRange(await source.ApprovedCommandsAsync(live.ProjectId, ct).ConfigureAwait(false));
+        }
+
+        var rules = await permissionRules.ForSessionAsync(live.ProjectId, live.TicketId, ct).ConfigureAwait(false);
+        return new PolicyContext(live.Workspace, approved, rules);
     }
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)

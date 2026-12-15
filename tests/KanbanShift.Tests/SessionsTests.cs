@@ -206,19 +206,19 @@ public sealed class SessionsTests
     }
 
     [Theory]
-    [InlineData("claudeCode", "allow", "ran echo hi")]
-    [InlineData("claudeCode", "deny", "denied echo hi")]
-    [InlineData("codex", "allow", "ran echo hi")]
-    [InlineData("codex", "deny", "denied echo hi")]
+    [InlineData("claudeCode", "allow", "ran make deploy")]
+    [InlineData("claudeCode", "deny", "denied make deploy")]
+    [InlineData("codex", "allow", "ran make deploy")]
+    [InlineData("codex", "deny", "denied make deploy")]
     public async Task Approvals_wait_for_the_user(string provider, string decision, string expected)
     {
         await using var env = await SetupAsync();
-        var id = (await StartAsync(env, provider, "Run it [approval:echo hi]")).GetProperty("id").GetString()!;
+        var id = (await StartAsync(env, provider, "Run it [approval:make deploy]")).GetProperty("id").GetString()!;
 
         var detail = await WaitStatusAsync(env, id, "awaitingApproval");
         var request = Assert.Single(Events(detail, "approvalRequested")).GetProperty("data");
         var requestId = request.GetProperty("requestId").GetString()!;
-        Assert.Contains("echo hi", request.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("make deploy", request.GetRawText(), StringComparison.Ordinal);
 
         var unknown = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/nope", new
         {
@@ -241,6 +241,77 @@ public sealed class SessionsTests
         }, HttpStatusCode.Conflict);
         Assert.Equal("unknown_approval", again.GetProperty("code").GetString());
     }
+
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    public async Task Permission_policy_denies_git_history_allows_reads_and_remembers_allow_for_project(string provider)
+    {
+        await using var env = await SetupAsync(tickets: 2);
+
+        // Tier 1: always denied, answered by KanbanShift without asking; the agent hears why.
+        var id = (await StartAsync(env, provider, "Ship it [approval:git push origin main]")).GetProperty("id").GetString()!;
+        var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "idle after policy denial");
+        Assert.Contains(Assistant(detail), m => m.Contains("denied git push origin main", StringComparison.Ordinal));
+        Assert.Empty(Events(detail, "approvalRequested"));
+        var denied = Assert.Single(Events(detail, "policyDenied")).GetProperty("data");
+        Assert.Contains("git push", denied.GetProperty("reason").GetString(), StringComparison.Ordinal);
+
+        // Tier 3: read-only commands run without a card.
+        await SendAsync(env, id, "Look [approval:git status]");
+        detail = await WaitAsync(env, id, d => Assistant(d).Any(m => m.Contains("ran git status", StringComparison.Ordinal)), "git status allowed");
+        Assert.Empty(Events(detail, "approvalRequested"));
+
+        // Anything else asks; "Allow for project" stores a rule, and the next time it runs without asking.
+        await SendAsync(env, id, "Deploy [approval:make deploy]");
+        detail = await WaitStatusAsync(env, id, "awaitingApproval");
+        var request = Assert.Single(Events(detail, "approvalRequested")).GetProperty("data");
+        Assert.True(request.GetProperty("canRemember").GetBoolean());
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(request.GetProperty("requestId").GetString()!)}", new
+        {
+            decision = "allow",
+            scope = "project",
+        });
+        await WaitAsync(env, id, d => Assistant(d).Any(m => m.Contains("ran make deploy", StringComparison.Ordinal)), "make deploy allowed");
+        var rules = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/permission-rules");
+        var rule = Assert.Single(rules.GetProperty("rules").EnumerateArray());
+        Assert.Equal(("make deploy", "allow", "approval", JsonValueKind.Null),
+            (rule.GetProperty("pattern").GetString(), rule.GetProperty("decision").GetString(), rule.GetProperty("source").GetString(), rule.GetProperty("ticketId").ValueKind));
+        Assert.NotEmpty(rules.GetProperty("builtIn").GetProperty("alwaysDenied").EnumerateArray());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+        var second = (await StartAsync(env, provider, "Again [approval:make deploy]", ticket: 1)).GetProperty("id").GetString()!;
+        detail = await WaitAsync(env, second, d => Status(d) == "idle" && Assistant(d).Any(), "second ticket idle");
+        Assert.Contains(Assistant(detail), m => m.Contains("ran make deploy", StringComparison.Ordinal));
+        Assert.Empty(Events(detail, "approvalRequested"));
+
+        // A deny rule from Settings wins over the remembered allow; bad rules are refused.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/permission-rules", new
+        {
+            kind = "command",
+            pattern = "Make   Deploy",
+            decision = "deny",
+        });
+        await SendAsync(env, second, "Once more [approval:make deploy]");
+        await WaitAsync(env, second, d => Assistant(d).Any(m => m.Contains("denied make deploy", StringComparison.Ordinal)), "deny rule wins");
+        var bad = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/permission-rules", new
+        {
+            kind = "command",
+            pattern = "*",
+            decision = "allow",
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_rule", bad.GetProperty("code").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/projects/{env.ProjectId}/permission-rules/{rule.GetProperty("id").GetString()}",
+            expected: HttpStatusCode.NoContent);
+        rules = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/permission-rules");
+        Assert.Equal("deny", Assert.Single(rules.GetProperty("rules").EnumerateArray()).GetProperty("decision").GetString());
+    }
+
+    private static Task<JsonElement> SendAsync(Env env, string sessionId, string text) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/messages", new
+        {
+            text,
+        });
 
     [Theory]
     [InlineData("claudeCode")]

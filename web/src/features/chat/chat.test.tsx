@@ -101,6 +101,19 @@ describe('chatState', () => {
     expect(items[1]).toMatchObject({ name: 'Read', output: '# readme', isError: false })
     expect(items[2]).toMatchObject({ toolName: 'Bash', decision: 'deny' })
   })
+
+  it('shows policy denials as notices and the reach of an allow (D15)', () => {
+    const d = detail({
+      events: [
+        ev(2, 'policyDenied', { requestId: 'p1', toolName: 'Bash', input: { command: 'git push' }, reason: 'Agents may never run git push.' }),
+        ev(3, 'approvalRequested', { requestId: 'r1', toolName: 'Bash', input: { command: 'make deploy' }, reason: '`make deploy` needs your approval.', canRemember: true }),
+        ev(4, 'approvalResolved', { requestId: 'r1', decision: 'allow', scope: 'project' }),
+      ],
+    })
+    const items = timeline(d)
+    expect(items[1]).toMatchObject({ kind: 'notice', tone: 'policy', text: 'Blocked by the permission policy: git push. Agents may never run git push.' })
+    expect(items[2]).toMatchObject({ kind: 'approval', canRemember: true, decision: 'allow', scope: 'project', reason: '`make deploy` needs your approval.' })
+  })
 })
 
 const claude: ProviderStatus = {
@@ -193,8 +206,38 @@ describe('ChatPanel', () => {
     expect(await screen.findByText('Needs approval')).toBeInTheDocument()
     expect(screen.getByText('npm test')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Steer/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Allow for project' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Deny/ }))
     await waitFor(() => expect(posted).toContain('/api/sessions/s1/approvals/r1 {"decision":"deny"}'))
+  })
+
+  it('remembers an allow for the ticket or the project when the policy can', async () => {
+    const posted: string[] = []
+    const awaiting = detail({
+      session: session({ status: 'awaitingApproval' }),
+      events: [ev(2, 'approvalRequested', { requestId: 'r1', toolName: 'Bash', input: { command: 'make deploy' }, reason: 'Needs approval.', canRemember: true })],
+    })
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted.push(`${url} ${String(init.body)}`)
+      }
+
+      if (url === '/api/providers') {
+        return Promise.resolve(json([claude]))
+      }
+
+      if (url === '/api/tickets/t1/sessions') {
+        return Promise.resolve(json([awaiting.session]))
+      }
+
+      return Promise.resolve(json(awaiting))
+    }))
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    expect(await screen.findByText('Needs approval.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow for project' }))
+    await waitFor(() => expect(posted).toContain('/api/sessions/s1/approvals/r1 {"decision":"allow","scope":"project"}'))
+    expect(screen.getByRole('button', { name: 'Allow for this ticket' })).toBeInTheDocument()
   })
 
   it('offers explicit modes once the ticket is in the workflow, holds Ask during a read-only step and sends Change code as a workflow request', async () => {

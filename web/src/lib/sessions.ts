@@ -89,5 +89,11 @@ export const interruptSession = (id: string) => api<void>(`/api/sessions/${encod
 
 export const stopSession = (id: string) => api<Session>(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: 'POST' })
 
-export const resolveApproval = (id: string, requestId: string, decision: 'allow' | 'deny') =>
-  api<Session>(`/api/sessions/${encodeURIComponent(id)}/approvals/${encodeURIComponent(requestId)}`, { method: 'POST', body: { decision } })
+/** D15: Allow once / for this ticket / for the project (stored as a rule), or Deny. */
+export type ApprovalChoice = 'once' | 'ticket' | 'project' | 'deny'
+
+export const resolveApproval = (id: string, requestId: string, choice: ApprovalChoice) =>
+  api<Session>(`/api/sessions/${encodeURIComponent(id)}/approvals/${encodeURIComponent(requestId)}`, {
+    method: 'POST',
+    body: choice === 'deny' ? { decision: 'deny' } : choice === 'once' ? { decision: 'allow' } : { decision: 'allow', scope: choice },
+  })

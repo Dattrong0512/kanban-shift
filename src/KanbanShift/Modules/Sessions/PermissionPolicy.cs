@@ -1,0 +1,492 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using KanbanShift.Modules.Sessions.Contracts;
+
+namespace KanbanShift.Modules.Sessions;
+
+internal enum PolicyVerdict
+{
+    Allow,
+    Deny,
+    Ask,
+}
+
+/// <summary>Outcome for one permission request; <see cref="Reason"/> is shown to the user and, on deny, sent to the agent.</summary>
+internal sealed record PolicyDecision(PolicyVerdict Verdict, string Reason);
+
+/// <summary>What the policy knows about the request's session.</summary>
+internal sealed record PolicyContext(string Workspace, IReadOnlyCollection<string> ApprovedCommands, IReadOnlyList<PermissionRuleDto> Rules);
+
+/// <summary>
+/// D15 permission policy, three tiers, evaluated by KanbanShift when the CLI asks for permission (Claude
+/// <c>can_use_tool</c>, Codex <c>requestApproval</c>), never by prompt text:
+/// 1. always denied, whatever the rules say (Git history/branch operations, credential folders, download-and-run);
+/// 2. deny rules of the project/ticket;
+/// 3. allowed automatically (reads, writes inside the ticket workspace, read-only shell commands, approved verification
+///    commands, default build/test commands, allow rules); everything else asks the user.
+/// Pure: no I/O, so it is unit tested exhaustively.
+/// </summary>
+internal static partial class PermissionPolicy
+{
+    public const string ShellTool = "shell";
+
+    private static readonly HashSet<string> ShellTools = new(StringComparer.OrdinalIgnoreCase) { "Bash", "PowerShell", "commandExecution", "shell" };
+    private static readonly HashSet<string> WriteTools = new(StringComparer.OrdinalIgnoreCase) { "Write", "Edit", "MultiEdit", "NotebookEdit" };
+    private static readonly HashSet<string> ReadTools = new(StringComparer.OrdinalIgnoreCase) { "Read", "Grep", "Glob", "LS", "NotebookRead" };
+
+    private static readonly HashSet<string> ReadOnlyPrograms = new(StringComparer.Ordinal)
+    {
+        "ls", "dir", "cat", "type", "head", "tail", "less", "more", "rg", "grep", "findstr", "find", "wc", "pwd", "echo",
+        "tree", "which", "where", "file", "stat", "diff", "sort", "uniq", "cd", "get-childitem", "gci", "get-content",
+        "gc", "select-string", "sls", "get-item", "get-location", "test-path", "resolve-path", "measure-object",
+        "write-output", "write-host", "format-table", "select-object", "where-object", "sort-object",
+    };
+
+    private static readonly HashSet<string> ReadOnlyGit = new(StringComparer.Ordinal)
+    {
+        "status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "describe", "grep", "shortlog", "reflog",
+        "cat-file", "ls-tree", "merge-base", "name-rev",
+    };
+
+    /// <summary>Default build/test commands by stack (D15), matched as a prefix of the normalized command.</summary>
+    private static readonly string[] BuildAndTest =
+    [
+        "dotnet build", "dotnet test", "dotnet restore", "dotnet format",
+        "npm test", "npm run test", "npm run build", "npm run lint", "npm run typecheck", "npm run check",
+        "npx tsc", "npx vitest", "npx eslint", "npx prettier --check",
+        "yarn test", "yarn build", "yarn lint", "pnpm test", "pnpm build", "pnpm lint", "pnpm run test", "pnpm run build",
+        "cargo build", "cargo test", "cargo check", "cargo clippy", "cargo fmt",
+        "go build", "go test", "go vet",
+        "pytest", "python -m pytest", "py -m pytest", "python -m unittest",
+        "mvn test", "mvn verify", "mvn compile", "gradle test", "gradle build", "./gradlew test", "./gradlew build",
+        "gradlew test", "gradlew build",
+    ];
+
+    /// <summary>The built-in tiers in words, for the settings screen.</summary>
+    public static readonly object BuiltInSummary = new
+    {
+        alwaysDenied = new[]
+        {
+            "git push, git commit, git reset --hard, git clean",
+            "switching branches (git checkout <branch>, git switch), deleting or renaming branches, removing worktrees",
+            "rewriting refs or history (git update-ref, filter-branch)",
+            "credential folders and stores (.ssh, .aws, .azure, .git-credentials, .npmrc, Credential Manager)",
+            "downloading and running a script (curl … | sh, iwr … | iex)",
+            "writing outside the ticket workspace or into .git",
+        },
+        alwaysAllowed = new[]
+        {
+            "reading and writing files inside the ticket workspace",
+            "read-only commands (ls, cat, rg, git status/diff/log/show, Get-ChildItem …)",
+            "approved verification commands of this project",
+            "default build and test commands (dotnet build/test, npm test, npm run build/lint, cargo, go, pytest, mvn, gradle)",
+            "KanbanShift's read-only MCP tools",
+        },
+    };
+
+    public static PolicyDecision Evaluate(string? toolName, JsonNode? input, PolicyContext context)
+    {
+        var tool = toolName ?? string.Empty;
+        if (tool.StartsWith("mcp__kanbanshift__", StringComparison.OrdinalIgnoreCase))
+        {
+            return new PolicyDecision(PolicyVerdict.Allow, "KanbanShift's read-only MCP tools are always allowed.");
+        }
+
+        if (ShellTools.Contains(tool))
+        {
+            var command = ShellCommand.FromInput(input?["command"]);
+            return command is null
+                ? new PolicyDecision(PolicyVerdict.Ask, "The command could not be read.")
+                : EvaluateCommand(command, context);
+        }
+
+        if (WriteTools.Contains(tool) || string.Equals(tool, "fileChange", StringComparison.OrdinalIgnoreCase))
+        {
+            return EvaluateWrite(tool, input, context);
+        }
+
+        if (ReadTools.Contains(tool))
+        {
+            var path = Str(input?["file_path"]) ?? Str(input?["notebook_path"]) ?? Str(input?["path"]);
+            if (path is not null && IsCredentialPath(path))
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, "Agents may not read credential folders or files.");
+            }
+
+            return path is null || IsInside(path, context.Workspace)
+                ? new PolicyDecision(PolicyVerdict.Allow, "Reading inside the ticket workspace is allowed.")
+                : ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Ask, "Reading outside the ticket workspace needs your approval.");
+        }
+
+        return ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Ask, $"{tool} needs your approval.");
+    }
+
+    public static PolicyDecision EvaluateCommand(string commandLine, PolicyContext context)
+    {
+        var whole = ShellCommand.Unwrap(commandLine);
+        var forbidden = Forbidden(whole);
+        if (forbidden is not null)
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, forbidden);
+        }
+
+        var segments = ShellCommand.Segments(whole).Select(ShellCommand.Normalize).Where(s => s.Length > 0).ToList();
+        foreach (var segment in segments)
+        {
+            if (MatchRule(segment, PermissionRuleKind.Command, PermissionRuleDecision.Deny, context) is { } rule)
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, $"Denied by a {Scope(rule)} rule: {rule.Pattern}");
+            }
+        }
+
+        var normalizedWhole = string.Join(" && ", segments);
+        if (context.ApprovedCommands.Any(c => Same(c, normalizedWhole) || Same(c, whole)))
+        {
+            return new PolicyDecision(PolicyVerdict.Allow, "Approved verification command of this project.");
+        }
+
+        // Command substitution and file redirection can do anything: never automatic.
+        if (whole.Contains("$(", StringComparison.Ordinal) || whole.Contains('`', StringComparison.Ordinal) || WritesFile(whole))
+        {
+            return AllowedByRules(segments, context)
+                ?? new PolicyDecision(PolicyVerdict.Ask, "The command writes files or runs nested commands.");
+        }
+
+        var reasons = new List<string>();
+        foreach (var segment in segments)
+        {
+            if (IsReadOnly(segment))
+            {
+                reasons.Add("read-only");
+                continue;
+            }
+
+            if (IsBuildOrTest(segment))
+            {
+                reasons.Add("build/test");
+                continue;
+            }
+
+            if (context.ApprovedCommands.Any(c => Same(c, segment)))
+            {
+                reasons.Add("approved verification command");
+                continue;
+            }
+
+            if (MatchRule(segment, PermissionRuleKind.Command, PermissionRuleDecision.Allow, context) is { } rule)
+            {
+                reasons.Add($"{Scope(rule)} rule");
+                continue;
+            }
+
+            return new PolicyDecision(PolicyVerdict.Ask, $"`{segment}` needs your approval.");
+        }
+
+        return segments.Count == 0
+            ? new PolicyDecision(PolicyVerdict.Ask, "Empty command.")
+            : new PolicyDecision(PolicyVerdict.Allow, "Allowed: " + string.Join(", ", reasons.Distinct()) + ".");
+    }
+
+    /// <summary>The simple commands a "remember" decision should store: every segment not already allowed.</summary>
+    public static IReadOnlyList<string> RulePatterns(string? toolName, JsonNode? input, PolicyContext context)
+    {
+        if (toolName is not null && ShellTools.Contains(toolName))
+        {
+            var command = ShellCommand.FromInput(input?["command"]);
+            if (command is null)
+            {
+                return [];
+            }
+
+            return ShellCommand.Segments(command)
+                .Select(ShellCommand.Normalize)
+                .Where(s => s.Length > 0 && !IsAutomatic(s, context) && MatchRule(s, PermissionRuleKind.Command, PermissionRuleDecision.Allow, context) is null)
+                .Distinct()
+                .ToList();
+        }
+
+        return toolName is null ? [] : [toolName];
+    }
+
+    public static bool IsShellTool(string? toolName) => toolName is not null && ShellTools.Contains(toolName);
+
+    private static PolicyDecision EvaluateWrite(string tool, JsonNode? input, PolicyContext context)
+    {
+        var paths = WritePaths(input).ToList();
+        if (paths.Count == 0)
+        {
+            return new PolicyDecision(PolicyVerdict.Ask, $"{tool} did not say which file it changes.");
+        }
+
+        if (paths.Any(IsCredentialPath))
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, "Agents may not write to credential folders or files.");
+        }
+
+        var outside = paths.FirstOrDefault(p => !IsInside(p, context.Workspace));
+        if (outside is not null)
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, $"Writing outside the ticket workspace is not allowed ({outside}).");
+        }
+
+        if (paths.Any(p => IsInGitDir(p, context.Workspace)))
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, "Agents may not edit the repository's .git folder.");
+        }
+
+        return new PolicyDecision(PolicyVerdict.Allow, "Writing inside the ticket workspace is allowed.");
+    }
+
+    private static IEnumerable<string> WritePaths(JsonNode? input)
+    {
+        foreach (var key in new[] { "file_path", "notebook_path", "path" })
+        {
+            if (Str(input?[key]) is { } p)
+            {
+                yield return p;
+            }
+        }
+
+        switch (input?["changes"])
+        {
+            case JsonObject byPath:
+                foreach (var (path, _) in byPath)
+                {
+                    yield return path;
+                }
+
+                break;
+            case JsonArray list:
+                foreach (var change in list)
+                {
+                    if (Str(change?["path"]) is { } p)
+                    {
+                        yield return p;
+                    }
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>Tier 1. Returns the reason, or null.</summary>
+    private static string? Forbidden(string whole)
+    {
+        if (DownloadAndRun().IsMatch(whole))
+        {
+            return "Downloading and running a script is never allowed for agents.";
+        }
+
+        foreach (var segment in ShellCommand.Segments(whole))
+        {
+            if (IsCredentialPath(segment) || CredentialTool().IsMatch(segment))
+            {
+                return "Agents may not access credential folders, files or stores.";
+            }
+
+            var tokens = ShellCommand.Tokenize(segment).Select(t => t.ToLowerInvariant()).ToList();
+            var git = GitSubcommand(tokens, out var args);
+            if (git is null)
+            {
+                continue;
+            }
+
+            var reason = git switch
+            {
+                "push" => "git push",
+                "commit" => "git commit",
+                "reset" when args.Contains("--hard") => "git reset --hard",
+                "clean" => "git clean",
+                "checkout" when !args.Contains("--") => "switching branches (git checkout)",
+                "switch" => "switching branches (git switch)",
+                "branch" when args.Any(a => a is "-d" or "-D" or "--delete" or "-m" or "-M" or "--move" or "-f" or "--force") => "deleting or renaming branches",
+                "worktree" when args.FirstOrDefault() is "remove" or "prune" or "move" => "removing worktrees",
+                "update-ref" => "rewriting refs (git update-ref)",
+                "filter-branch" or "filter-repo" => "rewriting history",
+                _ => null,
+            };
+            if (reason is not null)
+            {
+                return $"Agents may never run {reason}. Commit, push and branch changes go through KanbanShift's UI.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>`git [-C dir] [-c k=v] sub args…` → sub (null when the segment is not git).</summary>
+    private static string? GitSubcommand(IReadOnlyList<string> tokens, out List<string> args)
+    {
+        args = [];
+        var i = 0;
+        while (i < tokens.Count && tokens[i].Contains('=', StringComparison.Ordinal) && !tokens[i].StartsWith('-'))
+        {
+            i++;
+        }
+
+        if (i >= tokens.Count || ShellCommand.ProgramName(tokens[i]) != "git")
+        {
+            return null;
+        }
+
+        i++;
+        while (i < tokens.Count && tokens[i].StartsWith('-'))
+        {
+            // Options taking a value: -C <dir>, -c <k=v>, --git-dir <d>, --work-tree <d>, --namespace <n>.
+            var takesValue = tokens[i] is "-c" or "-C" or "--git-dir" or "--work-tree" or "--namespace";
+            i += takesValue ? 2 : 1;
+        }
+
+        if (i >= tokens.Count)
+        {
+            return null;
+        }
+
+        args = tokens.Skip(i + 1).ToList();
+        return tokens[i];
+    }
+
+    private static bool IsAutomatic(string segment, PolicyContext context) =>
+        IsReadOnly(segment) || IsBuildOrTest(segment) || context.ApprovedCommands.Any(c => Same(c, segment));
+
+    private static bool IsBuildOrTest(string segment) => BuildAndTest.Any(p => segment == p || segment.StartsWith(p + " ", StringComparison.Ordinal));
+
+    private static bool IsReadOnly(string normalized)
+    {
+        var tokens = ShellCommand.Tokenize(normalized);
+        if (tokens.Count == 0)
+        {
+            return false;
+        }
+
+        var program = tokens[0];
+        if (program == "git")
+        {
+            var sub = GitSubcommand(tokens, out var args);
+            if (sub is null)
+            {
+                return false;
+            }
+
+            if (ReadOnlyGit.Contains(sub))
+            {
+                return !args.Any(a => a.StartsWith("--output", StringComparison.Ordinal) || a == "--ext-diff");
+            }
+
+            return sub switch
+            {
+                "branch" => args.All(a => a is "-a" or "-r" or "-v" or "-vv" or "--list" or "--show-current" or "--all" or "--remotes" or "--verbose"),
+                "remote" => args.All(a => a is "-v" or "--verbose"),
+                "stash" => args.FirstOrDefault() is "list" or "show",
+                _ => false,
+            };
+        }
+
+        if (program == "find" && tokens.Any(t => t is "-exec" or "-execdir" or "-delete" or "-ok" or "-okdir" or "-fprint"))
+        {
+            return false;
+        }
+
+        return ReadOnlyPrograms.Contains(program);
+    }
+
+    /// <summary>Output redirection to a file (not 2>&amp;1, not the null device).</summary>
+    private static bool WritesFile(string commandLine)
+    {
+        foreach (Match m in Redirect().Matches(commandLine))
+        {
+            var target = m.Groups["target"].Value.Trim('"', '\'').ToLowerInvariant();
+            if (target is not ("/dev/null" or "nul" or "$null" or "&1" or "&2"))
+            {
+                return true;
+            }
+        }
+
+        return commandLine.Contains("tee ", StringComparison.OrdinalIgnoreCase)
+            || commandLine.Contains("out-file", StringComparison.OrdinalIgnoreCase)
+            || commandLine.Contains("set-content", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static PolicyDecision? AllowedByRules(IReadOnlyList<string> segments, PolicyContext context) =>
+        segments.Count > 0 && segments.All(s => MatchRule(s, PermissionRuleKind.Command, PermissionRuleDecision.Allow, context) is not null)
+            ? new PolicyDecision(PolicyVerdict.Allow, "Allowed by your rules.")
+            : null;
+
+    private static PolicyDecision? ToolRules(string tool, PolicyContext context)
+    {
+        if (MatchRule(tool.ToLowerInvariant(), PermissionRuleKind.Tool, PermissionRuleDecision.Deny, context) is { } deny)
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, $"Denied by a {Scope(deny)} rule: {deny.Pattern}");
+        }
+
+        return MatchRule(tool.ToLowerInvariant(), PermissionRuleKind.Tool, PermissionRuleDecision.Allow, context) is { } allow
+            ? new PolicyDecision(PolicyVerdict.Allow, $"Allowed by a {Scope(allow)} rule.")
+            : null;
+    }
+
+    /// <summary>Exact match, or prefix match when the pattern ends with <c>*</c> (on a word boundary).</summary>
+    private static PermissionRuleDto? MatchRule(string value, PermissionRuleKind kind, PermissionRuleDecision decision, PolicyContext context) =>
+        context.Rules.FirstOrDefault(r => r.Kind == kind && r.Decision == decision && Matches(r.Pattern, value));
+
+    internal static bool Matches(string pattern, string value)
+    {
+        var p = NormalizePattern(pattern);
+        if (p.EndsWith('*'))
+        {
+            var prefix = p[..^1];
+            return value.StartsWith(prefix, StringComparison.Ordinal) || value == prefix.TrimEnd();
+        }
+
+        return value == p;
+    }
+
+    public static string NormalizePattern(string pattern) => string.Join(' ', pattern.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static bool Same(string a, string b) => NormalizePattern(ShellCommand.Unwrap(a)) == NormalizePattern(b);
+
+    private static string Scope(PermissionRuleDto rule) => rule.TicketId is null ? "project" : "ticket";
+
+    private static bool IsInside(string path, string workspace)
+    {
+        if (string.IsNullOrWhiteSpace(workspace))
+        {
+            return false;
+        }
+
+        try
+        {
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
+            var full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(root, path));
+            return full.Equals(root, StringComparison.OrdinalIgnoreCase)
+                || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsInGitDir(string path, string workspace)
+    {
+        var full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(workspace, path));
+        var gitDir = Path.Combine(Path.GetFullPath(workspace), ".git");
+        return full.Equals(gitDir, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(gitDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsCredentialPath(string text) => CredentialPath().IsMatch(text.Replace('/', '\\'));
+
+    private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    [GeneratedRegex(@"(^|[\\\s""'=])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config\\gcloud)(\\|$|[\s""'])|\.git-credentials|\.netrc\b|\.npmrc\b|\.pypirc\b|\\\.claude\\\.credentials|\\\.codex\\auth\.json|\\microsoft\\(credentials|protect|vault)\\|\\kanbanshift\\providers\\|id_(rsa|ed25519|ecdsa)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex CredentialPath();
+
+    [GeneratedRegex(@"^\s*(cmdkey|vaultcmd)\b|get-storedcredential|credentialmanager|git\s+credential\b|security\s+find-", RegexOptions.IgnoreCase)]
+    private static partial Regex CredentialTool();
+
+    [GeneratedRegex(@"\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|iex|invoke-expression|powershell|pwsh|python3?|node|cmd)\b|\b(iex|invoke-expression)\b\s*[\(\s]\s*\(?\s*(iwr|irm|invoke-webrequest|invoke-restmethod|new-object\s+(system\.)?net\.webclient)|downloadstring\s*\(", RegexOptions.IgnoreCase)]
+    private static partial Regex DownloadAndRun();
+
+    [GeneratedRegex(@"(?<![\d&])(\d?>>?)\s*(?<target>(""[^""]*""|'[^']*'|[^\s;|&]+))")]
+    private static partial Regex Redirect();
+}

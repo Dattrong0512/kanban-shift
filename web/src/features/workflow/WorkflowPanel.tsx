@@ -23,6 +23,7 @@ import { WorkflowBadge } from './WorkflowBadge'
 import { PlanSection } from './PlanSection'
 import { ReviewQuestions } from './ReviewQuestions'
 import { VerificationSettings } from './VerificationSettings'
+import { PermissionSettings } from './PermissionSettings'
 import { WorkflowResults } from './WorkflowResults'
 
 export const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
@@ -159,6 +160,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
           {(workflow.column === 'testing' || workflow.column === 'codeReview' || workflow.column === 'done') && (
             <VerificationSettings projectId={projectId} open={workflow.reason === 'noVerificationCommands'} />
           )}
+          <PermissionSettings projectId={projectId} />
           <Rework busy={busy} onSend={(scope, text) => run(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))} />
           {workflow.plan && (
             <PlanSection

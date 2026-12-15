@@ -80,6 +80,9 @@ public enum ApprovalDecision
 {
     Allow,
     Deny,
+
+    /// <summary>Allow, and let the provider remember it for the rest of its session where it can (Codex acceptForSession).</summary>
+    AllowForSession,
 }
 
 /// <summary>One running provider process (plan §8). Events end with <see cref="AgentEventKind.Exited"/>.</summary>

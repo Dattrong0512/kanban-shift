@@ -123,13 +123,18 @@ export interface ApprovalItem {
   toolName: string
   description: string | null
   input: unknown
+  /** Why the policy asks (D15). */
+  reason: string | null
+  /** Whether "Allow for this ticket / project" can be offered. */
+  canRemember: boolean
   decision: 'allow' | 'deny' | null
+  scope: 'once' | 'ticket' | 'project' | null
 }
 
 export interface NoticeItem {
   kind: 'notice'
   seq: number
-  tone: 'danger' | 'muted'
+  tone: 'danger' | 'muted' | 'policy'
   text: string
 }
 
@@ -163,7 +168,10 @@ export function timeline(detail: SessionDetail): TimelineItem[] {
         toolName: str(d.toolName),
         description: typeof d.description === 'string' ? d.description : null,
         input: d.input,
+        reason: typeof d.reason === 'string' ? d.reason : null,
+        canRemember: d.canRemember === true,
         decision: null,
+        scope: null,
       }
       approvals.set(item.requestId, item)
       items.push(item)
@@ -172,7 +180,11 @@ export function timeline(detail: SessionDetail): TimelineItem[] {
 
       if (item) {
         item.decision = d.decision === 'allow' ? 'allow' : 'deny'
+        item.scope = d.scope === 'ticket' || d.scope === 'project' ? d.scope : item.decision === 'allow' ? 'once' : null
       }
+    } else if (e.type === 'policyDenied') {
+      const what = toolSummary(d.input) || str(d.toolName)
+      items.push({ kind: 'notice', seq: e.seq, tone: 'policy', text: `Blocked by the permission policy: ${what}. ${str(d.reason)}`.trim() })
     } else if (e.type === 'error') {
       items.push({ kind: 'notice', seq: e.seq, tone: 'danger', text: str(d.message) || 'The agent reported an error.' })
     } else if (e.type === 'turnCompleted' && d.status === 'interrupted') {

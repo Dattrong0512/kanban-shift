@@ -52,7 +52,7 @@ public sealed record SessionDto(
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
 
 /// <summary>One numbered session event. Types: userMessage, delta, message, started, toolStarted, toolCompleted,
-/// approvalRequested, approvalResolved, turnCompleted, usage, status, error.</summary>
+/// approvalRequested, approvalResolved, policyDenied, turnCompleted, usage, status, error.</summary>
 public sealed record SessionEventDto(long Seq, string Type, long At, JsonElement Data);
 
 public sealed record SessionDetailDto(SessionDto Session, IReadOnlyList<SessionMessageDto> Messages, IReadOnlyList<SessionEventDto> Events);
@@ -109,5 +109,6 @@ public interface ISessions
     /// <summary>Ends a session the caller owns (a finished workflow step: Completed; a superseded one: Cancelled).</summary>
     Task<SessionDto> EndAsync(string sessionId, SessionStatus status, string code, CancellationToken ct = default);
 
-    Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, CancellationToken ct = default);
+    Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, ApprovalScope scope = ApprovalScope.Once,
+        CancellationToken ct = default);
 }

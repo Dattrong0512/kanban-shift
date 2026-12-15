@@ -17,6 +17,12 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     public static readonly AgentCapabilities Caps = new(SteeringMode.Queued, Resume: true, Interrupt: true, NativeStructuredOutput: true,
         ApprovalRequests: true);
 
+    /// <summary>D15 always-denied Git operations, as Claude Code permission rules (`Bash(cmd *)` = cmd with any arguments).</summary>
+    internal static readonly string[] AlwaysDeniedTools =
+        new[] { "git push", "git commit", "git reset --hard", "git clean", "git switch", "git branch -d", "git branch -D", "git worktree remove" }
+            .SelectMany(c => new[] { $"Bash({c})", $"Bash({c} *)" })
+            .ToArray();
+
     /// <summary>Read-only steps (D8, D11): only reading tools, never a permission prompt.</summary>
     private static readonly string[] ReadOnlyTools = ["Read", "Grep", "Glob"];
 
@@ -148,6 +154,9 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         if (spec.Mode == AgentMode.Write)
         {
             args.AddRange(["--permission-mode", "manual", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"]);
+
+            // D15 defence in depth: Claude refuses these itself even before asking KanbanShift, whose policy denies them too.
+            args.AddRange(["--disallowedTools", string.Join(',', AlwaysDeniedTools)]);
         }
         else
         {
@@ -205,7 +214,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             _approvalInputs.Remove(requestId, out input);
         }
 
-        var response = decision == ApprovalDecision.Allow
+        var response = decision != ApprovalDecision.Deny
             ? new JsonObject
             {
                 ["behavior"] = "allow",

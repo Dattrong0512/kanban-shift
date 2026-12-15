@@ -1,5 +1,6 @@
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -22,6 +23,7 @@ public sealed class WorkflowModule : IAppModule
     {
         services.TryAddSingleton(new WorkflowOptions());
         services.AddSingleton<VerificationCommands>();
+        services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
         services.AddSingleton<WorkflowEngine>();
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());

@@ -332,7 +332,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
           <ChatTimeline
             detail={chat.detail}
             busy={busy}
-            onDecide={(requestId, decision) => void run(() => resolveApproval(chat.detail.session.id, requestId, decision), 'Could not send your decision.')}
+            onDecide={(requestId, choice) => void run(() => resolveApproval(chat.detail.session.id, requestId, choice), 'Could not send your decision.')}
           />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-muted-foreground">

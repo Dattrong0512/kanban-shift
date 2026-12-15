@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, CheckCircle2, Clock, Hand, Info, Loader2, ShieldCheck, ShieldX, Wrench, XCircle } from 'lucide-react'
-import { isActive, type SessionDetail } from '../../lib/sessions'
+import { isActive, type ApprovalChoice, type SessionDetail } from '../../lib/sessions'
 import { timeline, toolSummary, type ApprovalItem, type ToolItem } from './chatState'
 import { AnsiText } from '../../components/AnsiText'
 import { Markdown } from '../../components/Markdown'
@@ -7,7 +7,7 @@ import { Markdown } from '../../components/Markdown'
 interface Props {
   detail: SessionDetail
   busy: boolean
-  onDecide: (requestId: string, decision: 'allow' | 'deny') => void
+  onDecide: (requestId: string, choice: ApprovalChoice) => void
 }
 
 /** Messages, tool calls, approvals and problems of one session in seq order. Text is rendered as plain text, never HTML. */
@@ -65,10 +65,12 @@ export function ChatTimeline({ detail, busy, onDecide }: Props) {
           <li
             key={`notice-${item.seq}`}
             role={item.tone === 'danger' ? 'alert' : undefined}
-            className={`flex items-start gap-1.5 text-[12px] ${item.tone === 'danger' ? 'text-danger' : 'text-muted-foreground'}`}
+            className={`flex items-start gap-1.5 text-[12px] ${item.tone === 'muted' ? 'text-muted-foreground' : 'text-danger'}`}
           >
             {item.tone === 'danger' ? (
               <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            ) : item.tone === 'policy' ? (
+              <ShieldX aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
             ) : (
               <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
             )}
@@ -118,6 +120,15 @@ function ToolRow({ item, live }: { item: ToolItem; live: boolean }) {
   )
 }
 
+const decideButton =
+  'inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2.5 font-semibold hover:bg-muted disabled:opacity-50'
+
+const scopeLabel: Record<'once' | 'ticket' | 'project', string> = {
+  once: 'Allowed once',
+  ticket: 'Allowed for this ticket',
+  project: 'Allowed for the project',
+}
+
 function ApprovalCard({ item, pending, busy, onDecide }: { item: ApprovalItem; pending: boolean; busy: boolean; onDecide: Props['onDecide'] }) {
   const summary = toolSummary(item.input)
 
@@ -128,23 +139,29 @@ function ApprovalCard({ item, pending, busy, onDecide }: { item: ApprovalItem; p
       </p>
       {item.description && <p className="whitespace-pre-wrap break-words">{item.description}</p>}
       {summary && <pre className="whitespace-pre-wrap break-all rounded-badge bg-muted px-1.5 py-1 font-mono">{summary}</pre>}
+      {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
       {item.decision === null ? (
         pending ? (
-          <div className="flex gap-2">
+          <div role="group" aria-label="Decision" className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => onDecide(item.requestId, 'allow')}
+              onClick={() => onDecide(item.requestId, 'once')}
               disabled={busy}
               className="inline-flex h-7 items-center gap-1.5 rounded-card bg-primary px-2.5 font-semibold text-primary-foreground disabled:opacity-50"
             >
               <ShieldCheck aria-hidden="true" className="size-3.5" /> Allow once
             </button>
-            <button
-              type="button"
-              onClick={() => onDecide(item.requestId, 'deny')}
-              disabled={busy}
-              className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2.5 font-semibold hover:bg-muted disabled:opacity-50"
-            >
+            {item.canRemember && (
+              <>
+                <button type="button" onClick={() => onDecide(item.requestId, 'ticket')} disabled={busy} className={decideButton}>
+                  Allow for this ticket
+                </button>
+                <button type="button" onClick={() => onDecide(item.requestId, 'project')} disabled={busy} className={decideButton}>
+                  Allow for project
+                </button>
+              </>
+            )}
+            <button type="button" onClick={() => onDecide(item.requestId, 'deny')} disabled={busy} className={decideButton}>
               <ShieldX aria-hidden="true" className="size-3.5" /> Deny
             </button>
           </div>
@@ -153,7 +170,7 @@ function ApprovalCard({ item, pending, busy, onDecide }: { item: ApprovalItem; p
         )
       ) : item.decision === 'allow' ? (
         <span className="inline-flex items-center gap-1 text-success">
-          <CheckCircle2 aria-hidden="true" className="size-3.5" /> Allowed
+          <CheckCircle2 aria-hidden="true" className="size-3.5" /> {scopeLabel[item.scope ?? 'once']}
         </span>
       ) : (
         <span className="inline-flex items-center gap-1 text-danger">

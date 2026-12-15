@@ -13,7 +13,7 @@ public sealed record StartTicketSessionRequest(ProviderKind Provider, AgentMode?
 
 public sealed record SendSessionMessageRequest(string Text, MessageDelivery? Delivery);
 
-public sealed record ResolveApprovalRequest(ApprovalDecision Decision);
+public sealed record ResolveApprovalRequest(ApprovalDecision Decision, ApprovalScope? Scope);
 
 /// <summary>Agent sessions (M4): REST surface for the ticket chat (plan §11) and the <see cref="ISessions"/> facade.</summary>
 public sealed class SessionsModule : IAppModule
@@ -21,6 +21,7 @@ public sealed class SessionsModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.TryAddSingleton(new SessionOptions());
+        services.AddSingleton<PermissionRules>();
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
@@ -57,7 +58,25 @@ public sealed class SessionsModule : IAppModule
         session.MapPost("/stop", (string sessionId, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.StopAsync(sessionId, ct)));
         session.MapPost("/approvals/{requestId}", (string sessionId, string requestId, ResolveApprovalRequest body, SessionManager sessions,
-            CancellationToken ct) => Run(() => sessions.ResolveApprovalAsync(sessionId, requestId, body.Decision, ct)));
+            CancellationToken ct) => Run(() => sessions.ResolveApprovalAsync(sessionId, requestId, body.Decision, body.Scope ?? ApprovalScope.Once, ct)));
+
+        // D15 user rules (built-in tiers are in code and listed for the settings screen).
+        var rules = api.MapGroup("/projects/{projectId}/permission-rules");
+        rules.MapGet("", async (string projectId, PermissionRules store, CancellationToken ct) => Results.Ok(new
+        {
+            rules = await store.ListAsync(projectId, ct).ConfigureAwait(false),
+            builtIn = PermissionPolicy.BuiltInSummary,
+        }));
+        rules.MapPost("", (string projectId, AddPermissionRuleRequest body, PermissionRules store, CancellationToken ct) =>
+            Run(() => store.AddAsync(projectId, null, body.Kind, body.Pattern, body.Decision, "settings", ct)));
+        rules.MapDelete("/{ruleId}", async (string projectId, string ruleId, PermissionRules store, CancellationToken ct) =>
+            await store.DeleteAsync(projectId, ruleId, ct).ConfigureAwait(false)
+                ? Results.NoContent()
+                : Results.Json(new
+                {
+                    error = "Rule not found.",
+                    code = "not_found",
+                }, statusCode: StatusCodes.Status404NotFound));
     }
 
     private static async Task<IResult> Run<T>(Func<Task<T>> action)

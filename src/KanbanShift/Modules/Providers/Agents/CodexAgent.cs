@@ -169,7 +169,12 @@ internal sealed class CodexAgent : IAgentSession
         {
             await _rpc.RespondAsync(id, new JsonObject
             {
-                ["decision"] = decision == ApprovalDecision.Allow ? "accept" : "decline",
+                ["decision"] = decision switch
+                {
+                    ApprovalDecision.Allow => "accept",
+                    ApprovalDecision.AllowForSession => "acceptForSession",
+                    _ => "decline",
+                },
             }).ConfigureAwait(false);
         }
         catch (CodexRpcException ex)
