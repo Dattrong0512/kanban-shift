@@ -60,14 +60,18 @@ const card = (over: Partial<TicketCard> = {}): TicketCard => ({
 })
 
 describe('Board', () => {
-  it('places cards in their column and flags missing AC with text', () => {
+  it('places cards in their column and preserves AC and version metadata in accessible context', () => {
     const onSelect = vi.fn()
     render(<Board tickets={[card(), card({ id: 't2', issueKey: 'PROJ-2', title: 'Spike', acFound: false, acCount: 0, version: 2 })]} onSelect={onSelect} />)
     expect(screen.getByLabelText('2 tickets')).toBeInTheDocument()
-    expect(screen.getByText('3 AC')).toBeInTheDocument()
-    expect(screen.getByText('No AC')).toBeInTheDocument()
-    expect(screen.getByText('v2')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^PROJ-1 Sign in/ }))
+    const first = screen.getByRole('button', { name: /^PROJ-1 Sign in/ })
+    const second = screen.getByRole('button', { name: /^PROJ-2 Spike/ })
+    expect(first).toHaveAccessibleName(/3 AC/)
+    expect(second).toHaveAccessibleName(/No AC/)
+    expect(second).toHaveAccessibleName(/version 2/)
+    expect(second.getAttribute('title')).toContain('v2')
+    expect(second.getAttribute('title')).toContain('No AC')
+    fireEvent.click(first)
     expect(onSelect).toHaveBeenCalledWith('t1')
   })
 })

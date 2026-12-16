@@ -36,21 +36,79 @@ const card = (over: Partial<WorkflowCard> = {}): WorkflowCard => ({
 })
 
 describe('Board', () => {
-  it('shows the workflow on the card: status with text, branch, agent, tests, review and the blocking reason', () => {
-    render(<Board tickets={[ticket()]} workflows={new Map([['t1', card()]])} />)
+  it('renders borderless surface column trays and a single muted line for empty columns', () => {
+    render(<Board tickets={[ticket()]} />)
 
-    const column = screen.getByRole('region', { name: 'Code Review' })
-    expect(column).toHaveTextContent('PROJ-1')
-    expect(column).toHaveTextContent('Blocked')
-    expect(column).toHaveTextContent('Tests out of date')
-    expect(column).toHaveTextContent('PROJ-1-sign-in')
-    expect(column).toHaveTextContent('Claude')
-    expect(column).toHaveTextContent('Review stale')
-    expect(within(column).getByLabelText('Bug')).toBeInTheDocument()
-    expect(within(column).getByLabelText('Priority High')).toBeInTheDocument()
+    const backlog = screen.getByRole('region', { name: 'Backlog' })
+    expect(backlog.className).toContain('bg-surface')
+    expect(backlog.className).toContain('rounded-[12px]')
+    expect(backlog.className).not.toMatch(/(^|\s)border(-|\s|$)/)
+    expect(within(backlog).getByRole('heading', { name: 'Backlog' }).className).toContain('text-[14px]')
+    expect(within(backlog).getByLabelText('1 ticket')).toHaveTextContent('1')
+
+    const empty = screen.getByRole('region', { name: 'Explain' })
+    expect(within(empty).getByText('No tickets')).toBeInTheDocument()
+    expect(empty.querySelector('svg')).toBeNull()
   })
 
-  it('shows Waiting and why when a running step waits for a slot or its workspace', () => {
+  it('shows a calm 3-line card and moves secondary metadata to the tooltip and aria-label', () => {
+    render(<Board tickets={[ticket({ version: 2 })]} workflows={new Map([['t1', card()]])} />)
+
+    const column = screen.getByRole('region', { name: 'Code Review' })
+    const button = within(column).getByRole('button', { name: /^PROJ-1 Sign in/ })
+
+    // Line 1: key, type icon, High/Highest priority icon
+    expect(column).toHaveTextContent('PROJ-1')
+    expect(within(column).getByLabelText('Bug')).toBeInTheDocument()
+    expect(within(column).getByLabelText('Priority High')).toBeInTheDocument()
+
+    // Line 2: title
+    expect(column).toHaveTextContent('Sign in')
+
+    // Line 3: one status/reason Chip (icon + text) + subtle provider icon
+    expect(column).toHaveTextContent('Tests out of date')
+    expect(within(column).getByLabelText('Agent Claude')).toBeInTheDocument()
+
+    // Secondary metadata stays off the card visual body
+    expect(column).not.toHaveTextContent('PROJ-1-sign-in')
+    expect(column).not.toHaveTextContent('2 AC')
+    expect(column).not.toHaveTextContent('Review stale')
+    expect(column).not.toHaveTextContent('v2')
+    expect(column).not.toHaveTextContent('To Do')
+
+    // Full context remains accessible via aria-label and native tooltip
+    expect(button).toHaveAccessibleName(
+      /PROJ-1 Sign in, Code Review, blocked, Tests out of date, agent Claude, branch PROJ-1-sign-in, tests passed, code review stale, version 2, 2 AC/,
+    )
+    const tooltip = button.getAttribute('title') ?? ''
+    expect(tooltip).toContain('Branch: PROJ-1-sign-in')
+    expect(tooltip).toContain('Tests: passed')
+    expect(tooltip).toContain('Code review: stale')
+    expect(tooltip).toContain('Acceptance criteria: 2 AC')
+    expect(tooltip).toContain('v2')
+  })
+
+  it('shows priority icons only for High and Highest priorities', () => {
+    render(
+      <Board
+        tickets={[
+          ticket({ id: 't1', issueKey: 'PROJ-1', priority: 'Highest' }),
+          ticket({ id: 't2', issueKey: 'PROJ-2', priority: 'High' }),
+          ticket({ id: 't3', issueKey: 'PROJ-3', priority: 'Medium' }),
+          ticket({ id: 't4', issueKey: 'PROJ-4', priority: 'Low' }),
+          ticket({ id: 't5', issueKey: 'PROJ-5', priority: 'Lowest' }),
+        ]}
+      />,
+    )
+
+    expect(screen.getByLabelText('Priority Highest')).toBeInTheDocument()
+    expect(screen.getByLabelText('Priority High')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Priority Medium')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Priority Low')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Priority Lowest')).not.toBeInTheDocument()
+  })
+
+  it('shows Waiting on the chip and keeps waiting details in tooltip and aria-label', () => {
     const waiting = card({
       column: 'testing',
       substate: 'running',
@@ -63,16 +121,78 @@ describe('Board', () => {
     const column = screen.getByRole('region', { name: 'Testing' })
     expect(column).toHaveTextContent('Waiting')
     expect(column).not.toHaveTextContent('Running')
-    expect(column).toHaveTextContent('an agent session is writing in it')
-    expect(within(column).getByRole('button', { name: /PROJ-1 Sign in, Testing, waiting/ })).toBeInTheDocument()
+    expect(column).not.toHaveTextContent('an agent session is writing in it')
+    const button = within(column).getByRole('button', { name: /PROJ-1 Sign in, Testing, waiting/ })
+    expect(button).toHaveAccessibleName(/an agent session is writing in it/)
+    expect(button.getAttribute('title')).toContain('an agent session is writing in it')
   })
 
-  it('moves a card with the Move to menu instead of dragging, and opens the chat with Enter', () => {
+  it('shows Running, Needs you, Blocked, and Idle status chips when no reason overrides them', () => {
+    const tickets = [
+      ticket({ id: 't1', issueKey: 'PROJ-1', title: 'Run step' }),
+      ticket({ id: 't2', issueKey: 'PROJ-2', title: 'Approve plan' }),
+      ticket({ id: 't3', issueKey: 'PROJ-3', title: 'Blocked step' }),
+      ticket({ id: 't4', issueKey: 'PROJ-4', title: 'Idle active step' }),
+    ]
+    const workflows = new Map<string, WorkflowCard>([
+      ['t1', card({ ticketId: 't1', column: 'implement', substate: 'running', reason: null })],
+      ['t2', card({ ticketId: 't2', column: 'planReview', substate: 'awaitingUser', reason: null })],
+      ['t3', card({ ticketId: 't3', column: 'testing', substate: 'blocked', reason: null })],
+      ['t4', card({ ticketId: 't4', column: 'plan', substate: 'idle', reason: null })],
+    ])
+    render(<Board tickets={tickets} workflows={workflows} />)
+
+    expect(within(screen.getByRole('region', { name: 'Implement' })).getByText('Running')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Plan Review' })).getByText('Needs you')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Testing' })).getByText('Blocked')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Plan' })).getByText('Idle')).toBeInTheDocument()
+  })
+
+  it('shows the Git delivery Chip only on Done cards and keeps rich E2E aria-label', () => {
+    const tickets = [
+      ticket({ id: 't1', issueKey: 'PROJ-1', title: 'Delivered' }),
+      ticket({ id: 't2', issueKey: 'PROJ-2', title: 'Add email validation' }),
+      ticket({ id: 't3', issueKey: 'PROJ-3', title: 'Still implementing' }),
+    ]
+    const workflows = new Map<string, WorkflowCard>([
+      ['t1', card({ ticketId: 't1', column: 'done', substate: 'idle', reason: null, delivery: 'pushed', codeProvider: 'codex' })],
+      ['t2', card({ ticketId: 't2', column: 'done', substate: 'idle', reason: null, delivery: 'committed', codeProvider: 'claudeCode' })],
+      ['t3', card({ ticketId: 't3', column: 'implement', substate: 'running', reason: null, delivery: 'uncommitted', codeProvider: 'claudeCode' })],
+    ])
+    render(<Board tickets={tickets} workflows={workflows} />)
+
+    const done = screen.getByRole('region', { name: 'Done' })
+    expect(within(done).getByText('Pushed')).toBeInTheDocument()
+    expect(within(done).getByText('Committed')).toBeInTheDocument()
+    expect(within(done).getByLabelText('Agent Codex')).toBeInTheDocument()
+    expect(within(done).getByRole('button', { name: /^PROJ-2 .*Done/ })).toHaveAccessibleName(/delivery committed/)
+
+    const implement = screen.getByRole('region', { name: 'Implement' })
+    expect(implement).not.toHaveTextContent('Uncommitted')
+  })
+
+  it('highlights the selected card with a 1.5px primary border', () => {
+    render(<Board tickets={[ticket({ id: 't1', issueKey: 'PROJ-1' }), ticket({ id: 't2', issueKey: 'PROJ-2', title: 'Other' })]} selectedId="t1" />)
+
+    const selectedButton = screen.getByRole('button', { name: /^PROJ-1 Sign in/ })
+    const unselectedButton = screen.getByRole('button', { name: /^PROJ-2 Other/ })
+
+    expect(selectedButton).toHaveAttribute('aria-pressed', 'true')
+    expect(selectedButton.parentElement?.className).toContain('border-[1.5px]')
+    expect(selectedButton.parentElement?.className).toContain('border-primary')
+
+    expect(unselectedButton).toHaveAttribute('aria-pressed', 'false')
+    expect(unselectedButton.parentElement?.className).toContain('border-border')
+    expect(unselectedButton.parentElement?.className).not.toContain('border-[1.5px]')
+  })
+
+  it('moves a card with the Move to menu instead of dragging, closes on Escape, and opens the chat with Enter', () => {
     const onMove = vi.fn()
     const onOpenChat = vi.fn()
     render(<Board tickets={[ticket()]} workflows={new Map([['t1', card()]])} onMove={onMove} onOpenChat={onOpenChat} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-1 to…' }))
+    const trigger = screen.getByRole('button', { name: 'Move PROJ-1 to…' })
+    fireEvent.click(trigger)
     const menu = screen.getByRole('menu', { name: 'Move PROJ-1 to' })
     expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
       'Backlog',
@@ -82,7 +202,13 @@ describe('Board', () => {
       'Implement',
       'Testing (run tests)',
     ])
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Implement' }))
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: 'Move PROJ-1 to' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.click(trigger)
+    const reopened = screen.getByRole('menu', { name: 'Move PROJ-1 to' })
+    fireEvent.click(within(reopened).getByRole('menuitem', { name: 'Implement' }))
     expect(onMove).toHaveBeenCalledWith('t1', 'implement')
 
     fireEvent.keyDown(screen.getByRole('button', { name: /^PROJ-1 Sign in/ }), { key: 'Enter' })
