@@ -56,7 +56,7 @@ The dashboard opens in your browser on `127.0.0.1`. Run `kanban-shift doctor` if
 - Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, advancing through automated review and
   verification gates and pausing when human input is required.
 - Waiting tickets show why they are waiting: verification slot, busy workspace, subscription limit or agent slot.
-- Compatible reruns within the same revision resume the previous agent session and send only what changed.
+- Compatible reruns within the same revision resume the previous agent session with a delta follow-up of what changed.
 - When a subscription quota limit is hit (or a reset time is known), KanbanShift stops and asks you to retry instead of auto-retrying or switching to API billing.
 
 **Agents**
