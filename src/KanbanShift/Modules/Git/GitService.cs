@@ -177,7 +177,14 @@ internal sealed class GitService(SecretRedactor redactor)
                 ? [$"{remoteRef}..HEAD"]
                 : ["HEAD", "--not", $"--remotes={remote}"];
         var count = await GitRunner.RunAsync(repo, ["rev-list", "--count", .. rangeArgs], readOnly: true, ct: ct).ConfigureAwait(false);
-        _ = int.TryParse(count.Stdout.Trim(), out var commitsToPush);
+        if (!count.Ok || !int.TryParse(count.Stdout.Trim(), out var commitsToPush))
+        {
+            var detail = string.IsNullOrWhiteSpace(count.Stderr) ? count.Stdout.Trim() : count.Stderr.Trim();
+            throw new GitOperationException(
+                "rev_list_failed",
+                "Could not determine how many commits are waiting to be pushed. Fetch or check the branch upstream first.",
+                string.IsNullOrWhiteSpace(detail) ? null : detail);
+        }
 
         var (warnings, secretScanFailed) = await ScanOutgoingForSecretsAsync(repo, rangeArgs, ct).ConfigureAwait(false);
 
