@@ -122,7 +122,7 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
             }
             catch (JiraException ex)
             {
-                failure = ex.Code;
+                failure = FailureOutcome(ex);
             }
         }
 
@@ -190,7 +190,7 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
             {
-                outcome = ex is JiraException jira ? jira.Code : "Check failed";
+                outcome = ex is JiraException jira ? FailureOutcome(jira) : "Check failed";
                 logger.LogWarning("Watcher check for {TicketId} failed ({Kind}).", ticketId, ex.GetType().Name);
             }
 
@@ -200,6 +200,9 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
                 """, new { watermark, next, outcome, pending, ready, ticketId, watch.Mode, watch.NextCheck }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
         }
     }
+
+    private static string FailureOutcome(JiraException ex) =>
+        ex.Code == "reauth_required" ? "Reconnect required" : ex.Code;
 }
 
 internal sealed partial class WorkflowEngine
