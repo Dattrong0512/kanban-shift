@@ -15,7 +15,7 @@ const SETTINGS_TABS: readonly [TabItem<'providers'>, TabItem<'appearance'>, TabI
 const THEME_OPTIONS: { id: Theme; label: string; description: string; icon: LucideIcon }[] = [
   { id: 'light', label: 'Light', description: 'Warm paper surfaces (default).', icon: Sun },
   { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces for low-light work.', icon: Moon },
-  { id: 'system', label: 'System', description: 'Follow your operating system colour preference.', icon: Monitor },
+  { id: 'system', label: 'System', description: 'Follow your operating system color preference.', icon: Monitor },
 ]
 
 const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
@@ -86,7 +86,7 @@ function AppearanceSection({ theme, onThemeChange }: { theme: Theme; onThemeChan
                 onClick={() => onThemeChange(option.id)}
                 className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-card border p-4 text-left transition-[border-color,background-color,box-shadow] duration-150 ease-out ${
                   selected
-                    ? 'border-primary bg-card shadow-[inset_2px_0_0_var(--primary)]'
+                    ? 'border-primary bg-card shadow-card inset-shadow-[2px_0_0_var(--primary)]'
                     : 'border-border bg-surface hover:bg-muted/60'
                 }`}
               >

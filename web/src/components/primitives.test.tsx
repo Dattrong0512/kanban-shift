@@ -187,7 +187,7 @@ describe('Card', () => {
     )
 
     const selectedCard = screen.getByRole('region', { name: 'Summary card' })
-    expect(selectedCard).toHaveClass('rounded-card', 'border-primary', 'shadow-card')
+    expect(selectedCard).toHaveClass('rounded-card', 'border-primary', 'shadow-card', 'inset-shadow-[2px_0_0_var(--primary)]')
 
     const title = screen.getByRole('heading', { name: 'Workspace overview' })
     expect(title).toHaveClass('font-serif', 'font-medium')

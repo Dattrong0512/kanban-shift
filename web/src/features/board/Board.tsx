@@ -243,7 +243,7 @@ function TicketCardView({
   return (
     <div
       className={`relative rounded-card border bg-card text-left shadow-card transition-[border-color,box-shadow] duration-150 hover:border-primary/60 ${
-        selected ? 'border-primary shadow-[inset_2px_0_0_var(--primary)]' : 'border-border'
+        selected ? 'border-primary inset-shadow-[2px_0_0_var(--primary)]' : 'border-border'
       }`}
     >
       <button

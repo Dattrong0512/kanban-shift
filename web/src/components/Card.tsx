@@ -24,7 +24,7 @@ export function Card({ as = 'div', padding = 'md', selected = false, dragging = 
   const Tag = as
   const classes = [
     'rounded-card border bg-card transition-[border-color,box-shadow] duration-150 ease-out',
-    selected ? 'border-primary shadow-[inset_2px_0_0_var(--primary)]' : 'border-border',
+    selected ? 'border-primary inset-shadow-[2px_0_0_var(--primary)]' : 'border-border',
     dragging ? 'shadow-card-drag' : 'shadow-card',
     PADDING_CLASS[padding],
     className,
