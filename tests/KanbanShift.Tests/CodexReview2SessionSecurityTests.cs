@@ -511,6 +511,53 @@ public sealed class CodexReview2SessionSecurityTests
         Assert.Equal("Before\n[REDACTED]\nAfter safe text", chunk1 + chunk2);
     }
 
+    [Fact]
+    public async Task R2_31_User_chat_messages_are_redacted_in_sqlite_and_session_detail()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var redactor = env.Ctx.F.App.Services.GetRequiredService<SecretRedactor>();
+        const string registeredSecret = "custom-registered-secret-value-98765";
+        const string anthropicKey = "sk-ant-api03-abcdefghijklmnop123456";
+        redactor.RegisterScope("test:r2-31", registeredSecret);
+        try
+        {
+            var id = (await StartSessionAsync(env, "claudeCode", $"Check key {anthropicKey}", mode: "ask"))
+                .GetProperty("id").GetString()!;
+            await WaitSessionAsync(env, id, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "initial idle");
+
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+            {
+                text = $"Also check token {registeredSecret}",
+                delivery = "queue",
+            });
+            var detail = await WaitSessionAsync(env, id, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "user").Count() == 2, "follow-up idle");
+
+            var userContents = SessionMessages(detail, "user").Select(m => m.GetProperty("content").GetString()!).ToList();
+            Assert.All(userContents, c => Assert.DoesNotContain(anthropicKey, c, StringComparison.Ordinal));
+            Assert.All(userContents, c => Assert.DoesNotContain(registeredSecret, c, StringComparison.Ordinal));
+            Assert.Contains(userContents, c => c.Contains("[REDACTED]", StringComparison.Ordinal));
+
+            var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+            await using (var c = await db.OpenReadAsync())
+            {
+                var persisted = (await c.QueryAsync<string>("SELECT content FROM session_messages WHERE session_id = @id AND role = 'user'", new { id })).ToList();
+                Assert.Equal(2, persisted.Count);
+                Assert.All(persisted, row =>
+                {
+                    Assert.DoesNotContain(anthropicKey, row, StringComparison.Ordinal);
+                    Assert.DoesNotContain(registeredSecret, row, StringComparison.Ordinal);
+                    Assert.Contains("[REDACTED]", row, StringComparison.Ordinal);
+                });
+            }
+
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+        }
+        finally
+        {
+            redactor.UnregisterScope("test:r2-31");
+        }
+    }
+
     [Theory]
     [InlineData("git status")]
     [InlineData("git --no-pager diff --stat")]
