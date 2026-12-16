@@ -93,7 +93,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 
 ## Phase 2 — Complete MVP
 
-- [ ] [PoC-Embedding](docs/poc/memory.md) — Model2Vec F32, so sánh tokenizer và thử INT8. Còn benchmark E5, RAM và đánh giá tập lớn.
+- [x] [PoC-Embedding](docs/poc/memory.md) — **xong 2026-12-16** (`tools/poc/PoC.Embedding`, tập tổng hợp 210 mục / 72 query đa ngôn ngữ, `sqlite-vec` 0.1.9): so sánh FTS5 + `VietFold`, Model2Vec F32, Model2Vec per-row INT8 và `intfloat/multilingual-e5-small` ONNX (INT8/F32). Chốt giữ mặc định chỉ FTS5 + `VietFold` (100% Recall@5 trên Việt có dấu/không dấu/Anh/trộn), giữ Model2Vec F32 opt-in (Hybrid RRF đạt 76,4% R@5 / 0,724 MRR, 108 MiB peak private; INT8 chất lượng tương đương và tiết kiệm 382 MB đĩa nhưng không giảm RAM và upstream không có file INT8 sẵn), và **không đưa E5 ONNX vào sản phẩm** (thêm 20,6 MB `onnxruntime.dll` vượt trần 130 MB exe, peak 351 MiB / sau unload còn 172 MiB private vượt ngân sách RAM, và giảm Hybrid RRF xuống 65,3% do lệch cụm ngôn ngữ).
 - [x] Embeddings theo project. Mặc định chỉ FTS đến khi chọn tải Model2Vec hoặc bật API tương thích OpenAI. Key lưu trong Windows Credential Manager, không tự chuyển sang API trả phí.
 - [x] Memory pipeline — hash, dedup, version, nguồn và xác minh. Find similar gợi ý tối đa ba mục verified cùng project, xác nhận và kiểm tra revision trước khi gộp.
 - [x] Tìm kiếm FTS5 trên nội dung gốc và VietFold. Chỉ đưa mục đã xác minh vào brief theo ngân sách.
