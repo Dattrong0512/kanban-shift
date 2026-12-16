@@ -15,7 +15,7 @@ namespace KanbanShift.Tests;
 
 /// <summary>
 /// R15 contract tests: verify our MCP Proxy allowlist and JiraGateway tool usage against the checked-in
-/// Atlassian MCP snapshot (<c>docs/poc/atlassian-mcp/tools.json</c>), and optionally diff against live Atlassian MCP.
+/// Atlassian MCP snapshot (<c>tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json</c>), and optionally diff against live Atlassian MCP.
 /// </summary>
 public sealed class AtlassianContractTest
 {
@@ -78,14 +78,7 @@ public sealed class AtlassianContractTest
 
     private static string SnapshotPath()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "kanban-shift.slnx")))
-        {
-            dir = dir.Parent;
-        }
-
-        var root = dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
-        return Path.Combine(root, "docs", "poc", "atlassian-mcp", "tools.json");
+        return Path.Combine(AppContext.BaseDirectory, "Fixtures", "atlassian-mcp-tools.json");
     }
 
     private static Dictionary<string, ToolSnapshot> LoadSnapshot()
@@ -234,7 +227,7 @@ public sealed class AtlassianContractTest
 
         foreach (var allowed in AgentToolPolicy.Tools)
         {
-            Assert.True(snapshot.TryGetValue(allowed.Name, out var snap), $"Proxy tool '{allowed.Name}' missing from tools.json.");
+            Assert.True(snapshot.TryGetValue(allowed.Name, out var snap), $"Proxy tool '{allowed.Name}' missing from atlassian-mcp-tools.json.");
             Assert.True(snap.ReadOnlyHint == true, $"Proxy tool '{allowed.Name}' must have readOnlyHint=true in snapshot.");
             Assert.NotEqual(true, snap.DestructiveHint);
             Assert.Contains(allowed.Name, JiraGateway.AllowedTools);
@@ -262,7 +255,7 @@ public sealed class AtlassianContractTest
             foreach (var arg in allowed.Arguments)
             {
                 Assert.True(snapProperties.TryGetProperty(arg.Name, out var snapProp),
-                    $"Proxy argument '{allowed.Name}.{arg.Name}' does not exist in tools.json.");
+                    $"Proxy argument '{allowed.Name}.{arg.Name}' does not exist in atlassian-mcp-tools.json.");
 
                 using var argSchema = JsonDocument.Parse(arg.SchemaJson);
                 if (argSchema.RootElement.TryGetProperty("enum", out var proxyEnum)
@@ -285,7 +278,7 @@ public sealed class AtlassianContractTest
 
         foreach (var toolName in JiraGateway.AllowedTools)
         {
-            Assert.True(snapshot.TryGetValue(toolName, out var snap), $"Gateway tool '{toolName}' missing from tools.json.");
+            Assert.True(snapshot.TryGetValue(toolName, out var snap), $"Gateway tool '{toolName}' missing from atlassian-mcp-tools.json.");
             Assert.True(snap.ReadOnlyHint == true, $"Gateway tool '{toolName}' must have readOnlyHint=true in snapshot.");
             Assert.NotEqual(true, snap.DestructiveHint);
         }
@@ -308,7 +301,7 @@ public sealed class AtlassianContractTest
             var properties = snap.InputSchema.GetProperty("properties");
             foreach (var arg in args)
             {
-                Assert.True(properties.TryGetProperty(arg, out _), $"Direct call argument '{tool}.{arg}' missing from tools.json.");
+                Assert.True(properties.TryGetProperty(arg, out _), $"Direct call argument '{tool}.{arg}' missing from atlassian-mcp-tools.json.");
             }
 
             if (snap.InputSchema.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.Array)
@@ -468,7 +461,7 @@ public sealed class AtlassianContractTest
         {
             var report = diff.FormatReport();
             output?.WriteLine(report);
-            Assert.Fail("Atlassian MCP tool surface drifted from docs/poc/atlassian-mcp/tools.json:\n" + report);
+            Assert.Fail("Atlassian MCP tool surface drifted from tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json:\n" + report);
         }
     }
 
