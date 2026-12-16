@@ -5,7 +5,6 @@ import {
   ChevronUp,
   CircleDot,
   CloudUpload,
-  Code2,
   Cpu,
   GitCommitHorizontal,
   Hand,
@@ -35,7 +34,6 @@ const PROVIDER_MAP: Record<string, ProviderMeta> = {
   claudeCode: { label: 'Claude', icon: Bot },
   codex: { label: 'Codex', icon: Terminal },
   geminiCli: { label: 'Gemini CLI', icon: Cpu },
-  openCode: { label: 'OpenCode', icon: Code2 },
 }
 
 const REASON_LABEL: Record<string, string> = {

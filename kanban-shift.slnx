@@ -7,6 +7,5 @@
     <Project Path="tests/FakeAgents/Claude/FakeClaude.csproj" />
     <Project Path="tests/FakeAgents/Codex/FakeCodex.csproj" />
     <Project Path="tests/FakeAgents/Gemini/FakeGemini.csproj" />
-    <Project Path="tests/FakeAgents/OpenCode/FakeOpenCode.csproj" />
   </Folder>
 </Solution>

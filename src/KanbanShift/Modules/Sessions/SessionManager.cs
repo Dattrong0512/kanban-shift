@@ -1516,13 +1516,11 @@ internal sealed partial class SessionManager(
 
     internal static string StopDetailFor(ProviderKind kind, string code)
     {
-        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        if (kind == ProviderKind.GeminiCli)
         {
             return code switch
             {
-                "auth_expired" => kind == ProviderKind.GeminiCli
-                    ? "Gemini CLI sign-in expired. Re-authenticate using the official gemini CLI in your terminal inside KanbanShift's isolated provider home (GEMINI_CLI_HOME), then send a message to continue."
-                    : "OpenCode sign-in expired. Re-authenticate using the official opencode CLI in your terminal inside KanbanShift's isolated provider home (XDG_CONFIG_HOME / XDG_DATA_HOME), then send a message to continue.",
+                "auth_expired" => "Gemini CLI sign-in expired. Re-authenticate using the official gemini CLI in your terminal inside KanbanShift's isolated provider home (GEMINI_CLI_HOME), then send a message to continue.",
                 "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: wait for the limit to reset, then send a message to continue.",
                 _ => "The provider refused requests from this account. Check the provider's usage policy; KanbanShift does not switch billing or retry automatically.",
             };

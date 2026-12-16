@@ -594,7 +594,7 @@ internal static partial class PermissionPolicy
 
     private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    [GeneratedRegex(@"(^|[\\\s""'=])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config\\gcloud|\.gemini)(\\|$|[\s""'])|\.git-credentials|\.netrc\b|\.npmrc\b|\.pypirc\b|\\\.claude\\\.credentials|\\\.codex\\auth\.json|\\opencode\\auth\.json|\\microsoft\\(credentials|protect|vault)\\|\\kanbanshift\\providers\\|id_(rsa|ed25519|ecdsa)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(^|[\\\s""'=])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config\\gcloud|\.gemini)(\\|$|[\s""'])|\.git-credentials|\.netrc\b|\.npmrc\b|\.pypirc\b|\\\.claude\\\.credentials|\\\.codex\\auth\.json|\\microsoft\\(credentials|protect|vault)\\|\\kanbanshift\\providers\\|id_(rsa|ed25519|ecdsa)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialPath();
 
     [GeneratedRegex(@"^\s*(cmdkey|vaultcmd)\b|get-storedcredential|credentialmanager|git\s+credential\b|security\s+find-", RegexOptions.IgnoreCase)]
