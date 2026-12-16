@@ -23,6 +23,16 @@ import {
 import { Button } from '../../components/Button'
 import { Chip, type ChipTone } from '../../components/Chip'
 import { QuotaMeter } from '../../components/QuotaMeter'
+import {
+  APPROVAL_MODES,
+  defaultApprovalModeFor,
+  listProjectApprovalModes,
+  setProjectApprovalMode,
+  supportedApprovalModesFor,
+  type ApprovalMode,
+  type ProjectApprovalModes,
+} from '../../lib/approvals'
+import { FullAccessConfirmDialog } from '../../components/FullAccessConfirmDialog'
 import { ApiError } from '../../lib/api'
 import {
   listAdditionalProviders,
@@ -40,6 +50,7 @@ import {
   resolveApproval,
   runNextSession,
   sendSessionMessage,
+  setSessionApprovalMode,
   startTicketSession,
   stopSession,
   type AgentMode,
@@ -48,6 +59,7 @@ import {
   type SessionStatus,
 } from '../../lib/sessions'
 import { columnLabel, getWorkflow, workflowAction, type Workflow } from '../../lib/workflow'
+import { ApprovalMenu } from './ApprovalMenu'
 import { CalmError } from './CalmError'
 import { ChatTimeline } from './ChatTimeline'
 import { useTicketSession } from './useTicketSession'
@@ -93,6 +105,7 @@ const CHAT_MODES: readonly { id: ChatMode; label: string }[] = [
 
 const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
 const PROVIDER_EVENTS = ['ProviderChanged'] as const
+const APPROVAL_EVENTS = ['ApprovalModesChanged'] as const
 
 /** Scroll position per session, kept while the user switches tickets or tabs (the panel remounts). */
 const scrollMemory = new Map<string, { top: number; pinned: boolean }>()
@@ -130,6 +143,22 @@ function SessionStatusBadge({ session }: { session: Session }) {
   )
 }
 
+function SessionApprovalBadge({ session }: { session: Session }) {
+  const effective: ApprovalMode = session.mode === 'write' ? (session.approvalMode ?? 'ask') : 'readOnly'
+  const meta = APPROVAL_MODES[effective] ?? APPROVAL_MODES.ask
+  const pending =
+    session.mode === 'write' && session.pendingApprovalMode && session.pendingApprovalMode !== effective ? session.pendingApprovalMode : null
+  const pendingMeta = pending ? APPROVAL_MODES[pending] : null
+  const title = pendingMeta ? `${meta.help} Next turn: ${pendingMeta.label}.` : meta.help
+
+  return (
+    <Chip tone={meta.tone} icon={meta.icon} title={title} className="text-[12px]">
+      {meta.label}
+      {pendingMeta && <span className="text-[11px] text-muted-foreground"> → {pendingMeta.label}</span>}
+    </Chip>
+  )
+}
+
 interface ActionError {
   message: string
   detail?: string | null
@@ -158,6 +187,10 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [error, setError] = useState<ActionError | null>(null)
   const [loginNotice, setLoginNotice] = useState<{ sessionId: string; text: string } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [projectApprovals, setProjectApprovals] = useState<ProjectApprovalModes | null>(null)
+  const [localApprovals, setLocalApprovals] = useState<Partial<Record<ProviderKind, ApprovalMode>>>({})
+  const [localFullAccessConfirmed, setLocalFullAccessConfirmed] = useState(false)
+  const [pendingFullAccess, setPendingFullAccess] = useState<{ provider: ProviderKind; target: 'session' | 'project' } | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const providerLoadSeq = useRef(0)
@@ -216,6 +249,28 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }, [loadWorkflow])
 
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
+
+  const loadApprovals = useCallback(() => {
+    if (!projectId) {
+      return
+    }
+
+    listProjectApprovalModes(projectId)
+      .then((res) => {
+        if (res && Array.isArray(res.providers)) {
+          setProjectApprovals(res)
+        }
+      })
+      .catch(() => {
+        // Optional when older mocks or offline tests omit this endpoint.
+      })
+  }, [projectId])
+
+  useEffect(() => {
+    loadApprovals()
+  }, [loadApprovals])
+
+  useRealtimeEvents(realtime, APPROVAL_EVENTS, projectId, loadApprovals)
 
   // Close the session/quota menu on Escape or outside click.
   useEffect(() => {
@@ -461,6 +516,99 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }
 
   const sessionFailed = session !== null && session.status === 'failed' && !active
+  const activeWriteSession = active && session !== null && session.mode === 'write'
+  const composerProvider: ProviderKind | '' = activeWriteSession
+    ? session.provider
+    : inWorkflow && mode === 'changeCode' && workflow?.codeProvider
+      ? workflow.codeProvider
+      : !active && !rework && provider
+        ? provider
+        : session?.provider ?? provider
+  const currentProjectApprovals = projectId && projectApprovals?.projectId === projectId ? projectApprovals : null
+  const supportedApprovalModes = supportedApprovalModesFor(composerProvider, currentProjectApprovals)
+  const isReadOnlyProvider = supportedApprovalModes.length === 1 && supportedApprovalModes[0] === 'readOnly'
+  const composerApprovalMode: ApprovalMode = isReadOnlyProvider
+    ? 'readOnly'
+    : activeWriteSession
+      ? (session.approvalMode ?? 'ask')
+      : currentProjectApprovals
+        ? defaultApprovalModeFor(composerProvider, currentProjectApprovals)
+        : (composerProvider ? localApprovals[composerProvider] : undefined) ?? defaultApprovalModeFor(composerProvider, null)
+  const composerPendingApproval: ApprovalMode | null = activeWriteSession ? (session.pendingApprovalMode ?? null) : null
+  const fullAccessConfirmed = currentProjectApprovals?.fullAccessConfirmed ?? localFullAccessConfirmed
+  const approvalMenuNote = isReadOnlyProvider
+    ? 'This provider only supports read-only Ask sessions.'
+    : activeWriteSession && running
+      ? 'Changes apply from the next turn without restarting the running turn.'
+      : mode === 'ask' && !activeWriteSession
+        ? 'Ask mode stays read-only; this level applies to code changes.'
+        : null
+
+  const applyApprovalSelection = async (targetProvider: ProviderKind, nextMode: ApprovalMode, target: 'session' | 'project', confirmFullAccess: boolean) => {
+    if (target === 'session' && session) {
+      const ok = await run(
+        async () => {
+          await setSessionApprovalMode(session.id, nextMode, confirmFullAccess)
+
+          if (confirmFullAccess) {
+            if (projectId) {
+              loadApprovals()
+            } else {
+              setLocalFullAccessConfirmed(true)
+            }
+          }
+        },
+        'Could not update the approval level.',
+      )
+
+      if (ok && confirmFullAccess) {
+        setLocalFullAccessConfirmed(true)
+      }
+
+      return
+    }
+
+    if (projectId) {
+      setBusy(true)
+      setError(null)
+
+      try {
+        const updated = await setProjectApprovalMode(projectId, targetProvider, nextMode, confirmFullAccess)
+        setProjectApprovals(updated)
+      } catch (e) {
+        if (e instanceof ApiError) {
+          setError({ message: e.message, detail: e.detail, code: e.code })
+        } else {
+          setError({ message: 'Could not update the approval level.' })
+        }
+      } finally {
+        setBusy(false)
+      }
+
+      return
+    }
+
+    setLocalApprovals((prev) => ({ ...prev, [targetProvider]: nextMode }))
+
+    if (confirmFullAccess) {
+      setLocalFullAccessConfirmed(true)
+    }
+  }
+
+  const handleApprovalSelect = (nextMode: ApprovalMode) => {
+    if (!composerProvider) {
+      return
+    }
+
+    const target: 'session' | 'project' = activeWriteSession && mode !== 'changeScope' ? 'session' : 'project'
+
+    if (nextMode === 'fullAccess' && !fullAccessConfirmed) {
+      setPendingFullAccess({ provider: composerProvider, target })
+      return
+    }
+
+    void applyApprovalSelection(composerProvider, nextMode, target, false)
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface">
@@ -468,6 +616,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
         <header className="flex flex-col gap-2 border-b border-border bg-surface px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
             <SessionStatusBadge session={session} />
+            <SessionApprovalBadge session={session} />
             <span className="min-w-0 truncate text-[12px] text-muted-foreground">
               {PROVIDER_NAME[session.provider]}
               {session.model && <span className="font-mono text-[12.5px]"> · {session.model}</span>}
@@ -782,6 +931,17 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
               </div>
             )}
 
+            {composerProvider && (
+              <ApprovalMenu
+                value={composerApprovalMode}
+                pendingValue={composerPendingApproval}
+                options={supportedApprovalModes}
+                disabled={busy || viewingOld}
+                note={approvalMenuNote}
+                onSelect={handleApprovalSelect}
+              />
+            )}
+
             {!active && !rework && (
               <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
                 <span>Agent</span>
@@ -850,6 +1010,21 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
           {primaryHint ?? (inWorkflow ? 'Ctrl+Enter to send · Alt+M mode' : 'Ctrl+Enter to send')}
         </p>
       </form>
+
+      <FullAccessConfirmDialog
+        open={pendingFullAccess !== null}
+        busy={busy}
+        onCancel={() => setPendingFullAccess(null)}
+        onConfirm={() => {
+          if (!pendingFullAccess) {
+            return
+          }
+
+          const { provider: targetProvider, target } = pendingFullAccess
+          setPendingFullAccess(null)
+          void applyApprovalSelection(targetProvider, 'fullAccess', target, true)
+        }}
+      />
     </div>
   )
 }
