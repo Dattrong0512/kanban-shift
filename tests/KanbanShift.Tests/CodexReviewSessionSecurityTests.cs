@@ -1,7 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Credentials;
+using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Sqlite;
@@ -590,5 +593,28 @@ public sealed class CodexReviewSessionSecurityTests
         {
             store.DeleteAll();
         }
+    }
+
+    // ================================================================ F-30
+
+    [Fact]
+    public async Task F30_failed_job_assignment_kills_unassigned_suspended_child_process()
+    {
+        await using var testDb = await TestDb.CreateAsync();
+        var redactor = new SecretRedactor();
+        var registry = new ProcessRegistry(testDb.Db, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<ProcessRegistry>.Instance);
+        var launcher = new ProcessLauncher(registry, redactor);
+        var capturedPid = 0;
+
+        var spec = new ProcessSpec("cmd.exe", ["/c", "ping -n 30 127.0.0.1 >nul"], Path.GetTempPath(), "test");
+        await Assert.ThrowsAsync<Win32Exception>(() => launcher.StartAsync(spec, (_, process) =>
+        {
+            capturedPid = process.Id;
+            Assert.True(capturedPid > 0 && ProcessInfo.IsAlive(capturedPid));
+            throw new Win32Exception(5, "Simulated AssignProcessToJobObject failure.");
+        }));
+
+        Assert.True(capturedPid > 0);
+        Assert.False(ProcessInfo.IsAlive(capturedPid), $"Suspended child PID {capturedPid} leaked after job assignment failure.");
     }
 }
