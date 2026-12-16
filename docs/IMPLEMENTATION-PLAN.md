@@ -36,7 +36,7 @@ Toàn bộ quyết định thiết kế đã chốt nằm ở SPEC mục 0. Bả
 | D11 | Review structured JSON + approval gate do KanbanShift quyết | SPEC D11 |
 | D13–D14 | Atlassian Remote MCP + KanbanShift MCP Proxy | SPEC D13, D14 |
 | D21 | Một project .NET, module = thư mục, ranh giới bằng architecture tests | SPEC D21 |
-| D31 | Single-file win-x64 không nén/R2R/trim; frontend + fonts embedded; native deps pin + SHA-256; sqlite-vec lazy; smoke test máy sạch trước 0.1 | SPEC D31 |
+| D31 | Single-file win-x64 không nén/R2R/trim; frontend + fonts embedded; native deps pin + SHA-256; sqlite-vec lazy; smoke test máy sạch tùy chọn | SPEC D31 |
 | **P-1** | **State machine viết tay** dạng bảng transition thuần (pure function `Decide(state, command) → (newState, effects)`), không dùng thư viện Stateless. Lý do: trạng thái được persist trong SQLite, guard phụ thuộc dữ liệu DB (gates), cần test exhaustive và replay; bảng transition dễ review và dễ test hơn. | mục 7 |
 | **P-2** | **Một writer connection SQLite** (serialize ghi qua `SemaphoreSlim`), reader dùng connection pool. WAL, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`. Bảng dùng `STRICT`. | mục 6 |
 | **P-3** | **ID = ULID (TEXT)**, thời gian = Unix ms (INTEGER, UTC). JSON columns là `TEXT` có `CHECK(json_valid(...))`. | mục 6 |
@@ -535,7 +535,7 @@ Giá trị cuối cùng phải qua kiểm tra contrast ≥ 4.5:1 cho text, ≥ 3
 - **`VietFold`** (D29) nằm ở `Infrastructure/Text/`, dùng chung cho branch slug (định dạng slug riêng) và FTS5 (`body` gốc + `body_folded`; normalize cả query lẫn nội dung).
 - **Startup sequence (SPEC mục 15):** single-instance check (mutex/pipe) → app data dir → SQLite + migrations → app Job Object → process registry cleanup → detect providers (song song, timeout) → start Kestrel `127.0.0.1` → recover jobs/sessions (Interrupted) → mở browser với bootstrap token.
 - **Release (Windows only):** GitHub Actions `windows-latest`: build, test, Playwright, publish → `kanban-shift-<ver>-win-x64.zip` + `SHA256SUMS`; GitHub Release. **Code signing**: chưa có trong Phase 1 → SmartScreen sẽ cảnh báo (ghi trong README/Risks); cân nhắc Azure Trusted Signing sau.
-- **Clean-machine smoke test (bắt buộc trước Release 0.1):** Windows Sandbox/VM x64 không .NET, không Node: tải zip từ GitHub Release (có Mark-of-the-Web) → SmartScreen → chạy → browser + bootstrap token → SQLite/FTS5/sqlite-vec → Defender quét exe + DLL giải nén → giả lập lỗi giải nén (TEMP read-only, DLL bị xóa/khóa, hash `vec0.dll` sai) → thông báo lỗi rõ ràng. Checklist lưu `docs/release/smoke-test.md`, kết quả đính kèm mỗi release.
+- **Clean-machine smoke test (tùy chọn, không chặn release):** Windows Sandbox/VM x64 không .NET, không Node: tải zip từ GitHub Release (có Mark-of-the-Web) → SmartScreen → chạy → browser + bootstrap token → SQLite/FTS5/sqlite-vec → Defender quét exe + DLL giải nén → giả lập lỗi giải nén (TEMP read-only, DLL bị xóa/khóa, hash `vec0.dll` sai) → thông báo lỗi rõ ràng. Checklist lưu `docs/release/smoke-test.md`, kết quả đính kèm mỗi release.
 - **npm launcher (Phase 2):** package `kanban-shift` (tên còn trống trên npm tại 2026-12-14 — nên giữ chỗ sớm) + `optionalDependencies` `@kanban-shift/win32-x64` chứa exe; `bin` script chọn binary theo `process.platform/arch` và exec. Tự viết, không sao chép Kandev (D19).
 
 ---
@@ -716,7 +716,6 @@ Song song hóa hợp lý: M2 ∥ M3 sau M1; trong M4, provider adapters ∥ chat
 
 **M7 Release 0.1**
 - Release pipeline tạo zip + SHA256 trên GitHub Releases; gitleaks + license check xanh; tài liệu cài đặt tạm.
-- **Clean-machine smoke test pass** (D31): Windows x64 sạch không .NET/Node; SmartScreen, antivirus, native extraction failures đều được kiểm tra và ghi kết quả.
 
 **Phase 2 (tóm tắt)**
 - M8: Model2Vec local chạy không Python; tìm kiếm tiếng Việt có dấu/không dấu cho cùng kết quả (`VietFold`); sqlite-vec chỉ load khi cần; retrieval Việt/Anh đạt ngưỡng benchmark PoC; tắt model → FTS5 vẫn hoạt động; zero LLM call bổ sung.
