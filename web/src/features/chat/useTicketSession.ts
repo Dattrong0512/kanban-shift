@@ -17,8 +17,8 @@ export interface TicketSession {
 /**
  * The ticket's latest agent session: REST snapshot + live `SessionEvent`s from the ticket group, applied in seq order.
  * A seq gap (or a reconnect) replays `afterSeq`; when the server's buffer no longer covers it, the snapshot is reloaded.
+ * `pinnedSessionId` shows that session instead of following the latest one.
  */
-/** `pinnedSessionId` shows that session instead of following the latest one. */
 export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSessionId: string | null = null): TicketSession {
   const [chat, setChat] = useState<ChatState | null>(null)
   const [sessions, setSessions] = useState<Session[]>([])

@@ -12,8 +12,8 @@ public sealed record ProviderInstallation(ProviderKind Kind, string DisplayName,
     string InstallHint);
 
 /// <summary>
-/// Public facade of the Providers module. M1/M2: install detection only (`--version`).
-/// Login status, profiles and sessions arrive with M4 — never by reading the CLIs' credential files (D5).
+/// Public facade of the Providers module for CLI install detection (`--version`).
+/// Login status, profiles and sessions live in <see cref="IProviderRegistry"/> and never read the CLIs' credential files (D5).
 /// </summary>
 public sealed partial class ProvidersFacade
 {
