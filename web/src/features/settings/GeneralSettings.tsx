@@ -167,7 +167,7 @@ export function GeneralSettings({
                               type="button"
                               disabled={removing}
                               onClick={() => void confirmRemove(p.id)}
-                              className="inline-flex h-8 cursor-pointer items-center rounded-pill bg-danger px-3 text-[13px] font-medium text-white transition-opacity duration-150 ease-out hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex h-9 cursor-pointer items-center rounded-pill border border-danger bg-card px-4 text-[14px] font-medium text-danger shadow-card transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               Remove
                             </button>
