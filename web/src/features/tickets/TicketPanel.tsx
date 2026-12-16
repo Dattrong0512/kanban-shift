@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, CircleDot, ExternalLink, Loader2, MinusCircle, PencilLine, PlusCircle, RefreshCw, Trash2, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleDot, ExternalLink, Loader2, MinusCircle, PencilLine, PlusCircle, RefreshCw, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { ApiError } from '../../lib/api'
 import { getTicket, getTicketComments, refreshTicket, removeTicket, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
@@ -26,6 +26,7 @@ interface Props {
 export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props) {
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [reauthRequired, setReauthRequired] = useState(false)
   const [busy, setBusy] = useState<'refresh' | 'remove' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -34,6 +35,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
       .then((t) => {
         setTicket(t)
         setError(null)
+        setReauthRequired(false)
       })
       .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the ticket.'))
   }, [ticketId])
@@ -48,12 +50,17 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
     setBusy('refresh')
     setNotice(null)
     setError(null)
+    setReauthRequired(false)
 
     try {
       const r = await refreshTicket(ticketId)
       setNotice(r.outcome === 'updated' ? `Jira changed: version ${r.version} created.` : 'Already up to date with Jira.')
       load()
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'reauth_required') {
+        setReauthRequired(true)
+      }
+
       setError(e instanceof ApiError ? e.message : 'Refresh failed.')
     } finally {
       setBusy(null)
@@ -145,8 +152,15 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
           </p>
         )}
         {error && (
-          <p role="alert" className="flex items-center gap-1 text-[12px] text-danger">
-            <XCircle aria-hidden="true" className="size-3.5" /> {error}
+          <p role="alert" className={`flex items-center gap-1 text-[12px] ${reauthRequired ? 'text-warning' : 'text-danger'}`}>
+            {reauthRequired ? (
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+            ) : (
+              <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+            )}
+            <span>
+              {reauthRequired ? `Reconnect required — ${error}` : error}
+            </span>
           </p>
         )}
       </header>
