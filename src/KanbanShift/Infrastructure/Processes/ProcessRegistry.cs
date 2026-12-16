@@ -48,6 +48,8 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
                 now = time.GetUtcNow().ToUnixTimeMilliseconds()
             }, tx));
 
+    internal Func<System.Diagnostics.Process, CancellationToken, Task>? TerminateOrphanAsync { get; set; }
+
     public async Task<IReadOnlyList<OrphanDecision>> RecoverAsync(CancellationToken ct = default)
     {
         List<(string Id, long Pid, long StartTicks, string Kind)> rows;
@@ -61,7 +63,8 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
         foreach (var (id, pid64, startTicks, kind) in rows)
         {
             var pid = (int)pid64;
-            string status, decision;
+            string? status = null;
+            string decision;
             try
             {
                 // Pin the kernel process handle BEFORE validating creation time so Windows cannot reuse the PID in between (D9).
@@ -79,32 +82,63 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
                 }
                 else
                 {
-                    p.Kill(entireProcessTree: true);
-                    await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                    if (TerminateOrphanAsync is { } terminate)
+                    {
+                        await terminate(p, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        p.Kill(entireProcessTree: true);
+                        await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                    }
+
                     status = "orphan_killed";
                     decision = "killed";
                 }
             }
-            catch (Win32Exception)
+            catch (Win32Exception ex)
             {
-                // Access denied on an unrelated process reusing the PID: verify read-only and never kill.
+                // Access denied: probe read-only to distinguish PID reuse / gone from an unkillable still-matching orphan.
                 var probed = ProcessInfo.CreationTimeUtcTicks(pid);
-                status = "gone";
-                decision = probed is not null && probed.Value != startTicks ? "pid-reused-not-killed" : "gone";
+                if (probed is null)
+                {
+                    status = "gone";
+                    decision = "gone";
+                }
+                else if (probed.Value != startTicks)
+                {
+                    status = "gone";
+                    decision = "pid-reused-not-killed";
+                }
+                else
+                {
+                    decision = "kill-failed";
+                    logger.LogWarning(ex, "Could not terminate orphan {Kind} process {Pid}; keeping registry row active for retry.", kind, pid);
+                }
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or TimeoutException)
+            catch (TimeoutException)
+            {
+                decision = "kill-timeout";
+                logger.LogWarning("Timed out waiting for orphan {Kind} process {Pid} to exit; keeping registry row active for retry.", kind, pid);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
                 status = "gone";
                 decision = "gone";
             }
 
-            await MarkEndedAsync(id, status, null).ConfigureAwait(false);
+            if (status is not null)
+            {
+                await MarkEndedAsync(id, status, null).ConfigureAwait(false);
+            }
+
             decisions.Add(new OrphanDecision(id, pid, kind, decision));
             if (decision == "killed")
             {
                 logger.LogWarning("Killed orphan {Kind} process {Pid} left by a previous run.", kind, pid);
             }
         }
+
         return decisions;
     }
 }
