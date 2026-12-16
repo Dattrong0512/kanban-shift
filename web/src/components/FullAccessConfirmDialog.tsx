@@ -116,10 +116,12 @@ export function FullAccessConfirmDialog({ open, projectName = null, busy = false
                 In Full access, the agent can edit files and run shell commands inside the ticket workspace without prompting for approval on each step.
               </p>
               <p>
-                KanbanShift still blocks <span className="font-mono text-[12px] text-foreground">git commit</span>,{' '}
+                Direct CLI deny rules and workspace sandbox boundaries still block{' '}
+                <span className="font-mono text-[12px] text-foreground">git commit</span>,{' '}
                 <span className="font-mono text-[12px] text-foreground">git push</span>,{' '}
+                <span className="font-mono text-[12px] text-foreground">git merge</span>,{' '}
                 <span className="font-mono text-[12px] text-foreground">git reset --hard</span>, branch changes, credential stores, and writes outside the
-                ticket workspace.
+                ticket workspace. Use Ask every time or Auto-approve edits for host-level approval checks on wrapped shell commands.
               </p>
             </div>
           </div>

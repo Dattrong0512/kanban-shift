@@ -62,7 +62,7 @@ The dashboard opens in your browser on `127.0.0.1`. Run `kanban-shift doctor` if
 **Agents**
 - Streaming chat per ticket in three modes: Ask, Change code and Change scope.
 - Three approval levels for Claude Code and Codex: Ask every time, Auto-approve edits, or Full access inside the ticket workspace (Gemini CLI stays Read only).
-- `git commit`, `git push` and `git reset --hard` are blocked for agents at every level.
+- `git commit`, `git push`, `git merge` and `git reset --hard` are blocked for agents via direct CLI deny rules and, in host-approved modes (`Ask every time`, `Auto-approve edits`), host policy checks (see [docs/cli-compatibility.md](docs/cli-compatibility.md#approval-modes-and-d15-two-layer-enforcement) for per-CLI enforcement details).
 
 **Jira**
 - Connect with OAuth or an API token, import with JQL, and track acceptance criteria between versions.
