@@ -12,19 +12,30 @@ export interface GitStatusState {
   setStatus: (s: WorkingTreeStatus) => void
 }
 
+interface GitStatusSnapshot {
+  projectId: string | null
+  ticketId: string | undefined
+  status: WorkingTreeStatus | null
+  error: string | null
+}
+
 /** Working-tree status of the current project, refreshed on demand and whenever the watcher reports a change. */
 export function useGitStatus(projectId: string | null, rt: Realtime | null, ticketId?: string): GitStatusState {
-  const [status, setStatusState] = useState<WorkingTreeStatus | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<GitStatusSnapshot>({
+    projectId: null,
+    ticketId: undefined,
+    status: null,
+    error: null,
+  })
   const [version, setVersion] = useState(0)
   const latest = useRef(0)
 
   const refresh = useCallback(() => {
+    const request = ++latest.current
+
     if (!projectId) {
       return
     }
-
-    const request = ++latest.current
 
     gitStatus(projectId, ticketId)
       .then((s) => {
@@ -32,8 +43,7 @@ export function useGitStatus(projectId: string | null, rt: Realtime | null, tick
           return
         }
 
-        setStatusState(s)
-        setError(null)
+        setSnapshot({ projectId, ticketId, status: s, error: null })
         setVersion((v) => v + 1)
       })
       .catch((e: unknown) => {
@@ -41,7 +51,13 @@ export function useGitStatus(projectId: string | null, rt: Realtime | null, tick
           return
         }
 
-        setError(apiErrorMessage(e, 'Could not read the Git status.'))
+        const message = apiErrorMessage(e, 'Could not read the Git status.')
+        setSnapshot((prev) => ({
+          projectId,
+          ticketId,
+          status: prev.projectId === projectId && prev.ticketId === ticketId ? prev.status : null,
+          error: message,
+        }))
       })
   }, [projectId, ticketId])
 
@@ -51,10 +67,24 @@ export function useGitStatus(projectId: string | null, rt: Realtime | null, tick
 
   useGitChanged(rt, projectId, refresh)
 
-  const setStatus = useCallback((s: WorkingTreeStatus) => {
-    setStatusState(s)
-    setVersion((v) => v + 1)
-  }, [])
+  const setStatus = useCallback(
+    (s: WorkingTreeStatus) => {
+      if (!projectId) {
+        return
+      }
 
-  return { status: projectId ? status : null, error, version, refresh, setStatus }
+      setSnapshot({ projectId, ticketId, status: s, error: null })
+      setVersion((v) => v + 1)
+    },
+    [projectId, ticketId],
+  )
+
+  const matches = projectId !== null && snapshot.projectId === projectId && snapshot.ticketId === ticketId
+  return {
+    status: matches ? snapshot.status : null,
+    error: matches ? snapshot.error : null,
+    version,
+    refresh,
+    setStatus,
+  }
 }
