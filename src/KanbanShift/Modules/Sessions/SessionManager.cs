@@ -235,7 +235,7 @@ internal sealed partial class SessionManager(
             throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
         }
 
-        var text = ValidateText(request.Text);
+        var text = redactor.Redact(ValidateText(request.Text));
         var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
                      ?? throw new SessionException("not_found", "Ticket not found.");
         var workspace = request.WorkspacePath;
@@ -366,7 +366,7 @@ internal sealed partial class SessionManager(
                     {
                         sessionId,
                     }, cancellationToken: ct)).ConfigureAwait(false))
-                .Select(m => new SessionMessageDto(m.Id, m.Seq_First, m.Seq_Last, m.Role, m.Content, m.Status, m.Created_At, m.Completed_At))
+                .Select(m => new SessionMessageDto(m.Id, m.Seq_First, m.Seq_Last, m.Role, redactor.Redact(m.Content), m.Status, m.Created_At, m.Completed_At))
                 .ToList();
             var events = (await c.QueryAsync<EventRow>(new CommandDefinition(
                     "SELECT seq, type, payload_json, at FROM session_events WHERE session_id = @sessionId ORDER BY seq", new
@@ -462,7 +462,7 @@ internal sealed partial class SessionManager(
 
     public async Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default)
     {
-        text = ValidateText(text);
+        text = redactor.Redact(ValidateText(text));
         var pump = false;
         var gate = Gate(sessionId);
         await gate.WaitAsync(ct).ConfigureAwait(false);
