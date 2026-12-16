@@ -401,100 +401,122 @@ internal sealed partial class WorkflowEngine(
         return value;
     }
 
+    private sealed class AbortDecisionException : Exception;
+
     /// <summary>
-    /// Runs one command: decide, persist (state + transition + event, plus <paramref name="before"/> in the same transaction), then
-    /// run the effects in the background. Rejections throw <see cref="WorkflowException"/>; ignored commands change nothing.
+    /// Runs one command: decide, persist (state + transition + event, plus <paramref name="before"/> and <paramref name="afterDecide"/>
+    /// in the same transaction), then run the effects in the background. Rejections throw <see cref="WorkflowException"/>; ignored commands
+    /// change nothing.
     /// </summary>
     internal async Task<Decision> ExecuteAsync(string ticketId, WorkflowCommand command, string cause, string actor,
-        Func<SqliteConnection, SqliteTransaction, Row, Task>? before, CancellationToken ct, (string ProjectId, int TicketVersion)? ensureRow = null)
+        Func<SqliteConnection, SqliteTransaction, Row, Task>? before, CancellationToken ct, (string ProjectId, int TicketVersion)? ensureRow = null,
+        Func<SqliteConnection, SqliteTransaction, Row, Decision, Task<bool>>? afterDecide = null)
     {
         var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct).ConfigureAwait(false);
         Decision decision;
+        WorkflowState? loadedState = null;
         try
         {
             var ticketVersion = ensureRow?.TicketVersion ?? (await tickets.GetAsync(ticketId, ct).ConfigureAwait(false))?.Version;
-            decision = await db.WriteAsync(async (c, tx) =>
+            try
             {
-                if (ensureRow is { } e)
+                decision = await db.WriteAsync(async (c, tx) =>
                 {
-                    await c.ExecuteAsync(new CommandDefinition(
-                        """
-                        INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, revision, updated_at)
-                        VALUES (@ticketId, @project, 'backlog', 'idle', 1, @now) ON CONFLICT(ticket_id) DO NOTHING
-                        """, new
+                    if (ensureRow is { } e)
+                    {
+                        await c.ExecuteAsync(new CommandDefinition(
+                            """
+                            INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, revision, updated_at)
+                            VALUES (@ticketId, @project, 'backlog', 'idle', 1, @now) ON CONFLICT(ticket_id) DO NOTHING
+                            """, new
+                            {
+                                ticketId,
+                                project = e.ProjectId,
+                                now = Now(),
+                            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    }
+
+                    var row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition($"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId",
+                        new
                         {
                             ticketId,
-                            project = e.ProjectId,
-                            now = Now(),
-                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                }
-
-                var row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition($"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId",
-                    new
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false)
+                              ?? throw new WorkflowException("not_started", "This ticket has not been started.");
+                    var state = row.State;
+                    loadedState = state;
+                    if (before is not null)
                     {
-                        ticketId,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false)
-                          ?? throw new WorkflowException("not_started", "This ticket has not been started.");
-                var state = row.State;
-                if (before is not null)
-                {
-                    await before(c, tx, row).ConfigureAwait(false);
-                }
-
-                var hasAc = await HasConfirmedAcAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
-                var hasApprovedPlan = await HasApprovedPlanAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
-                var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits, hasApprovedPlan));
-                if (d.Error is not null)
-                {
-                    throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
-                }
-
-                if (!d.Changed && d.Effects.Count == 0)
-                {
-                    return d;
-                }
-
-                foreach (var effect in d.Effects)
-                {
-                    switch (effect)
-                    {
-                        case StopStepEffect stop:
-                            await c.ExecuteAsync(new CommandDefinition(
-                                "UPDATE step_runs SET status = @status, ended_at = @now WHERE ticket_id = @ticketId AND status = 'running'", new
-                                {
-                                    ticketId,
-                                    status = stop.Status,
-                                    now = Now(),
-                                }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                            break;
-                        case InvalidateResultsEffect:
-                            await c.ExecuteAsync(new CommandDefinition(
-                                "UPDATE review_results SET effective = 'stale' WHERE ticket_id = @ticketId AND kind = 'code' AND effective = 'passed'", new
-                                {
-                                    ticketId,
-                                }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                            await c.ExecuteAsync(new CommandDefinition(
-                                "UPDATE test_results SET status = 'stale' WHERE ticket_id = @ticketId AND status = 'passed'", new
-                                {
-                                    ticketId,
-                                }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                            break;
-                        default:
-                            break;
+                        await before(c, tx, row).ConfigureAwait(false);
                     }
-                }
 
-                await SaveAsync(c, tx, row, state, d.State, cause, actor, ct).ConfigureAwait(false);
-                return d;
-            }, ct).ConfigureAwait(false);
+                    var hasAc = await HasConfirmedAcAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
+                    var hasApprovedPlan = await HasApprovedPlanAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
+                    var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits, hasApprovedPlan));
+                    if (d.Error is not null)
+                    {
+                        throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
+                    }
+
+                    if (!d.Changed && d.Effects.Count == 0)
+                    {
+                        return d;
+                    }
+
+                    if (afterDecide is not null && !await afterDecide(c, tx, row, d).ConfigureAwait(false))
+                    {
+                        throw new AbortDecisionException();
+                    }
+
+                    foreach (var effect in d.Effects)
+                    {
+                        switch (effect)
+                        {
+                            case StopStepEffect stop:
+                                await c.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE step_runs SET status = @status, ended_at = @now WHERE ticket_id = @ticketId AND status = 'running'", new
+                                    {
+                                        ticketId,
+                                        status = stop.Status,
+                                        now = Now(),
+                                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                break;
+                            case InvalidateResultsEffect:
+                                await c.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE review_results SET effective = 'stale' WHERE ticket_id = @ticketId AND kind = 'code' AND effective = 'passed'", new
+                                    {
+                                        ticketId,
+                                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                await c.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE test_results SET status = 'stale' WHERE ticket_id = @ticketId AND status = 'passed'", new
+                                    {
+                                        ticketId,
+                                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                break;
+                            default:
+                                break;
+                        }
+                    }
+
+                    await SaveAsync(c, tx, row, state, d.State, cause, actor, ct).ConfigureAwait(false);
+                    return d;
+                }, ct).ConfigureAwait(false);
+            }
+            catch (AbortDecisionException)
+            {
+                return Decision.Ignore(loadedState ?? WorkflowState.New);
+            }
         }
         finally
         {
             gate.Release();
         }
 
-        outbox.Notify();
+        if (decision.Changed || decision.Effects.Count > 0)
+        {
+            outbox.Notify();
+        }
+
         if (decision.Effects.Count > 0)
         {
             var revision = decision.State.Revision;
