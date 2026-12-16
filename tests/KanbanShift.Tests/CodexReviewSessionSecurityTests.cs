@@ -786,4 +786,51 @@ public sealed class CodexReviewSessionSecurityTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{eligible}/stop");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{holder}/stop");
     }
+
+    // ================================================================ F-12
+
+    [Fact]
+    public async Task F12_failed_send_keeps_message_queued_fails_session_and_releases_lease_and_slot()
+    {
+        await using var env = await SessionsTests.SetupAsync(
+            options: new SessionOptions
+            {
+                MaxConcurrent = 1,
+                MaxPerSubscriptionProvider = 1,
+            },
+            tickets: 2);
+
+        var failedId = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "codex",
+            mode = "write",
+            approvalMode = "ask",
+            text = "[fail-turn-start] Trigger send failure",
+        })).GetProperty("id").GetString()!;
+
+        var failed = await WaitSessionAsync(env, failedId, d => SessionStatusOf(d) == "failed", "session failed after SendAsync rejection");
+        Assert.Equal("agent_error", failed.GetProperty("session").GetProperty("statusCode").GetString());
+        Assert.Contains(SessionEvents(failed, "error"), e => e.GetProperty("data").GetProperty("code").GetString() == "agent_error");
+
+        // Undelivered user message must stay queued, never marked complete.
+        var userMessage = Assert.Single(SessionMessages(failed, "user"));
+        Assert.Equal("queued", userMessage.GetProperty("status").GetString());
+
+        // Concurrency slot (MaxConcurrent = 1) and workspace writer lease must both be released so a second write session starts cleanly.
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+        Assert.Null(await leases.HolderAsync(env.Repo.Path));
+
+        var secondId = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/sessions", new
+        {
+            provider = "codex",
+            mode = "write",
+            approvalMode = "ask",
+            text = "Succeed after lease and slot release",
+        })).GetProperty("id").GetString()!;
+        var second = await WaitSessionAsync(env, secondId, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(),
+            "second write session succeeded after failure cleanup");
+        Assert.Equal("idle", SessionStatusOf(second));
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{secondId}/stop");
+    }
 }
