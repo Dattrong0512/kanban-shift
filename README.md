@@ -27,8 +27,8 @@ actually tested. KanbanShift puts a workflow around the agent:
 - **Plan before code.** The agent explains the ticket, writes a plan and passes Plan Review before touching code.
   Missing acceptance criteria, review questions and Jira requirement updates pause for your decision, and edits
   follow your chosen approval level (default: Ask every time).
-- **Done means verified.** A ticket reaches Done only when tests pass, the review approves and the code still matches
-  what was reviewed.
+- **Done means verified.** A ticket reaches Done only when required verification checks pass, the review approves and
+  the code still matches what was reviewed.
 - **Your agent, your account.** KanbanShift runs the Claude Code or Codex CLI you have signed in to. No cloud
   backend, no proxying of your credentials.
 
