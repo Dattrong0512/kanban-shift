@@ -326,11 +326,19 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
-        SessionDto session;
+        // F-15: pre-allocate and persist session_id BEFORE StartAsync pumps the queue so immediate launch failures are never dropped.
+        var sessionId = Ulid.NewUlid(time.GetUtcNow());
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = @session WHERE id = @id", new
+        {
+            id = runId,
+            session = sessionId,
+        }, tx))).ConfigureAwait(false);
+
         try
         {
-            session = await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile)
+            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile)
             {
+                SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
                 SystemPrompt = brief,
                 OutputJsonSchema = spec.Schema,
@@ -339,16 +347,14 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
         catch (SessionException ex)
         {
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = NULL WHERE id = @id", new
+            {
+                id = runId,
+            }, tx))).ConfigureAwait(false);
             var reason = ex.Code == "ticket_busy" ? WorkflowReasons.TicketBusy : WorkflowReasons.ProviderUnavailable;
             await CompleteAsync(ticketId, step, revision, runId, new StepOutcome(OutcomeKind.Blocked, reason, ex.Message)).ConfigureAwait(false);
             return;
         }
-
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = @session WHERE id = @id", new
-        {
-            id = runId,
-            session = session.Id,
-        }, tx))).ConfigureAwait(false);
     }
 
     /// <summary>Verifies the workspace belongs to the project's Git repository and still has the ticket's branch checked out.</summary>

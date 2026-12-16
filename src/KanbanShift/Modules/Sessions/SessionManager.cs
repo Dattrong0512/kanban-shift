@@ -258,7 +258,7 @@ internal sealed partial class SessionManager(
 
         var prompt = request.SystemPrompt ?? DefaultBrief(ticket);
         var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, request, caps, ct).ConfigureAwait(false);
-        var id = Ulid.NewUlid(time.GetUtcNow());
+        var id = string.IsNullOrWhiteSpace(request.SessionId) ? Ulid.NewUlid(time.GetUtcNow()) : request.SessionId;
         var now = Now();
         try
         {
