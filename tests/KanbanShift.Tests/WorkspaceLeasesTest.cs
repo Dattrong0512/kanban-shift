@@ -1,5 +1,4 @@
 using Dapper;
-using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Sessions;
 
 namespace KanbanShift.Tests;

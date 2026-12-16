@@ -336,7 +336,7 @@ public sealed class AtlassianContractTest
         await ctx.ConnectAsync();
         var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
         var access = proxy.Grant("contract-session", "p-contract", null);
-        await using var client = await McpProxyTests.ConnectAgentAsync(ctx, access);
+        await using var client = await McpProxyTests.ConnectAgentAsync(access);
 
         var advertised = (await client.ListToolsAsync()).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         ctx.Fake.Calls.Clear();
