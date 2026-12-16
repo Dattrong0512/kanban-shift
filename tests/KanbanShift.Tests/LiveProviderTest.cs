@@ -13,22 +13,43 @@ public sealed class LiveProviderTest
         var selected = Environment.GetEnvironmentVariable("KANBANSHIFT_LIVE");
         if (string.IsNullOrEmpty(selected) || Environment.GetEnvironmentVariable("CI") == "true")
         {
-            Assert.Skip("Opt in with KANBANSHIFT_LIVE=claudeCode or codex outside CI.");
+            Assert.Skip("Opt in with KANBANSHIFT_LIVE=claudeCode, codex, gemini or opencode outside CI.");
         }
 
-        Assert.True(ProviderCatalog.TryParse(selected, out var kind));
+        ProviderKind kind;
+        if (!ProviderCatalog.TryParse(selected, out kind) && !AdditionalCli.TryParseKind(selected, out kind))
+        {
+            Assert.Fail($"Unknown KANBANSHIFT_LIVE provider: {selected}");
+            return;
+        }
+
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var ct = timeout.Token;
         using var repo = await GitTestRepo.CreateAsync(false);
         await using var host = await HostFixture.StartAsync();
         var services = host.App.Services;
+        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        {
+            var checkedAll = await services.GetRequiredService<AdditionalCli>().CheckAsync(ct);
+            var readiness = checkedAll.Single(c => c.Kind == kind);
+            if (!readiness.Installed)
+            {
+                Assert.Skip($"{readiness.Name} is not installed on PATH.");
+            }
+
+            Assert.True(readiness.ReadyForAsk, $"{readiness.Name} is blocked: {readiness.BlockedReason}");
+        }
+
         var profile = await services.GetRequiredService<IProviderRegistry>().ResolveAsync(kind, null, ct);
         Assert.Equal(ProfileAuthMode.Subscription, profile.AuthMode);
         if (kind == ProviderKind.Codex)
         {
             var home = ProviderCatalog.CodexHome(AppPaths.Default());
             Assert.True(Directory.Exists(home), "Sign in to the KanbanShift Codex home first.");
-            profile = profile with { CodexHome = home };
+            profile = profile with
+            {
+                CodexHome = home,
+            };
         }
 
         var spec = new AgentSessionSpec(Guid.NewGuid().ToString(), repo.Path, AgentMode.Ask, profile, profile.Model, null, null, null, null, null);
