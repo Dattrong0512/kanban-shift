@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers.Codex;
 using KanbanShift.Modules.Providers.Contracts;
@@ -509,7 +510,7 @@ internal sealed class CodexAgent : IAgentSession
             return;
         }
 
-        var requestId = "codex-" + id.ToJsonString().Trim('"');
+        var requestId = "codex-" + Ulid.NewUlid(DateTimeOffset.UtcNow);
         lock (_approvalIds)
         {
             _approvalIds[requestId] = id.DeepClone();
