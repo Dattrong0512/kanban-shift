@@ -424,4 +424,53 @@ public sealed class HeadlessProvidersTest
         await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
         await checkSeen.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
     }
+
+    [Theory]
+    [InlineData("geminiCli")]
+    [InlineData("openCode")]
+    public async Task Auth_expired_and_concurrent_stop_never_hang_or_leak_private_files(string provider)
+    {
+        await using var env = await SetupAsync(tickets: 1);
+        var isGemini = provider == "geminiCli";
+        var fake = isGemini ? env.Gemini : env.OpenCode;
+        var configKey = isGemini ? "geminiSettingsPath" : "opencodeConfigPath";
+        var seenConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Rapid auth_expired / rate_limited failures exercise DisposeAsync racing ReadTurnAsync process exit.
+        string[] directives = ["[auth-expired]", "[rate-limited]", "[auth-expired]", "[rate-limited]", "[auth-expired]"];
+        for (var i = 0; i < directives.Length; i++)
+        {
+            var id = (await StartAsync(env, provider, $"Race check {i} {directives[i]}")).GetProperty("id").GetString()!;
+            var detail = await WaitAsync(env, id, d => Status(d) == "failed", $"rapid failure {i}");
+            var expectedCode = directives[i] == "[auth-expired]" ? "auth_expired" : "rate_limited";
+            Assert.Equal(expectedCode, detail.GetProperty("session").GetProperty("statusCode").GetString());
+        }
+
+        // Concurrent interrupt and stop during an active slow turn must also finish cleanly without hanging.
+        var slowId = (await StartAsync(env, provider, "[slow] concurrent stop race")).GetProperty("id").GetString()!;
+        await WaitAsync(env, slowId, d => Status(d) == "running", "slow session running");
+        var interruptTask = env.Ctx.SendAsync(HttpMethod.Post, $"/api/sessions/{slowId}/interrupt");
+        var stopTask = env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{slowId}/stop");
+        await Task.WhenAll(interruptTask, stopTask);
+        using var interruptRes = await interruptTask;
+        await WaitAsync(env, slowId, d => Status(d) == "cancelled", "concurrent stop cancelled");
+
+        // Follow-up session confirms neither the ticket lock nor the subscription slot leaked.
+        var followUp = (await StartAsync(env, provider, "Still usable")).GetProperty("id").GetString()!;
+        var okDetail = await WaitAsync(env, followUp, d => Status(d) == "idle" && Assistant(d).Any(), "follow-up after races");
+        Assert.Contains(Assistant(okDetail), m => m.Contains("Echo: Still usable", StringComparison.Ordinal));
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{followUp}/stop");
+        await WaitAsync(env, followUp, d => Status(d) == "cancelled", "follow-up stopped");
+
+        foreach (var entry in fake.Log())
+        {
+            if (entry[configKey]?.GetValue<string>() is { Length: > 0 } path)
+            {
+                seenConfigs.Add(path);
+            }
+        }
+
+        Assert.NotEmpty(seenConfigs);
+        Assert.All(seenConfigs, path => Assert.False(File.Exists(path), $"private config leaked on disk: {path}"));
+    }
 }
