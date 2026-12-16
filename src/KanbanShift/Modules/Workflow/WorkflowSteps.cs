@@ -183,8 +183,18 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var runId = Ulid.NewUlid(time.GetUtcNow());
         try
         {
-            await db.WriteAsync(async (c, tx) =>
+            var started = await db.WriteAsync(async (c, tx) =>
             {
+                // Preparing a brief or waiting for a lease can outlive cancellation or recovery.
+                // Check the workflow in the same writer transaction that records this attempt.
+                if (!await c.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                    SELECT EXISTS(SELECT 1 FROM ticket_workflow
+                        WHERE ticket_id=@ticketId AND revision=@revision AND col=@step AND substate='running')
+                    """, new { ticketId, revision, step = ColumnDb(step) }, tx)).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
                 var attempt = await c.ExecuteScalarAsync<long>(new CommandDefinition(
                     "SELECT COUNT(*) FROM step_runs WHERE ticket_id = @ticketId AND step = @step AND revision = @revision", new
                     {
@@ -212,7 +222,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         open = StepContracts.Json(openFindings),
                         now = Now(),
                     }, tx)).ConfigureAwait(false);
+                return true;
             }).ConfigureAwait(false);
+            if (!started)
+            {
+                return;
+            }
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
         {

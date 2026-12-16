@@ -246,7 +246,15 @@ public sealed class WorkflowTests
             structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() },
         });
         await StartAsync(env, ticket: 1);
-        await WaitAsync(env, "explain/running", ticket: 1);
+        var running = await WaitAsync(env, "explain/running", ticket: 1);
+        using var timeout = new CancellationTokenSource(WaitLimit);
+        while (running.GetProperty("steps").GetArrayLength() == 0)
+        {
+            await Task.Delay(50, timeout.Token);
+            running = await GetAsync(env, ticket: 1);
+        }
+
+        Assert.Equal("running", running.GetProperty("steps")[0].GetProperty("status").GetString());
         await env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>().StartAsync(CancellationToken.None);
         w = await GetAsync(env, ticket: 1);
         Assert.Equal(("explain/interrupted", "appRestarted"), (State(w), w.GetProperty("reason").GetString()));
