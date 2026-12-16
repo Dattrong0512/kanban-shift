@@ -616,7 +616,7 @@ function MemoryCard({ projectId }: { projectId: string }) {
                     Find similar
                   </Button>
                 )}
-                <label className="inline-flex h-9 items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-[13px] font-medium text-foreground shadow-card">
+                <label className="inline-flex h-9 items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-[13px] font-medium text-foreground shadow-card focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
                   <GitMerge aria-hidden="true" className="size-4 text-muted-foreground" />
                   <select
                     aria-label="Merge into"
