@@ -31,6 +31,11 @@ internal sealed partial class WorkflowEngine
     public async Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default)
     {
         var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        if (row?.Reason == "ticketRemoved")
+        {
+            return null;
+        }
+
         if (row is null)
         {
             var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
@@ -92,8 +97,13 @@ internal sealed partial class WorkflowEngine
         }
 
         var tests = await ReadTestsAsync(c, ticketId, ct).ConfigureAwait(false);
+        var currentTicket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
         var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ct).ConfigureAwait(false);
         var plan = await ReadPlanAsync(ticketId, null, ct).ConfigureAwait(false);
+        var hasConfirmedAc = ac is { Status: "confirmed", Items.Count: > 0 }
+                             && (currentTicket is null || ac.TicketVersion == currentTicket.Version);
+        var hasApprovedPlan = plan is { Status: "approved" }
+                              && (currentTicket is null || plan.TicketVersion == currentTicket.Version);
         var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
             "SELECT waiting, waiting_detail FROM ticket_workflow WHERE ticket_id = @ticketId", new
             {
@@ -105,7 +115,8 @@ internal sealed partial class WorkflowEngine
                 "worktree" => WorkspaceMode.Worktree,
                 "localBranch" => WorkspaceMode.LocalBranch,
                 _ => null,
-            }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews, WorkflowDecider.AllowedActions(state))
+            }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews,
+            WorkflowDecider.AllowedActions(state, hasConfirmedAc, hasApprovedPlan))
         {
             Tests = tests,
             Waiting = waiting.Waiting,
@@ -154,7 +165,7 @@ internal sealed partial class WorkflowEngine
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
                 w.updated_at, w.delivery, w.waiting, w.waiting_detail
-            FROM ticket_workflow w WHERE w.project_id = @projectId
+            FROM ticket_workflow w WHERE w.project_id = @projectId AND COALESCE(w.reason, '') <> 'ticketRemoved'
             """, new
             {
                 projectId,

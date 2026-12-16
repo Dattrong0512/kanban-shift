@@ -35,19 +35,15 @@ internal sealed partial class JiraConnectionService
     public async Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default)
     {
         var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
-        return await RunGatewayAsync(row, () => gateway.CallJsonAsync(auth, "getJiraIssue", new Dictionary<string, object?>
-        {
-            ["cloudId"] = cloudId,
-            ["issueIdOrKey"] = issueKey,
-            ["view"] = "evidence",
-        }, ct), ct).ConfigureAwait(false);
+        return await GetIssueOnSiteAsync(row, auth, cloudId, issueKey, ct).ConfigureAwait(false);
     }
 
     public async Task<JiraIssueContent> FetchIssueContentAsync(string projectId, string issueKey, CancellationToken ct = default)
     {
         var settings = await GetProjectSettingsAsync(projectId, ct).ConfigureAwait(false);
-        var site = (await ReadGlobalAsync(ct).ConfigureAwait(false))?.Site_Url;
-        var raw = await GetIssueAsync(issueKey, ct).ConfigureAwait(false);
+        var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        var site = row.Site_Url;
+        var raw = await GetIssueOnSiteAsync(row, auth, cloudId, issueKey, ct).ConfigureAwait(false);
         var fields = JiraJson.Fields(raw);
         var key = JiraJson.String(raw, "key") ?? issueKey;
         var description = fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("description", out var d)
@@ -57,7 +53,7 @@ internal sealed partial class JiraConnectionService
         // Parse AC first. A requirement comment can change the brief but cannot supply acceptance criteria.
         if (JiraJson.CommentTotal(fields) > 0)
         {
-            description += await RequirementCommentsAsync(key, settings.RequirementAuthors ?? [], ct).ConfigureAwait(false);
+            description += await RequirementCommentsAsync(row, auth, cloudId, key, settings.RequirementAuthors ?? [], ct).ConfigureAwait(false);
         }
 
         var labels = new List<string>();
@@ -89,16 +85,18 @@ internal sealed partial class JiraConnectionService
         {
             Links = JiraJson.ParseLinks(fields),
             CommentCount = JiraJson.CommentTotal(fields),
+            CloudId = cloudId,
         };
     }
 
-    private async Task<string> RequirementCommentsAsync(string key, string[] authors, CancellationToken ct)
+    private async Task<string> RequirementCommentsAsync(Row row, JiraAuth auth, string cloudId, string key, string[] authors, CancellationToken ct)
     {
         var selected = new SortedDictionary<string, string>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         while (true)
         {
-            var page = await GetCommentsAsync(key, seen.Count, 50, ct).ConfigureAwait(false);
+            var rawPage = await ListCommentsOnSiteAsync(row, auth, cloudId, key, seen.Count, 50, ct).ConfigureAwait(false);
+            var page = JiraJson.ParseComments(rawPage, seen.Count);
             foreach (var comment in page.Comments)
             {
                 if (!seen.Add(comment.Id))
@@ -137,13 +135,31 @@ internal sealed partial class JiraConnectionService
     public async Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default)
     {
         var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
-        return await RunGatewayAsync(row, () => gateway.CallJsonAsync(auth, "listJiraIssueComments", new Dictionary<string, object?>
+        return await ListCommentsOnSiteAsync(row, auth, cloudId, issueKey, startAt, maxResults, ct).ConfigureAwait(false);
+    }
+
+    private Task<JsonElement> GetIssueOnSiteAsync(Row row, JiraAuth auth, string cloudId, string issueKey, CancellationToken ct) =>
+        RunGatewayAsync(row, () => gateway.CallJsonAsync(auth, "getJiraIssue", new Dictionary<string, object?>
+        {
+            ["cloudId"] = cloudId,
+            ["issueIdOrKey"] = issueKey,
+            ["view"] = "evidence",
+        }, ct), ct);
+
+    private Task<JsonElement> ListCommentsOnSiteAsync(Row row, JiraAuth auth, string cloudId, string issueKey, int startAt, int maxResults,
+        CancellationToken ct) =>
+        RunGatewayAsync(row, () => gateway.CallJsonAsync(auth, "listJiraIssueComments", new Dictionary<string, object?>
         {
             ["cloudId"] = cloudId,
             ["issueIdOrKey"] = issueKey,
             ["startAt"] = Math.Max(0, startAt),
             ["maxResults"] = Math.Clamp(maxResults, 1, 100),
-        }, ct), ct).ConfigureAwait(false);
+        }, ct), ct);
+
+    public async Task<JiraCacheScope> GetActiveCacheScopeAsync(CancellationToken ct = default)
+    {
+        var (row, _, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        return new JiraCacheScope(row.Id, cloudId, Volatile.Read(ref _connectionGeneration));
     }
 
     public async Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default)

@@ -35,6 +35,7 @@ internal sealed partial class JiraConnectionService(
     private readonly Lock _lock = new();
     private ConnectFlow? _flow;
     private string? _lastFlowError;
+    private long _connectionGeneration;
 
     private sealed class ConnectFlow(string id)
     {
@@ -283,6 +284,7 @@ internal sealed partial class JiraConnectionService(
                 status = "disconnected",
             }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
+        Interlocked.Increment(ref _connectionGeneration);
         DeleteCredentials(row.Id);
         outbox.Notify();
     }
@@ -474,6 +476,7 @@ internal sealed partial class JiraConnectionService(
             }, at: now), ct).ConfigureAwait(false);
             return old;
         }, ct).ConfigureAwait(false);
+        Interlocked.Increment(ref _connectionGeneration);
         if (previous is not null && previous != id)
         {
             DeleteCredentials(previous);
@@ -495,6 +498,7 @@ internal sealed partial class JiraConnectionService(
                 status = eventStatus,
             }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
+        Interlocked.Increment(ref _connectionGeneration);
         outbox.Notify();
     }
 

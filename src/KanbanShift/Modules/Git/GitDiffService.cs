@@ -167,7 +167,9 @@ internal sealed class GitDiffService
         }
 
         var text = Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal);
-        var lines = text.Length == 0 ? [] : text.TrimEnd('\n').Split('\n');
+        var hasTrailingNewline = text.EndsWith('\n');
+        var body = hasTrailingNewline ? text[..^1] : text;
+        var lines = text.Length == 0 ? [] : body.Split('\n');
 
         if (lines.Length > MaxPatchLines)
         {
@@ -186,9 +188,15 @@ internal sealed class GitDiffService
             {
                 sb.Append('+').Append(line).Append('\n');
             }
+
+            if (!hasTrailingNewline)
+            {
+                sb.Append("\\ No newline at end of file\n");
+            }
         }
 
-        return new FileDiff(relative, null, false, false, true, sb.ToString(), lines.Length + 3);
+        var patch = sb.ToString();
+        return new FileDiff(relative, null, false, false, true, patch, CountLines(patch));
     }
 
     /// <summary>numstat -z: "add\tdel\tpath\0" or, for renames, "add\tdel\t\0old\0new\0". Binary files use "-".</summary>

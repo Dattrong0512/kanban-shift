@@ -34,6 +34,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         string Labels_Json,
         string? Jira_Status,
         string? Jira_Url,
+        string? Jira_Cloud_Id,
         string Board_Column,
         string? Substate,
         long Current_Ticket_Version,
@@ -50,7 +51,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         string State);
 
     private const string TicketColumns =
-        "id, project_id, issue_key, title, type, priority, labels_json, jira_status, jira_url, board_column, substate, current_ticket_version, ac_found, links_json, comment_count, last_refreshed_at, last_activity_at, created_at";
+        "id, project_id, issue_key, title, type, priority, labels_json, jira_status, jira_url, jira_cloud_id, board_column, substate, current_ticket_version, ac_found, links_json, comment_count, last_refreshed_at, last_activity_at, created_at";
 
     // ---------------------------------------------------------------- import / refresh
 
@@ -118,6 +119,20 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             return new ImportResult(key, ImportOutcome.Failed, null, null, "Not a Jira issue key (PROJ-123).", "invalid_key");
         }
 
+        var existingBeforeFetch = await ReadTicketByKeyAsync(projectId, key, ct).ConfigureAwait(false);
+        if (existingBeforeFetch is not null)
+        {
+            var connection = await tracker.GetConnectionAsync(ct).ConfigureAwait(false);
+            if (connection.Status is JiraConnectionStatus.Connected or JiraConnectionStatus.Error
+                && !string.IsNullOrEmpty(connection.CloudId)
+                && !JiraSiteIdentity.Matches(existingBeforeFetch.Jira_Cloud_Id, existingBeforeFetch.Jira_Url, connection.CloudId, connection.SiteUrl))
+            {
+                var mismatch = JiraSiteIdentity.Mismatch(existingBeforeFetch.Issue_Key, existingBeforeFetch.Jira_Url, existingBeforeFetch.Jira_Cloud_Id);
+                return new ImportResult(key, ImportOutcome.Failed, existingBeforeFetch.Id, (int)existingBeforeFetch.Current_Ticket_Version, mismatch.Message,
+                    mismatch.Code);
+            }
+        }
+
         JiraIssueContent content;
         try
         {
@@ -144,6 +159,13 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
                 return await InsertTicketAsync(c, tx, projectId, content, hash, now, ct).ConfigureAwait(false);
             }
 
+            if (!JiraSiteIdentity.Matches(existing.Jira_Cloud_Id, existing.Jira_Url, content.CloudId, content.BrowseUrl))
+            {
+                var mismatch = JiraSiteIdentity.Mismatch(existing.Issue_Key, existing.Jira_Url, existing.Jira_Cloud_Id);
+                return new ImportResult(existing.Issue_Key, ImportOutcome.Failed, existing.Id, (int)existing.Current_Ticket_Version, mismatch.Message,
+                    mismatch.Code);
+            }
+
             return await UpdateTicketAsync(c, tx, existing, content, hash, now, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
@@ -155,9 +177,9 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         var ticketId = Ulid.NewUlid(now);
         await c.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO tickets(id, project_id, issue_key, title, type, priority, labels_json, jira_status, jira_url, board_column,
+            INSERT INTO tickets(id, project_id, issue_key, title, type, priority, labels_json, jira_status, jira_url, jira_cloud_id, board_column,
                                 current_ticket_version, ac_found, links_json, comment_count, last_refreshed_at, last_activity_at, created_at)
-            VALUES (@ticketId, @projectId, @key, @title, @type, @priority, @labels, @status, @url, @column, 1, @acFound, @links, @comments, @at, @at, @at)
+            VALUES (@ticketId, @projectId, @key, @title, @type, @priority, @labels, @status, @url, @cloudId, @column, 1, @acFound, @links, @comments, @at, @at, @at)
             """, new
             {
                 ticketId,
@@ -169,6 +191,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
                 labels = JsonSerializer.Serialize(content.Labels, Json),
                 status = content.Status,
                 url = content.BrowseUrl,
+                cloudId = content.CloudId,
                 column = BoardColumns.Backlog,
                 acFound = content.AcFound ? 1 : 0,
                 links = JsonSerializer.Serialize(content.Links, Json),
@@ -206,6 +229,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             labels = JsonSerializer.Serialize(content.Labels, Json),
             status = content.Status,
             url = content.BrowseUrl,
+            cloudId = ticket.Jira_Cloud_Id ?? content.CloudId,
             acFound = content.AcFound ? 1 : 0,
             links = JsonSerializer.Serialize(content.Links, Json),
             comments = content.CommentCount,
@@ -222,7 +246,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 UPDATE tickets SET type = @type, priority = @priority, labels_json = @labels, jira_status = @status, jira_url = @url,
-                                   ac_found = @acFound, links_json = @links, comment_count = @comments, last_refreshed_at = @at
+                                   jira_cloud_id = @cloudId, ac_found = @acFound, links_json = @links, comment_count = @comments, last_refreshed_at = @at
                 WHERE id = @id
                 """, metadata, tx, cancellationToken: ct)).ConfigureAwait(false);
             if (changed)
@@ -258,7 +282,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         await c.ExecuteAsync(new CommandDefinition(
             """
             UPDATE tickets SET title = @title, type = @type, priority = @priority, labels_json = @labels, jira_status = @status, jira_url = @url,
-                               ac_found = @acFound, links_json = @links, comment_count = @comments, current_ticket_version = @number,
+                               jira_cloud_id = @cloudId, ac_found = @acFound, links_json = @links, comment_count = @comments, current_ticket_version = @number,
                                last_refreshed_at = @at, last_activity_at = @at
             WHERE id = @id
             """, new
@@ -270,6 +294,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
                 metadata.labels,
                 metadata.status,
                 metadata.url,
+                metadata.cloudId,
                 metadata.acFound,
                 metadata.links,
                 metadata.comments,
@@ -557,6 +582,7 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         {
             Links = JsonSerializer.Deserialize<List<JiraLinkDto>>(ticket.Links_Json, Json) ?? [],
             CommentCount = (int)ticket.Comment_Count,
+            JiraCloudId = ticket.Jira_Cloud_Id,
         };
     }
 
@@ -601,6 +627,17 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             $"SELECT {TicketColumns} FROM tickets WHERE id = @ticketId AND removed_at IS NULL", new
             {
                 ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
+    private async Task<TicketRow?> ReadTicketByKeyAsync(string projectId, string key, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QuerySingleOrDefaultAsync<TicketRow>(new CommandDefinition(
+            $"SELECT {TicketColumns} FROM tickets WHERE project_id = @projectId AND issue_key = @key AND removed_at IS NULL", new
+            {
+                projectId,
+                key,
             }, cancellationToken: ct)).ConfigureAwait(false);
     }
 

@@ -50,7 +50,11 @@ public sealed record PublishPreview(
     bool RemoteBranchExists,
     int CommitsToPush,
     string Command,
-    IReadOnlyList<string> SecretWarnings);
+    IReadOnlyList<string> SecretWarnings)
+{
+    /// <summary>True when outgoing commits could not be inspected for secrets; pushing requires explicit acknowledgement.</summary>
+    public bool SecretScanFailed { get; init; }
+}
 
 public sealed record PushResult(string Branch, string Remote, string Output);
 

@@ -60,6 +60,12 @@ internal sealed partial class WorkflowEngine
 
             await SetWaitingAsync(ticketId, revision, null, null).ConfigureAwait(false);
 
+            if (await VerifyWorkspaceBranchAsync(row, cts.Token).ConfigureAwait(false) is { } branchProblem)
+            {
+                await CompleteAsync(ticketId, Column.Testing, revision, null, branchProblem).ConfigureAwait(false);
+                return;
+            }
+
             if (await BeforeStepAsync(ticketId, revision, row, Column.Testing, cts.Token).ConfigureAwait(false))
             {
                 await RunVerificationHeldAsync(ticketId, revision, row, commands, cts).ConfigureAwait(false);
@@ -84,6 +90,12 @@ internal sealed partial class WorkflowEngine
     private async Task RunVerificationHeldAsync(string ticketId, int revision, Row row, IReadOnlyList<VerificationCommandDto> commands,
         CancellationTokenSource cts)
     {
+        if (await VerifyWorkspaceBranchAsync(row, cts.Token).ConfigureAwait(false) is { } branchProblem)
+        {
+            await CompleteAsync(ticketId, Column.Testing, revision, null, branchProblem).ConfigureAwait(false);
+            return;
+        }
+
         var workspacePath = row.Workspace_Path!;
 
         var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
@@ -244,17 +256,17 @@ internal sealed partial class WorkflowEngine
             return ("blocked", new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.VerificationError, "The workspace fingerprint could not be computed."));
         }
 
-        var failed = runs.Where(r => r.Command.Required && r.ExitCode != 0).ToList();
-        if (failed.Count > 0)
-        {
-            return ("failed", new StepOutcome(OutcomeKind.Rejected, WorkflowReasons.TestsFailed, Feedback(failed)));
-        }
-
         // D6: a test run only counts for the code it saw from start to end (e.g. a test that rewrites files, or a manual edit meanwhile).
         if (fpStart != fpEnd)
         {
             return ("stale", new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.VerificationStale,
                 "Files changed while the tests ran, so the result does not describe the code. Run the tests again."));
+        }
+
+        var failed = runs.Where(r => r.Command.Required && r.ExitCode != 0).ToList();
+        if (failed.Count > 0)
+        {
+            return ("failed", new StepOutcome(OutcomeKind.Rejected, WorkflowReasons.TestsFailed, Feedback(failed)));
         }
 
         return ("passed", new StepOutcome(OutcomeKind.Passed, null, "All required verification commands passed."));

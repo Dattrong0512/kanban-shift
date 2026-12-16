@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { CheckCircle2, Settings, XCircle } from 'lucide-react'
 import { describe, expect, it, vi } from 'vitest'
+import { FullAccessConfirmDialog } from './FullAccessConfirmDialog'
 import { Button, Card, CardHeader, CardTitle, Chip, Disclosure, FIELD_INPUT_CLASS, Field, TabPanel, Tabs, type TabItem } from './index'
 
 describe('Button', () => {
@@ -233,5 +234,79 @@ describe('Disclosure', () => {
 
     fireEvent.click(trigger)
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('FullAccessConfirmDialog', () => {
+  function DialogHarness() {
+    const [open, setOpen] = useState(false)
+
+    return (
+      <div>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open dialog
+        </button>
+        <FullAccessConfirmDialog
+          open={open}
+          projectName="Demo"
+          onCancel={() => setOpen(false)}
+          onConfirm={() => setOpen(false)}
+        />
+      </div>
+    )
+  }
+
+  it('traps Tab navigation inside the dialog and restores trigger focus on close (F-23)', () => {
+    render(<DialogHarness />)
+
+    const opener = screen.getByRole('button', { name: 'Open dialog' })
+    opener.focus()
+    fireEvent.click(opener)
+
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    const confirm = screen.getByRole('button', { name: 'Enable Full access' })
+    expect(document.activeElement).toBe(cancel)
+
+    // Focus containment: Shift+Tab on Cancel wraps to Confirm, Tab on Confirm wraps to Cancel.
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(confirm)
+
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(cancel)
+
+    // If focus is outside the dialog, Tab pulls it back inside.
+    opener.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(cancel)
+
+    // Escape closes the dialog and restores focus to the trigger button.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('does not steal focus when parent re-renders with new inline callbacks while Confirm is focused (F-23)', () => {
+    const { rerender } = render(
+      <FullAccessConfirmDialog open={true} projectName="Demo" onCancel={() => undefined} onConfirm={() => undefined} />,
+    )
+
+    const confirm = screen.getByRole('button', { name: 'Enable Full access' })
+    confirm.focus()
+    expect(document.activeElement).toBe(confirm)
+
+    rerender(<FullAccessConfirmDialog open={true} projectName="Demo" onCancel={() => undefined} onConfirm={() => undefined} />)
+    expect(document.activeElement).toBe(confirm)
+  })
+
+  it('keeps focus inside dialog when buttons are disabled during busy state (F-23)', () => {
+    const onCancel = vi.fn()
+    render(<FullAccessConfirmDialog open={true} busy={true} onCancel={onCancel} onConfirm={() => undefined} />)
+
+    const dialog = screen.getByRole('alertdialog')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onCancel).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(dialog)
   })
 })

@@ -81,7 +81,7 @@ internal static partial class PermissionPolicy
     {
         alwaysDenied = new[]
         {
-            "git push, git commit, git reset --hard, git clean",
+            "git push, git commit, git merge, git rebase, git cherry-pick, git reset --hard, git clean",
             "switching branches (git checkout <branch>, git switch), deleting or renaming branches, removing worktrees",
             "rewriting refs or history (git update-ref, filter-branch)",
             "credential folders and stores (.ssh, .aws, .azure, .git-credentials, .npmrc, Credential Manager)",
@@ -409,6 +409,9 @@ internal static partial class PermissionPolicy
             {
                 "push" => "git push",
                 "commit" => "git commit",
+                "merge" => "git merge",
+                "rebase" => "git rebase",
+                "cherry-pick" => "git cherry-pick",
                 "reset" when args.Contains("--hard") => "git reset --hard",
                 "clean" => "git clean",
                 "checkout" when !args.Contains("--") => "switching branches (git checkout)",

@@ -9,13 +9,15 @@ namespace KanbanShift.Infrastructure.Security;
 public sealed class BootstrapTokens(TimeProvider time, SecretRedactor redactor)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RedactionGrace = TimeSpan.FromMinutes(2);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _pending = new(StringComparer.Ordinal);
 
     public string Issue()
     {
         var token = Base64Url(RandomNumberGenerator.GetBytes(32));
-        _pending[Hash(token)] = time.GetUtcNow() + Lifetime;
-        redactor.Register(token);
+        var expiresAt = time.GetUtcNow() + Lifetime;
+        _pending[Hash(token)] = expiresAt;
+        redactor.RegisterTemporary(token, expiresAt + RedactionGrace);
         Sweep();
         return token;
     }
@@ -57,10 +59,10 @@ public sealed class SessionStore(TimeProvider time, SecretRedactor redactor)
     public (string SessionId, BrowserSession Session) Create()
     {
         var id = BootstrapTokens.Base64Url(RandomNumberGenerator.GetBytes(32));
+        var hash = BootstrapTokens.Hash(id);
         var session = new BrowserSession(BootstrapTokens.Base64Url(RandomNumberGenerator.GetBytes(32)), time.GetUtcNow());
-        _sessions[BootstrapTokens.Hash(id)] = session;
-        redactor.Register(id);
-        redactor.Register(session.CsrfToken);
+        _sessions[hash] = session;
+        redactor.RegisterScope("browser:" + hash, id, session.CsrfToken);
         return (id, session);
     }
 
@@ -72,7 +74,9 @@ public sealed class SessionStore(TimeProvider time, SecretRedactor redactor)
     {
         if (!string.IsNullOrEmpty(sessionId))
         {
-            _sessions.TryRemove(BootstrapTokens.Hash(sessionId), out _);
+            var hash = BootstrapTokens.Hash(sessionId);
+            _sessions.TryRemove(hash, out _);
+            redactor.UnregisterScope("browser:" + hash);
         }
     }
 

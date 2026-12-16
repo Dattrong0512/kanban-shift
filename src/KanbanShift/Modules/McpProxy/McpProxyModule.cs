@@ -1,4 +1,6 @@
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.McpProxy.Contracts;
 using Microsoft.AspNetCore.Builder;
@@ -14,6 +16,7 @@ public sealed class McpProxyModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<AgentMcpHandlers>();
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<AgentMcpHandlers>());
         services.AddSingleton<IAgentMcpProxy, AgentMcpProxy>();
         services
             .AddMcpServer(o =>
@@ -39,10 +42,18 @@ public sealed class McpProxyModule : IAppModule
     public void MapRootEndpoints(IEndpointRouteBuilder app) => app.MapMcp(LocalSecurityMiddleware.AgentPath);
 }
 
-internal sealed class AgentMcpProxy(AgentTokens tokens, LocalEndpoint endpoint) : IAgentMcpProxy
+internal sealed class AgentMcpProxy(AgentTokens tokens, LocalEndpoint endpoint, SecretRedactor redactor) : IAgentMcpProxy
 {
-    public AgentMcpAccess Grant(string sessionId, string projectId, string? ticketId) =>
-        new(new Uri(endpoint.Origin + LocalSecurityMiddleware.AgentPath), tokens.Issue(sessionId, projectId, ticketId));
+    public AgentMcpAccess Grant(string sessionId, string projectId, string? ticketId)
+    {
+        var token = tokens.Issue(sessionId, projectId, ticketId);
+        redactor.RegisterScope("mcp:" + sessionId, token);
+        return new AgentMcpAccess(new Uri(endpoint.Origin + LocalSecurityMiddleware.AgentPath), token);
+    }
 
-    public int Revoke(string sessionId) => tokens.Revoke(sessionId);
+    public int Revoke(string sessionId)
+    {
+        redactor.UnregisterScope("mcp:" + sessionId);
+        return tokens.Revoke(sessionId);
+    }
 }

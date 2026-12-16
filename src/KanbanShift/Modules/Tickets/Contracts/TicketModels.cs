@@ -60,6 +60,9 @@ public sealed record TicketDetailDto(
     public IReadOnlyList<KanbanShift.Modules.IssueTracking.Contracts.JiraLinkDto> Links { get; init; } = [];
 
     public int CommentCount { get; init; }
+
+    /// <summary>The Atlassian cloud id of the Jira site this ticket was imported from (D13).</summary>
+    public string? JiraCloudId { get; init; }
 }
 
 /// <summary>Public facade of the Tickets module (D21).</summary>
@@ -76,6 +79,12 @@ public interface ITickets
     Task<TicketDetailDto?> GetAsync(string ticketId, CancellationToken ct = default);
 
     Task<bool> RemoveAsync(string ticketId, CancellationToken ct = default);
+}
+
+/// <summary>D21: modules that own active execution or watchers for a ticket retire them when the ticket is removed.</summary>
+public interface ITicketRemovalHook
+{
+    Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default);
 }
 
 public static class TicketEvents

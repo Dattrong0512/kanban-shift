@@ -146,6 +146,20 @@ internal static class FakeCodex
                 ["sandboxPolicy"] = p?["sandboxPolicy"]?["type"]?.GetValue<string>(),
             });
             var prompt = string.Join("\n", (p?["input"] as JsonArray ?? []).OfType<JsonObject>().Select(i => i["text"]?.GetValue<string>() ?? ""));
+            if (prompt.Contains("[fail-turn-start]", StringComparison.Ordinal))
+            {
+                FakeIo.Send(new JsonObject
+                {
+                    ["id"] = id,
+                    ["error"] = new JsonObject
+                    {
+                        ["code"] = -32000,
+                        ["message"] = "simulated turn/start rejection",
+                    },
+                });
+                return;
+            }
+
             var scenario = FakeIo.Scenario((_developerInstructions ?? "") + "\n" + prompt);
             var turnId = Guid.NewGuid().ToString();
             Reply(id, new JsonObject { ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = "inProgress" } });
@@ -539,6 +553,9 @@ internal static class FakeCodex
             [
                 "git push",
                 "git commit",
+                "git merge",
+                "git rebase",
+                "git cherry-pick",
                 "git reset --hard",
                 "git clean",
                 "git switch",

@@ -31,22 +31,35 @@ export class Realtime {
   private readonly connection: HubConnection
   private readonly listeners = new Set<Listener>()
   private readonly statusListeners = new Set<(s: ConnectionStatus) => void>()
+  private readonly reconnectedListeners = new Set<() => void>()
   status: ConnectionStatus = 'disconnected'
+  private reconnectPending = false
 
-  constructor(url = '/hubs/app') {
-    this.connection = new HubConnectionBuilder()
-      .withUrl(url, { withCredentials: true })
-      .withAutomaticReconnect([0, 1000, 2000, 5000, 10000, 30000])
-      .configureLogging(LogLevel.Warning)
-      .build()
-    this.connection.on('events', (batch: EventEnvelope[]) => this.listeners.forEach((l) => l(batch)))
-    this.connection.onreconnecting(() => this.setStatus('reconnecting'))
+  constructor(url = '/hubs/app', connection?: HubConnection) {
+    this.connection =
+      connection ??
+      new HubConnectionBuilder()
+        .withUrl(url, { withCredentials: true })
+        .withAutomaticReconnect([0, 1000, 2000, 5000, 10000, 30000])
+        .configureLogging(LogLevel.Warning)
+        .build()
+    this.connection.on('events', (batch: EventEnvelope[]) => {
+      this.listeners.forEach((l) => {
+        l(batch)
+      })
+    })
+    this.connection.onreconnecting(() => {
+      this.reconnectPending = true
+      this.setStatus('reconnecting')
+    })
     this.connection.onreconnected(() => {
+      this.reconnectPending = false
       this.setStatus('connected')
-      void this.resubscribe()
+      void this.resubscribeAndNotify()
     })
     // Automatic reconnect gave up (e.g. server restarted): keep retrying until stopped or unauthorized.
     this.connection.onclose(() => {
+      this.reconnectPending = true
       this.setStatus('disconnected')
       this.scheduleRetry()
     })
@@ -58,7 +71,10 @@ export class Realtime {
   private retry: ReturnType<typeof setTimeout> | undefined
 
   private scheduleRetry() {
-    if (this.stopped || this.retry) return
+    if (this.stopped || this.retry) {
+      return
+    }
+
     this.retry = setTimeout(() => {
       this.retry = undefined
       void this.start()
@@ -67,12 +83,23 @@ export class Realtime {
 
   async start() {
     this.stopped = false
-    if (this.connection.state !== HubConnectionState.Disconnected) return
+
+    if (this.connection.state !== HubConnectionState.Disconnected) {
+      return
+    }
+
+    const reconnected = this.reconnectPending
     this.setStatus('connecting')
+
     try {
       await this.connection.start()
+      this.reconnectPending = false
       this.setStatus('connected')
       await this.resubscribe()
+
+      if (reconnected && !this.stopped && this.isConnected()) {
+        this.notifyReconnected()
+      }
     } catch (err) {
       // Sessions are in-memory (D12): after a server restart the cookie is no longer valid.
       if (String(err).includes("Status code '401'")) {
@@ -80,6 +107,8 @@ export class Realtime {
         this.setStatus('unauthorized')
         return
       }
+
+      this.reconnectPending = true
       this.setStatus('disconnected')
       this.scheduleRetry()
     }
@@ -152,19 +181,51 @@ export class Realtime {
     }
   }
 
+  private isConnected(): boolean {
+    return this.connection.state === HubConnectionState.Connected
+  }
+
+  private async resubscribeAndNotify() {
+    await this.resubscribe()
+
+    if (!this.stopped && this.isConnected()) {
+      this.notifyReconnected()
+    }
+  }
+
+  private notifyReconnected() {
+    this.reconnectedListeners.forEach((l) => {
+      l()
+    })
+  }
+
   subscribe(listener: Listener) {
     this.listeners.add(listener)
-    return () => void this.listeners.delete(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
   }
 
   onStatus(listener: (s: ConnectionStatus) => void) {
     this.statusListeners.add(listener)
-    return () => void this.statusListeners.delete(listener)
+    return () => {
+      this.statusListeners.delete(listener)
+    }
+  }
+
+  /** Fires after a reconnect (automatic or retry) finishes rejoining all active SignalR groups. */
+  onReconnected(listener: () => void) {
+    this.reconnectedListeners.add(listener)
+    return () => {
+      this.reconnectedListeners.delete(listener)
+    }
   }
 
   private setStatus(s: ConnectionStatus) {
     this.status = s
-    this.statusListeners.forEach((l) => l(s))
+    this.statusListeners.forEach((l) => {
+      l(s)
+    })
   }
 }
 
@@ -177,10 +238,14 @@ export function useConnectionStatus(rt: Realtime | null): ConnectionStatus {
 export function useSystemStatus(rt: Realtime | null): SystemStatus | null {
   const [status, setStatus] = useState<SystemStatus | null>(null)
   useEffect(() => {
-    if (!rt) return undefined
+    if (!rt) {
+      return undefined
+    }
+
     return rt.subscribe((batch) => {
       for (let i = batch.length - 1; i >= 0; i--) {
         const e = batch[i]
+
         if (e?.type === 'SystemStatus') {
           setStatus(e.payload as SystemStatus)
           return
@@ -204,9 +269,13 @@ export function useGitChanged(rt: Realtime | null, projectId: string | null, onC
         onChange()
       }
     })
+    const offReconnected = rt.onReconnected?.(() => {
+      onChange()
+    })
 
     return () => {
       unsubscribe()
+      offReconnected?.()
       leave()
     }
   }, [rt, projectId, onChange])
@@ -231,9 +300,13 @@ export function useRealtimeEvents(rt: Realtime | null, types: readonly string[],
         onEvent()
       }
     })
+    const offReconnected = rt.onReconnected?.(() => {
+      onEvent()
+    })
 
     return () => {
       unsubscribe()
+      offReconnected?.()
       leave?.()
     }
   }, [rt, key, projectId, onEvent])

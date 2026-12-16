@@ -71,6 +71,7 @@ public sealed record StartSessionRequest(
     string? Model = null)
 {
     /// <summary>Workflow steps (M5) run in their own workspace and pass their own brief and output schema.</summary>
+    public string? SessionId { get; init; }
     public string? WorkspacePath { get; init; }
     public string? SystemPrompt { get; init; }
     public string? OutputJsonSchema { get; init; }
@@ -109,6 +110,12 @@ public static class SessionEventTypes
 
     /// <summary>Per-project default approval levels changed (project group): {projectId, provider, approvalMode}.</summary>
     public const string ApprovalModesChanged = "ApprovalModesChanged";
+}
+
+/// <summary>Resolves a ticket's active workspace path (such as its dedicated worktree) for standalone ticket chat sessions.</summary>
+public interface ITicketWorkspaceLookup
+{
+    Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default);
 }
 
 /// <summary>Public facade of the Sessions module (M4) used by the workflow engine (M5).</summary>

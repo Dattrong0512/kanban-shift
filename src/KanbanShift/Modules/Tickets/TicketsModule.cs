@@ -71,10 +71,33 @@ public sealed class TicketsModule : IAppModule
                 return UnknownTicket();
             }
 
-            return await IssueTracking.IssueTrackingModule.Run(() => tracker.GetCommentsAsync(detail.IssueKey, startAt ?? 0, 50, ct)).ConfigureAwait(false);
+            return await IssueTracking.IssueTrackingModule.Run(async () =>
+            {
+                var connection = await tracker.GetConnectionAsync(ct).ConfigureAwait(false);
+                if (connection.Status is JiraConnectionStatus.Connected or JiraConnectionStatus.Error
+                    && !string.IsNullOrEmpty(connection.CloudId)
+                    && !JiraSiteIdentity.Matches(detail.JiraCloudId, detail.JiraUrl, connection.CloudId, connection.SiteUrl))
+                {
+                    throw JiraSiteIdentity.Mismatch(detail.IssueKey, detail.JiraUrl, detail.JiraCloudId);
+                }
+
+                return await tracker.GetCommentsAsync(detail.IssueKey, startAt ?? 0, 50, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         });
-        ticket.MapDelete("", async (string ticketId, ITickets tickets, CancellationToken ct) =>
-            await tickets.RemoveAsync(ticketId, ct).ConfigureAwait(false) ? Results.NoContent() : UnknownTicket());
+        ticket.MapDelete("", async (string ticketId, ITickets tickets, IEnumerable<ITicketRemovalHook> removalHooks, CancellationToken ct) =>
+        {
+            if (!await tickets.RemoveAsync(ticketId, ct).ConfigureAwait(false))
+            {
+                return UnknownTicket();
+            }
+
+            foreach (var hook in removalHooks)
+            {
+                await hook.OnTicketRemovedAsync(ticketId, ct).ConfigureAwait(false);
+            }
+
+            return Results.NoContent();
+        });
     }
 
     private static IResult UnknownProject() => Results.Json(new

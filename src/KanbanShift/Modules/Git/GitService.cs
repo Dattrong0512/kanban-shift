@@ -8,6 +8,8 @@ internal sealed class GitService(SecretRedactor redactor)
 {
     private const int MaxSecretWarnings = 10;
 
+    private sealed record PublishPlan(PublishPreview Preview, string[] PushArgs);
+
     public async Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default)
     {
         var output = await GitRunner
@@ -145,7 +147,10 @@ internal sealed class GitService(SecretRedactor redactor)
         return await GetStatusAsync(repo, ct).ConfigureAwait(false);
     }
 
-    public async Task<PublishPreview> PreviewPublishAsync(string repo, string? remoteOverride, CancellationToken ct = default)
+    public async Task<PublishPreview> PreviewPublishAsync(string repo, string? remoteOverride, CancellationToken ct = default) =>
+        (await BuildPublishPlanAsync(repo, remoteOverride, ct).ConfigureAwait(false)).Preview;
+
+    private async Task<PublishPlan> BuildPublishPlanAsync(string repo, string? remoteOverride, CancellationToken ct)
     {
         var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
 
@@ -159,30 +164,72 @@ internal sealed class GitService(SecretRedactor redactor)
             throw new GitOperationException("no_commits", "Make a first commit before publishing.");
         }
 
-        var remote = await ResolveRemoteAsync(repo, status, remoteOverride, ct).ConfigureAwait(false);
-        var hasUpstream = status.Upstream is not null;
+        var (remote, upstreamRemote) = await ResolveRemoteAsync(repo, status, remoteOverride, ct).ConfigureAwait(false);
+        var useUpstream = status.Upstream is not null && string.Equals(upstreamRemote, remote, StringComparison.Ordinal);
 
         var remoteRef = $"refs/remotes/{remote}/{status.Branch}";
         var exists = await GitRunner.RunAsync(repo, ["show-ref", "--verify", "--quiet", remoteRef], readOnly: true, ct: ct).ConfigureAwait(false);
 
-        // Commits that the remote does not have yet.
-        string[] rangeArgs = hasUpstream ? ["@{upstream}..HEAD"] : ["HEAD", "--not", $"--remotes={remote}"];
+        // Commits that the target remote does not have yet.
+        string[] rangeArgs = useUpstream
+            ? ["@{upstream}..HEAD"]
+            : exists.Ok
+                ? [$"{remoteRef}..HEAD"]
+                : ["HEAD", "--not", $"--remotes={remote}"];
         var count = await GitRunner.RunAsync(repo, ["rev-list", "--count", .. rangeArgs], readOnly: true, ct: ct).ConfigureAwait(false);
-        _ = int.TryParse(count.Stdout.Trim(), out var commitsToPush);
+        if (!count.Ok || !int.TryParse(count.Stdout.Trim(), out var commitsToPush))
+        {
+            var detail = string.IsNullOrWhiteSpace(count.Stderr) ? count.Stdout.Trim() : count.Stderr.Trim();
+            throw new GitOperationException(
+                "rev_list_failed",
+                "Could not determine how many commits are waiting to be pushed. Fetch or check the branch upstream first.",
+                string.IsNullOrWhiteSpace(detail) ? null : detail);
+        }
 
-        var warnings = await ScanOutgoingForSecretsAsync(repo, hasUpstream, remote, ct).ConfigureAwait(false);
-        var command = hasUpstream ? "git push" : $"git push -u {remote} {status.Branch}";
+        var (warnings, secretScanFailed) = await ScanOutgoingForSecretsAsync(repo, rangeArgs, ct).ConfigureAwait(false);
 
-        return new PublishPreview(status.Branch, remote, hasUpstream, exists.Ok, commitsToPush, command, warnings);
+        string command;
+        string[] pushArgs;
+        if (useUpstream)
+        {
+            command = "git push";
+            pushArgs = ["push"];
+        }
+        else if (status.Upstream is null)
+        {
+            command = $"git push -u {remote} {status.Branch}";
+            pushArgs = ["push", "--set-upstream", remote, status.Branch];
+        }
+        else
+        {
+            command = $"git push {remote} {status.Branch}";
+            pushArgs = ["push", remote, status.Branch];
+        }
+
+        var preview = new PublishPreview(status.Branch, remote, useUpstream, exists.Ok, commitsToPush, command, warnings)
+        {
+            SecretScanFailed = secretScanFailed,
+        };
+        return new PublishPlan(preview, pushArgs);
     }
 
     /// <summary>
-    /// <c>git push -u &lt;remote&gt; &lt;branch&gt;</c> the first time, plain <c>git push</c> afterwards. Never forced (D26).
+    /// <c>git push -u &lt;remote&gt; &lt;branch&gt;</c> the first time, plain <c>git push</c> afterwards, or
+    /// <c>git push &lt;remote&gt; &lt;branch&gt;</c> when overriding an existing upstream remote. Never forced (D26).
     /// Outgoing commits that look like they contain secrets need <paramref name="acknowledgeSecrets"/>.
     /// </summary>
     public async Task<PushResult> PushAsync(string repo, string? remoteOverride, bool acknowledgeSecrets, CancellationToken ct = default)
     {
-        var preview = await PreviewPublishAsync(repo, remoteOverride, ct).ConfigureAwait(false);
+        var plan = await BuildPublishPlanAsync(repo, remoteOverride, ct).ConfigureAwait(false);
+        var preview = plan.Preview;
+
+        if (preview.SecretScanFailed && !acknowledgeSecrets)
+        {
+            throw new GitOperationException(
+                "secret_scan_failed",
+                "Could not scan outgoing commits for secrets. Review your commits before pushing.",
+                string.Join('\n', preview.SecretWarnings));
+        }
 
         if (preview.SecretWarnings.Count > 0 && !acknowledgeSecrets)
         {
@@ -190,8 +237,7 @@ internal sealed class GitService(SecretRedactor redactor)
                 string.Join('\n', preview.SecretWarnings));
         }
 
-        string[] args = preview.HasUpstream ? ["push"] : ["push", "--set-upstream", preview.Remote, preview.Branch];
-        var result = await GitRunner.RunAsync(repo, args, GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
+        var result = await GitRunner.RunAsync(repo, plan.PushArgs, GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
 
         if (!result.Ok)
         {
@@ -225,12 +271,16 @@ internal sealed class GitService(SecretRedactor redactor)
         }
 
         var relative = paths.Select(p => GitRefs.NormalizeRelativePath(repo, p)).Distinct(StringComparer.Ordinal).ToList();
+        var (stagePaths, commitPaths) = await ExpandRenamePathsAsync(repo, relative, ct).ConfigureAwait(false);
 
-        // Stage new/modified/deleted versions of exactly these paths, then commit only them (--only is implied by pathspec).
-        await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", .. relative], "stage_failed", ct: ct).ConfigureAwait(false);
+        // Stage new/modified/deleted versions of paths present in the index or working tree, then commit only the selected paths.
+        if (stagePaths.Count > 0)
+        {
+            await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", .. stagePaths], "stage_failed", ct: ct).ConfigureAwait(false);
+        }
 
         var commit = await GitRunner
-            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. relative], GitRunner.HookTimeout, ct: ct)
+            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. commitPaths], GitRunner.HookTimeout, ct: ct)
             .ConfigureAwait(false);
 
         if (!commit.Ok)
@@ -244,7 +294,62 @@ internal sealed class GitService(SecretRedactor redactor)
         return new CommitResult(sha.Trim(), summary, (commit.Stdout + commit.Stderr).Trim());
     }
 
-    private static async Task<string> ResolveRemoteAsync(string repo, WorkingTreeStatus status, string? remoteOverride, CancellationToken ct)
+    /// <summary>
+    /// Expands any selected rename destination path to also include its deleted source path so path-limited commits record
+    /// the complete rename instead of leaving a staged deletion behind.
+    /// </summary>
+    private async Task<(List<string> StagePaths, List<string> CommitPaths)> ExpandRenamePathsAsync(
+        string repo, List<string> relative, CancellationToken ct)
+    {
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        var selectedSet = new HashSet<string>(relative, StringComparer.Ordinal);
+        var commitPaths = new List<string>(relative);
+        var commitSet = new HashSet<string>(relative, StringComparer.Ordinal);
+        var alreadyRemovedFromIndex = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var file in status.Files)
+        {
+            if (file.IndexStatus == 'D' && file.WorktreeStatus == '.')
+            {
+                alreadyRemovedFromIndex.Add(GitRefs.NormalizeRelativePath(repo, file.Path));
+            }
+
+            if (file.OriginalPath is null || (file.IndexStatus != 'R' && file.WorktreeStatus != 'R'))
+            {
+                continue;
+            }
+
+            var current = GitRefs.NormalizeRelativePath(repo, file.Path);
+            var original = GitRefs.NormalizeRelativePath(repo, file.OriginalPath);
+            if (file.IndexStatus == 'R')
+            {
+                alreadyRemovedFromIndex.Add(original);
+            }
+
+            if (selectedSet.Contains(current) && commitSet.Add(original))
+            {
+                commitPaths.Add(original);
+            }
+        }
+
+        var stagePaths = new List<string>(commitPaths.Count);
+        foreach (var path in commitPaths)
+        {
+            // A path already removed from the index (staged rename source or `git rm`) and absent from disk fails `git add --all`.
+            var fullPath = Path.Combine(repo, path.Replace('/', Path.DirectorySeparatorChar));
+            if (alreadyRemovedFromIndex.Contains(path) && (!selectedSet.Contains(path) || !File.Exists(fullPath)))
+            {
+                continue;
+            }
+
+            stagePaths.Add(path);
+        }
+
+        return (stagePaths, commitPaths);
+    }
+
+    private static async Task<(string Remote, string? UpstreamRemote)> ResolveRemoteAsync(
+        string repo, WorkingTreeStatus status, string? remoteOverride, CancellationToken ct)
     {
         var remotes = (await GitRunner.RunCheckedAsync(repo, ["remote"], "no_remote", readOnly: true, ct: ct).ConfigureAwait(false))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -255,38 +360,55 @@ internal sealed class GitService(SecretRedactor redactor)
             throw new GitOperationException("no_remote", "This repository has no remote. Add one with `git remote add origin <url>`.");
         }
 
+        var upstreamRemote = FindUpstreamRemote(status.Upstream, remotes);
+
         if (remoteOverride is not null)
         {
             return remotes.Contains(remoteOverride, StringComparer.Ordinal)
-                ? remoteOverride
+                ? (remoteOverride, upstreamRemote)
                 : throw new GitOperationException("unknown_remote", $"Remote '{remoteOverride}' does not exist.");
         }
 
-        if (status.Upstream is not null)
+        if (upstreamRemote is not null)
         {
-            var slash = status.Upstream.IndexOf('/', StringComparison.Ordinal);
+            return (upstreamRemote, upstreamRemote);
+        }
 
-            if (slash > 0 && remotes.Contains(status.Upstream[..slash], StringComparer.Ordinal))
+        var fallback = remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes[0];
+        return (fallback, null);
+    }
+
+    private static string? FindUpstreamRemote(string? upstream, IReadOnlyList<string> remotes)
+    {
+        if (upstream is null)
+        {
+            return null;
+        }
+
+        string? matched = null;
+        foreach (var candidate in remotes)
+        {
+            if (upstream.StartsWith(candidate + "/", StringComparison.Ordinal)
+                && (matched is null || candidate.Length > matched.Length))
             {
-                return status.Upstream[..slash];
+                matched = candidate;
             }
         }
 
-        return remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes[0];
+        return matched;
     }
 
     /// <summary>Quick scan of added lines in outgoing commits with the app's secret patterns (plan §13).</summary>
-    private async Task<IReadOnlyList<string>> ScanOutgoingForSecretsAsync(string repo, bool hasUpstream, string remote, CancellationToken ct)
+    private async Task<(IReadOnlyList<string> Warnings, bool Failed)> ScanOutgoingForSecretsAsync(string repo, string[] rangeArgs, CancellationToken ct)
     {
-        string[] args = hasUpstream
-            ? ["log", "--patch", "--no-color", "--format=", "@{upstream}..HEAD"]
-            : ["log", "--patch", "--no-color", "--format=", "HEAD", "--not", $"--remotes={remote}"];
+        string[] args = ["log", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", .. rangeArgs];
 
         var result = await GitRunner.RunAsync(repo, args, readOnly: true, ct: ct).ConfigureAwait(false);
 
         if (!result.Ok)
         {
-            return [];
+            var detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Message : result.Stderr.Trim();
+            return ([$"Could not scan outgoing commits for secrets: {redactor.Redact(detail)}"], true);
         }
 
         var warnings = new List<string>();
@@ -316,7 +438,7 @@ internal sealed class GitService(SecretRedactor redactor)
             }
         }
 
-        return warnings;
+        return (warnings, false);
     }
 
     private static async Task<long?> GetLastFetchTimeAsync(string repo, CancellationToken ct)

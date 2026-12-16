@@ -52,10 +52,11 @@ internal sealed partial class WorkflowEngine(
     SecretRedactor redactor,
     WorkflowOptions options,
     TimeProvider time,
-    ILogger<WorkflowEngine> log) : IWorkflow, IHostedService, IDisposable
+    ILogger<WorkflowEngine> log) : IWorkflow, ITicketRemovalHook, IHostedService, IDisposable
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
-    private readonly ConcurrentBag<Task> _background = [];
+    private readonly ConcurrentDictionary<long, Task> _background = new();
+    private long _backgroundSeq;
 
     private const string Columns = """
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
@@ -139,7 +140,7 @@ internal sealed partial class WorkflowEngine(
 
         try
         {
-            await Task.WhenAll(_background.ToArray()).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            await Task.WhenAll(_background.Values.ToArray()).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
@@ -200,7 +201,8 @@ internal sealed partial class WorkflowEngine(
         WorkspaceResult workspace;
         try
         {
-            if (request.WorkspaceMode == WorkspaceMode.LocalBranch && await LocalBranchHolderAsync(project.Id, ticketId, ct).ConfigureAwait(false) is { } holder)
+            if (request.WorkspaceMode == WorkspaceMode.LocalBranch
+                && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: true, ct).ConfigureAwait(false) is { } holder)
             {
                 var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
                 throw new WorkflowException("local_branch_busy",
@@ -284,7 +286,8 @@ internal sealed partial class WorkflowEngine(
             problems.Add("This ticket already has a worktree. Tick \"Reuse\" to continue in it.");
         }
 
-        if (request.WorkspaceMode == WorkspaceMode.LocalBranch && await LocalBranchHolderAsync(project.Id, ticketId, ct).ConfigureAwait(false) is { } holder)
+        if (request.WorkspaceMode == WorkspaceMode.LocalBranch
+            && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: false, ct).ConfigureAwait(false) is { } holder)
         {
             var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
             problems.Add($"{key} is already working on a Local Branch in this repository. Use a worktree, or finish that ticket first.");
@@ -297,19 +300,112 @@ internal sealed partial class WorkflowEngine(
     }
 
     /// <summary>The ticket that holds the repository's Local Branch (started, not yet Done or back in Backlog), if any.</summary>
-    private async Task<string?> LocalBranchHolderAsync(string projectId, string ticketId, CancellationToken ct)
+    private async Task<string?> LocalBranchHolderAsync(string projectId, string ticketId, bool repoLockHeld, CancellationToken ct)
     {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        return await c.QueryFirstOrDefaultAsync<string?>(new CommandDefinition(
-            """
-            SELECT ticket_id FROM ticket_workflow
-            WHERE project_id = @projectId AND ticket_id != @ticketId AND workspace_mode = 'localBranch' AND col NOT IN ('backlog', 'done')
-            ORDER BY started_at LIMIT 1
-            """, new
+        List<string> candidates;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            candidates = [.. await c.QueryAsync<string>(new CommandDefinition(
+                """
+                SELECT ticket_id FROM ticket_workflow
+                WHERE project_id = @projectId AND ticket_id != @ticketId AND workspace_mode = 'localBranch' AND col NOT IN ('backlog', 'done')
+                ORDER BY started_at
+                """, new
+                {
+                    projectId,
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (await tickets.GetAsync(candidate, ct).ConfigureAwait(false) is not null)
             {
-                projectId,
-                ticketId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
+                return candidate;
+            }
+
+            await RetireTicketAsync(candidate, repoLockHeld, ct).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    public Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default) =>
+        RetireTicketAsync(ticketId, repoLockHeld: false, ct);
+
+    /// <summary>Stops any active execution for a removed ticket and retires its workflow row so locks are released.</summary>
+    internal async Task RetireTicketAsync(string ticketId, bool repoLockHeld = false, CancellationToken ct = default)
+    {
+        var initial = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        var repoLock = !repoLockHeld && initial?.Workspace_Mode == "localBranch"
+            ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1))
+            : null;
+        if (repoLock is not null)
+        {
+            await repoLock.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        try
+        {
+            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                CancelVerification(ticketId);
+                var now = Now();
+                await db.WriteAsync(async (c, tx) =>
+                {
+                    var row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition(
+                        $"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId", new
+                        {
+                            ticketId,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    if (row is null)
+                    {
+                        return;
+                    }
+
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE step_runs SET status = 'cancelled', outcome_code = 'ticketRemoved', ended_at = @now
+                        WHERE ticket_id = @ticketId AND status = 'running'
+                        """, new
+                        {
+                            ticketId,
+                            now,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE test_results SET status = 'aborted', detail = 'The ticket was removed.', ended_at = @now
+                        WHERE ticket_id = @ticketId AND status = 'running'
+                        """, new
+                        {
+                            ticketId,
+                            now,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE ticket_workflow SET col = 'backlog', substate = 'idle', reason = 'ticketRemoved', detail = NULL,
+                            pending_ticket_version = NULL, auto_version = NULL, waiting = NULL, waiting_detail = NULL, delivery = NULL,
+                            updated_at = @now
+                        WHERE ticket_id = @ticketId
+                        """, new
+                        {
+                            ticketId,
+                            now,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
+                await EndStepSessionsAsync(ticketId, endNonStepSessions: true).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        finally
+        {
+            repoLock?.Release();
+        }
     }
 
     public async Task<WorkflowDto> ConfirmAcAsync(string ticketId, IReadOnlyList<string> items, CancellationToken ct = default)
@@ -401,110 +497,127 @@ internal sealed partial class WorkflowEngine(
         return value;
     }
 
+    private sealed class AbortDecisionException : Exception;
+
     /// <summary>
-    /// Runs one command: decide, persist (state + transition + event, plus <paramref name="before"/> in the same transaction), then
-    /// run the effects in the background. Rejections throw <see cref="WorkflowException"/>; ignored commands change nothing.
+    /// Runs one command: decide, persist (state + transition + event, plus <paramref name="before"/> and <paramref name="afterDecide"/>
+    /// in the same transaction), then run the effects in the background. Rejections throw <see cref="WorkflowException"/>; ignored commands
+    /// change nothing.
     /// </summary>
     internal async Task<Decision> ExecuteAsync(string ticketId, WorkflowCommand command, string cause, string actor,
-        Func<SqliteConnection, SqliteTransaction, Row, Task>? before, CancellationToken ct, (string ProjectId, int TicketVersion)? ensureRow = null)
+        Func<SqliteConnection, SqliteTransaction, Row, Task>? before, CancellationToken ct, (string ProjectId, int TicketVersion)? ensureRow = null,
+        Func<SqliteConnection, SqliteTransaction, Row, Decision, Task<bool>>? afterDecide = null)
     {
         var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct).ConfigureAwait(false);
         Decision decision;
+        WorkflowState? loadedState = null;
         try
         {
-            decision = await db.WriteAsync(async (c, tx) =>
+            var ticketVersion = ensureRow?.TicketVersion ?? (await tickets.GetAsync(ticketId, ct).ConfigureAwait(false))?.Version;
+            try
             {
-                if (ensureRow is { } e)
+                decision = await db.WriteAsync(async (c, tx) =>
                 {
-                    await c.ExecuteAsync(new CommandDefinition(
-                        """
-                        INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, revision, updated_at)
-                        VALUES (@ticketId, @project, 'backlog', 'idle', 1, @now) ON CONFLICT(ticket_id) DO NOTHING
-                        """, new
-                        {
-                            ticketId,
-                            project = e.ProjectId,
-                            now = Now(),
-                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                }
-
-                var row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition($"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId",
-                    new
+                    if (ensureRow is { } e)
                     {
-                        ticketId,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false)
-                          ?? throw new WorkflowException("not_started", "This ticket has not been started.");
-                var state = row.State;
-                var hasAc = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                    "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed' AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)", new
-                    {
-                        ticketId,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
-                if (before is not null)
-                {
-                    await before(c, tx, row).ConfigureAwait(false);
-                    if (command is ConfirmAcCommand or StartCommand or ContinueCommand)
-                    {
-                        hasAc = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                            "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed' AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)", new
+                        await c.ExecuteAsync(new CommandDefinition(
+                            """
+                            INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, revision, updated_at)
+                            VALUES (@ticketId, @project, 'backlog', 'idle', 1, @now) ON CONFLICT(ticket_id) DO NOTHING
+                            """, new
                             {
                                 ticketId,
-                            }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
+                                project = e.ProjectId,
+                                now = Now(),
+                            }, tx, cancellationToken: ct)).ConfigureAwait(false);
                     }
-                }
 
-                var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits));
-                if (d.Error is not null)
-                {
-                    throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
-                }
-
-                if (!d.Changed && d.Effects.Count == 0)
-                {
-                    return d;
-                }
-
-                foreach (var effect in d.Effects)
-                {
-                    switch (effect)
+                    var row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition($"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId",
+                        new
+                        {
+                            ticketId,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false)
+                              ?? throw new WorkflowException("not_started", "This ticket has not been started.");
+                    var state = row.State;
+                    loadedState = state;
+                    if (before is not null)
                     {
-                        case StopStepEffect stop:
-                            await c.ExecuteAsync(new CommandDefinition(
-                                "UPDATE step_runs SET status = @status, ended_at = @now WHERE ticket_id = @ticketId AND status = 'running'", new
-                                {
-                                    ticketId,
-                                    status = stop.Status,
-                                    now = Now(),
-                                }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                            break;
-                        case InvalidateResultsEffect:
-                            await c.ExecuteAsync(new CommandDefinition(
-                                "UPDATE review_results SET effective = 'stale' WHERE ticket_id = @ticketId AND kind = 'code' AND effective = 'passed'", new
-                                {
-                                    ticketId,
-                                }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                            await c.ExecuteAsync(new CommandDefinition(
-                                "UPDATE test_results SET status = 'stale' WHERE ticket_id = @ticketId AND status = 'passed'", new
-                                {
-                                    ticketId,
-                                }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                            break;
-                        default:
-                            break;
+                        await before(c, tx, row).ConfigureAwait(false);
                     }
-                }
 
-                await SaveAsync(c, tx, row, state, d.State, cause, actor, ct).ConfigureAwait(false);
-                return d;
-            }, ct).ConfigureAwait(false);
+                    var hasAc = await HasConfirmedAcAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
+                    var hasApprovedPlan = await HasApprovedPlanAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
+                    var activeRunId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                        "SELECT id FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' LIMIT 1", new
+                        {
+                            ticketId,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId));
+                    if (d.Error is not null)
+                    {
+                        throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
+                    }
+
+                    if (!d.Changed && d.Effects.Count == 0)
+                    {
+                        return d;
+                    }
+
+                    if (afterDecide is not null && !await afterDecide(c, tx, row, d).ConfigureAwait(false))
+                    {
+                        throw new AbortDecisionException();
+                    }
+
+                    foreach (var effect in d.Effects)
+                    {
+                        switch (effect)
+                        {
+                            case StopStepEffect stop:
+                                await c.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE step_runs SET status = @status, ended_at = @now WHERE ticket_id = @ticketId AND status = 'running'", new
+                                    {
+                                        ticketId,
+                                        status = stop.Status,
+                                        now = Now(),
+                                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                break;
+                            case InvalidateResultsEffect:
+                                await c.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE review_results SET effective = 'stale' WHERE ticket_id = @ticketId AND kind = 'code' AND effective = 'passed'", new
+                                    {
+                                        ticketId,
+                                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                await c.ExecuteAsync(new CommandDefinition(
+                                    "UPDATE test_results SET status = 'stale' WHERE ticket_id = @ticketId AND status = 'passed'", new
+                                    {
+                                        ticketId,
+                                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                                break;
+                            default:
+                                break;
+                        }
+                    }
+
+                    await SaveAsync(c, tx, row, state, d.State, cause, actor, ct).ConfigureAwait(false);
+                    return d;
+                }, ct).ConfigureAwait(false);
+            }
+            catch (AbortDecisionException)
+            {
+                return Decision.Ignore(loadedState ?? WorkflowState.New);
+            }
         }
         finally
         {
             gate.Release();
         }
 
-        outbox.Notify();
+        if (decision.Changed || decision.Effects.Count > 0)
+        {
+            outbox.Notify();
+        }
+
         if (decision.Effects.Count > 0)
         {
             var revision = decision.State.Revision;
@@ -592,9 +705,73 @@ internal sealed partial class WorkflowEngine(
                 now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             }, tx, cancellationToken: ct));
 
-    private void Track(Task task)
+    private static async Task<bool> HasConfirmedAcAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, CancellationToken ct)
     {
-        _background.Add(task);
+        var sql = ticketVersion is { } version
+            ? """
+              SELECT COUNT(*) FROM workflow_ac
+              WHERE ticket_id = @ticketId AND ticket_version = @version AND status = 'confirmed' AND items_json <> '[]'
+              """
+            : """
+              SELECT COUNT(*) FROM workflow_ac
+              WHERE ticket_id = @ticketId AND status = 'confirmed' AND items_json <> '[]'
+                  AND ticket_version = (SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id = @ticketId)
+              """;
+        return await c.ExecuteScalarAsync<long>(new CommandDefinition(sql, new
+        {
+            ticketId,
+            version = ticketVersion,
+        }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
+    }
+
+    private static async Task<bool> HasApprovedPlanAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, CancellationToken ct)
+    {
+        var sql = ticketVersion is { } version
+            ? """
+              SELECT COUNT(*) FROM plans
+              WHERE ticket_id = @ticketId AND ticket_version = @version AND status = 'approved'
+                  AND version = (SELECT MAX(version) FROM plans WHERE ticket_id = @ticketId AND status <> 'superseded')
+              """
+            : """
+              SELECT COUNT(*) FROM plans
+              WHERE ticket_id = @ticketId AND status = 'approved'
+                  AND version = (SELECT MAX(version) FROM plans WHERE ticket_id = @ticketId AND status <> 'superseded')
+              """;
+        return await c.ExecuteScalarAsync<long>(new CommandDefinition(sql, new
+        {
+            ticketId,
+            version = ticketVersion,
+        }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
+    }
+
+    internal int TrackedBackgroundTaskCount => _background.Count;
+
+    internal void Track(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            return;
+        }
+
+        var id = Interlocked.Increment(ref _backgroundSeq);
+        var removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _background[id] = removed.Task;
+        _ = task.ContinueWith(completed =>
+        {
+            if (completed.IsFaulted)
+            {
+                _ = completed.Exception;
+            }
+
+            try
+            {
+                _background.TryRemove(id, out _);
+            }
+            finally
+            {
+                removed.TrySetResult();
+            }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     internal async Task<Row?> ReadRowAsync(string ticketId, CancellationToken ct)

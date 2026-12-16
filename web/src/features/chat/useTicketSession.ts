@@ -25,8 +25,9 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const current = useRef<ChatState | null>(null)
-  const catchingUp = useRef(false)
-  const buffered = useRef<SessionEvent[]>([])
+  const activeCatchUp = useRef<number | null>(null)
+  const catchUpSeq = useRef(0)
+  const buffered = useRef<Array<{ sessionId: string; event: SessionEvent }>>([])
   const generation = useRef(0)
 
   const publish = useCallback((next: ChatState | null) => {
@@ -36,6 +37,8 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
 
   const reload = useCallback((): Promise<void> => {
     const mine = ++generation.current
+    activeCatchUp.current = null
+    buffered.current = []
 
     return listTicketSessions(ticketId)
       .then((list) => {
@@ -48,6 +51,8 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
       })
       .then((detail) => {
         if (mine === generation.current) {
+          activeCatchUp.current = null
+          buffered.current = []
           publish(detail ? fromDetail(detail) : null)
           setError(null)
           setLoading(false)
@@ -64,14 +69,23 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
   const catchUp = useCallback(async () => {
     const state = current.current
 
-    if (!state || catchingUp.current) {
+    if (!state || activeCatchUp.current !== null) {
       return
     }
 
-    catchingUp.current = true
+    const mine = generation.current
+    const sessionId = state.detail.session.id
+    const run = ++catchUpSeq.current
+    activeCatchUp.current = run
+
+    const isStale = () => mine !== generation.current || current.current?.detail.session.id !== sessionId
 
     try {
-      const replay = await replaySession(state.detail.session.id, state.lastSeq)
+      const replay = await replaySession(sessionId, state.lastSeq)
+
+      if (isStale()) {
+        return
+      }
 
       if (replay.gap) {
         await reload()
@@ -79,8 +93,9 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
       }
 
       let next: ChatState = current.current ?? state
+      const pending = buffered.current.filter((item) => item.sessionId === sessionId).map((item) => item.event)
 
-      for (const e of [...replay.events, ...buffered.current].sort((a, b) => a.seq - b.seq)) {
+      for (const e of [...replay.events, ...pending].sort((a, b) => a.seq - b.seq)) {
         const applied = applyEvent(next, e)
 
         if (applied === 'gap') {
@@ -92,18 +107,32 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
         next = applied
       }
 
+      if (isStale()) {
+        return
+      }
+
       publish(next)
     } catch {
-      await reload()
+      if (!isStale()) {
+        await reload()
+      }
     } finally {
-      buffered.current = []
-      catchingUp.current = false
+      if (activeCatchUp.current === run) {
+        buffered.current = []
+        activeCatchUp.current = null
+      }
     }
   }, [publish, reload])
 
   // Callers key the component by ticket, so the initial state (loading, no chat) is already correct here.
   useEffect(() => {
     void reload()
+
+    return () => {
+      generation.current += 1
+      activeCatchUp.current = null
+      buffered.current = []
+    }
   }, [reload])
 
   useEffect(() => {
@@ -136,15 +165,15 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
 
         const e = envelope.payload as SessionEvent
 
-        if (catchingUp.current) {
-          buffered.current.push(e)
+        if (activeCatchUp.current !== null) {
+          buffered.current.push({ sessionId: next.detail.session.id, event: e })
           continue
         }
 
         const applied = applyEvent(next, e)
 
         if (applied === 'gap') {
-          buffered.current.push(e)
+          buffered.current.push({ sessionId: next.detail.session.id, event: e })
           void catchUp()
           break
         }

@@ -17,10 +17,21 @@ internal sealed partial class WorkflowEngine
 {
     // ================================================================ session results (outbox)
 
-    public bool CanHandle(string eventType) => eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed or TicketEvents.VersionCreated;
+    public bool CanHandle(string eventType) =>
+        eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed or TicketEvents.VersionCreated or TicketEvents.Removed;
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
+        if (envelope.Type == TicketEvents.Removed)
+        {
+            if (envelope.TicketId is { } removedTicketId)
+            {
+                await RetireTicketAsync(removedTicketId, repoLockHeld: false, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
         if (envelope.Type == TicketEvents.VersionCreated)
         {
             await OnTicketVersionAsync(envelope, ct).ConfigureAwait(false);
@@ -51,10 +62,12 @@ internal sealed partial class WorkflowEngine
 
             if (status is "failed" or "cancelled" or "interrupted" or "completed")
             {
-                var run = await FindRunAsync(sessionId, envelope.TicketId, wait: false, ct).ConfigureAwait(false);
+                var run = await FindRunAsync(sessionId, envelope.TicketId, wait: true, ct).ConfigureAwait(false);
 
-                // A resumed session (D24) ended its earlier run before this one started: that end is not about this run.
-                if (run is { Status: "running" } && envelope.At > run.Started_At)
+                // A resumed session (D24) ended its earlier run as "completed" before this one started: ignore that stale end.
+                // Same-millisecond startup failures/cancellations (>=) always belong to the current running attempt.
+                var belongsToRun = run is not null && (status == "completed" ? envelope.At > run.Started_At : envelope.At >= run.Started_At);
+                if (run is { Status: "running" } && belongsToRun)
                 {
                     var outcome = status == "failed"
                         ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
@@ -254,7 +267,20 @@ internal sealed partial class WorkflowEngine
             case Column.CodeReview:
                 return await JudgeReviewAsync(run, step, output).ConfigureAwait(false);
             case Column.Implement:
-                return await CheckResponsesAsync(run, output) ?? new StepOutcome(OutcomeKind.Passed);
+                {
+                    var implement = StepContracts.ParseImplement(output);
+                    if (implement is null)
+                    {
+                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The Implement answer did not match the schema.");
+                    }
+
+                    if (await CheckResponsesAsync(run, output).ConfigureAwait(false) is { } invalid)
+                    {
+                        return invalid;
+                    }
+
+                    return new StepOutcome(OutcomeKind.Passed, null, implement.Summary);
+                }
             default:
                 return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed, "Unexpected step.");
         }
@@ -358,8 +384,40 @@ internal sealed partial class WorkflowEngine
             return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, evidence + " Run the tests again.");
         }
 
+        if (step == Column.CodeReview)
+        {
+            var ticket = await tickets.GetAsync(run.Ticket_Id).ConfigureAwait(false);
+            var currentPlan = await ReadPlanAsync(run.Ticket_Id, null).ConfigureAwait(false);
+            string? gateProblem = null;
+            if (ticket is null || ticket.Version != run.Ticket_Version)
+            {
+                gateProblem = "The ticket version changed since the code review started.";
+            }
+            else if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
+            {
+                gateProblem = "Confirmed acceptance criteria are required before Done.";
+            }
+            else if (currentPlan is not { Status: "approved" } || currentPlan.TicketVersion != ticket.Version || currentPlan.Version != run.Plan_Version)
+            {
+                gateProblem = "An approved plan for the current ticket version is required before Done.";
+            }
+
+            if (gateProblem is not null)
+            {
+                await SaveReviewAsync(run, kind, review, "stale", [gateProblem], output, fingerprintEnd).ConfigureAwait(false);
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ReviewInvalid, gateProblem);
+            }
+        }
+
         if (step == Column.PlanReview)
         {
+            if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != run.Ticket_Version)
+            {
+                await SaveReviewAsync(run, kind, review, "stale", ["Confirmed acceptance criteria are required."], output, fingerprintEnd)
+                    .ConfigureAwait(false);
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ReviewInvalid, "Confirmed acceptance criteria are required.");
+            }
+
             var plan = await ReadPlanAsync(run.Ticket_Id, "draft").ConfigureAwait(false);
             if (plan is null || plan.Version != run.Plan_Version)
             {
@@ -380,10 +438,15 @@ internal sealed partial class WorkflowEngine
         if (passed && step == Column.PlanReview)
         {
             await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-                "UPDATE plans SET status = 'approved', approved_at = @now WHERE ticket_id = @ticketId AND version = @version AND status = 'draft'", new
+                """
+                UPDATE plans SET status = 'approved', approved_at = @now
+                WHERE ticket_id = @ticketId AND version = @version AND status = 'draft'
+                    AND EXISTS(SELECT 1 FROM step_runs WHERE id = @runId AND status = 'running')
+                """, new
                 {
                     ticketId = run.Ticket_Id,
                     version = run.Plan_Version,
+                    runId = run.Id,
                     now = Now(),
                 }, tx))).ConfigureAwait(false);
         }
@@ -423,79 +486,125 @@ internal sealed partial class WorkflowEngine
                 now = Now(),
             }, tx)));
 
-    /// <summary>Closes the step run and feeds the outcome to the state machine (a completion of an old revision only marks the run superseded).</summary>
-    private async Task CompleteAsync(string ticketId, Column step, int revision, string? runId, StepOutcome outcome, Learning[]? learnings = null, int version = 0)
+    /// <summary>Closes the step run and feeds the outcome to the state machine (a completion of an old revision or superseded run changes nothing).</summary>
+    internal async Task CompleteAsync(string ticketId, Column step, int revision, string? runId, StepOutcome outcome, Learning[]? learnings = null, int version = 0)
     {
         try
         {
             var active = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+            var isCurrentAttempt = false;
             if (active is { Workspace_Path: { } workspace, Substate: "running" } && active.Revision == revision && active.State.Column == step)
             {
-                var context = new AutomationContext(active.Project_Id, ticketId, workspace, active.Col);
-                if (runId is not null)
+                await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
                 {
-                    await automation.FireAsync(step == Column.Testing ? "AfterTesting" : "AfterAgentResponse", context).ConfigureAwait(false);
+                    var activeRunId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                        "SELECT id FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' LIMIT 1", new
+                        {
+                            ticketId,
+                        })).ConfigureAwait(false);
+                    isCurrentAttempt = runId is null
+                        ? activeRunId is null
+                        : string.Equals(runId, activeRunId, StringComparison.Ordinal);
                 }
 
-                await automation.FireAsync("AfterStepComplete", context).ConfigureAwait(false);
-                if (step == Column.CodeReview && outcome.Kind == OutcomeKind.Passed)
+                if (isCurrentAttempt)
                 {
-                    await using var c = await db.OpenReadAsync().ConfigureAwait(false);
-                    var reviewed = await c.ExecuteScalarAsync<string>(
-                        "SELECT fingerprint_end FROM review_results WHERE step_run_id=@runId AND effective='passed'", new { runId }).ConfigureAwait(false);
-                    if (reviewed is null || await TryFingerprintAsync(workspace).ConfigureAwait(false) != reviewed)
+                    var context = new AutomationContext(active.Project_Id, ticketId, workspace, active.Col);
+                    if (runId is not null)
                     {
-                        outcome = new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, "Files changed after review. Run tests again.");
+                        await automation.FireAsync(step == Column.Testing ? "AfterTesting" : "AfterAgentResponse", context).ConfigureAwait(false);
                     }
-                }
-                if (outcome.Kind == OutcomeKind.Rejected && step is Column.PlanReview or Column.CodeReview)
-                {
-                    await automation.FireAsync(step == Column.PlanReview ? "OnPlanRejected" : "OnCodeRejected", context).ConfigureAwait(false);
-                }
-                else if (outcome.Kind is OutcomeKind.Blocked or OutcomeKind.Failed or OutcomeKind.Invalid)
-                {
-                    await automation.FireAsync("OnError", context).ConfigureAwait(false);
+
+                    await automation.FireAsync("AfterStepComplete", context).ConfigureAwait(false);
+                    if (step == Column.CodeReview && outcome.Kind == OutcomeKind.Passed)
+                    {
+                        await using var c = await db.OpenReadAsync().ConfigureAwait(false);
+                        var reviewed = await c.ExecuteScalarAsync<string>(
+                            "SELECT fingerprint_end FROM review_results WHERE step_run_id=@runId AND effective='passed'", new
+                            {
+                                runId,
+                            }).ConfigureAwait(false);
+                        if (reviewed is null || await TryFingerprintAsync(workspace).ConfigureAwait(false) != reviewed)
+                        {
+                            outcome = new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, "Files changed after review. Run tests again.");
+                        }
+                    }
+
+                    if (outcome.Kind == OutcomeKind.Rejected && step is Column.PlanReview or Column.CodeReview)
+                    {
+                        await automation.FireAsync(step == Column.PlanReview ? "OnPlanRejected" : "OnCodeRejected", context).ConfigureAwait(false);
+                    }
+                    else if (outcome.Kind is OutcomeKind.Blocked or OutcomeKind.Failed or OutcomeKind.Invalid)
+                    {
+                        await automation.FireAsync("OnError", context).ConfigureAwait(false);
+                    }
                 }
             }
 
-            var decision = await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome), "step:" + ColumnDb(step), "system", async (c, tx, row) =>
-            {
-                if (runId is null)
+            var decision = await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome, runId), "step:" + ColumnDb(step), "system", null,
+                default, afterDecide: async (c, tx, row, _) =>
                 {
-                    return;
-                }
+                    if (runId is null)
+                    {
+                        return true;
+                    }
 
-                var state = row.State;
-                var current = state.Revision == revision && state.Column == step && state.Substate == Contracts.Substate.Running;
-                var status = !current ? "superseded" : outcome.Kind switch
-                {
-                    OutcomeKind.Passed => "succeeded",
-                    OutcomeKind.NeedsAcConfirmation => "succeeded",
-                    OutcomeKind.NeedsAnswer => "rejected",
-                    OutcomeKind.Rejected => "rejected",
-                    OutcomeKind.Invalid => "failed",
-                    OutcomeKind.Blocked => "blocked",
-                    OutcomeKind.Interrupted => "interrupted",
-                    _ => "failed",
-                };
-                var updated = await c.ExecuteAsync(new CommandDefinition(
+                    var status = outcome.Kind switch
+                    {
+                        OutcomeKind.Passed => "succeeded",
+                        OutcomeKind.NeedsAcConfirmation => "succeeded",
+                        OutcomeKind.NeedsAnswer => "rejected",
+                        OutcomeKind.Rejected => "rejected",
+                        OutcomeKind.Invalid => "failed",
+                        OutcomeKind.Blocked => "blocked",
+                        OutcomeKind.Interrupted => "interrupted",
+                        _ => "failed",
+                    };
+                    var updated = await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE step_runs SET status = @status, outcome_code = @code, outcome_detail = @detail, ended_at = @now
+                        WHERE id = @runId AND status = 'running'
+                        """, new
+                        {
+                            runId,
+                            status,
+                            code = outcome.Code,
+                            detail = outcome.Detail,
+                            now = Now(),
+                        }, tx)).ConfigureAwait(false);
+                    if (updated != 1)
+                    {
+                        return false;
+                    }
+
+                    if (status == "succeeded" && learnings is { Length: > 0 })
+                    {
+                        await EventStore.AppendAsync(c, tx, EventEnvelope.Create(MemoryEvents.Proposed, new
+                        {
+                            runId,
+                            version,
+                            revision,
+                            items = learnings,
+                        }, row.Project_Id, ticketId, at: time.GetUtcNow())).ConfigureAwait(false);
+                    }
+
+                    return true;
+                }).ConfigureAwait(false);
+            if (!decision.Changed && decision.Effects.Count == 0 && runId is not null)
+            {
+                await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                     """
-                    UPDATE step_runs SET status = @status, outcome_code = @code, outcome_detail = @detail, ended_at = @now
+                    UPDATE step_runs SET status = 'superseded', outcome_code = @code, outcome_detail = @detail, ended_at = @now
                     WHERE id = @runId AND status = 'running'
                     """, new
                     {
                         runId,
-                        status,
                         code = outcome.Code,
                         detail = outcome.Detail,
                         now = Now(),
-                    }, tx)).ConfigureAwait(false);
-                if (updated == 1 && status == "succeeded" && learnings is { Length: > 0 })
-                {
-                    await EventStore.AppendAsync(c, tx, EventEnvelope.Create(MemoryEvents.Proposed,
-                        new { runId, version, revision, items = learnings }, row.Project_Id, ticketId, at: time.GetUtcNow())).ConfigureAwait(false);
-                }
-            }, default).ConfigureAwait(false);
+                    }, tx))).ConfigureAwait(false);
+            }
+
             if (decision.Changed && decision.State.Column == Column.Done && active?.Workspace_Path is { } path)
             {
                 await automation.FireAsync("AfterWorkflowComplete", new(active.Project_Id, ticketId, path, "done")).ConfigureAwait(false);

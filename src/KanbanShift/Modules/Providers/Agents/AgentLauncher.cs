@@ -30,7 +30,7 @@ internal sealed class AgentLauncher(ProcessLauncher launcher, ProviderService pr
 
         if (spec.McpToken is not null)
         {
-            redactor.Register(spec.McpToken);
+            redactor.RegisterScope("mcp:" + spec.SessionId, spec.McpToken);
         }
 
         if (spec.Profile.Kind != ProviderKind.Codex)

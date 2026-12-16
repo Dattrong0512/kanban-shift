@@ -5,6 +5,7 @@ import { Chip } from '../../components/Chip'
 import { ApiError } from '../../lib/api'
 import {
   changedPaths,
+  expandCommitPaths,
   gitCommit,
   gitDiff,
   gitFileDiff,
@@ -195,7 +196,8 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
     setNotice(null)
 
     try {
-      const result = ticketId ? await commitDelivery(ticketId, message, selected) : await gitCommit(projectId, message, selected)
+      const pathsToCommit = status ? expandCommitPaths(status, selected) : selected
+      const result = ticketId ? await commitDelivery(ticketId, message, pathsToCommit) : await gitCommit(projectId, message, pathsToCommit)
       setMessage('')
       setExcluded(new Set())
       setNotice(`Committed ${result.sha?.slice(0, 7)} — ${message.trim().split('\n')[0]}`)

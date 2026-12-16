@@ -285,6 +285,7 @@ export type DeliveryStatus = 'uncommitted' | 'committed' | 'pushed'
 interface DeliveryFile {
   path: string
   kind: 'staged' | 'unstaged' | 'untracked' | 'conflicted'
+  originalPath?: string | null
 }
 
 /** D26: commit/push from the ticket's own workspace; the message and PR description are deterministic (no LLM). */

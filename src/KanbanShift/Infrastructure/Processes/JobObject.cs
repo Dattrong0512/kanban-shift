@@ -115,26 +115,45 @@ public static class ProcessInfo
         return h == 0 ? null : new SafeProcessHandle(h, ownsHandle: true);
     }
 
+    /// <summary>Exact creation time (FILETIME, UTC ticks) of a LIVE process via an already-open handle (no PID-reuse race), or null when exited.</summary>
+    public static long? CreationTimeUtcTicks(SafeProcessHandle handle)
+    {
+        if (handle.IsInvalid || handle.IsClosed)
+        {
+            return null;
+        }
+
+        var addedRef = false;
+        try
+        {
+            handle.DangerousAddRef(ref addedRef);
+            var raw = handle.DangerousGetHandle();
+            if (!Kernel32.GetProcessTimes(raw, out var creation, out _, out _, out _))
+            {
+                return null;
+            }
+
+            if (Kernel32.GetExitCodeProcess(raw, out var code) && code != Kernel32.STILL_ACTIVE)
+            {
+                return null;
+            }
+
+            return DateTime.FromFileTimeUtc(creation).Ticks;
+        }
+        finally
+        {
+            if (addedRef)
+            {
+                handle.DangerousRelease();
+            }
+        }
+    }
+
     /// <summary>Exact creation time (FILETIME, UTC ticks) of a LIVE process, or null when it is gone.</summary>
     public static long? CreationTimeUtcTicks(int pid)
     {
         using var h = Open(pid);
-        if (h is null)
-        {
-            return null;
-        }
-
-        if (!Kernel32.GetProcessTimes(h.DangerousGetHandle(), out var creation, out _, out _, out _))
-        {
-            return null;
-        }
-
-        if (Kernel32.GetExitCodeProcess(h.DangerousGetHandle(), out var code) && code != Kernel32.STILL_ACTIVE)
-        {
-            return null;
-        }
-
-        return DateTime.FromFileTimeUtc(creation).Ticks;
+        return h is null ? null : CreationTimeUtcTicks(h);
     }
 
     public static bool IsAlive(int pid) => CreationTimeUtcTicks(pid) is not null;

@@ -24,6 +24,9 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     [
         "git push",
         "git commit",
+        "git merge",
+        "git rebase",
+        "git cherry-pick",
         "git reset --hard",
         "git clean",
         "git switch",
@@ -186,7 +189,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
         if (spec.McpToken is not null)
         {
-            redactor.Register(spec.McpToken);
+            redactor.RegisterScope("mcp:" + spec.SessionId, spec.McpToken);
         }
 
         ManagedProcess process;

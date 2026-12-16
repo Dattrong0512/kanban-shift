@@ -99,7 +99,7 @@ public sealed class IssueTrackingModule : IAppModule
             _ when ex.Code.StartsWith("invalid_", StringComparison.Ordinal) => StatusCodes.Status400BadRequest,
             "bad_request" => StatusCodes.Status400BadRequest,
             "not_found" => StatusCodes.Status404NotFound,
-            "not_connected" or "no_site" or "busy" => StatusCodes.Status409Conflict,
+            "not_connected" or "no_site" or "busy" or "site_mismatch" => StatusCodes.Status409Conflict,
             "reauth_required" or "forbidden" or "authorization_denied" or "authorization_timeout" => StatusCodes.Status424FailedDependency,
             "rate_limited" => StatusCodes.Status429TooManyRequests,
             "timeout" => StatusCodes.Status504GatewayTimeout,

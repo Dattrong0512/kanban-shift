@@ -1,8 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HubConnectionState } from '@microsoft/signalr'
 import type { TicketCard } from '../../lib/jira'
+import { Realtime } from '../../lib/realtime'
 import { moveTargets, type WorkflowCard } from '../../lib/workflow'
+import { useTickets } from '../tickets/useTickets'
 import { Board, relativeTime } from './Board'
+import { useWorkflowCards } from './useWorkflowCards'
 
 const ticket = (over: Partial<TicketCard> = {}): TicketCard => ({
   id: 't1',
@@ -236,5 +240,147 @@ describe('Board', () => {
     expect(moveTargets('done', 'idle')).toEqual(['backlog', 'explain', 'plan', 'planReview', 'implement', 'testing'])
     expect(moveTargets('testing', 'running')).toEqual(['backlog', 'explain', 'plan', 'planReview', 'implement'])
     expect(relativeTime(0, 90_000)).toBe('2m ago')
+  })
+})
+
+describe('board realtime reconciliation', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('re-fetches tickets and workflow cards after SignalR reconnect finishes resubscribing (F-21)', async () => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    let reconnectedHandler: (() => void) | null = null
+    let resolveResub: (() => void) | null = null
+    let subscribeCalls = 0
+    const fakeConnection = {
+      state: HubConnectionState.Connected,
+      on: vi.fn(),
+      onreconnecting: vi.fn(),
+      onreconnected: vi.fn((cb: () => void) => {
+        reconnectedHandler = cb
+      }),
+      onclose: vi.fn(),
+      start: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
+      invoke: vi.fn(() => {
+        subscribeCalls += 1
+        if (subscribeCalls === 2) {
+          return new Promise<void>((resolve) => {
+            resolveResub = resolve
+          })
+        }
+
+        return Promise.resolve()
+      }),
+    }
+
+    const rt = new Realtime('http://127.0.0.1/hubs/app', fakeConnection as never)
+    let currentTickets = [ticket({ id: 't1', title: 'Initial title' })]
+    let currentCards = [card({ ticketId: 't1', column: 'implement', substate: 'running' })]
+
+    const fetchMock = vi.fn((url: string) => {
+      if (url === '/api/projects/p1/tickets') {
+        return Promise.resolve(json(currentTickets))
+      }
+
+      if (url === '/api/projects/p1/workflows') {
+        return Promise.resolve(json(currentCards))
+      }
+
+      return Promise.resolve(json([]))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { result } = renderHook(() => ({
+      tickets: useTickets('p1', rt),
+      cards: useWorkflowCards('p1', rt),
+    }))
+
+    await waitFor(() => expect(result.current.tickets.tickets[0]?.title).toBe('Initial title'))
+    await waitFor(() => expect(result.current.cards.get('t1')?.column).toBe('implement'))
+    const initialFetches = fetchMock.mock.calls.length
+
+    // State changes on the server while disconnected.
+    currentTickets = [ticket({ id: 't1', title: 'Updated while offline' })]
+    currentCards = [card({ ticketId: 't1', column: 'done', substate: 'idle', reason: null })]
+
+    // Reconnect starts resubscribing; refresh must wait until SubscribeProject finishes.
+    act(() => {
+      reconnectedHandler!()
+    })
+    await Promise.resolve()
+    expect(fetchMock.mock.calls.length).toBe(initialFetches)
+
+    await act(async () => {
+      resolveResub!()
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(result.current.tickets.tickets[0]?.title).toBe('Updated while offline'))
+    await waitFor(() => expect(result.current.cards.get('t1')?.column).toBe('done'))
+  })
+
+  it('clears previous project tickets and workflow cards immediately when switching projects while loading or failing (F-22)', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+    let resolveProjectBTickets: ((res: Response) => void) | null = null
+    let resolveProjectBCards: ((res: Response) => void) | null = null
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/projects/pA/tickets') {
+          return Promise.resolve(json([ticket({ id: 'tA', issueKey: 'A-1', title: 'Project A ticket' })]))
+        }
+
+        if (url === '/api/projects/pA/workflows') {
+          return Promise.resolve(json([card({ ticketId: 'tA', column: 'implement', substate: 'running' })]))
+        }
+
+        if (url === '/api/projects/pB/tickets') {
+          return new Promise<Response>((resolve) => {
+            resolveProjectBTickets = resolve
+          })
+        }
+
+        if (url === '/api/projects/pB/workflows') {
+          return new Promise<Response>((resolve) => {
+            resolveProjectBCards = resolve
+          })
+        }
+
+        return Promise.resolve(json({ error: 'failed' }, 500))
+      }),
+    )
+
+    const { result, rerender } = renderHook(
+      ({ projectId }: { projectId: string | null }) => ({
+        tickets: useTickets(projectId, null),
+        cards: useWorkflowCards(projectId, null),
+      }),
+      { initialProps: { projectId: 'pA' as string | null } },
+    )
+
+    await waitFor(() => expect(result.current.tickets.tickets.map((t) => t.id)).toEqual(['tA']))
+    await waitFor(() => expect(result.current.cards.get('tA')?.column).toBe('implement'))
+
+    // Switch to project B while requests are pending: project A data disappears immediately.
+    rerender({ projectId: 'pB' })
+    expect(result.current.tickets.tickets).toEqual([])
+    expect(result.current.tickets.error).toBeNull()
+    expect(result.current.cards.size).toBe(0)
+
+    // When project B's fetches fail, project A data must remain cleared and B's error surfaces.
+    await act(async () => {
+      resolveProjectBTickets!(json({ error: 'Project B offline' }, 503))
+      resolveProjectBCards!(json({ error: 'Project B offline' }, 503))
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(result.current.tickets.error).toBe('Project B offline'))
+    expect(result.current.tickets.tickets).toEqual([])
+    expect(result.current.cards.size).toBe(0)
   })
 })
