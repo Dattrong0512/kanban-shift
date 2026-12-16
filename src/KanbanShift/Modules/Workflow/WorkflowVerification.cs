@@ -189,6 +189,13 @@ internal sealed partial class WorkflowEngine
                     break;
                 }
 
+                if (!hookPolicy.CanRun(command.Command, workspacePath))
+                {
+                    runs.Add(new CommandRun(command, null, false, 0, "",
+                        "Blocked by KanbanShift's always-denied command policy (D15/D26)."));
+                    break;
+                }
+
                 runs.Add(await RunCommandAsync(workspacePath, command, cts.Token).ConfigureAwait(false));
             }
         }

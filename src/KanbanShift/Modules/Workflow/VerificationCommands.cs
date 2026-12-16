@@ -3,6 +3,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -12,11 +13,14 @@ namespace KanbanShift.Modules.Workflow;
 /// D10: verification commands of a project. KanbanShift suggests commands from the repository's build files (deterministic, no LLM);
 /// every suggested command stays <c>proposed</c> until the user approves it. Only approved commands run.
 /// </summary>
-internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade projects, TimeProvider time)
+internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade projects, IHookPolicy hookPolicy, TimeProvider time)
 {
     private const string NpmPlaceholder = "no test specified";
+    private const string ForbiddenCommandMessage = "This command is blocked by KanbanShift's always-denied command policy (D15/D26).";
 
     private sealed record Row(string Id, string Name, string Command, string Cwd, long Timeout_S, long Required, string Source, string Status);
+
+    private sealed record ApprovalRow(string Project_Id, string Command, string Status);
 
     public async Task<IReadOnlyList<VerificationCommandDto>> ListAsync(string projectId, bool approvedOnly = false, CancellationToken ct = default)
     {
@@ -78,14 +82,19 @@ internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade pr
     /// <summary>A command typed by the user is approved by that act.</summary>
     public async Task<VerificationCommandDto> AddAsync(string projectId, VerificationCommandRequest request, CancellationToken ct = default)
     {
-        _ = await projects.GetAsync(projectId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Project not found.");
+        var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Project not found.");
         var name = (request.Name ?? "").Trim();
         var command = (request.Command ?? "").Trim();
         var cwd = NormalizeCwd(request.Cwd);
         var timeout = request.TimeoutSeconds ?? 600;
-        if (name.Length is 0 or > 80 || command.Length is 0 or > 2000 || command.Contains('\n', StringComparison.Ordinal) || timeout is < 5 or > 7200)
+        if (name.Length is 0 or > 80 || command.Length is 0 or > 2000 || command.IndexOfAny(['\r', '\n', '\0']) >= 0 || timeout is < 5 or > 7200)
         {
             throw new WorkflowException("invalid", "Give the command a name, one line of command text and a timeout between 5 s and 2 h.");
+        }
+
+        if (!hookPolicy.CanRun(command, project.RepoPath))
+        {
+            throw new WorkflowException("forbidden_command", ForbiddenCommandMessage);
         }
 
         var id = Ulid.NewUlid(time.GetUtcNow());
@@ -117,13 +126,37 @@ internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade pr
         return (await ListAsync(projectId, ct: ct).ConfigureAwait(false)).Single(c => c.Id == id);
     }
 
-    public async Task<bool> ApproveAsync(string id, CancellationToken ct = default) =>
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-            "UPDATE verification_commands SET status = 'approved', approved_at = @now WHERE id = @id AND status = 'proposed'", new
+    public async Task<bool> ApproveAsync(string id, CancellationToken ct = default)
+    {
+        ApprovalRow? existing;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            existing = await c.QueryFirstOrDefaultAsync<ApprovalRow>(new CommandDefinition(
+                "SELECT project_id, command, status FROM verification_commands WHERE id = @id", new
+                {
+                    id,
+                }, cancellationToken: ct)).ConfigureAwait(false);
+        }
+
+        if (existing is null || existing.Status != "proposed")
+        {
+            return false;
+        }
+
+        var project = await projects.GetAsync(existing.Project_Id, ct).ConfigureAwait(false);
+        if (!hookPolicy.CanRun(existing.Command, project?.RepoPath ?? ""))
+        {
+            throw new WorkflowException("forbidden_command", ForbiddenCommandMessage);
+        }
+
+        return await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE verification_commands SET status = 'approved', approved_at = @now WHERE id = @id AND status = 'proposed' AND command = @command", new
             {
                 id,
+                command = existing.Command,
                 now = time.GetUtcNow().ToUnixTimeMilliseconds(),
             }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) > 0;
+    }
 
     public async Task<bool> RemoveAsync(string id, CancellationToken ct = default) =>
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("DELETE FROM verification_commands WHERE id = @id", new
