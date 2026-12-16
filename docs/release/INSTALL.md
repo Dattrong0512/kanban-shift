@@ -5,7 +5,7 @@ server. It runs a local server on `127.0.0.1` and opens the UI in your browser.
 
 > **Distribution channels:** KanbanShift ships as a portable Windows x64 executable/ZIP on GitHub Releases and via the
 > npm launcher (`npx kanban-shift@latest`; package name reserved at `0.1.0-alpha.0`, executable downloads become active
-> once a release tag is published). Until then, [build from source](../../README.md#build-from-source).
+> once a release is published to npm). You can also [build from source](../../README.md#build-from-source).
 
 ## 1. Requirements
 
@@ -33,7 +33,7 @@ The hash must match the line for that file in `SHA256SUMS.txt`. If it does not, 
 1. Extract the zip to a folder you own, for example `%LOCALAPPDATA%\Programs\KanbanShift\`. Avoid folders synced by
    OneDrive or Dropbox.
 2. Run `kanban-shift.exe` (double-click, or `.\kanban-shift.exe` in a terminal).
-3. **SmartScreen / Mark-of-the-Web:** pre-release builds are not code-signed by default, so Windows may show
+3. **SmartScreen / Mark-of-the-Web:** builds are not code-signed by default, so Windows may show
    *"Windows protected your PC"* for a file downloaded through a browser (`ZoneId=3`). Choose **More info → Run anyway**
    only **after** the SHA-256 checksum matches `SHA256SUMS.txt`. Alternatively, run `Unblock-File .\kanban-shift.exe`
    once. *(If a release is code-signed, `Get-AuthenticodeSignature .\kanban-shift.exe` reports `Status: Valid`.)*
@@ -99,8 +99,8 @@ cd my-project; npx kanban-shift@latest .
 
 ## Known limits
 
-- Pre-release builds are not code-signed by default (see step 3 for SmartScreen verification guidance).
+- Unsigned builds trigger Windows SmartScreen on first launch (see step 3 for SHA-256 and SmartScreen verification guidance).
 - Windows x64 only (Linux, macOS and ARM64 are deferred).
-- Gemini CLI supports read-only Ask sessions; write and workflow steps remain blocked without a host approval protocol.
+- Gemini CLI supports read-only Ask sessions only; write and workflow steps remain blocked (`--acp` is unverified locally on Windows x64 and native structured output is unavailable).
 - Local semantic search (`Model2Vec` opt-in download) is available; larger multilingual retrieval benchmarks remain open
   ([docs/poc/memory.md](../poc/memory.md)).
