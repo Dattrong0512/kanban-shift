@@ -1,0 +1,52 @@
+[
+  {
+    "type": "system",
+    "subtype": "init",
+    "session_id": "session_id-test",
+    "apiKeySource": "none"
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "id": "id-test",
+      "type": "message",
+      "role": "assistant",
+      "model": "<synthetic>",
+      "content": [
+        {
+          "type": "text",
+          "text": "x"
+        }
+      ],
+      "stop_reason": "stop_sequence",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "parent_tool_use_id": null,
+    "session_id": "session_id-test",
+    "error": "authentication_failed",
+    "is_api_error_message": true,
+    "api_error_status": 401,
+    "api_error_type": "authentication_error",
+    "api_error_origin": "first_party"
+  },
+  {
+    "type": "result",
+    "subtype": "success",
+    "is_error": true,
+    "num_turns": 1,
+    "stop_reason": "stop_sequence",
+    "terminal_reason": "api_error",
+    "api_error_status": 401,
+    "api_error_type": "authentication_error",
+    "api_error_origin": "first_party",
+    "session_id": "session_id-test",
+    "result": "x",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0
+    }
+  }
+]
