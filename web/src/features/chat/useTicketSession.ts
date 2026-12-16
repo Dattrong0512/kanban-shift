@@ -21,7 +21,7 @@ export function selectDefaultSession(list: readonly Session[]): Session | undefi
 
 /**
  * The ticket's active or latest agent session: REST snapshot + live `SessionEvent`s from the ticket group, applied in seq order.
- * A seq gap (or a reconnect) replays `afterSeq`; when the server's buffer no longer covers it, the snapshot is reloaded.
+ * A seq gap replays `afterSeq`; a SignalR reconnect reloads the session list and snapshot after resubscribing and reconciles buffered events.
  * `pinnedSessionId` shows that session instead of following the latest one.
  */
 export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSessionId: string | null = null): TicketSession {
@@ -30,10 +30,12 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const current = useRef<ChatState | null>(null)
+  const activeReload = useRef<number | null>(null)
   const activeCatchUp = useRef<number | null>(null)
   const catchUpSeq = useRef(0)
   const buffered = useRef<Array<{ sessionId: string; event: SessionEvent }>>([])
   const generation = useRef(0)
+  const catchUpRef = useRef<() => Promise<void>>(() => Promise.resolve())
 
   const publish = useCallback((next: ChatState | null) => {
     current.current = next
@@ -42,29 +44,68 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
 
   const reload = useCallback((): Promise<void> => {
     const mine = ++generation.current
+    activeReload.current = mine
     activeCatchUp.current = null
     buffered.current = []
 
     return listTicketSessions(ticketId)
       .then((list) => {
-        if (mine === generation.current) {
-          setSessions(list)
+        if (mine !== generation.current) {
+          return null
         }
 
+        setSessions(list)
         const target = (pinnedSessionId ? list.find((s) => s.id === pinnedSessionId) : undefined) ?? selectDefaultSession(list)
         return target ? getSession(target.id) : null
       })
       .then((detail) => {
-        if (mine === generation.current) {
-          activeCatchUp.current = null
-          buffered.current = []
-          publish(detail ? fromDetail(detail) : null)
+        if (mine !== generation.current) {
+          return
+        }
+
+        activeReload.current = null
+        activeCatchUp.current = null
+        const pending = buffered.current
+        buffered.current = []
+
+        if (!detail) {
+          publish(null)
           setError(null)
           setLoading(false)
+          return
+        }
+
+        let next = fromDetail(detail)
+        let needsCatchUp = false
+        const matching = pending.filter((item) => item.sessionId === detail.session.id)
+
+        for (const item of [...matching].sort((a, b) => a.event.seq - b.event.seq)) {
+          const applied = applyEvent(next, item.event)
+
+          if (applied === 'gap') {
+            needsCatchUp = true
+            break
+          }
+
+          next = applied
+        }
+
+        if (needsCatchUp) {
+          buffered.current = matching
+        }
+
+        publish(next)
+        setError(null)
+        setLoading(false)
+
+        if (needsCatchUp) {
+          void catchUpRef.current()
         }
       })
       .catch((e: unknown) => {
         if (mine === generation.current) {
+          activeReload.current = null
+          buffered.current = []
           setError(apiErrorMessage(e, 'Could not load the conversation.'))
           setLoading(false)
         }
@@ -129,12 +170,17 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
     }
   }, [publish, reload])
 
+  useEffect(() => {
+    catchUpRef.current = catchUp
+  }, [catchUp])
+
   // Callers key the component by ticket, so the initial state (loading, no chat) is already correct here.
   useEffect(() => {
     void reload()
 
     return () => {
       generation.current += 1
+      activeReload.current = null
       activeCatchUp.current = null
       buffered.current = []
     }
@@ -164,11 +210,23 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
           continue
         }
 
-        if (envelope.type !== 'SessionEvent' || !next || envelope.sessionId !== next.detail.session.id) {
+        if (envelope.type !== 'SessionEvent') {
           continue
         }
 
         const e = envelope.payload as SessionEvent
+
+        if (activeReload.current !== null) {
+          if (envelope.sessionId) {
+            buffered.current.push({ sessionId: envelope.sessionId, event: e })
+          }
+
+          continue
+        }
+
+        if (!next || envelope.sessionId !== next.detail.session.id) {
+          continue
+        }
 
         if (activeCatchUp.current !== null) {
           buffered.current.push({ sessionId: next.detail.session.id, event: e })
@@ -191,15 +249,13 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
         publish(next)
       }
     })
-    const offStatus = rt.onStatus((s) => {
-      if (s === 'connected') {
-        void catchUp()
-      }
+    const offReconnected = rt.onReconnected?.(() => {
+      void reload()
     })
 
     return () => {
       unsubscribe()
-      offStatus()
+      offReconnected?.()
       leave()
     }
   }, [rt, ticketId, catchUp, reload, publish])
