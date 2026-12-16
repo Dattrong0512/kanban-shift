@@ -140,7 +140,7 @@ Data lives in `%LOCALAPPDATA%\KanbanShift\`. Set `KANBANSHIFT_HOME` to use anoth
 ## Security
 
 - Listens on `127.0.0.1` only, with single-use sign-in, origin and CSRF checks and a strict CSP.
-- Tokens are stored in Windows Credential Manager and redacted from logs.
+- Jira credentials and API keys are stored in Windows Credential Manager (browser sessions and agent proxy grants stay in memory, and subscription sign-in stays with the provider CLI); secrets are redacted from logs.
 - Agents never see your Jira token. They use a read-only MCP proxy with a per-session key.
 
 Report vulnerabilities through [SECURITY.md](SECURITY.md).
