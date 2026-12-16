@@ -88,8 +88,8 @@
   --radius-badge: 9999px;
   --radius-dialog: 16px;
 
-  --shadow-card: var(--shadow-card);
-  --shadow-card-drag: var(--shadow-card-drag);
+  --shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
+  --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
 }
 
 @layer base {
