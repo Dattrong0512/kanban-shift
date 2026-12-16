@@ -425,6 +425,64 @@ public sealed class CodexReview2WorkflowTests
         Assert.Single(sessionList.EnumerateArray());
     }
 
+    [Fact]
+    public async Task R2_06_Done_local_branch_ticket_is_not_invalidated_by_another_tickets_local_branch_changes()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 2, description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "echo ok",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep, CodeReviewStep);
+
+        // Complete Ticket 0 in localBranch mode -> Done (releases Local Branch ownership while watcher remains active on repo).
+        var started0 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        });
+        var branch0 = started0.GetProperty("branch").GetString()!;
+        await WaitAsync(env, "done/idle", ticket: 0);
+
+        // Start Ticket 1 in localBranch mode on the SAME repository (checks out Ticket 1's branch) and edit files on it.
+        var started1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        });
+        var branch1 = started1.GetProperty("branch").GetString()!;
+        Assert.NotEqual(branch0, branch1);
+        await WaitAsync(env, "done/idle", ticket: 1);
+
+        var ticket1File = Path.Combine(env.Repo.Path, "ticket1-work.txt");
+        await File.WriteAllTextAsync(ticket1File, "changes on ticket 1 branch");
+
+        var engine = env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>();
+        await engine.CheckManualChangesAsync(env.Tickets[0]);
+        await engine.RefreshDeliveryAsync(env.Tickets[0]);
+
+        // Ticket 0 must stay Done with valid passed test/review evidence, unaffected by Ticket 1's branch edits.
+        var ticket0After = await GetAsync(env, ticket: 0);
+        Assert.Equal("done/idle", State(ticket0After));
+        Assert.Equal("passed", ticket0After.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("passed", ticket0After.GetProperty("reviews")[0].GetProperty("effective").GetString());
+
+        // Switching back to Ticket 0's own branch and editing a file there DOES still detect manual changes for Ticket 0.
+        File.Delete(ticket1File);
+        await env.Repo.GitAsync("switch", "-q", branch0);
+        await File.WriteAllTextAsync(Path.Combine(env.Repo.Path, "ticket0-manual.txt"), "real edit on ticket 0 branch");
+        await engine.CheckManualChangesAsync(env.Tickets[0]);
+
+        var ticket0Reopened = await GetAsync(env, ticket: 0);
+        Assert.Equal("testing/awaitingUser", State(ticket0Reopened));
+        Assert.Equal(WorkflowReasons.ManualChanges, ticket0Reopened.GetProperty("reason").GetString());
+    }
+
     private sealed class InterceptingSessions(ISessions inner, Action onStart, Func<Task> onSend) : ISessions
     {
         public Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)
