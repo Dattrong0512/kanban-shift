@@ -316,11 +316,9 @@ internal sealed partial class WorkflowEngine
 
     private async Task<CommandRun> RunCommandAsync(string workspace, VerificationCommandDto command, CancellationToken ct)
     {
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
-        var cwd = command.Cwd.Length == 0 ? root : Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, command.Cwd)));
-        var inside = cwd.Equals(root, StringComparison.OrdinalIgnoreCase)
-                     || cwd.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        if (!inside || !Directory.Exists(cwd))
+        var targetCwd = command.Cwd.Length == 0 ? "." : command.Cwd;
+        if (!KanbanShift.Infrastructure.Security.PathContainment.TryResolveInsideRoot(workspace, targetCwd, out var cwd, allowRoot: true)
+            || !Directory.Exists(cwd))
         {
             return new CommandRun(command, null, false, 0, "", $"The working folder {command.Cwd} does not exist in the workspace.");
         }

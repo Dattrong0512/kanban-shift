@@ -1,6 +1,7 @@
 using System.Text;
 using Dapper;
 using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Workflow.Contracts;
 
 namespace KanbanShift.Modules.Workflow;
@@ -74,8 +75,16 @@ internal sealed partial class WorkflowEngine
 
         var safeKey = string.Concat(ticket.IssueKey.Select(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-' ? ch : '_'));
         var relative = Path.Combine("docs", "plans", safeKey + ".md");
-        var full = Path.Combine(row.Workspace_Path, relative);
+        if (!PathContainment.TryResolveInsideRoot(row.Workspace_Path, relative, out var full, allowRoot: false))
+        {
+            throw new WorkflowException("invalid_path", "The plan export path must stay inside the workspace.");
+        }
+
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        if (!PathContainment.TryResolveInsideRoot(row.Workspace_Path, relative, out full, allowRoot: false))
+        {
+            throw new WorkflowException("invalid_path", "The plan export path must stay inside the workspace.");
+        }
         var b = new StringBuilder();
         b.Append("# ").Append(ticket.IssueKey).Append(" — ").AppendLine(ticket.Title).AppendLine();
         b.Append("Plan v").Append(plan.Version).Append(" (").Append(plan.Status).Append("), exported by KanbanShift.").AppendLine().AppendLine();
