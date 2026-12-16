@@ -55,6 +55,7 @@ internal static class GitRunner
         TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string>? environment = null,
         bool readOnly = false,
+        bool literalPathspecs = false,
         CancellationToken ct = default)
     {
         var git = GitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
@@ -75,6 +76,12 @@ internal static class GitRunner
         {
             // Status/diff must not take index.lock while the user (or an agent) runs git.
             psi.ArgumentList.Add("--no-optional-locks");
+        }
+
+        if (literalPathspecs)
+        {
+            // Treat file-selection pathspecs literally so characters like [id] do not act as globs.
+            psi.ArgumentList.Add("--literal-pathspecs");
         }
 
         psi.ArgumentList.Add("-c");
@@ -133,9 +140,10 @@ internal static class GitRunner
         TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string>? environment = null,
         bool readOnly = false,
+        bool literalPathspecs = false,
         CancellationToken ct = default)
     {
-        var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, ct).ConfigureAwait(false);
+        var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, literalPathspecs, ct).ConfigureAwait(false);
 
         if (!result.Ok)
         {

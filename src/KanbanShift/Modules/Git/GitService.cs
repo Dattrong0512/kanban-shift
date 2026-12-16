@@ -276,11 +276,13 @@ internal sealed class GitService(SecretRedactor redactor)
         // Stage new/modified/deleted versions of paths present in the index or working tree, then commit only the selected paths.
         if (stagePaths.Count > 0)
         {
-            await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", .. stagePaths], "stage_failed", ct: ct).ConfigureAwait(false);
+            await GitRunner
+                .RunCheckedAsync(repo, ["add", "--all", "--", .. stagePaths], "stage_failed", literalPathspecs: true, ct: ct)
+                .ConfigureAwait(false);
         }
 
         var commit = await GitRunner
-            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. commitPaths], GitRunner.HookTimeout, ct: ct)
+            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. commitPaths], GitRunner.HookTimeout, literalPathspecs: true, ct: ct)
             .ConfigureAwait(false);
 
         if (!commit.Ok)
