@@ -384,4 +384,32 @@ public sealed class CodexReviewJiraGitTests
         Assert.Equal(JsonValueKind.Null, delivery.GetProperty("status").ValueKind);
         Assert.False(string.IsNullOrWhiteSpace(delivery.GetProperty("pushProblem").GetString()));
     }
+
+    [Fact]
+    public async Task F28_Untracked_file_diff_preserves_trailing_blank_lines_and_missing_final_newline()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        repo.Write("blanks.txt", "a\n\n\n");
+        repo.Write("no-eol.txt", "a");
+        repo.Write("single-blank.txt", "\n");
+        repo.Write("empty.txt", "");
+
+        var diff = new GitDiffService();
+
+        var blanks = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "blanks.txt");
+        Assert.Equal("--- /dev/null\n+++ b/blanks.txt\n@@ -0,0 +1,3 @@\n+a\n+\n+\n", blanks.Patch);
+        Assert.Equal(6, blanks.Lines);
+
+        var noEol = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "no-eol.txt");
+        Assert.Equal("--- /dev/null\n+++ b/no-eol.txt\n@@ -0,0 +1,1 @@\n+a\n\\ No newline at end of file\n", noEol.Patch);
+        Assert.Equal(5, noEol.Lines);
+
+        var singleBlank = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "single-blank.txt");
+        Assert.Equal("--- /dev/null\n+++ b/single-blank.txt\n@@ -0,0 +1,1 @@\n+\n", singleBlank.Patch);
+        Assert.Equal(4, singleBlank.Lines);
+
+        var empty = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "empty.txt");
+        Assert.Equal("--- /dev/null\n+++ b/empty.txt\n", empty.Patch);
+        Assert.Equal(2, empty.Lines);
+    }
 }
