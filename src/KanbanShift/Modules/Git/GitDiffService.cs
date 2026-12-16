@@ -1,4 +1,5 @@
 using System.Text;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
@@ -50,7 +51,7 @@ internal sealed class GitDiffService
 
         if (untracked.Ok && untracked.Stdout.Trim().Length > 0)
         {
-            return await DiffUntrackedAsync(relative, fullPath, ct).ConfigureAwait(false);
+            return await DiffUntrackedAsync(repo, relative, fullPath, ct).ConfigureAwait(false);
         }
 
         if (File.Exists(fullPath) && new FileInfo(fullPath).Length > MaxFileBytes)
@@ -146,9 +147,14 @@ internal sealed class GitDiffService
         return output.Split('\0', StringSplitOptions.RemoveEmptyEntries).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static async Task<FileDiff> DiffUntrackedAsync(string relative, string fullPath, CancellationToken ct)
+    private static async Task<FileDiff> DiffUntrackedAsync(string repo, string relative, string fullPath, CancellationToken ct)
     {
-        var info = new FileInfo(fullPath);
+        if (!PathContainment.TryResolveInsideRoot(repo, fullPath, out var safePath, allowRoot: false))
+        {
+            throw new GitOperationException("invalid_path", "Paths must stay inside the repository.");
+        }
+
+        var info = new FileInfo(safePath);
 
         if (!info.Exists)
         {
@@ -160,7 +166,7 @@ internal sealed class GitDiffService
             return new FileDiff(relative, null, false, true, true, "", 0);
         }
 
-        var bytes = await File.ReadAllBytesAsync(fullPath, ct).ConfigureAwait(false);
+        var bytes = await File.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false);
 
         if (bytes.AsSpan(0, Math.Min(bytes.Length, 8000)).IndexOf((byte)0) >= 0)
         {

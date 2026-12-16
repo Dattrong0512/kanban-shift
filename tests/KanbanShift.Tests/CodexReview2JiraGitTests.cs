@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Net;
 using System.Text;
 using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Git;
 using KanbanShift.Modules.Git.Contracts;
 
@@ -72,5 +75,113 @@ public sealed class CodexReview2JiraGitTests
         Assert.DoesNotContain(status.Files, f => f.Path == "routes/[id].ts");
         Assert.Contains(status.Files, f => f.Path == "routes/i.ts" && f.Kind == FileChangeKind.Unstaged);
         Assert.Contains(status.Files, f => f.Path == "routes/d.ts" && f.Kind == FileChangeKind.Untracked);
+    }
+
+    [Fact]
+    public async Task R2_35_Workspace_junction_is_rejected_by_git_diff_plan_export_and_verification_cwd()
+    {
+        using var outside = new TempDir();
+        var outsideSecret = Path.Combine(outside.Path, "secret.txt");
+        await File.WriteAllTextAsync(outsideSecret, "TOP_SECRET_OUTSIDE_DATA\n", new UTF8Encoding(false));
+
+        // 1. Direct PathContainment + GitDiffService untracked file read through a junction.
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        var repoJunction = Path.Combine(repo.Path, "linked");
+        await CreateJunctionAsync(repoJunction, outside.Path);
+        try
+        {
+            Assert.False(PathContainment.TryResolveInsideRoot(repo.Path, "linked/secret.txt", out _, allowRoot: false));
+            Assert.Throws<InvalidOperationException>(() => PathContainment.EnsureSafePathInsideRoot(repo.Path, "linked/secret.txt", allowRoot: false));
+
+            var diff = new GitDiffService();
+            var diffEx = await Assert.ThrowsAsync<GitOperationException>(() => diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "linked/secret.txt"));
+            Assert.Equal("invalid_path", diffEx.Code);
+        }
+        finally
+        {
+            RemoveJunction(repoJunction);
+        }
+
+        // 2 & 3. Workflow ExportPlanAsync and verification cwd both reject workspace junctions.
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
+
+        await WorkflowTests.StartAsync(env);
+        var wf = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        var workspace = wf.GetProperty("workspacePath").GetString()!;
+
+        var docsJunction = Path.Combine(workspace, "docs");
+        var cwdJunction = Path.Combine(workspace, "escape");
+        await CreateJunctionAsync(docsJunction, outside.Path);
+        await CreateJunctionAsync(cwdJunction, outside.Path);
+        try
+        {
+            var exportErr = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/plan/export", expected: HttpStatusCode.BadRequest);
+            Assert.Equal("invalid_path", exportErr.GetProperty("code").GetString());
+            Assert.False(Directory.Exists(Path.Combine(outside.Path, "plans")));
+
+            var markerFile = Path.Combine(outside.Path, "ran.txt");
+            var added = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+            {
+                name = "junction-cwd",
+                command = "echo escaped > ran.txt",
+                cwd = "escape",
+                timeoutSeconds = 30,
+                required = true,
+            });
+            Assert.Equal("approved", added.GetProperty("status").GetString());
+
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            System.Text.Json.JsonElement blocked = default;
+            while (DateTime.UtcNow < deadline)
+            {
+                blocked = await WorkflowTests.GetAsync(env);
+                if (blocked.GetProperty("substate").GetString() == "blocked"
+                    && blocked.GetProperty("reason").GetString() == "verificationError")
+                {
+                    break;
+                }
+
+                await Task.Delay(100);
+            }
+
+            Assert.Equal("verificationError", blocked.GetProperty("reason").GetString());
+            Assert.Contains("does not exist in the workspace", blocked.GetProperty("detail").GetString(), StringComparison.Ordinal);
+            Assert.False(File.Exists(markerFile));
+        }
+        finally
+        {
+            RemoveJunction(docsJunction);
+            RemoveJunction(cwdJunction);
+        }
+    }
+
+    private static async Task CreateJunctionAsync(string linkPath, string targetPath)
+    {
+        var psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe")
+        {
+            Arguments = $"/d /s /c \"mklink /J \"{linkPath}\" \"{targetPath}\"\"",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        using var process = Process.Start(psi);
+        Assert.NotNull(process);
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
+    }
+
+    private static void RemoveJunction(string linkPath)
+    {
+        if (Directory.Exists(linkPath))
+        {
+            Directory.Delete(linkPath, recursive: false);
+        }
     }
 }

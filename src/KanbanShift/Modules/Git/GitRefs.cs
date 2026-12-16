@@ -1,3 +1,5 @@
+using KanbanShift.Infrastructure.Security;
+
 namespace KanbanShift.Modules.Git;
 
 /// <summary>Validation for user-supplied refs and paths before they reach git's argument list.</summary>
@@ -40,7 +42,7 @@ internal static class GitRefs
         return result.Stdout.Trim();
     }
 
-    /// <summary>Repository-relative path using '/' separators; throws when it escapes the repository.</summary>
+    /// <summary>Repository-relative path using '/' separators; throws when it escapes the repository or traverses a reparse point.</summary>
     public static string NormalizeRelativePath(string repo, string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.StartsWith('-') || Path.IsPathRooted(path) || path.Contains('\0', StringComparison.Ordinal))
@@ -48,14 +50,12 @@ internal static class GitRefs
             throw new GitOperationException("invalid_path", "Paths must be relative to the repository.");
         }
 
-        var root = Path.GetFullPath(repo).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-        var full = Path.GetFullPath(Path.Combine(root, path));
-
-        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        if (!PathContainment.TryResolveInsideRoot(repo, path, out var full, allowRoot: false))
         {
             throw new GitOperationException("invalid_path", "Paths must stay inside the repository.");
         }
 
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo));
         return Path.GetRelativePath(root, full).Replace('\\', '/');
     }
 }
