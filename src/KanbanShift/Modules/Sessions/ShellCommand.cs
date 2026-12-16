@@ -23,21 +23,24 @@ internal static class ShellCommand
         if (command is JsonArray arr)
         {
             var argv = arr.Select(a => a is JsonValue av && av.TryGetValue<string>(out var t) ? t : "").ToList();
-            return UnwrapArgv(argv);
+            if (TryUnwrapArgv(argv, out var inner))
+            {
+                return Unwrap(inner);
+            }
+
+            return string.Join(' ', argv.Select(Quote));
         }
 
         return null;
     }
 
-    /// <summary>Strips one or more <c>powershell -Command "…"</c>, <c>bash -lc "…"</c>, <c>cmd /c …</c> layers.</summary>
+    /// <summary>Strips one or more <c>powershell -Command "…"</c>, <c>bash -lc "…"</c>, <c>cmd /c …</c> layers without altering non-wrapper commands.</summary>
     public static string Unwrap(string commandLine)
     {
         var text = commandLine.Trim();
         for (var depth = 0; depth < 3; depth++)
         {
-            var tokens = Tokenize(text);
-            var inner = UnwrapArgv(tokens);
-            if (inner == text || inner.Length == 0)
+            if (!TryUnwrapSingle(text, out var inner) || inner == text || inner.Length == 0)
             {
                 break;
             }
@@ -48,31 +51,83 @@ internal static class ShellCommand
         return text;
     }
 
-    private static string UnwrapArgv(IReadOnlyList<string> argv)
+    private static bool TryUnwrapSingle(string commandLine, out string inner)
     {
+        inner = string.Empty;
+        if (HasUnclosedQuote(commandLine))
+        {
+            return false;
+        }
+
+        var top = SplitTopLevel(commandLine);
+        if (top.Count != 1)
+        {
+            return false;
+        }
+
+        var tokens = Tokenize(top[0]);
+        return TryUnwrapArgv(tokens, out inner);
+    }
+
+    private static bool TryUnwrapArgv(IReadOnlyList<string> argv, out string inner)
+    {
+        inner = string.Empty;
         if (argv.Count == 0)
         {
-            return string.Empty;
+            return false;
         }
 
         var program = ProgramName(argv[0]);
         if (!ShellWrappers.Contains(program))
         {
-            return string.Join(' ', argv.Select(Quote));
+            return false;
         }
 
         for (var i = 1; i < argv.Count; i++)
         {
             var flag = argv[i].ToLowerInvariant();
-            if (flag is "-c" or "-lc" or "-command" or "/c" or "/k" or "-encodedcommand")
+            if (program is "powershell" or "pwsh")
             {
-                if (flag == "-encodedcommand")
+                if (flag is "-encodedcommand" or "-enc" or "-ec" or "-e")
                 {
-                    // Base64 commands cannot be read reliably: keep them visible as-is so the policy asks.
-                    return string.Join(' ', argv.Select(Quote));
+                    // Base64 commands cannot be read reliably: keep them visible as-is so the policy asks or denies.
+                    return false;
                 }
 
-                return string.Join(' ', argv.Skip(i + 1));
+                if (flag is "-command" or "-c")
+                {
+                    if (i + 1 >= argv.Count)
+                    {
+                        return false;
+                    }
+
+                    inner = string.Join(' ', argv.Skip(i + 1)).Trim();
+                    return inner.Length > 0;
+                }
+            }
+            else if (program == "cmd")
+            {
+                if (flag is "/c" or "/k")
+                {
+                    if (i + 1 >= argv.Count)
+                    {
+                        return false;
+                    }
+
+                    inner = string.Join(' ', argv.Skip(i + 1)).Trim();
+                    return inner.Length > 0;
+                }
+            }
+            else if (flag == "-c" || (flag.StartsWith('-') && !flag.StartsWith("--", StringComparison.Ordinal) && flag.Length > 1
+                && flag[1..].All(char.IsLetter) && flag.Contains('c')))
+            {
+                if (i + 1 >= argv.Count)
+                {
+                    return false;
+                }
+
+                inner = argv[i + 1].Trim();
+                return inner.Length > 0;
             }
 
             if (!flag.StartsWith('-') && !flag.StartsWith('/'))
@@ -81,7 +136,32 @@ internal static class ShellCommand
             }
         }
 
-        return string.Join(' ', argv.Select(Quote));
+        return false;
+    }
+
+    /// <summary>True when single or double quotes are left unclosed.</summary>
+    public static bool HasUnclosedQuote(string commandLine)
+    {
+        char? quote = null;
+        foreach (var ch in commandLine)
+        {
+            if (quote is not null)
+            {
+                if (ch == quote)
+                {
+                    quote = null;
+                }
+
+                continue;
+            }
+
+            if (ch is '"' or '\'')
+            {
+                quote = ch;
+            }
+        }
+
+        return quote is not null;
     }
 
     /// <summary>File name without directory and <c>.exe</c>, lower case: <c>C:\Git\bin\bash.exe</c> → <c>bash</c>.</summary>
@@ -102,8 +182,34 @@ internal static class ShellCommand
         return name.ToLowerInvariant();
     }
 
-    /// <summary>Splits on control operators outside quotes. Pipes count as a split: every stage must be acceptable.</summary>
-    public static IReadOnlyList<string> Segments(string commandLine)
+    /// <summary>Splits on control operators outside quotes and expands nested shell wrappers. Pipes count as a split: every stage must be acceptable.</summary>
+    public static IReadOnlyList<string> Segments(string commandLine) => ExpandSegments(commandLine, 0);
+
+    private static List<string> ExpandSegments(string commandLine, int depth)
+    {
+        var top = SplitTopLevel(commandLine);
+        if (depth >= 3)
+        {
+            return top;
+        }
+
+        var expanded = new List<string>(top.Count);
+        foreach (var segment in top)
+        {
+            if (TryUnwrapSingle(segment, out var inner) && inner != segment)
+            {
+                expanded.AddRange(ExpandSegments(inner, depth + 1));
+            }
+            else
+            {
+                expanded.Add(segment);
+            }
+        }
+
+        return expanded;
+    }
+
+    private static List<string> SplitTopLevel(string commandLine)
     {
         var segments = new List<string>();
         var current = new StringBuilder();
@@ -232,5 +338,8 @@ internal static class ShellCommand
         return string.Join(' ', tokens).ToLowerInvariant();
     }
 
-    private static string Quote(string token) => token.Contains(' ', StringComparison.Ordinal) ? $"\"{token}\"" : token;
+    private static string Quote(string token) =>
+        token.Any(ch => char.IsWhiteSpace(ch) || ch is ';' or '|' or '&' or '>' or '<')
+            ? $"\"{token}\""
+            : token;
 }
