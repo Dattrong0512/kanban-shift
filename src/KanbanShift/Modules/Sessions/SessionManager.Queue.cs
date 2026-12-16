@@ -87,7 +87,7 @@ internal sealed partial class SessionManager
 
                     var mode = ModeOf(row.Mode);
                     var approvalMode = mode == AgentMode.Write ? ApprovalPreferences.ModeOf(row.Approval_Mode) : ApprovalMode.ReadOnly;
-                    var live = new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity)
+                    var live = new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity, redactor)
                     {
                         Seq = row.Last_Seq,
                         BaseSeq = row.Last_Seq,
@@ -272,6 +272,7 @@ internal sealed partial class SessionManager
 
             live.Finished = true;
             live.IdleTimer?.Dispose();
+            await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
             await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
             await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                 "UPDATE approval_requests SET status = 'expired', resolved_at = @now WHERE session_id = @id AND status = 'pending'", new

@@ -31,7 +31,7 @@ internal sealed partial class SessionManager
                 }, persist: true, default).ConfigureAwait(false);
                 break;
             case AgentEventKind.MessageDelta:
-                await OnDeltaAsync(live, redactor.Redact(e.Text)).ConfigureAwait(false);
+                await OnDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
                 break;
             case AgentEventKind.MessageCompleted:
                 await OnMessageCompletedAsync(live, redactor.Redact(e.Text)).ConfigureAwait(false);
@@ -116,26 +116,50 @@ internal sealed partial class SessionManager
         }
     }
 
-    private async Task OnDeltaAsync(Live live, string text)
+    private async Task OnDeltaAsync(Live live, string rawText)
     {
+        if (string.IsNullOrEmpty(rawText))
+        {
+            return;
+        }
+
         if (live.PartialId is null)
         {
             live.PartialId = Ulid.NewUlid(time.GetUtcNow());
             live.PartialSeqFirst = live.Seq + 1;
             live.PartialCreatedAt = Now();
             live.Partial.Clear();
+            live.StreamRedactor.Reset();
             live.FlushedLength = -1;
         }
 
-        live.Partial.Append(text);
-        await EmitAsync(live, "delta", new
+        live.Partial.Append(rawText);
+        var safeDelta = live.StreamRedactor.Feed(rawText);
+        if (safeDelta.Length > 0)
         {
-            messageId = live.PartialId,
-            text,
-        }, persist: false, default).ConfigureAwait(false);
+            await EmitAsync(live, "delta", new
+            {
+                messageId = live.PartialId,
+                text = safeDelta,
+            }, persist: false, default).ConfigureAwait(false);
+        }
+
         if (live.Partial.Length - Math.Max(live.FlushedLength, 0) >= FlushBytes)
         {
             await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
+        }
+    }
+
+    private async Task FlushStreamingTailAsync(Live live, CancellationToken ct)
+    {
+        var tail = live.StreamRedactor.Flush();
+        if (tail.Length > 0 && live.PartialId is { } id)
+        {
+            await EmitAsync(live, "delta", new
+            {
+                messageId = id,
+                text = tail,
+            }, persist: false, ct).ConfigureAwait(false);
         }
     }
 
@@ -149,7 +173,8 @@ internal sealed partial class SessionManager
             live.FlushedLength = -1;
         }
 
-        // The completed text is authoritative (deltas may have been redacted chunk by chunk).
+        // The completed text is authoritative; drop any buffered streaming tail before finalizing.
+        live.StreamRedactor.Reset();
         live.Partial.Clear();
         live.Partial.Append(text);
         var id = live.PartialId;
@@ -173,7 +198,7 @@ internal sealed partial class SessionManager
             return;
         }
 
-        var content = live.Partial.ToString();
+        var content = redactor.Redact(live.Partial.ToString());
         var now = Now();
         await db.WriteAsync(async (c, tx) =>
         {
@@ -205,6 +230,7 @@ internal sealed partial class SessionManager
         {
             live.PartialId = null;
             live.Partial.Clear();
+            live.StreamRedactor.Reset();
             live.FlushedLength = -1;
         }
     }
@@ -279,6 +305,7 @@ internal sealed partial class SessionManager
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)
     {
+        await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
         live.TurnActive = false;
         var usage = RedactJson(e.Usage);

@@ -69,7 +69,7 @@ internal sealed partial class SessionManager(
     private readonly SemaphoreSlim _slotLock = new(1, 1);
     private volatile bool _stopping;
 
-    private sealed class Live(string id, string projectId, string? ticketId, ProviderKind kind, int ringCapacity)
+    private sealed class Live(string id, string projectId, string? ticketId, ProviderKind kind, int ringCapacity, SecretRedactor redactor)
     {
         public string Id { get; } = id;
         public string ProjectId { get; } = projectId;
@@ -103,6 +103,7 @@ internal sealed partial class SessionManager(
         public long PartialSeqFirst { get; set; }
         public long PartialCreatedAt { get; set; }
         public StringBuilder Partial { get; } = new();
+        public StreamingRedactor StreamRedactor { get; } = redactor.CreateStream();
         public int FlushedLength { get; set; } = -1;
         public ITimer? IdleTimer { get; set; }
     }
@@ -354,9 +355,9 @@ internal sealed partial class SessionManager(
                 };
                 if (live.PartialId is { } partialId)
                 {
-                    // The in-memory text is newer than the last flush.
-                    var partial = new SessionMessageDto(partialId, live.PartialSeqFirst, live.Seq, "assistant", live.Partial.ToString(), "partial",
-                        live.PartialCreatedAt, null);
+                    // The in-memory text is newer than the last flush; always redact the full accumulated buffer.
+                    var partial = new SessionMessageDto(partialId, live.PartialSeqFirst, live.Seq, "assistant", redactor.Redact(live.Partial.ToString()),
+                        "partial", live.PartialCreatedAt, null);
                     var index = messages.FindIndex(m => m.Id == partialId);
                     if (index >= 0)
                     {
