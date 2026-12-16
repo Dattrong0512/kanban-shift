@@ -312,6 +312,63 @@ internal sealed partial class WorkflowEngine : IEventHandler
                + "(it is not retried automatically).";
     }
 
+    /// <summary>
+    /// D17: records why the running step of <paramref name="revision"/> waits (null: it runs now) and tells the board.
+    /// A state change clears it, so a stale reason never outlives its step.
+    /// </summary>
+    private async Task SetWaitingAsync(string ticketId, int revision, string? waiting, string? detail)
+    {
+        try
+        {
+            var changed = await db.WriteAsync(async (c, tx) =>
+            {
+                var projectId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                    """
+                    UPDATE ticket_workflow SET waiting = @waiting, waiting_detail = @detail
+                    WHERE ticket_id = @ticketId AND revision = @revision AND substate = 'running'
+                        AND (waiting IS NOT @waiting OR waiting_detail IS NOT @detail)
+                    RETURNING project_id
+                    """, new
+                    {
+                        ticketId,
+                        revision,
+                        waiting,
+                        detail,
+                    }, tx)).ConfigureAwait(false);
+                if (projectId is null)
+                {
+                    return false;
+                }
+
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(WorkflowEvents.WaitingChanged, new
+                {
+                    ticketId,
+                    waiting,
+                    waitingDetail = detail,
+                }, projectId, ticketId, at: time.GetUtcNow())).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
+            if (changed)
+            {
+                outbox.Notify();
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // Shutting down: the restart marks the step interrupted, which clears the reason.
+        }
+    }
+
+    /// <summary>D17: the Sessions queue says why a step's agent session has not launched yet (its status code while queued).</summary>
+    private static (string Waiting, string Detail)? SessionWaiting(string? code) => code switch
+    {
+        SessionQueueCodes.SubscriptionLimit => (WorkflowWaiting.SubscriptionLimit,
+            "Waiting for the provider's subscription: another session of this provider is running (one at a time)."),
+        SessionQueueCodes.WorkspaceBusy => (WorkflowWaiting.WorkspaceBusy, "Waiting for the workspace: another run is writing in it."),
+        SessionQueueCodes.ConcurrencyLimit => (WorkflowWaiting.AgentSlot, "Waiting for a free agent slot: the maximum number of sessions is running."),
+        _ => null,
+    };
+
     private sealed record ResumePlan(string SessionId, string Delta);
 
     private sealed record PreviousRun(string Status, string? Session_Id, string? Brief_Sections_Json);
@@ -409,6 +466,19 @@ internal sealed partial class WorkflowEngine : IEventHandler
         if (envelope.Type == SessionEventTypes.Changed)
         {
             var status = p.TryGetProperty("status", out var s) ? s.GetString() : null;
+            var queueCode = p.TryGetProperty("code", out var qc) ? qc.GetString() : null;
+            if ((status == "queued" && SessionWaiting(queueCode) is not null) || status is "starting" or "running")
+            {
+                var waitingRun = await FindRunAsync(sessionId, wait: status == "queued", ct).ConfigureAwait(false);
+                if (waitingRun is { Status: "running" } && envelope.At >= waitingRun.Started_At)
+                {
+                    var reason = status == "queued" ? SessionWaiting(queueCode) : null;
+                    await SetWaitingAsync(waitingRun.Ticket_Id, (int)waitingRun.Revision, reason?.Waiting, reason?.Detail).ConfigureAwait(false);
+                }
+
+                return;
+            }
+
             if (status is "failed" or "cancelled" or "interrupted" or "completed")
             {
                 var run = await FindRunAsync(sessionId, wait: false, ct).ConfigureAwait(false);

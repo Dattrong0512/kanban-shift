@@ -171,6 +171,11 @@ public sealed record WorkflowDto(
     IReadOnlyList<string> AllowedActions)
 {
     public IReadOnlyList<TestResultDto> Tests { get; init; } = [];
+
+    /// <summary>D17: why the running step has not started yet (<see cref="WorkflowWaiting"/>), or null.</summary>
+    public string? Waiting { get; init; }
+
+    public string? WaitingDetail { get; init; }
 }
 
 /// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot, plan §8).</summary>
@@ -201,6 +206,18 @@ public static class WorkflowEvents
 
     /// <summary>{ticketId, delivery} when the Git delivery status of a ticket's workspace changes (D26, information only).</summary>
     public const string DeliveryChanged = "WorkflowDeliveryChanged";
+
+    /// <summary>{ticketId, waiting, waitingDetail} when a running step starts or stops waiting for a slot or its workspace (D17).</summary>
+    public const string WaitingChanged = "WorkflowWaitingChanged";
+}
+
+/// <summary>D17 reasons a running step has not started yet.</summary>
+public static class WorkflowWaiting
+{
+    public const string VerificationSlot = "verificationSlot";
+    public const string WorkspaceBusy = "workspaceBusy";
+    public const string SubscriptionLimit = "subscriptionLimit";
+    public const string AgentSlot = "agentSlot";
 }
 
 /// <summary>Public facade of the Workflow module (M5).</summary>
@@ -219,6 +236,11 @@ public sealed record WorkflowCardDto(
 {
     /// <summary>D26 Git delivery status: uncommitted, committed, pushed, or null (not checked / nothing to deliver).</summary>
     public string? Delivery { get; init; }
+
+    /// <summary>D17: why the running step has not started yet (<see cref="WorkflowWaiting"/>), or null.</summary>
+    public string? Waiting { get; init; }
+
+    public string? WaitingDetail { get; init; }
 }
 
 /// <summary>A changed file of the ticket's workspace; <paramref name="Kind"/> is staged, unstaged, untracked or conflicted.</summary>

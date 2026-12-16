@@ -50,6 +50,23 @@ describe('Board', () => {
     expect(within(column).getByLabelText('Priority High')).toBeInTheDocument()
   })
 
+  it('shows Waiting and why when a running step waits for a slot or its workspace', () => {
+    const waiting = card({
+      column: 'testing',
+      substate: 'running',
+      reason: null,
+      waiting: 'workspaceBusy',
+      waitingDetail: 'Waiting for the workspace: an agent session is writing in it.',
+    })
+    render(<Board tickets={[ticket()]} workflows={new Map([['t1', waiting]])} />)
+
+    const column = screen.getByRole('region', { name: 'Testing' })
+    expect(column).toHaveTextContent('Waiting')
+    expect(column).not.toHaveTextContent('Running')
+    expect(column).toHaveTextContent('an agent session is writing in it')
+    expect(within(column).getByRole('button', { name: /PROJ-1 Sign in, Testing, waiting/ })).toBeInTheDocument()
+  })
+
   it('moves a card with the Move to menu instead of dragging, and opens the chat with Enter', () => {
     const onMove = vi.fn()
     const onOpenChat = vi.fn()

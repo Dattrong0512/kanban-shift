@@ -496,7 +496,7 @@ internal sealed partial class WorkflowEngine(
             """
             UPDATE ticket_workflow SET col = @col, substate = @substate, reason = @reason, detail = @detail, revision = @revision,
                 used_plan_review = @pr, used_testing = @te, used_code_review = @cr, used_implementation = @im, invalid_retries = @inv,
-                pending_ticket_version = @pending, auto_version = @automatic, updated_at = @now
+                pending_ticket_version = @pending, auto_version = @automatic, waiting = NULL, waiting_detail = NULL, updated_at = @now
             WHERE ticket_id = @ticketId
             """, new
             {

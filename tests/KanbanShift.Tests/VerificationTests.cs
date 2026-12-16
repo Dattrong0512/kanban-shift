@@ -246,8 +246,15 @@ public sealed class VerificationTests
         Assert.Equal("testing/running", State(w));
         Assert.Empty(w.GetProperty("tests").EnumerateArray());
 
+        // The ticket says why it waits, on the workflow and on its board card.
+        Assert.Equal("workspaceBusy", w.GetProperty("waiting").GetString());
+        Assert.Contains("an agent session is writing", w.GetProperty("waitingDetail").GetString(), StringComparison.Ordinal);
+        var card = Assert.Single((await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows")).EnumerateArray());
+        Assert.Equal("workspaceBusy", card.GetProperty("waiting").GetString());
+
         await leases.ReleaseAsync("other-writer");
         await WaitForTestAsync(env, "passed");
+        Assert.Equal(JsonValueKind.Null, (await GetAsync(env)).GetProperty("waiting").ValueKind);
         // The result is visible before AfterTesting and the finally block that releases the lease.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (await leases.HolderAsync(workspace) is { HolderKind: "verification" })

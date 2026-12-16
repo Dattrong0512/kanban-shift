@@ -42,12 +42,23 @@ internal sealed partial class WorkflowEngine
         var slot = false;
         try
         {
-            await _verificationSlots.WaitAsync(cts.Token).ConfigureAwait(false);
-            slot = true;
-            while (await leases.TryAcquireAsync(row.Workspace_Path, "verification", holderId, ticketId, cts.Token).ConfigureAwait(false) is not null)
+            if (!await _verificationSlots.WaitAsync(0, cts.Token).ConfigureAwait(false))
             {
+                await SetWaitingAsync(ticketId, revision, WorkflowWaiting.VerificationSlot,
+                    "Waiting for another ticket's tests to finish: verification runs one at a time.").ConfigureAwait(false);
+                await _verificationSlots.WaitAsync(cts.Token).ConfigureAwait(false);
+            }
+
+            slot = true;
+            while (await leases.TryAcquireAsync(row.Workspace_Path, "verification", holderId, ticketId, cts.Token).ConfigureAwait(false) is { } holder)
+            {
+                await SetWaitingAsync(ticketId, revision, WorkflowWaiting.WorkspaceBusy, holder.HolderKind == "session"
+                    ? "Waiting for the workspace: an agent session is writing in it."
+                    : "Waiting for the workspace: another run is using it.").ConfigureAwait(false);
                 await Task.Delay(options.LeasePollInterval, cts.Token).ConfigureAwait(false);
             }
+
+            await SetWaitingAsync(ticketId, revision, null, null).ConfigureAwait(false);
 
             if (await BeforeStepAsync(ticketId, revision, row, Column.Testing, cts.Token).ConfigureAwait(false))
             {

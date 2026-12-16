@@ -70,13 +70,22 @@ function usable(p: ProviderStatus) {
   return p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
 }
 
+/** D17: why a queued session has not launched yet (its status code while queued). */
+const QUEUE_REASON: Record<string, string> = {
+  waiting_subscription: 'Waiting for the subscription: another session of this provider is running',
+  waiting_workspace: 'Waiting for the workspace: another run is writing in it',
+  waiting_slot: 'Waiting for a free agent slot',
+}
+
 function SessionStatusBadge({ session }: { session: Session }) {
   const s = STATUS[session.status]
   const label = session.status === 'queued' && session.queuePosition ? `Queued #${session.queuePosition}` : s.label
+  const why = session.status === 'queued' && session.statusCode ? QUEUE_REASON[session.statusCode] : undefined
   return (
-    <span className={`inline-flex items-center gap-1 rounded-badge border border-border px-1.5 py-px text-[12px] ${s.tone}`}>
+    <span title={why} className={`inline-flex items-center gap-1 rounded-badge border border-border px-1.5 py-px text-[12px] ${s.tone}`}>
       <s.icon aria-hidden="true" className={`size-3.5 ${s.spin ? 'animate-spin motion-reduce:animate-none' : ''}`} />
       <span>{label}</span>
+      {why && <span className="sr-only">. {why}</span>}
     </span>
   )
 }

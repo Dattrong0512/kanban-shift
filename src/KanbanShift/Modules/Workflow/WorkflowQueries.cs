@@ -94,6 +94,11 @@ internal sealed partial class WorkflowEngine
         var tests = await ReadTestsAsync(c, ticketId, ct).ConfigureAwait(false);
         var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ct).ConfigureAwait(false);
         var plan = await ReadPlanAsync(ticketId, null, ct).ConfigureAwait(false);
+        var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
+            "SELECT waiting, waiting_detail FROM ticket_workflow WHERE ticket_id = @ticketId", new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
         return new WorkflowDto(row.Ticket_Id, row.Project_Id, state.Column, state.Substate, state.Reason, state.Detail, state.Revision, Budget(state),
             row.Workspace_Path, row.Workspace_Mode switch
             {
@@ -103,6 +108,8 @@ internal sealed partial class WorkflowEngine
             }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews, WorkflowDecider.AllowedActions(state))
         {
             Tests = tests,
+            Waiting = waiting.Waiting,
+            WaitingDetail = waiting.Detail,
         };
     }
 
@@ -135,7 +142,7 @@ internal sealed partial class WorkflowEngine
     }
 
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,
-        string? Last_Test, string? Last_Review, long Updated_At, string? Delivery);
+        string? Last_Test, string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail);
 
     public async Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default)
     {
@@ -146,7 +153,7 @@ internal sealed partial class WorkflowEngine
                 (SELECT t.status FROM test_results t WHERE t.ticket_id = w.ticket_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS last_test,
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
-                w.updated_at, w.delivery
+                w.updated_at, w.delivery, w.waiting, w.waiting_detail
             FROM ticket_workflow w WHERE w.project_id = @projectId
             """, new
             {
@@ -156,6 +163,8 @@ internal sealed partial class WorkflowEngine
             KindOf(r.Code_Provider), r.Last_Test, r.Last_Review, r.Updated_At)
         {
             Delivery = r.Delivery,
+            Waiting = r.Waiting,
+            WaitingDetail = r.Waiting_Detail,
         })];
     }
 
