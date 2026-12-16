@@ -74,6 +74,19 @@ public sealed record StartSessionRequest(
     public string? OutputJsonSchema { get; init; }
 }
 
+/// <summary>D17: the status code of a queued session says why it has not launched yet.</summary>
+public static class SessionQueueCodes
+{
+    /// <summary>Another session of the same subscription provider is running (D5: one at a time by default).</summary>
+    public const string SubscriptionLimit = "waiting_subscription";
+
+    /// <summary>Another writer (session or verification run) holds the workspace's writer lease.</summary>
+    public const string WorkspaceBusy = "waiting_workspace";
+
+    /// <summary>The global maximum of running sessions is reached.</summary>
+    public const string ConcurrencyLimit = "waiting_slot";
+}
+
 public sealed class SessionException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;

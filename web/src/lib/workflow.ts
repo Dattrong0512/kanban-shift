@@ -188,7 +188,12 @@ export interface Workflow {
   reviews: ReviewResult[]
   tests: TestResult[]
   allowedActions: WorkflowAction[]
+  /** D17: why the running step has not started yet; null while it runs. */
+  waiting?: WorkflowWaiting | null
+  waitingDetail?: string | null
 }
+
+export type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
 
 export interface StartTicketBody {
   workspaceMode: WorkspaceMode
@@ -270,6 +275,9 @@ export interface WorkflowCard {
   updatedAt: number
   /** D26 Git delivery status (information only); null = not checked or nothing to deliver. */
   delivery?: DeliveryStatus | null
+  /** D17: why the running step has not started yet; null while it runs. */
+  waiting?: WorkflowWaiting | null
+  waitingDetail?: string | null
 }
 
 export type DeliveryStatus = 'uncommitted' | 'committed' | 'pushed'

@@ -138,6 +138,18 @@ public sealed class VerificationTests
         });
         Assert.Equal("uncommitted", delivery);
 
+        // A commit made in a terminal outside the app changes no workspace file, only Git refs: the card still follows.
+        var worktree = w.GetProperty("workspacePath").GetString()!;
+        await GitTestRepo.RunAsync(worktree, "add", "login.txt");
+        await GitTestRepo.RunAsync(worktree, "commit", "-m", "PROJ-1: sign-in form");
+        delivery = await PollAsync(async () =>
+        {
+            var list = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+            var d = list[0].GetProperty("delivery");
+            return d.ValueKind == JsonValueKind.String && d.GetString() != "uncommitted" ? d.GetString() : null;
+        });
+        Assert.Equal("committed", delivery);
+
         // KanbanShift, not the agent, ran the commands: no agent spawn has them.
         Assert.DoesNotContain(env.Claude.Log(), e => e.ToJsonString().Contains("exit /b 3", StringComparison.Ordinal));
     }
@@ -246,8 +258,15 @@ public sealed class VerificationTests
         Assert.Equal("testing/running", State(w));
         Assert.Empty(w.GetProperty("tests").EnumerateArray());
 
+        // The ticket says why it waits, on the workflow and on its board card.
+        Assert.Equal("workspaceBusy", w.GetProperty("waiting").GetString());
+        Assert.Contains("an agent session is writing", w.GetProperty("waitingDetail").GetString(), StringComparison.Ordinal);
+        var card = Assert.Single((await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows")).EnumerateArray());
+        Assert.Equal("workspaceBusy", card.GetProperty("waiting").GetString());
+
         await leases.ReleaseAsync("other-writer");
         await WaitForTestAsync(env, "passed");
+        Assert.Equal(JsonValueKind.Null, (await GetAsync(env)).GetProperty("waiting").ValueKind);
         // The result is visible before AfterTesting and the finally block that releases the lease.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (await leases.HolderAsync(workspace) is { HolderKind: "verification" })

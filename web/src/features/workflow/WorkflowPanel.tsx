@@ -30,7 +30,7 @@ import { PermissionSettings } from './PermissionSettings'
 import { WorkflowResults } from './WorkflowResults'
 import { DeliveryPanel } from './DeliveryPanel'
 
-export const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
+export const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged'] as const
 
 const REASON_TEXT: Record<string, string> = {
   confirmAc: 'Confirm the acceptance criteria to continue.',
@@ -120,10 +120,13 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
       <header className="flex flex-col gap-1.5 border-b border-border p-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-semibold">{columnLabel(workflow.column)}</h2>
-          <WorkflowBadge substate={workflow.substate} />
+          <WorkflowBadge substate={workflow.substate} waiting={!!workflow.waiting} />
           <span className="ml-auto font-mono text-[12px] text-muted-foreground">rev {workflow.revision}</span>
         </div>
         {reason && <p className="text-[12px] text-muted-foreground">{reason}</p>}
+        {workflow.substate === 'running' && workflow.waitingDetail && (
+          <p className="text-[12px] text-muted-foreground">{workflow.waitingDetail}</p>
+        )}
         {workflow.detail && workflow.detail !== reason && (
           <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words font-sans text-[12px] text-muted-foreground">{workflow.detail}</pre>
         )}

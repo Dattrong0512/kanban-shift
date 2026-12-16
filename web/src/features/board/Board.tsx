@@ -12,6 +12,7 @@ import {
   Equal,
   FlaskConical,
   GitBranch,
+  Hourglass,
   Inbox,
   ListChecks,
   MoreHorizontal,
@@ -254,7 +255,7 @@ function TicketCardView({
         onClick={() => onSelect?.(ticket.id)}
         onKeyDown={onKeyDown}
         aria-pressed={selected}
-        aria-label={`${ticket.issueKey} ${ticket.title}, ${columnLabel(column)}${substate !== 'idle' ? `, ${substate}` : ''}${reason ? `, ${reason}` : ''}`}
+        aria-label={`${ticket.issueKey} ${ticket.title}, ${columnLabel(column)}${substate !== 'idle' ? `, ${workflow?.waiting && substate === 'running' ? 'waiting' : substate}` : ''}${reason ? `, ${reason}` : ''}`}
         className="flex w-full cursor-grab flex-col gap-1.5 p-2 pr-8 text-left active:cursor-grabbing"
       >
         <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
@@ -265,7 +266,7 @@ function TicketCardView({
         </span>
         <span className="line-clamp-2 text-[13px] font-medium">{ticket.title}</span>
         <span className="flex flex-wrap items-center gap-1.5 text-[12px]">
-          {substate !== 'idle' && <WorkflowBadge substate={substate} />}
+          {substate !== 'idle' && <WorkflowBadge substate={substate} waiting={!!workflow?.waiting} />}
           {workflow?.codeProvider && (
             <span className="rounded-badge border border-border px-1.5 text-muted-foreground">{PROVIDER[workflow.codeProvider] ?? workflow.codeProvider}</span>
           )}
@@ -284,6 +285,11 @@ function TicketCardView({
           <span className="flex min-w-0 items-center gap-1 text-[12px] text-muted-foreground">
             <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
             <span className="truncate font-mono">{workflow.branch}</span>
+          </span>
+        )}
+        {substate === 'running' && workflow?.waitingDetail && (
+          <span className="flex items-center gap-1 text-[12px] text-muted-foreground">
+            <Hourglass aria-hidden="true" className="size-3.5 shrink-0" /> {workflow.waitingDetail}
           </span>
         )}
         {reason && substate !== 'running' && (

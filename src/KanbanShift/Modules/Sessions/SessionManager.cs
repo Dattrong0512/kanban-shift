@@ -640,8 +640,14 @@ internal sealed partial class SessionManager(
         await _slotLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            while (!_stopping && _live.Count < options.MaxConcurrent)
+            while (!_stopping)
             {
+                if (_live.Count >= options.MaxConcurrent)
+                {
+                    await MarkAllQueuedAsync(SessionQueueCodes.ConcurrencyLimit).ConfigureAwait(false);
+                    return;
+                }
+
                 List<SessionRow> queued;
                 await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
                 {
@@ -664,6 +670,7 @@ internal sealed partial class SessionManager(
                     var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
                     if (isSubscription && _live.Values.Count(l => !l.Finished && l.Kind == kind && l.Subscription) >= options.MaxPerSubscriptionProvider)
                     {
+                        await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
                         continue;
                     }
 
@@ -672,6 +679,7 @@ internal sealed partial class SessionManager(
                     if (candidate.Mode == "write"
                         && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
                     {
+                        await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy).ConfigureAwait(false);
                         continue;
                     }
 
@@ -1411,6 +1419,48 @@ internal sealed partial class SessionManager(
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
             await InsertMessageAsync(c, tx, Ulid.NewUlid(time.GetUtcNow()), row.Id, seq, "user", text, "queued", Now(), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>D17: records why a queued session waits (its status code) and announces it once per change.</summary>
+    private async Task MarkQueuedAsync(SessionRow row, string code)
+    {
+        if (row.Status_Code == code)
+        {
+            return;
+        }
+
+        await db.WriteAsync(async (c, tx) =>
+        {
+            var n = await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE agent_sessions SET status_code = @code WHERE id = @id AND status = 'queued' AND status_code IS NOT @code", new
+                {
+                    id = row.Id,
+                    code,
+                }, tx)).ConfigureAwait(false);
+            if (n > 0)
+            {
+                await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, "queued", code, default).ConfigureAwait(false);
+            }
+        }).ConfigureAwait(false);
+        outbox.Notify();
+    }
+
+    private async Task MarkAllQueuedAsync(string code)
+    {
+        List<SessionRow> queued;
+        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
+        {
+            queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
+                $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND status_code IS NOT @code LIMIT 50", new
+                {
+                    code,
+                })).ConfigureAwait(false)];
+        }
+
+        foreach (var row in queued)
+        {
+            await MarkQueuedAsync(row, code).ConfigureAwait(false);
+        }
     }
 
     /// <summary>A finished session continues: its CLI session is resumed (plan §8) with the new message queued.</summary>

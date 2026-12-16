@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
+using KanbanShift.Modules.Sessions.Contracts;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.IssueTrackingTests;
@@ -364,7 +365,9 @@ public sealed class SessionsTests
         await WaitStatusAsync(env, first, "idle");
         var second = (await StartWriteAsync(env, "codex", 1)).GetProperty("id").GetString()!;
         await Task.Delay(800);
-        Assert.Equal("queued", Status(await DetailAsync(env, second)));
+        var waiting = await DetailAsync(env, second);
+        Assert.Equal("queued", Status(waiting));
+        Assert.Equal(SessionQueueCodes.WorkspaceBusy, waiting.GetProperty("session").GetProperty("statusCode").GetString());
 
         // An Ask session (read-only) on a third ticket needs no lease and runs meanwhile.
         var reader = (await StartAsync(env, "codex", "Just looking", ticket: 2)).GetProperty("id").GetString()!;
