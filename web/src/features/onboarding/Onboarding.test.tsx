@@ -90,6 +90,25 @@ describe('Onboarding', () => {
     expect(await screen.findByText(/Claude Code detected · sign in or configure in Settings → Providers/)).toBeInTheDocument()
   })
 
+  it('falls back to Environment check detection on a fresh database before providers are probed', async () => {
+    const unprobed = [
+      makeProvider({ installed: false, detectedAt: null, auth: { state: 'unknown', method: null, plan: null, account: null, detail: null, checkedAt: null } }),
+      makeProvider({ kind: 'codex', displayName: 'Codex', installed: false, detectedAt: null, auth: { state: 'unknown', method: null, plan: null, account: null, detail: null, checkedAt: null } }),
+    ]
+    render(
+      <Onboarding
+        projects={[]}
+        load={() => Promise.resolve(state)}
+        loadProviders={() => Promise.resolve(unprobed)}
+        onProjectAdded={() => {}}
+        onLaunch={() => {}}
+      />,
+    )
+
+    expect(await screen.findByText('Claude Code detected · manage in Settings → Providers')).toBeInTheDocument()
+    expect(screen.queryByText(/No provider CLI detected/)).not.toBeInTheDocument()
+  })
+
   it('adds the repository detected from `kanban-shift .`', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(project), { status: 201 }))
     vi.stubGlobal('fetch', fetchMock)

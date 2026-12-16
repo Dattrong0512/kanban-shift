@@ -51,10 +51,12 @@ function summarizeProviders(
       }
     }
 
-    return {
-      icon: CircleAlert,
-      tone: 'text-warning',
-      text: 'No provider CLI detected · configure in Settings → Providers',
+    if (providers.some((p) => p.detectedAt !== null)) {
+      return {
+        icon: CircleAlert,
+        tone: 'text-warning',
+        text: 'No provider CLI detected · configure in Settings → Providers',
+      }
     }
   }
 
