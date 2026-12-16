@@ -1,6 +1,6 @@
 # Clean-machine smoke test (D31)
 
-Required before every release from 0.1 on. It proves that the exe from the GitHub Release runs on a Windows x64 machine
+Optional, not a release gate. It proves that the exe from the GitHub Release runs on a Windows x64 machine
 that has **no .NET and no Node.js**, and that SmartScreen, Defender and native-library failures behave as documented.
 
 ## Machine

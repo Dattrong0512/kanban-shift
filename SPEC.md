@@ -433,7 +433,7 @@ kanban-shift/
   - Kiểm tra license trong CI và ghi vào `THIRD_PARTY_NOTICES.md`. sqlite-vec là MIT OR Apache-2.0.
   - Phương án dự phòng khi gặp antivirus hoặc công cụ dọn TEMP: tắt self-extract và tự giải nén `e_sqlite3.dll` vào `%LOCALAPPDATA%\KanbanShift\native\` (`NativeLibrary.SetDllImportResolver`).
 - **Không commit generated binaries** vào Git: exe, `wwwroot/` build output, `vec0.dll`, `node_modules/`, publish output. Binary native được tải theo version đã pin và kiểm hash lúc build.
-- **Bắt buộc trước Release 0.1 (M7):** smoke test trên **Windows x64 sạch, không có .NET và Node** (Windows Sandbox/VM). Kiểm tra:
+- **Tùy chọn (chủ repo bỏ yêu cầu bắt buộc ngày 2026-12-16):** smoke test trên **Windows x64 sạch, không có .NET và Node** (Windows Sandbox/VM) không còn chặn release. Có thể chạy `tools/release/smoke-test.ps1` khi có máy sạch. Nội dung kiểm tra:
   - Khởi động, mở browser, bootstrap token.
   - SQLite, FTS5, sqlite-vec.
   - **SmartScreen / Mark-of-the-Web** với exe tải từ GitHub Release.
