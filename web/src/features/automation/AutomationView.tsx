@@ -58,7 +58,7 @@ export function AutomationView({ projectId }: { projectId: string }) {
   return (
     <section className="h-full overflow-auto p-4 text-[13px]">
       <div className="mx-auto flex max-w-3xl flex-col gap-3">
-        <h1 className="flex items-center gap-2 text-[18px] font-semibold"><Blocks size={18} /> Automation</h1>
+        <h1 className="flex items-center gap-2 font-serif text-[24px] font-medium leading-tight"><Blocks size={20} /> Automation</h1>
         <p className="text-muted-foreground">Review each saved version before enabling it. A project entry overrides the global entry with the same kind and name, even when disabled.</p>
         {!!data?.suggestions.length && <details>
           <summary className="cursor-pointer">Repository suggests {data.suggestions.length} hooks · Review</summary>
