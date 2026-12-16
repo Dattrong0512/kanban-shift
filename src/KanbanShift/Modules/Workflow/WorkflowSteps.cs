@@ -194,9 +194,25 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var plan = step switch
         {
             Column.PlanReview => await ReadPlanAsync(ticketId, "draft").ConfigureAwait(false),
-            Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, "approved").ConfigureAwait(false),
+            Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, null).ConfigureAwait(false),
             _ => null,
         };
+        if (step is Column.Implement or Column.CodeReview)
+        {
+            if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
+            {
+                await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
+                    "Confirmed acceptance criteria for the current ticket version are required.")).ConfigureAwait(false);
+                return;
+            }
+
+            if (plan is not { Status: "approved" } || plan.TicketVersion != ticket.Version)
+            {
+                await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
+                    "An approved plan for the current ticket version is required.")).ConfigureAwait(false);
+                return;
+            }
+        }
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
             ac?.Items ?? [], ac?.Source == "jira", plan, note)

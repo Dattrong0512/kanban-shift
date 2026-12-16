@@ -461,6 +461,11 @@ internal static class StepContracts
             problems.Add($"{f.Id} [{f.Severity}] {f.Title}");
         }
 
+        if (acs.Count == 0)
+        {
+            problems.Add("Confirmed acceptance criteria are required.");
+        }
+
         foreach (var ac in acs)
         {
             var result = r.Ac.FirstOrDefault(x => string.Equals(x.CriterionId, ac.Key, StringComparison.OrdinalIgnoreCase));
