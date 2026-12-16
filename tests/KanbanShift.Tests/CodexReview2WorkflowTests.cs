@@ -5,6 +5,7 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow;
 using KanbanShift.Modules.Workflow.Contracts;
@@ -305,6 +306,81 @@ public sealed class CodexReview2WorkflowTests
         Assert.Equal(WorkflowReasons.InvalidStructuredOutput, blocked.GetProperty("reason").GetString());
         Assert.Equal("invalid", blocked.GetProperty("reviews")[0].GetProperty("effective").GetString());
         Assert.DoesNotContain(blocked.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "implement");
+    }
+
+    [Fact]
+    public async Task R2_03_Removing_approved_command_while_verification_waits_for_lease_prevents_execution()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep, CodeReviewStep);
+
+        await StartAsync(env);
+        var blocked = await WaitAsync(env, "testing/blocked");
+        Assert.Equal(WorkflowReasons.NoVerificationCommands, blocked.GetProperty("reason").GetString());
+        var workspace = blocked.GetProperty("workspacePath").GetString()!;
+
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+        Assert.Null(await leases.TryAcquireAsync(workspace, "session", "r2-03-holder", null));
+
+        var keep = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "keep",
+            command = "echo kept",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        var removed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "removed",
+            command = "echo SHOULD_NOT_RUN > should-not-run.txt",
+            timeoutSeconds = 30,
+            required = true,
+        });
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        await WaitForWaitingAsync(env, WorkflowWaiting.WorkspaceBusy);
+
+        // Remove the second command while the verification run is queued on the workspace lease.
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/verification-commands/{removed.GetProperty("id").GetString()}",
+            expected: HttpStatusCode.NoContent);
+        await leases.ReleaseAsync("r2-03-holder");
+
+        var done = await WaitAsync(env, "done/idle");
+        Assert.False(File.Exists(Path.Combine(workspace, "should-not-run.txt")));
+        var executed = done.GetProperty("tests")[0].GetProperty("commands").EnumerateArray().ToList();
+        var only = Assert.Single(executed);
+        Assert.Equal("keep", only.GetProperty("name").GetString());
+
+        // Also verify removing the last remaining approved command while waiting blocks with NoVerificationCommands.
+        Assert.Null(await leases.TryAcquireAsync(workspace, "session", "r2-03-holder-2", null));
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/runTests");
+        await WaitForWaitingAsync(env, WorkflowWaiting.WorkspaceBusy);
+
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/verification-commands/{keep.GetProperty("id").GetString()}",
+            expected: HttpStatusCode.NoContent);
+        await leases.ReleaseAsync("r2-03-holder-2");
+
+        var noCommands = await WaitAsync(env, "testing/blocked");
+        Assert.Equal(WorkflowReasons.NoVerificationCommands, noCommands.GetProperty("reason").GetString());
+        Assert.Single(noCommands.GetProperty("tests").EnumerateArray());
+    }
+
+    private static async Task WaitForWaitingAsync(SessionsTests.Env env, string expected, int ticket = 0)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        JsonElement w = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            w = await GetAsync(env, ticket);
+            if (w.TryGetProperty("waiting", out var waiting) && waiting.ValueKind == JsonValueKind.String && waiting.GetString() == expected)
+            {
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException($"Workflow waiting never became {expected}. Last: {w.GetRawText()}");
     }
 
     private static async Task<string> WaitForRunningStepIdAsync(SessionsTests.Env env, string step, string? excludingId = null, int ticket = 0)

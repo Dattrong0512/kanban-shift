@@ -68,7 +68,7 @@ internal sealed partial class WorkflowEngine
 
             if (await BeforeStepAsync(ticketId, revision, row, Column.Testing, cts.Token).ConfigureAwait(false))
             {
-                await RunVerificationHeldAsync(ticketId, revision, row, commands, cts).ConfigureAwait(false);
+                await RunVerificationHeldAsync(ticketId, revision, row, cts).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -87,12 +87,20 @@ internal sealed partial class WorkflowEngine
         }
     }
 
-    private async Task RunVerificationHeldAsync(string ticketId, int revision, Row row, IReadOnlyList<VerificationCommandDto> commands,
-        CancellationTokenSource cts)
+    private async Task RunVerificationHeldAsync(string ticketId, int revision, Row row, CancellationTokenSource cts)
     {
         if (await VerifyWorkspaceBranchAsync(row, cts.Token).ConfigureAwait(false) is { } branchProblem)
         {
             await CompleteAsync(ticketId, Column.Testing, revision, null, branchProblem).ConfigureAwait(false);
+            return;
+        }
+
+        // R2-03: reload approved commands after waiting on slot, workspace lease, and hooks so removed/unapproved commands never run.
+        var commands = await verification.ListAsync(row.Project_Id, approvedOnly: true, cts.Token).ConfigureAwait(false);
+        if (commands.Count == 0)
+        {
+            await CompleteAsync(ticketId, Column.Testing, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.NoVerificationCommands,
+                "Add and approve at least one verification command for this project.")).ConfigureAwait(false);
             return;
         }
 
@@ -165,12 +173,19 @@ internal sealed partial class WorkflowEngine
         }
 
         var runs = new List<CommandRun>();
+        var configChanged = false;
         try
         {
             foreach (var command in commands)
             {
                 if (cts.IsCancellationRequested)
                 {
+                    break;
+                }
+
+                if (!await verification.IsApprovedAsync(row.Project_Id, command, cts.Token).ConfigureAwait(false))
+                {
+                    configChanged = true;
                     break;
                 }
 
@@ -183,7 +198,7 @@ internal sealed partial class WorkflowEngine
         }
 
         var fingerprintEnd = cts.IsCancellationRequested ? null : await TryFingerprintAsync(workspacePath).ConfigureAwait(false);
-        var (status, outcome) = Judge(runs, cts.IsCancellationRequested, fingerprintStart, fingerprintEnd);
+        var (status, outcome) = Judge(runs, cts.IsCancellationRequested, configChanged, fingerprintStart, fingerprintEnd);
         await db.WriteAsync(async (c, tx) =>
         {
             var sort = 0;
@@ -233,11 +248,17 @@ internal sealed partial class WorkflowEngine
         }
     }
 
-    private static (string Status, StepOutcome Outcome) Judge(List<CommandRun> runs, bool cancelled, string? fpStart, string? fpEnd)
+    private static (string Status, StepOutcome Outcome) Judge(List<CommandRun> runs, bool cancelled, bool configChanged, string? fpStart, string? fpEnd)
     {
         if (cancelled)
         {
             return ("aborted", new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "Verification was stopped."));
+        }
+
+        if (configChanged)
+        {
+            return ("stale", new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.VerificationStale,
+                "The verification commands changed while the tests ran. Run the tests again."));
         }
 
         if (runs.FirstOrDefault(r => r.SpawnError is not null) is { } broken)
