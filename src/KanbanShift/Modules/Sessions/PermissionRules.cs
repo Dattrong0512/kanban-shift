@@ -83,7 +83,23 @@ internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time)
                 ruleId,
             }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) > 0;
 
-    private static string Validate(PermissionRuleKind kind, string pattern)
+    internal static bool CanStore(PermissionRuleKind kind, string pattern)
+    {
+        var normalized = PermissionPolicy.NormalizePattern(pattern ?? string.Empty);
+        if (normalized.Length == 0 || normalized.Length > MaxPatternLength)
+        {
+            return false;
+        }
+
+        if (normalized.Contains('\n', StringComparison.Ordinal) || normalized == "*")
+        {
+            return false;
+        }
+
+        return kind != PermissionRuleKind.Tool || !normalized.Contains(' ', StringComparison.Ordinal);
+    }
+
+    internal static string Validate(PermissionRuleKind kind, string pattern)
     {
         var normalized = PermissionPolicy.NormalizePattern(pattern ?? string.Empty);
         if (normalized.Length == 0)
