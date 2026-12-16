@@ -406,6 +406,178 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: /Continue|Send|Ask/ })).toBeDisabled()
   })
 
+  it('starts a fresh Ask session instead of resuming an ended review or write workflow session (D8)', async () => {
+    for (const endedMode of ['review', 'write'] as const) {
+      const posts: { url: string; body: unknown }[] = []
+      const ended = session({ id: `s-${endedMode}`, mode: endedMode, status: 'completed', provider: 'claudeCode' })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
+            return Promise.resolve(json(session({ id: 's-ask', mode: 'ask', status: 'queued' })))
+          }
+
+          if (url === '/api/providers') {
+            return Promise.resolve(json([claude]))
+          }
+
+          if (url === '/api/tickets/t1/sessions') {
+            return Promise.resolve(json([ended]))
+          }
+
+          if (url === '/api/tickets/t1/workflow') {
+            return Promise.resolve(json({ ticketId: 't1', projectId: 'p1', column: 'done', substate: 'idle', allowedActions: ['changeCode'] }))
+          }
+
+          return Promise.resolve(json(detail({ session: ended })))
+        }),
+      )
+
+      const { unmount } = render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+      const agent = await screen.findByRole('combobox', { name: /Agent/ })
+      await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+
+      // Must say "Ask", never "Continue", for an ended review or write session.
+      const askButton = screen.getByRole('button', { name: 'Ask' })
+      expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument()
+
+      fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Explain login.txt' } })
+      fireEvent.click(askButton)
+
+      await waitFor(() =>
+        expect(posts).toContainEqual({
+          url: '/api/tickets/t1/sessions',
+          body: { provider: 'claudeCode', mode: 'ask', text: 'Explain login.txt' },
+        }),
+      )
+      expect(posts.some((p) => p.url.includes(`/api/sessions/${ended.id}/messages`))).toBe(false)
+      unmount()
+    }
+  })
+
+  it('continues an ended Ask session when using the same provider', async () => {
+    const posts: { url: string; body: unknown }[] = []
+    const endedAsk = session({ id: 's-ask-1', mode: 'ask', status: 'completed', provider: 'claudeCode' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
+          return Promise.resolve(json(endedAsk))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([endedAsk]))
+        }
+
+        return Promise.resolve(json(detail({ session: endedAsk })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Follow up' } })
+    fireEvent.click(continueButton)
+
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: '/api/sessions/s-ask-1/messages',
+        body: { text: 'Follow up', delivery: 'queue' },
+      }),
+    )
+  })
+
+  it('refreshes provider quota on ProviderChanged and shows Rate limited badge without page reload (D5)', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const realtime = {
+      subscribeTicket: () => () => undefined,
+      subscribeProject: () => () => undefined,
+      subscribe(listener: (batch: EventEnvelope[]) => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      onStatus: () => () => undefined,
+    } as unknown as Realtime
+
+    let currentProvider: ProviderStatus = {
+      ...claude,
+      quota: { windows: [{ name: '5h', usedPercent: 39, resetsAt: null, limited: false }], limited: false, resetsAt: null, usingOverage: false, plan: null, updatedAt: 10 },
+    }
+    const rateLimitedSession = session({ status: 'failed', statusCode: 'rate_limited', statusDetail: "The provider's usage limit was reached." })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([currentProvider]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([rateLimitedSession]))
+        }
+
+        return Promise.resolve(json(detail({ session: rateLimitedSession })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={realtime} />)
+    expect(await screen.findByText('Rate limited')).toBeInTheDocument()
+    expect(screen.getByLabelText('5h window 39% used')).toBeInTheDocument()
+
+    currentProvider = {
+      ...claude,
+      quota: { windows: [{ name: '5h', usedPercent: 100, resetsAt: 2_000_000_000_000, limited: true }], limited: true, resetsAt: 2_000_000_000_000, usingOverage: false, plan: null, updatedAt: 20 },
+    }
+    act(() => {
+      for (const listener of listeners) {
+        listener([{ id: 'ev-p1', type: 'ProviderChanged', at: 20, payload: { kind: 'claudeCode' } }])
+      }
+    })
+
+    expect(await screen.findByText(/Usage limit reached/)).toBeInTheDocument()
+  })
+
+  it('shows Sign-in expired badge and Re-login button invoking official CLI login on auth_expired (D5)', async () => {
+    const posts: string[] = []
+    const expired = session({ status: 'failed', statusCode: 'auth_expired', statusDetail: 'Your provider sign-in expired.' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posts.push(url)
+          return Promise.resolve(json({ opened: true }))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([expired]))
+        }
+
+        return Promise.resolve(json(detail({ session: expired })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    expect(await screen.findByText('Sign-in expired')).toBeInTheDocument()
+    const relogin = screen.getByRole('button', { name: 'Re-login' })
+    fireEvent.click(relogin)
+
+    await waitFor(() => expect(posts).toContain('/api/providers/claudeCode/login'))
+    expect(await screen.findByText(/official login command/)).toBeInTheDocument()
+  })
+
   it('lists ready headless CLIs as Ask only and displays Blocked reasons without letting blocked CLIs be selected', async () => {
     const geminiReady = {
       kind: 'geminiCli',

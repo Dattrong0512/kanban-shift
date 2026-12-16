@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppShell, PANEL } from './AppShell'
 import { StatusBadge } from '../components/StatusBadge'
 import { COLUMNS } from '../lib/workflow'
@@ -14,7 +14,7 @@ describe('AppShell', () => {
     expect(screen.getByText('RAM 61 MB')).toBeInTheDocument()
   })
 
-  it('opens the command palette with Ctrl+K and runs a command', () => {
+  it('opens the command palette with Ctrl+K, runs a command, and starts empty when reopened', () => {
     render(<AppShell connection="connected" system={null} />)
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const input = screen.getByRole('combobox', { name: /command or ticket key/ })
@@ -22,6 +22,11 @@ describe('AppShell', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
     expect(document.documentElement).toHaveClass('light')
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const reopened = screen.getByRole('combobox', { name: /command or ticket key/ })
+    expect(reopened).toHaveValue('')
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(1)
   })
 
   it('collapses and expands the sidebar with [ and ]', () => {
@@ -50,7 +55,17 @@ describe('AppShell', () => {
     render(<AppShell connection="reconnecting" system={null} />)
     expect(screen.getByRole('status', { name: 'Connection' })).toHaveTextContent('Reconnecting')
   })
+
+  it('opens directly on Settings when initialView is settings', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([])))
+    render(<AppShell connection="connected" system={null} initialView="settings" />)
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+    vi.unstubAllGlobals()
+  })
 })
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('StatusBadge', () => {
   it('always renders text next to the icon', () => {
