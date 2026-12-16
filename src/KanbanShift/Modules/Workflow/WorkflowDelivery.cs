@@ -126,7 +126,10 @@ internal sealed partial class WorkflowEngine
         var workflow = await GetAsync(row.Ticket_Id, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
         var files = state.Tree.Files
             .GroupBy(f => f.Path, StringComparer.Ordinal)
-            .Select(g => new DeliveryFileDto(g.Key, KindName(g.First().Kind)))
+            .Select(g => new DeliveryFileDto(
+                g.Key,
+                KindName(g.First().Kind),
+                g.Select(f => f.OriginalPath).FirstOrDefault(p => p is not null)))
             .ToList();
 
         return new DeliveryDto(state.Status, path, state.Tree.Branch, files, state.Tree.Upstream, state.Push?.CommitsToPush ?? 0, state.Push?.Command,

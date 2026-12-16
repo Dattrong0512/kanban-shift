@@ -225,12 +225,16 @@ internal sealed class GitService(SecretRedactor redactor)
         }
 
         var relative = paths.Select(p => GitRefs.NormalizeRelativePath(repo, p)).Distinct(StringComparer.Ordinal).ToList();
+        var (stagePaths, commitPaths) = await ExpandRenamePathsAsync(repo, relative, ct).ConfigureAwait(false);
 
-        // Stage new/modified/deleted versions of exactly these paths, then commit only them (--only is implied by pathspec).
-        await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", .. relative], "stage_failed", ct: ct).ConfigureAwait(false);
+        // Stage new/modified/deleted versions of paths present in the index or working tree, then commit only the selected paths.
+        if (stagePaths.Count > 0)
+        {
+            await GitRunner.RunCheckedAsync(repo, ["add", "--all", "--", .. stagePaths], "stage_failed", ct: ct).ConfigureAwait(false);
+        }
 
         var commit = await GitRunner
-            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. relative], GitRunner.HookTimeout, ct: ct)
+            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. commitPaths], GitRunner.HookTimeout, ct: ct)
             .ConfigureAwait(false);
 
         if (!commit.Ok)
@@ -242,6 +246,60 @@ internal sealed class GitService(SecretRedactor redactor)
         var sha = await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "commit_failed", readOnly: true, ct: ct).ConfigureAwait(false);
         var summary = message.Trim().Split('\n')[0];
         return new CommitResult(sha.Trim(), summary, (commit.Stdout + commit.Stderr).Trim());
+    }
+
+    /// <summary>
+    /// Expands any selected rename destination path to also include its deleted source path so path-limited commits record
+    /// the complete rename instead of leaving a staged deletion behind.
+    /// </summary>
+    private async Task<(List<string> StagePaths, List<string> CommitPaths)> ExpandRenamePathsAsync(
+        string repo, List<string> relative, CancellationToken ct)
+    {
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        var selectedSet = new HashSet<string>(relative, StringComparer.Ordinal);
+        var commitPaths = new List<string>(relative);
+        var commitSet = new HashSet<string>(relative, StringComparer.Ordinal);
+        var alreadyRemovedFromIndex = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var file in status.Files)
+        {
+            if (file.IndexStatus == 'D' && file.WorktreeStatus == '.')
+            {
+                alreadyRemovedFromIndex.Add(GitRefs.NormalizeRelativePath(repo, file.Path));
+            }
+
+            if (file.OriginalPath is null || (file.IndexStatus != 'R' && file.WorktreeStatus != 'R'))
+            {
+                continue;
+            }
+
+            var current = GitRefs.NormalizeRelativePath(repo, file.Path);
+            var original = GitRefs.NormalizeRelativePath(repo, file.OriginalPath);
+            if (file.IndexStatus == 'R')
+            {
+                alreadyRemovedFromIndex.Add(original);
+            }
+
+            if (selectedSet.Contains(current) && commitSet.Add(original))
+            {
+                commitPaths.Add(original);
+            }
+        }
+
+        var stagePaths = new List<string>(commitPaths.Count);
+        foreach (var path in commitPaths)
+        {
+            // A path already removed from the index (staged rename source or `git rm`) and absent from disk fails `git add --all`.
+            var fullPath = Path.Combine(repo, path.Replace('/', Path.DirectorySeparatorChar));
+            if (alreadyRemovedFromIndex.Contains(path) && (!selectedSet.Contains(path) || !File.Exists(fullPath)))
+            {
+                continue;
+            }
+
+            stagePaths.Add(path);
+        }
+
+        return (stagePaths, commitPaths);
     }
 
     private static async Task<string> ResolveRemoteAsync(string repo, WorkingTreeStatus status, string? remoteOverride, CancellationToken ct)

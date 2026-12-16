@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Git;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Workflow;
@@ -218,5 +221,62 @@ public sealed class CodexReviewJiraGitTests
         Assert.NotEqual(true, afterReconnect.IsError);
         Assert.Contains("Reconnected Issue", McpProxyTests.Text(afterReconnect), StringComparison.Ordinal);
         Assert.Equal(4, ctx.Fake.Calls.Count(c => c.Tool == "getJiraIssue"));
+    }
+
+    [Fact]
+    public async Task F16_Committing_staged_rename_records_full_rename_and_leaves_no_leftover_deletion()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("mv", "src/app.txt", "src/renamed.txt");
+        repo.Write("README.md", "# untouched unstaged edit\n");
+
+        var git = new GitService(new SecretRedactor());
+        var result = await git.CommitAsync(repo.Path, "PROJ-1: rename app", ["src/renamed.txt"]);
+
+        Assert.Equal("PROJ-1: rename app", result.Summary);
+        var show = await repo.GitAsync("show", "--name-status", "--find-renames", "--format=", "HEAD");
+        Assert.Contains("R100\tsrc/app.txt\tsrc/renamed.txt", show, StringComparison.Ordinal);
+        Assert.DoesNotContain("README.md", show, StringComparison.Ordinal);
+
+        var status = await git.GetStatusAsync(repo.Path);
+        Assert.DoesNotContain(status.Files, f => f.Kind == FileChangeKind.Staged);
+        var remaining = Assert.Single(status.Files);
+        Assert.Equal("README.md", remaining.Path);
+        Assert.Equal(FileChangeKind.Unstaged, remaining.Kind);
+    }
+
+    [Fact]
+    public async Task F16_Workflow_delivery_preserves_original_path_and_commits_staged_rename_cleanly()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
+        await WorkflowTests.StartAsync(env);
+        var workflow = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        var workspace = workflow.GetProperty("workspacePath").GetString()!;
+
+        await GitTestRepo.RunAsync(workspace, "mv", "src/app.txt", "src/renamed.txt");
+
+        var delivery = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow/delivery");
+        var file = Assert.Single(delivery.GetProperty("files").EnumerateArray());
+        Assert.Equal("src/renamed.txt", file.GetProperty("path").GetString());
+        Assert.Equal("staged", file.GetProperty("kind").GetString());
+        Assert.Equal("src/app.txt", file.GetProperty("originalPath").GetString());
+
+        var committed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/delivery/commit", new
+        {
+            message = "PROJ-1: rename via delivery",
+            paths = new[] { "src/renamed.txt" },
+        });
+        var after = committed.GetProperty("delivery");
+        Assert.Equal(0, after.GetProperty("files").GetArrayLength());
+        Assert.Equal("committed", after.GetProperty("status").GetString());
+
+        var show = await GitTestRepo.RunAsync(workspace, "show", "--name-status", "--find-renames", "--format=", "HEAD");
+        Assert.Contains("R100\tsrc/app.txt\tsrc/renamed.txt", show, StringComparison.Ordinal);
+        Assert.Equal("", (await GitTestRepo.RunAsync(workspace, "status", "--porcelain")).Trim());
     }
 }
