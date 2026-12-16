@@ -20,10 +20,17 @@ const MAX = 50
 
 /** §17.3/§17.4: Ctrl+K palette. A modal combobox: type to filter, ↑/↓ to choose, Enter to run, Esc to close. */
 export function CommandPalette({ open, commands, onClose }: Props) {
+  if (!open) {
+    return null
+  }
+
+  return <CommandPaletteDialog commands={commands} onClose={onClose} />
+}
+
+function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const returnFocus = useRef<HTMLElement | null>(null)
   const listId = useId()
 
   const matches = useMemo(() => {
@@ -32,18 +39,10 @@ export function CommandPalette({ open, commands, onClose }: Props) {
   }, [commands, query])
 
   useEffect(() => {
-    if (open) {
-      returnFocus.current = document.activeElement as HTMLElement | null
-      input.current?.focus()
-      return () => returnFocus.current?.focus()
-    }
-
-    return undefined
-  }, [open])
-
-  if (!open) {
-    return null
-  }
+    const previous = document.activeElement as HTMLElement | null
+    input.current?.focus()
+    return () => previous?.focus()
+  }, [])
 
   const current = Math.min(active, Math.max(0, matches.length - 1))
 
@@ -79,7 +78,7 @@ export function CommandPalette({ open, commands, onClose }: Props) {
         aria-modal="true"
         aria-label="Command palette"
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-[min(560px,92vw)] overflow-hidden rounded-card border border-border bg-surface shadow-2xl"
+        className="w-[min(560px,92vw)] overflow-hidden rounded-dialog border border-border bg-surface shadow-card-drag"
       >
         <div className="flex items-center gap-2 border-b border-border px-3">
           <Search aria-hidden="true" className="size-4 text-muted-foreground" />
@@ -99,7 +98,7 @@ export function CommandPalette({ open, commands, onClose }: Props) {
             placeholder="Type a command or ticket key…"
             className="h-10 flex-1 border-0 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
           />
-          <kbd className="rounded-badge border border-border px-1 font-mono text-[11px] text-muted-foreground">Esc</kbd>
+          <kbd className="rounded-md border border-border px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">Esc</kbd>
         </div>
         <ul id={listId} role="listbox" aria-label="Commands" className="max-h-80 overflow-y-auto p-1">
           {matches.length === 0 && <li className="px-2 py-3 text-center text-[12px] text-muted-foreground">No matching command</li>}
@@ -111,7 +110,7 @@ export function CommandPalette({ open, commands, onClose }: Props) {
               aria-selected={i === current}
               onMouseEnter={() => setActive(i)}
               onClick={() => run(c)}
-              className={`flex cursor-pointer items-center gap-2 rounded-badge px-2 py-1.5 text-[13px] ${i === current ? 'bg-muted' : ''}`}
+              className={`flex cursor-pointer items-center gap-2 rounded-input px-2 py-1.5 text-[13px] ${i === current ? 'bg-muted' : ''}`}
             >
               {c.icon && <c.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
               <span className="min-w-0 flex-1 truncate">{c.label}</span>

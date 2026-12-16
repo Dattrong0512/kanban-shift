@@ -1,0 +1,68 @@
+[
+  {
+    "method": "turn/started",
+    "params": {
+      "threadId": "threadId-test",
+      "turn": {
+        "id": "turnId-test",
+        "status": "inProgress",
+        "error": null
+      }
+    }
+  },
+  {
+    "method": "account/rateLimits/updated",
+    "params": {
+      "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "primary": {
+          "usedPercent": 100,
+          "windowDurationMins": 300,
+          "resetsAt": 1797255572
+        },
+        "secondary": {
+          "usedPercent": 17,
+          "windowDurationMins": 10080,
+          "resetsAt": 1797673943
+        },
+        "credits": {
+          "hasCredits": false,
+          "unlimited": false,
+          "balance": "0"
+        },
+        "planType": "plus",
+        "rateLimitReachedType": "rate_limit_reached",
+        "spendControlReached": false
+      }
+    }
+  },
+  {
+    "method": "error",
+    "params": {
+      "threadId": "threadId-test",
+      "turnId": "turnId-test",
+      "willRetry": false,
+      "error": {
+        "message": "x",
+        "codexErrorInfo": "usageLimitExceeded",
+        "additionalDetails": null
+      }
+    }
+  },
+  {
+    "method": "turn/completed",
+    "params": {
+      "threadId": "threadId-test",
+      "turn": {
+        "id": "turnId-test",
+        "status": "failed",
+        "error": {
+          "message": "x",
+          "codexErrorInfo": "usageLimitExceeded",
+          "additionalDetails": null
+        }
+      }
+    }
+  }
+]

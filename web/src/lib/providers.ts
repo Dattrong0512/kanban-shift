@@ -1,6 +1,7 @@
 import { api } from './api'
 
-export type ProviderKind = 'claudeCode' | 'codex'
+export type ProviderKind = 'claudeCode' | 'codex' | 'geminiCli' | 'openCode'
+export type AdditionalProviderKind = 'geminiCli' | 'openCode'
 export type AuthState = 'unknown' | 'loggedOut' | 'loggedIn' | 'expired'
 export type ProfileAuthMode = 'subscription' | 'apiKey'
 
@@ -63,6 +64,35 @@ export interface ProviderStatus {
   quota?: ProviderQuota | null
 }
 
+export interface AdditionalCapabilities {
+  streaming: boolean
+  resume: boolean
+  liveSteering: 'none' | 'queued' | 'inject'
+  interrupt: boolean
+  readOnly: boolean
+  approvalRequests: boolean
+  strictMcp: boolean
+  nativeStructuredOutput: boolean
+}
+
+export interface AdditionalCliReadiness {
+  kind: AdditionalProviderKind
+  name: string
+  installed: boolean
+  version: string | null
+  verifiedVersion: string
+  versionVerified: boolean
+  jsonEvents: boolean
+  planMode: boolean
+  readyForAsk: boolean
+  allowedModes: string[]
+  blockedReason: string | null
+  writeBlockedReason: string | null
+  capabilities: AdditionalCapabilities
+  executablePath?: string | null
+  pathOverridden?: boolean
+}
+
 export const listProviders = () => api<ProviderStatus[]>('/api/providers')
 
 export const refreshProvider = (kind: ProviderKind) => api<ProviderStatus>(`/api/providers/${kind}/refresh`, { method: 'POST' })
@@ -79,3 +109,10 @@ export const updateProfile = (id: string, body: { defaultModel?: string; isDefau
   api<ProviderProfile>(`/api/provider-profiles/${id}`, { method: 'PUT', body })
 
 export const deleteProfile = (id: string) => api<void>(`/api/provider-profiles/${id}`, { method: 'DELETE' })
+
+export const listAdditionalProviders = () => api<AdditionalCliReadiness[]>('/api/providers/additional')
+
+export const checkAdditionalProviders = () => api<AdditionalCliReadiness[]>('/api/providers/check-additional', { method: 'POST' })
+
+export const setAdditionalProviderPath = (kind: AdditionalProviderKind, path: string) =>
+  api<AdditionalCliReadiness>(`/api/providers/additional/${kind}/path`, { method: 'PUT', body: { path } })

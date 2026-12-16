@@ -1,52 +1,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ChevronsLeft,
-  BookOpen,
+  Activity,
   Blocks,
-  GitCompare,
-  MessageSquare,
-  Workflow as WorkflowIcon,
+  BookOpen,
+  ChevronsLeft,
   ChevronsRight,
   FolderGit2,
+  GitCompare,
   KanbanSquare,
   LogOut,
+  MessageSquare,
+  Monitor,
   Moon,
   PanelRightClose,
   PanelRightOpen,
   Settings,
   Sun,
   Ticket,
-  Wifi,
   WifiOff,
+  Workflow as WorkflowIcon,
   type LucideIcon,
 } from 'lucide-react'
-import { Board } from '../features/board/Board'
+import { Button } from '../components/Button'
+import { CommandPalette, type Command } from '../components/CommandPalette'
+import { ResizeHandle } from '../components/ResizeHandle'
 import { AutomationView } from '../features/automation/AutomationView'
-import { MemoryView } from '../features/memory/MemoryView'
-import { useWorkflowCards } from '../features/board/useWorkflowCards'
 import { announcement } from '../features/board/announce'
-import { ApiError } from '../lib/api'
-import { dragTicket, type Column } from '../lib/workflow'
-import { ProjectsView } from '../features/projects/ProjectsView'
-import { JiraView } from '../features/jira/JiraView'
-import { ProvidersSettings } from '../features/providers/ProvidersSettings'
-import { TicketPanel } from '../features/tickets/TicketPanel'
+import { Board } from '../features/board/Board'
+import { useWorkflowCards } from '../features/board/useWorkflowCards'
 import { ChatPanel } from '../features/chat/ChatPanel'
-import { WorkflowPanel } from '../features/workflow/WorkflowPanel'
-import { useTickets } from '../features/tickets/useTickets'
-import type { Project } from '../lib/types'
-import type { Realtime } from '../lib/realtime'
 import { BranchMenu } from '../features/git/BranchMenu'
 import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
-import { ResizeHandle } from '../components/ResizeHandle'
-import { CommandPalette, type Command } from '../components/CommandPalette'
-import type { ConnectionStatus, SystemStatus } from '../lib/realtime'
-import { applyTheme, loadTheme, type Theme } from '../lib/theme'
+import { JiraView } from '../features/jira/JiraView'
+import { MemoryView } from '../features/memory/MemoryView'
+import { ProjectsView } from '../features/projects/ProjectsView'
+import { SettingsView, type SettingsTab } from '../features/settings/SettingsView'
+import { TicketPanel } from '../features/tickets/TicketPanel'
+import { useTickets } from '../features/tickets/useTickets'
+import { WorkflowPanel } from '../features/workflow/WorkflowPanel'
+import { ApiError } from '../lib/api'
+import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
+import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
+import type { Project } from '../lib/types'
+import { dragTicket, type Column } from '../lib/workflow'
 
-export const PANEL = { min: 320, max: 760, initial: 440 } as const
+export const PANEL = { min: 360, max: 760, initial: 480 } as const
 
-type View = 'board' | 'tickets' | 'projects' | 'settings' | 'memory' | 'automation'
+export type View = 'board' | 'tickets' | 'projects' | 'settings' | 'memory' | 'automation'
+
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: 'Board', icon: KanbanSquare },
   { id: 'tickets', label: 'Jira tickets', icon: Ticket },
@@ -56,9 +58,16 @@ const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
 
+const NEXT_THEME: Record<Theme, { next: Theme; label: string; icon: LucideIcon }> = {
+  light: { next: 'dark', label: 'Switch to dark theme', icon: Sun },
+  dark: { next: 'system', label: 'Use system theme', icon: Moon },
+  system: { next: 'light', label: 'Switch to light theme', icon: Monitor },
+}
+
 interface Props {
   connection: ConnectionStatus
   system: SystemStatus | null
+  initialView?: View
   projects?: Project[]
   currentProject?: Project | null
   onSelectProject?: (id: string) => void
@@ -76,6 +85,7 @@ function isTyping(target: EventTarget | null) {
 export function AppShell({
   connection,
   system,
+  initialView = 'board',
   projects = [],
   currentProject = null,
   onSelectProject,
@@ -84,7 +94,8 @@ export function AppShell({
   onLogout,
   realtime = null,
 }: Props) {
-  const [view, setView] = useState<View>('board')
+  const [view, setView] = useState<View>(initialView)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers')
   const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
@@ -105,6 +116,7 @@ export function AppShell({
       setAnnounced(text)
     }
   }, [workflows, board.tickets])
+
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const selectedTicketId = selection && selection.projectId === currentProject?.id ? selection.ticketId : null
   const selectedWorkflow = selectedTicketId ? workflows.get(selectedTicketId) : undefined
@@ -146,7 +158,17 @@ export function AppShell({
     [workflows, openTicketTab],
   )
 
-  useEffect(() => applyTheme(theme), [theme])
+  useEffect(() => {
+    applyTheme(theme)
+
+    if (theme !== 'system') {
+      return undefined
+    }
+
+    return subscribeSystemTheme(() => {
+      applyTheme('system')
+    })
+  }, [theme])
 
   const [paletteOpen, setPaletteOpen] = useState(false)
 
@@ -165,11 +187,28 @@ export function AppShell({
   const commands = useMemo<Command[]>(() => {
     const list: Command[] = NAV.map((n) => ({ id: `nav-${n.id}`, label: `Go to ${n.label}`, icon: n.icon, run: () => setView(n.id) }))
     list.push({
-      id: 'theme',
-      label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
-      icon: theme === 'dark' ? Sun : Moon,
-      run: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
+      id: 'nav-diagnostics',
+      label: 'Go to Diagnostics',
+      hint: 'Settings',
+      icon: Activity,
+      run: () => {
+        setView('settings')
+        setSettingsTab('diagnostics')
+      },
     })
+
+    if (theme !== 'light') {
+      list.push({ id: 'theme-light', label: 'Switch to light theme', icon: Sun, run: () => setTheme('light') })
+    }
+
+    if (theme !== 'dark') {
+      list.push({ id: 'theme-dark', label: 'Switch to dark theme', icon: Moon, run: () => setTheme('dark') })
+    }
+
+    if (theme !== 'system') {
+      list.push({ id: 'theme-system', label: 'Use system theme', icon: Monitor, run: () => setTheme('system') })
+    }
+
     list.push({
       id: 'panel',
       label: panelOpen ? 'Hide side panel' : 'Show side panel',
@@ -210,15 +249,23 @@ export function AppShell({
   // §17.4: `[` collapses, `]` expands the sidebar.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return
-      if (e.key === '[') setCollapsed(true)
-      else if (e.key === ']') setCollapsed(false)
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) {
+        return
+      }
+
+      if (e.key === '[') {
+        setCollapsed(true)
+      } else if (e.key === ']') {
+        setCollapsed(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   const current = NAV.find((n) => n.id === view)!
+  const themeAction = NEXT_THEME[theme]
+  const ThemeIcon = themeAction.icon
 
   return (
     <>
@@ -226,11 +273,11 @@ export function AppShell({
       <p role="status" aria-label="Ticket updates" className="sr-only">
         {announced}
       </p>
-      <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)_var(--layout-statusbar)]">
+      <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)]">
         {/* Top bar */}
-        <header className="flex items-center gap-3 border-b border-border bg-surface px-3">
+        <header aria-label="Top bar" className="flex items-center gap-3 border-b border-border bg-surface px-4">
           <img src="/favicon.svg" alt="" className="size-5" />
-          <span className="text-[14px] font-semibold">KanbanShift</span>
+          <span className="font-serif text-[17px] font-medium text-foreground">KanbanShift</span>
           <span className="text-muted-foreground" aria-hidden="true">
             /
           </span>
@@ -243,10 +290,13 @@ export function AppShell({
                 id="project-select"
                 value={currentProject?.id ?? ''}
                 onChange={(e) => {
-                  if (e.target.value === '__add') onAddProject?.()
-                  else onSelectProject?.(e.target.value)
+                  if (e.target.value === '__add') {
+                    onAddProject?.()
+                  } else {
+                    onSelectProject?.(e.target.value)
+                  }
                 }}
-                className="h-7 max-w-[240px] rounded-card border border-border bg-background px-2 text-[13px]"
+                className="h-9 max-w-[240px] rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -258,20 +308,25 @@ export function AppShell({
               {currentProject && <BranchMenu projectId={currentProject.id} git={git} />}
             </>
           ) : (
-            <span className="text-muted-foreground">No project selected</span>
+            <span className="text-[13px] text-muted-foreground">No project selected</span>
           )}
-          <div className="ml-auto flex items-center gap-1">
-            <IconButton
-              label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              icon={theme === 'dark' ? Sun : Moon}
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            />
-            <IconButton
-              label={panelOpen ? 'Close right panel' : 'Open right panel'}
-              icon={panelOpen ? PanelRightClose : PanelRightOpen}
+          <div className="ml-auto flex items-center gap-1.5">
+            <ConnectionIndicator status={connection} />
+            <Button variant="icon" aria-label={themeAction.label} onClick={() => setTheme(themeAction.next)}>
+              <ThemeIcon aria-hidden="true" className="size-4" />
+            </Button>
+            <Button
+              variant="icon"
+              aria-label={panelOpen ? 'Close right panel' : 'Open right panel'}
               onClick={() => setPanelOpen(!panelOpen)}
-            />
-            {onLogout && <IconButton label="Sign out" icon={LogOut} onClick={onLogout} />}
+            >
+              {panelOpen ? <PanelRightClose aria-hidden="true" className="size-4" /> : <PanelRightOpen aria-hidden="true" className="size-4" />}
+            </Button>
+            {onLogout && (
+              <Button variant="icon" aria-label="Sign out" onClick={onLogout}>
+                <LogOut aria-hidden="true" className="size-4" />
+              </Button>
+            )}
           </div>
         </header>
 
@@ -279,35 +334,41 @@ export function AppShell({
           {/* Left sidebar */}
           <nav
             aria-label="Main"
-            className={`flex shrink-0 flex-col border-r border-border bg-surface py-2 transition-[width] duration-150 ${
+            className={`flex shrink-0 flex-col border-r border-border bg-surface py-3 transition-[width] duration-150 ease-out ${
               collapsed ? 'w-[var(--layout-sidebar-collapsed)]' : 'w-[var(--layout-sidebar)]'
             }`}
           >
-            <ul className="flex flex-1 flex-col gap-0.5 px-2">
-              {NAV.map(({ id, label, icon: Icon }) => (
-                <li key={id}>
-                  <button
-                    type="button"
-                    onClick={() => setView(id)}
-                    aria-current={view === id ? 'page' : undefined}
-                    title={collapsed ? label : undefined}
-                    aria-label={collapsed ? label : undefined}
-                    className={`flex h-8 w-full items-center gap-2 rounded-card px-2 text-left transition-colors duration-150 ${
-                      view === id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                    } ${collapsed ? 'justify-center' : ''}`}
-                  >
-                    <Icon aria-hidden="true" className="size-4 shrink-0" />
-                    {!collapsed && <span className="truncate">{label}</span>}
-                  </button>
-                </li>
-              ))}
+            <ul className="flex flex-1 flex-col gap-1 px-2">
+              {NAV.map(({ id, label, icon: Icon }) => {
+                const active = view === id
+
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      onClick={() => setView(id)}
+                      aria-current={active ? 'page' : undefined}
+                      title={collapsed ? label : undefined}
+                      aria-label={collapsed ? label : undefined}
+                      className={`flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-[14px] transition-colors duration-150 ease-out ${
+                        active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                      } ${collapsed ? 'justify-center px-0' : ''}`}
+                    >
+                      <Icon aria-hidden="true" className={`size-4 shrink-0 ${active ? 'text-primary' : ''}`} />
+                      {!collapsed && <span className="truncate">{label}</span>}
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
-            <div className="px-2">
-              <IconButton
-                label={collapsed ? 'Expand sidebar ( ] )' : 'Collapse sidebar ( [ )'}
-                icon={collapsed ? ChevronsRight : ChevronsLeft}
+            <div className="flex justify-center px-2">
+              <Button
+                variant="icon"
+                aria-label={collapsed ? 'Expand sidebar ( ] )' : 'Collapse sidebar ( [ )'}
                 onClick={() => setCollapsed(!collapsed)}
-              />
+              >
+                {collapsed ? <ChevronsRight aria-hidden="true" className="size-4" /> : <ChevronsLeft aria-hidden="true" className="size-4" />}
+              </Button>
             </div>
           </nav>
 
@@ -316,7 +377,7 @@ export function AppShell({
             {view === 'board' ? (
               <div className="flex h-full min-h-0 flex-col">
                 {boardError && (
-                  <p role="alert" className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12px] text-danger">
+                  <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
                     {boardError}
                     <button type="button" onClick={() => setBoardError(null)} className="ml-auto text-muted-foreground hover:text-foreground">
                       Dismiss
@@ -337,9 +398,17 @@ export function AppShell({
             ) : view === 'tickets' ? (
               <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
             ) : view === 'automation' ? (
-              projectId ? <AutomationView projectId={projectId} key={projectId} /> : <p className="p-4">Select a project to configure automation.</p>
+              projectId ? (
+                <AutomationView projectId={projectId} key={projectId} />
+              ) : (
+                <p className="p-6 text-muted-foreground">Select a project to configure automation.</p>
+              )
             ) : view === 'memory' ? (
-              projectId ? <MemoryView key={projectId} projectId={projectId} /> : <p className="p-4">Select a project to see its memory.</p>
+              projectId ? (
+                <MemoryView key={projectId} projectId={projectId} />
+              ) : (
+                <p className="p-6 text-muted-foreground">Select a project to see its memory.</p>
+              )
             ) : view === 'projects' ? (
               <ProjectsView
                 projects={projects}
@@ -348,7 +417,15 @@ export function AppShell({
                 onRemove={(id) => onRemoveProject?.(id) ?? Promise.resolve()}
               />
             ) : (
-              <ProvidersSettings realtime={realtime} />
+              <SettingsView
+                realtime={realtime}
+                connection={connection}
+                system={system}
+                theme={theme}
+                onThemeChange={setTheme}
+                tab={settingsTab}
+                onTabChange={setSettingsTab}
+              />
             )}
           </main>
 
@@ -360,11 +437,13 @@ export function AppShell({
                 aria-label="Ticket panel"
                 ref={(el) => {
                   // Width via CSSOM (allowed by CSP style-src 'self'; inline style attributes are not needed).
-                  if (el) el.style.width = `${panelWidth}px`
+                  if (el) {
+                    el.style.width = `${panelWidth}px`
+                  }
                 }}
                 className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
               >
-                <div role="tablist" aria-label="Panel" className="flex h-9 shrink-0 items-end gap-1 border-b border-border px-2">
+                <div role="tablist" aria-label="Panel" className="flex h-10 shrink-0 items-end gap-2 border-b border-border px-3">
                   {(['changes', 'ticket', 'workflow', 'chat'] as const).map((t) => (
                     <button
                       key={t}
@@ -372,18 +451,29 @@ export function AppShell({
                       role="tab"
                       aria-selected={panelTab === t}
                       onClick={() => setPanelTab(t)}
-                      className={`h-8 border-b-2 px-2 text-[13px] ${
-                        panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground'
+                      className={`-mb-px h-9 cursor-pointer border-b-2 px-2 text-[13px] transition-colors duration-150 ease-out ${
+                        panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
                       }`}
                     >
-                      {t === 'changes' ? `Changes${!ticketBranch && git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}` : t === 'ticket' ? 'Ticket' : t === 'workflow' ? 'Workflow' : 'Chat'}
+                      {t === 'changes'
+                        ? `Changes${!ticketBranch && git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}`
+                        : t === 'ticket'
+                          ? 'Ticket'
+                          : t === 'workflow'
+                            ? 'Workflow'
+                            : 'Chat'}
                     </button>
                   ))}
                 </div>
                 {panelTab === 'changes' && currentProject ? (
                   selectedTicketId && ticketBranch ? (
-                    <TicketChanges key={selectedTicketId} projectId={currentProject.id} ticketId={selectedTicketId}
-                      branch={ticketBranch} running={selectedWorkflow?.substate === 'running'} />
+                    <TicketChanges
+                      key={selectedTicketId}
+                      projectId={currentProject.id}
+                      ticketId={selectedTicketId}
+                      branch={ticketBranch}
+                      running={selectedWorkflow?.substate === 'running'}
+                    />
                   ) : (
                     <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
                   )
@@ -408,19 +498,6 @@ export function AppShell({
             </>
           )}
         </div>
-
-        {/* Status bar */}
-        <footer className="flex items-center gap-4 border-t border-border bg-surface px-3 text-[12px] text-muted-foreground">
-          <ConnectionIndicator status={connection} />
-          {system && (
-            <>
-              <span>Agents: {system.activeAgents}</span>
-              <span>Queue: {system.queueLength}</span>
-              <span className="font-mono">RAM {system.workingSetMb.toFixed(0)} MB</span>
-              <span className="ml-auto font-mono">v{system.version}</span>
-            </>
-          )}
-        </footer>
       </div>
     </>
   )
@@ -428,26 +505,37 @@ export function AppShell({
 
 function ConnectionIndicator({ status }: { status: ConnectionStatus }) {
   const ok = status === 'connected'
-  const Icon = ok ? Wifi : WifiOff
-  const text = { connected: 'Connected', connecting: 'Connecting…', reconnecting: 'Reconnecting…', disconnected: 'Disconnected', unauthorized: 'Signed out' }[status]
-  return (
-    <span role="status" aria-label="Connection" className={`inline-flex items-center gap-1 ${ok ? 'text-success' : 'text-warning'}`}>
-      <Icon aria-hidden="true" className="size-3.5" />
-      {text}
-    </span>
-  )
-}
+  const text = {
+    connected: 'Connected',
+    connecting: 'Connecting…',
+    reconnecting: 'Reconnecting…',
+    disconnected: 'Disconnected',
+    unauthorized: 'Signed out',
+  }[status]
 
-function IconButton({ label, icon: Icon, onClick }: { label: string; icon: LucideIcon; onClick: () => void }) {
+  if (ok) {
+    return (
+      <span
+        role="status"
+        aria-label="Connection"
+        title={text}
+        className="inline-flex h-8 items-center justify-center rounded-pill px-2 text-[13px] text-muted-foreground"
+      >
+        <span aria-hidden="true" className="size-2.5 rounded-full bg-success" />
+        <span className="sr-only">{text}</span>
+      </span>
+    )
+  }
+
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className="inline-flex size-8 items-center justify-center rounded-card text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+    <span
+      role="status"
+      aria-label="Connection"
+      title={text}
+      className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border bg-muted px-2.5 text-[13px] font-medium text-foreground"
     >
-      <Icon aria-hidden="true" className="size-4" />
-    </button>
+      <WifiOff aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+      <span>{text}</span>
+    </span>
   )
 }

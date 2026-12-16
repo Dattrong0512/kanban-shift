@@ -14,7 +14,7 @@ export function AcEditor({ initial, busy, onConfirm }: Props) {
 
   return (
     <section aria-label="Confirm acceptance criteria" className="flex flex-col gap-2 border-b border-warning/60 bg-warning/5 p-3">
-      <h3 className="text-[12px] font-semibold uppercase tracking-wide text-warning">Confirm acceptance criteria</h3>
+      <h3 className="text-[13px] font-semibold text-warning">Confirm acceptance criteria</h3>
       <p className="text-[12px] text-muted-foreground">Jira has none. These were proposed by the agent: edit them, then confirm. They stay in KanbanShift.</p>
       <ol className="flex flex-col gap-1.5">
         {items.map((text, i) => (

@@ -25,6 +25,23 @@ internal sealed class JiraGateway : IAsyncDisposable
 {
     public const string ApiTokenKind = "jira-api-token";
 
+    internal static readonly IReadOnlySet<string> AllowedTools = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "getAccessibleAtlassianResources",
+        "atlassianUserInfo",
+        "searchJiraIssuesUsingJql",
+        "getJiraIssue",
+        "listJiraIssueComments",
+        "getConfluenceContent",
+        "searchConfluence",
+        "executeRead",
+    };
+
+    internal static readonly IReadOnlySet<string> AllowedReadOperations = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "listJiraIssueChangelogs",
+    };
+
     private readonly JiraOptions _options;
     private readonly CredentialStore _credentials;
     private readonly SecretRedactor _redactor;
@@ -59,7 +76,24 @@ internal sealed class JiraGateway : IAsyncDisposable
     /// <summary>Connects (and, for OAuth with <paramref name="interactive"/>, signs in) and keeps the client for later calls.</summary>
     public async Task ConnectAsync(JiraAuth auth, InteractiveAuthorization? interactive, Uri? redirectUri, CancellationToken ct)
     {
-        var client = await CreateClientAsync(auth, interactive, redirectUri, ct).ConfigureAwait(false);
+        // Scope interactive sign-in strictly to this ConnectAsync call so that later token refresh failures
+        // on the long-lived McpClient never reopen a browser or touch a disposed loopback listener.
+        var interactiveAllowed = 1;
+        InteractiveAuthorization? gated = interactive is null
+            ? null
+            : (context, token) => Volatile.Read(ref interactiveAllowed) == 1
+                ? interactive(context, token)
+                : RequireSignIn(context, token);
+        McpClient client;
+        try
+        {
+            client = await CreateClientAsync(auth, gated, redirectUri, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            Volatile.Write(ref interactiveAllowed, 0);
+        }
+
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -101,10 +135,18 @@ internal sealed class JiraGateway : IAsyncDisposable
     public async Task<JiraToolResult> CallAsync(JiraAuth auth, string tool, IReadOnlyDictionary<string, object?> arguments, CancellationToken ct)
     {
         // Enforce read-only access even for an API token with broader permissions.
-        if (tool is not ("getAccessibleAtlassianResources" or "atlassianUserInfo" or "searchJiraIssuesUsingJql" or "getJiraIssue"
-            or "listJiraIssueComments" or "getConfluenceContent" or "searchConfluence" or "executeRead"))
+        if (!AllowedTools.Contains(tool))
         {
             throw new JiraException("read_only", "KanbanShift only reads Jira and Confluence.", 403);
+        }
+
+        if (tool == "executeRead")
+        {
+            var operation = ExtractOperationName(arguments);
+            if (operation is null || !AllowedReadOperations.Contains(operation))
+            {
+                throw new JiraException("read_only", "KanbanShift only allows approved read-only Jira operations.", 403);
+            }
         }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -115,11 +157,16 @@ internal sealed class JiraGateway : IAsyncDisposable
             var result = await client.CallToolAsync(tool, arguments, cancellationToken: cts.Token).ConfigureAwait(false);
             return new JiraToolResult(result.IsError == true, ResultText(result));
         }
+        catch (JiraException ex) when (ex.Code == "reauth_required")
+        {
+            await ResetAsync().ConfigureAwait(false);
+            throw;
+        }
         catch (Exception ex) when (ex is not JiraException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             // A broken session is rebuilt on the next call.
             await ResetAsync().ConfigureAwait(false);
-            throw Map(ex, ct);
+            throw Map(ex, auth.Kind, ct);
         }
     }
 
@@ -161,9 +208,10 @@ internal sealed class JiraGateway : IAsyncDisposable
         if (auth.Kind == JiraAuthKind.ApiToken)
         {
             var token = _credentials.Read(ApiTokenKind, auth.ConnectionId)
-                        ?? throw new JiraException("reauth_required", "The Jira API token is missing. Connect Jira again.");
+                        ?? throw new JiraException("reauth_required", "The Jira API token is missing. Reconnect Jira with a valid API token.", 401);
             _redactor.Register(token);
             var basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{auth.Email}:{token}"));
+            _redactor.Register(basic);
             transportOptions.AdditionalHeaders = new Dictionary<string, string>
             {
                 ["Authorization"] = new AuthenticationHeaderValue("Basic", basic).ToString(),
@@ -171,6 +219,12 @@ internal sealed class JiraGateway : IAsyncDisposable
         }
         else
         {
+            var tokenCache = new CredentialTokenCache(_credentials, _redactor, auth.ConnectionId);
+            if (interactive is null && tokenCache.TryRead() is null)
+            {
+                throw new JiraException("reauth_required", "Your Atlassian sign-in is missing. Reconnect Jira to continue.", 401);
+            }
+
             transportOptions.OAuth = new ClientOAuthOptions
             {
                 RedirectUri = redirectUri ?? new Uri("http://127.0.0.1/oauth/callback"),
@@ -179,7 +233,7 @@ internal sealed class JiraGateway : IAsyncDisposable
                 {
                     ClientName = "KanbanShift",
                 },
-                TokenCache = new CredentialTokenCache(_credentials, auth.ConnectionId),
+                TokenCache = tokenCache,
                 AuthorizationCallbackHandler = interactive is null ? RequireSignIn : (c, t) => interactive(c, t),
             };
         }
@@ -198,12 +252,32 @@ internal sealed class JiraGateway : IAsyncDisposable
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
-            throw Map(ex, ct);
+            throw Map(ex, auth.Kind, ct);
         }
     }
 
     private static Task<AuthorizationResult?> RequireSignIn(AuthorizationCallbackContext context, CancellationToken ct) =>
-        throw new JiraException("reauth_required", "Your Atlassian sign-in expired. Connect Jira again.");
+        throw new JiraException("reauth_required", "Your Atlassian sign-in expired. Reconnect Jira to continue.", 401);
+
+    private static string? ExtractOperationName(IReadOnlyDictionary<string, object?> arguments)
+    {
+        if (!arguments.TryGetValue("name", out var raw) || raw is null)
+        {
+            return null;
+        }
+
+        if (raw is string text)
+        {
+            return text;
+        }
+
+        if (raw is JsonElement { ValueKind: JsonValueKind.String } element)
+        {
+            return element.GetString();
+        }
+
+        return null;
+    }
 
     private async Task DisposeClientAsync()
     {
@@ -223,7 +297,7 @@ internal sealed class JiraGateway : IAsyncDisposable
         }
     }
 
-    private JiraException Map(Exception ex, CancellationToken callerToken)
+    private JiraException Map(Exception ex, JiraAuthKind authKind, CancellationToken callerToken)
     {
         for (var e = ex; e is not null; e = e.InnerException)
         {
@@ -240,16 +314,30 @@ internal sealed class JiraGateway : IAsyncDisposable
         }
 
         var http = FindHttpStatus(ex);
+        if (http is null && ex is McpException mcp && IsUnauthorizedMcpError(mcp.Message))
+        {
+            return new JiraException("reauth_required", ReauthMessage(authKind), 401, ex);
+        }
+
         return http switch
         {
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
-                new JiraException("reauth_required", "Atlassian rejected the credentials. Connect Jira again.", (int)http, ex),
+                new JiraException("reauth_required", ReauthMessage(authKind), (int)http, ex),
             HttpStatusCode.TooManyRequests => new JiraException("rate_limited", "Jira rate limit reached. Try again in a minute.", 429, ex),
             not null => new JiraException("jira_error", $"Atlassian MCP answered HTTP {(int)http}.", (int)http, ex),
             null when ex is HttpRequestException => new JiraException("unreachable", "Cannot reach Atlassian. Check the network or proxy.", inner: ex),
             _ => new JiraException("mcp_error", "The Atlassian MCP server returned an error: " + _redactor.Redact(ex.Message), inner: ex),
         };
     }
+
+    private static bool IsUnauthorizedMcpError(string message) =>
+        message.Contains("Failed to handle unauthorized response", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("authentication scheme", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReauthMessage(JiraAuthKind authKind) =>
+        authKind == JiraAuthKind.ApiToken
+            ? "Atlassian rejected the API token. Reconnect Jira with a valid API token."
+            : "Your Atlassian sign-in expired or was revoked. Reconnect Jira to continue.";
 
     private static HttpStatusCode? FindHttpStatus(Exception ex)
     {
@@ -328,7 +416,8 @@ internal sealed class JiraGateway : IAsyncDisposable
         var code = status switch
         {
             400 => "bad_request",
-            401 or 403 => "forbidden",
+            401 => "reauth_required",
+            403 => "forbidden",
             404 => "not_found",
             429 => "rate_limited",
             _ => "jira_error",
@@ -424,6 +513,17 @@ internal sealed class RateLimitHandler(AtlassianRateLimit state, TimeProvider ti
 
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         state.Observe(response);
+        if (IsTokenEndpointFormPost(request) && (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500))
+        {
+            var status = response.StatusCode;
+            response.Dispose();
+            throw new HttpRequestException($"OAuth token endpoint answered HTTP {(int)status}.", null, status);
+        }
+
         return response;
     }
+
+    private static bool IsTokenEndpointFormPost(HttpRequestMessage request) =>
+        request.Method == HttpMethod.Post
+        && string.Equals(request.Content?.Headers.ContentType?.MediaType, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase);
 }

@@ -15,7 +15,7 @@ export function ProjectsView({ projects, currentId, onAdd, onRemove }: Props) {
   return (
     <div className="mx-auto flex max-w-[880px] flex-col gap-3 p-6">
       <div className="flex items-center">
-        <h1 className="text-[16px] font-semibold">Projects</h1>
+        <h1 className="font-serif text-[24px] font-medium leading-tight">Projects</h1>
         <button
           type="button"
           onClick={onAdd}

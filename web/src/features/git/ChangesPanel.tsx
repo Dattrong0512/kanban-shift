@@ -393,7 +393,7 @@ function WorkingTreeList(props: {
       </label>
       {groups.map((g) => (
         <section key={g.kind} aria-label={KIND_LABEL[g.kind]}>
-          <h3 className="px-3 pt-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <h3 className="px-3 pt-1 text-[13px] font-semibold text-muted-foreground">
             {KIND_LABEL[g.kind]} ({g.items.length})
           </h3>
           <ul>
@@ -488,7 +488,7 @@ function PushConfirm(props: {
         <ArrowUp aria-hidden="true" className="size-4" />
         {preview.hasUpstream ? 'Push' : 'Publish branch'} — {preview.commitsToPush} commit{preview.commitsToPush === 1 ? '' : 's'}
       </h3>
-      <code className="rounded-badge bg-muted px-2 py-1 font-mono text-[12px]">{preview.command}</code>
+      <code className="rounded-input bg-muted px-2 py-1 font-mono text-[12.5px]">{preview.command}</code>
       <p className="text-[12px] text-muted-foreground">Never forced. If the remote has new commits, the push is rejected.</p>
       {preview.secretWarnings.length > 0 && (
         <div className="rounded-card border border-warning/50 bg-warning/10 p-2 text-warning">

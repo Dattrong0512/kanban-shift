@@ -14,8 +14,8 @@ public class CredentialStoreTests
         var store = new CredentialStore("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            store.Write("api-key", "p1", "sk-test-đăng-nhập-🔑");
-            Assert.Equal("sk-test-đăng-nhập-🔑", store.Read("api-key", "p1"));
+            store.Write("api-key", "p1", "sk-test-unicode-key-🔑");
+            Assert.Equal("sk-test-unicode-key-🔑", store.Read("api-key", "p1"));
             store.Write("api-key", "p1", "rotated");
             Assert.Equal("rotated", store.Read("api-key", "p1"));
         }
@@ -31,7 +31,7 @@ public class CredentialStoreTests
     public void Large_secrets_are_split_into_parts_and_cleaned_up()
     {
         var store = new CredentialStore("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
-        var big = string.Concat(Enumerable.Repeat("tokên-🔑-", 900));
+        var big = string.Concat(Enumerable.Repeat("token-🔑-", 900));
         try
         {
             store.Write("oauth", "c1", big);
