@@ -483,6 +483,99 @@ public sealed class CodexReview2WorkflowTests
         Assert.Equal(WorkflowReasons.ManualChanges, ticket0Reopened.GetProperty("reason").GetString());
     }
 
+    [Fact]
+    public void R2_07_Decider_blocks_change_scope_and_plan_transitions_without_confirmed_ac()
+    {
+        var noAc = new DecideContext(false, new RetryLimits(), false);
+        var acOnly = new DecideContext(true, new RetryLimits(), false);
+
+        var explainWaiting = WorkflowState.New with
+        {
+            Column = Column.Explain,
+            Substate = Substate.AwaitingUser,
+            Reason = WorkflowReasons.ConfirmAc,
+        };
+        Assert.DoesNotContain("changeScope", WorkflowDecider.AllowedActions(explainWaiting, hasConfirmedAc: false, hasApprovedPlan: false));
+
+        var scopeRejected = WorkflowDecider.Decide(explainWaiting, new ReworkCommand(true, "Skip AC and plan"), noAc);
+        Assert.Equal("ac_required", scopeRejected.Error);
+        Assert.False(scopeRejected.Changed);
+        Assert.Equal(Column.Explain, scopeRejected.State.Column);
+
+        var dragRejected = WorkflowDecider.Decide(WorkflowState.New with { Column = Column.CodeReview, Substate = Substate.Blocked },
+            new DragCommand(Column.Plan), noAc);
+        Assert.Equal("ac_required", dragRejected.Error);
+
+        var retryRejected = WorkflowDecider.Decide(WorkflowState.New with { Column = Column.Plan, Substate = Substate.Blocked },
+            new RetryCommand(), noAc);
+        Assert.Equal("ac_required", retryRejected.Error);
+
+        var planning = WorkflowState.New with
+        {
+            Column = Column.Plan,
+            Substate = Substate.Running,
+        };
+        Assert.Contains("changeScope", WorkflowDecider.AllowedActions(planning, hasConfirmedAc: true, hasApprovedPlan: false));
+
+        var scopeAllowed = WorkflowDecider.Decide(planning, new ReworkCommand(true, "Refine scope"), acOnly);
+        Assert.Null(scopeAllowed.Error);
+        Assert.Equal((Column.Plan, Substate.Running, 2), (scopeAllowed.State.Column, scopeAllowed.State.Substate, scopeAllowed.State.Revision));
+    }
+
+    [Fact]
+    public async Task R2_07_Change_scope_on_ticket_awaiting_ac_confirmation_is_rejected_and_never_enters_plan()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = new[] { "Sign in works", "Wrong password shows an error" },
+                    questions = Array.Empty<string>(),
+                },
+            },
+            new
+            {
+                match = "Current step: Plan.",
+                delayMs = 30_000,
+                structured = Plan,
+            });
+
+        await StartAsync(env);
+        var explain = await WaitAsync(env, "explain/awaitingUser");
+        Assert.Equal(WorkflowReasons.ConfirmAc, explain.GetProperty("reason").GetString());
+        Assert.DoesNotContain("changeScope", explain.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+
+        var rejected = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeScope", new
+        {
+            text = "Try to jump to Plan without confirmed AC",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("ac_required", rejected.GetProperty("code").GetString());
+
+        var afterReject = await GetAsync(env);
+        Assert.Equal("explain/awaitingUser", State(afterReject));
+        Assert.DoesNotContain(afterReject.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "plan");
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
+        {
+            items = new[] { "Sign in works", "Wrong password shows an error" },
+        });
+        var planning = await WaitAsync(env, "plan/running");
+        Assert.Contains("changeScope", planning.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+
+        var accepted = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeScope", new
+        {
+            text = "Also support remember-me checkbox",
+        });
+        Assert.Equal("plan/running", State(accepted));
+        Assert.Equal(2, accepted.GetProperty("revision").GetInt32());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+    }
+
     private sealed class InterceptingSessions(ISessions inner, Action onStart, Func<Task> onSend) : ISessions
     {
         public Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)
