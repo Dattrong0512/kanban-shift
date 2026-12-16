@@ -348,6 +348,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             {
                 SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
+                ExpectedBranch = spec.Mode == AgentMode.Write ? row.Branch : null,
                 SystemPrompt = brief,
                 OutputJsonSchema = spec.Schema,
                 ApprovalMode = approvalMode,

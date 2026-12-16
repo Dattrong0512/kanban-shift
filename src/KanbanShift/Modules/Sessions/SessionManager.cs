@@ -8,6 +8,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
@@ -53,6 +54,7 @@ internal sealed partial class SessionManager(
     IAgentMcpProxy mcp,
     ITickets tickets,
     IProjectsFacade projects,
+    IWorkspaces workspaces,
     SecretRedactor redactor,
     SessionOptions options,
     PermissionRules permissionRules,
@@ -133,7 +135,8 @@ internal sealed partial class SessionManager(
         long Queued_At,
         long? Started_At,
         long? Ended_At,
-        string Approval_Mode);
+        string Approval_Mode,
+        string? Expected_Branch);
 
     private sealed record MessageRow(string Id, long Seq_First, long Seq_Last, string Role, string Content, string Status, long Created_At, long? Completed_At);
 
@@ -141,7 +144,7 @@ internal sealed partial class SessionManager(
 
     private const string SessionColumns =
         "id, project_id, ticket_id, provider_kind, profile_id, model, mode, workspace_path, system_prompt, output_schema, cli_session_id, status, " +
-        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode";
+        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode, expected_branch";
 
     // ================================================================ hosted service
 
@@ -277,9 +280,10 @@ internal sealed partial class SessionManager(
 
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, approval_mode, workspace_path, system_prompt,
-                                               output_schema, status, last_seq, created_at, queued_at)
-                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @approvalMode, @workspace, @prompt, @schema, 'queued', 1, @now, @now)
+                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, approval_mode, workspace_path, expected_branch,
+                                               system_prompt, output_schema, status, last_seq, created_at, queued_at)
+                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @approvalMode, @workspace, @expectedBranch,
+                            @prompt, @schema, 'queued', 1, @now, @now)
                     """, new
                     {
                         id,
@@ -291,6 +295,7 @@ internal sealed partial class SessionManager(
                         mode = ModeDb(request.Mode),
                         approvalMode = ApprovalPreferences.ModeDb(approvalMode),
                         workspace,
+                        expectedBranch = string.IsNullOrWhiteSpace(request.ExpectedBranch) ? null : request.ExpectedBranch.Trim(),
                         prompt,
                         schema = request.OutputJsonSchema,
                         now,
