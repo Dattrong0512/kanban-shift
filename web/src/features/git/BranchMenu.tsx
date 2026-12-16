@@ -175,7 +175,7 @@ export function BranchMenu({ projectId, git }: Props) {
 
           {branches && (
             <div className="max-h-[320px] overflow-y-auto">
-              <h3 className="px-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Local</h3>
+              <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">Local</h3>
               <ul>
                 {branches.local.map((b) => (
                   <li key={b.name}>
@@ -200,7 +200,7 @@ export function BranchMenu({ projectId, git }: Props) {
 
               {remoteOnly.length > 0 && (
                 <>
-                  <h3 className="mt-2 px-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Remote only</h3>
+                  <h3 className="mt-2 px-1 text-[13px] font-semibold text-muted-foreground">Remote only</h3>
                   <ul>
                     {remoteOnly.map((r) => (
                       <li key={r.name}>

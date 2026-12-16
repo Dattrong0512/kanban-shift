@@ -32,7 +32,7 @@ const components: Components = {
   blockquote: ({ children }) => <blockquote className="my-1 border-l-2 border-border pl-2 text-muted-foreground">{children}</blockquote>,
   pre: ({ children }) => <pre className="my-1 overflow-x-auto rounded-card bg-muted p-2 font-mono text-[12px]">{children}</pre>,
   code: ({ className, children }) => (
-    <code className={className ? `${className} font-mono` : 'rounded-badge bg-muted px-1 font-mono text-[12px]'}>{children}</code>
+    <code className={className ? `${className} font-mono` : 'rounded-md bg-muted px-1 font-mono text-[12.5px]'}>{children}</code>
   ),
   table: ({ children }) => (
     <div className="my-1 overflow-x-auto">

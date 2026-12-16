@@ -145,7 +145,7 @@ function ApprovalCard({ item, pending, busy, onDecide }: { item: ApprovalItem; p
         <Hand aria-hidden="true" className="size-3.5" /> The agent asks to use {item.toolName || 'a tool'}
       </p>
       {item.description && <p className="whitespace-pre-wrap break-words">{item.description}</p>}
-      {summary && <pre className="whitespace-pre-wrap break-all rounded-badge bg-muted px-1.5 py-1 font-mono">{summary}</pre>}
+      {summary && <pre className="whitespace-pre-wrap break-all rounded-input bg-muted px-2 py-1 font-mono text-[12.5px]">{summary}</pre>}
       {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
       {item.decision === null ? (
         pending ? (

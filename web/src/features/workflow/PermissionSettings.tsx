@@ -69,7 +69,7 @@ export function PermissionSettings({ projectId }: { projectId: string }) {
 
   return (
     <details className="border-b border-border p-3 text-[13px]">
-      <summary className="cursor-pointer text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Agent permissions</summary>
+      <summary className="cursor-pointer text-[13px] font-semibold text-muted-foreground">Agent permissions</summary>
 
       {data && (
         <div className="mt-2 grid gap-2 text-[12px] md:grid-cols-2">
@@ -170,7 +170,7 @@ export function PermissionSettings({ projectId }: { projectId: string }) {
           <Plus aria-hidden="true" className="size-3.5" /> Add rule
         </button>
       </form>
-      <p className="mt-1 text-[11px] text-muted-foreground">A trailing * matches any command that starts with the text before it.</p>
+      <p className="mt-1 text-[12px] text-muted-foreground">A trailing * matches any command that starts with the text before it.</p>
 
       {error && (
         <p role="alert" className="mt-2 flex items-center gap-1 text-[12px] text-danger">

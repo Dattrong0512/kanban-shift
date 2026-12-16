@@ -111,7 +111,7 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket }: Prop
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[960px] flex-col gap-4 p-4">
-        <h1 className="text-[18px] font-semibold">Jira tickets</h1>
+        <h1 className="font-serif text-[24px] font-medium leading-tight">Jira tickets</h1>
         {error && (
           <p role="alert" className="text-danger">
             {error}

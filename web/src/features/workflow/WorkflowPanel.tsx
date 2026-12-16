@@ -336,7 +336,7 @@ function StartForm({ projectId, ticketId, busy, onStart }: { projectId: string; 
     <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 p-3 text-[13px]">
       <p className="text-muted-foreground">Starting runs Explain → Plan → Plan Review → Implement → Testing → Code Review. Nothing is committed or pushed for you.</p>
       <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Workspace</legend>
+        <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Workspace</legend>
         <label className="flex items-center gap-2">
           <input type="radio" name="mode" checked={mode === 'worktree'} onChange={() => {
             setPreview(null)
@@ -415,7 +415,7 @@ function StartForm({ projectId, ticketId, busy, onStart }: { projectId: string; 
         )}
       </section>
       <fieldset className="flex flex-col gap-1.5">
-        <legend className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Agents</legend>
+        <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Agents</legend>
         <label className="flex items-center justify-between gap-2">
           Code agent
           <select value={code} onChange={(e) => setCode(e.target.value as ProviderKind)} className="h-8 rounded-card border border-border bg-background px-1.5">
@@ -462,7 +462,7 @@ function Rework({ busy, onSend }: { busy: boolean; onSend: (scope: boolean, text
 
   return (
     <section aria-label="Request a change" className="flex flex-col gap-2 border-b border-border p-3">
-      <h3 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Request a change</h3>
+      <h3 className="text-[13px] font-semibold text-muted-foreground">Request a change</h3>
       <label htmlFor="rework-text" className="sr-only">
         What should change
       </label>

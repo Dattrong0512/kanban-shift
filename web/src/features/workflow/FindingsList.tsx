@@ -50,14 +50,14 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
   return (
     <div className="mt-1">
       <p className="text-muted-foreground">
-        {review.findings.length} findings · {resolvedCount} marked resolved <span className="text-[11px]">(tracking only, does not change the review)</span>
+        {review.findings.length} findings · {resolvedCount} marked resolved <span className="text-[12px]">(tracking only, does not change the review)</span>
       </p>
       <ul className="mt-1 flex flex-col gap-1.5">
         {review.findings.map((f) => {
           const s = SEVERITY[f.severity] ?? SEVERITY.nit
           const resolved = review.resolved.includes(f.id)
           return (
-            <li key={f.id} className={`rounded-badge border border-border p-1.5 ${resolved ? 'opacity-70' : ''}`}>
+            <li key={f.id} className={`rounded-card border border-border p-1.5 ${resolved ? 'opacity-70' : ''}`}>
               <div className="flex items-start gap-2">
                 <input
                   type="checkbox"
@@ -91,7 +91,7 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
                 </div>
               </div>
               {open === f.id && (
-                <div className="mt-1.5 max-h-80 overflow-auto rounded-badge border border-border">
+                <div className="mt-1.5 max-h-80 overflow-auto rounded-card border border-border">
                   {error ? (
                     <p role="alert" className="p-2 text-danger">
                       {error}
