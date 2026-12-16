@@ -166,8 +166,9 @@ internal sealed partial class JiraConnectionService(
             }
         }
 
-        redactor.Register(token);
         var id = Ulid.NewUlid(time.GetUtcNow());
+        var connectScope = "jira:connect:" + id;
+        redactor.RegisterScope(connectScope, token);
         credentials.Write(JiraGateway.ApiTokenKind, id, token);
         var auth = new JiraAuth(id, JiraAuthKind.ApiToken, email);
         try
@@ -188,6 +189,10 @@ internal sealed partial class JiraConnectionService(
             credentials.Delete(JiraGateway.ApiTokenKind, id);
             await gateway.ResetAsync().ConfigureAwait(false);
             throw;
+        }
+        finally
+        {
+            redactor.UnregisterScope(connectScope);
         }
 
         lock (_lock)

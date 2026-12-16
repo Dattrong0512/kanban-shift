@@ -251,7 +251,16 @@ internal sealed class JiraGateway : IAsyncDisposable
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
-            throw Map(ex, auth.Kind, ct);
+            var mapped = Map(ex, auth.Kind, ct);
+            _redactor.UnregisterScope("jira-api:" + auth.ConnectionId);
+            _redactor.UnregisterScope("jira-oauth:" + auth.ConnectionId);
+            throw mapped;
+        }
+        catch
+        {
+            _redactor.UnregisterScope("jira-api:" + auth.ConnectionId);
+            _redactor.UnregisterScope("jira-oauth:" + auth.ConnectionId);
+            throw;
         }
     }
 
