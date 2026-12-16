@@ -1312,4 +1312,92 @@ describe('useTicketSession', () => {
     expect(result.current.chat?.detail.session.id).toBe('sB')
     expect(result.current.chat?.lastSeq).toBe(3)
   })
+
+  it('reloads sessions on SignalR reconnect to pick up offline sessions and reconciles events arriving mid-reload (R2-13)', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const reconnectedListeners = new Set<() => void>()
+    const fakeRealtime = {
+      subscribe(listener: (batch: EventEnvelope[]) => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      subscribeProject: () => () => undefined,
+      subscribeTicket: () => () => undefined,
+      onStatus: () => () => undefined,
+      onReconnected(listener: () => void) {
+        reconnectedListeners.add(listener)
+        return () => {
+          reconnectedListeners.delete(listener)
+        }
+      },
+    } as unknown as Realtime
+
+    const offlineSession = session({ id: 's-offline', status: 'running', lastSeq: 1 })
+    const offlineDetail = detail({
+      session: offlineSession,
+      messages: [{ id: 'm-off', seq: 1, seqLast: 1, role: 'user', content: 'Created while offline', status: 'complete', createdAt: 1, completedAt: 1 }],
+    })
+
+    let currentSessions: Session[] = []
+    let resolveOfflineDetail: ((response: Response) => void) | null = null
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json(currentSessions))
+        }
+
+        if (url === '/api/sessions/s-offline') {
+          return new Promise<Response>((resolve) => {
+            resolveOfflineDetail = resolve
+          })
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    const { result } = renderHook(() => useTicketSession('t1', fakeRealtime))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.chat).toBeNull()
+
+    // A new session starts while disconnected, then SignalR finishes resubscribing and fires onReconnected.
+    currentSessions = [offlineSession]
+    act(() => {
+      for (const listener of reconnectedListeners) {
+        listener()
+      }
+    })
+
+    await waitFor(() => expect(resolveOfflineDetail).not.toBeNull())
+
+    // A final approval event arrives over SignalR while the reconnect snapshot request is still in flight.
+    act(() => {
+      for (const listener of listeners) {
+        listener([
+          {
+            id: 'env-final',
+            type: 'SessionEvent',
+            at: 2,
+            ticketId: 't1',
+            sessionId: 's-offline',
+            payload: ev(2, 'approvalRequested', { requestId: 'req-1', toolName: 'Bash', input: { command: 'npm test' } }),
+          },
+        ])
+      }
+    })
+
+    await act(async () => {
+      resolveOfflineDetail!(json(offlineDetail))
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(result.current.chat?.detail.session.id).toBe('s-offline'))
+    expect(result.current.sessions.map((s) => s.id)).toEqual(['s-offline'])
+    expect(result.current.chat?.lastSeq).toBe(2)
+    expect(result.current.chat?.detail.events.some((e) => e.type === 'approvalRequested' && e.data.requestId === 'req-1')).toBe(true)
+  })
 })
