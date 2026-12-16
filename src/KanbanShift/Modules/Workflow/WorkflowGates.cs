@@ -1,6 +1,8 @@
 using Dapper;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Workflow;
 
@@ -32,60 +34,127 @@ internal sealed partial class WorkflowEngine
     /// </summary>
     internal async Task CheckManualChangesAsync(string ticketId)
     {
-        var row = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
-        if (row?.Workspace_Path is not { } path || row.Col is not ("testing" or "codeReview" or "done"))
+        var initial = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+        if (initial?.Workspace_Path is null || initial.Col is not ("testing" or "codeReview" or "done"))
         {
             return;
         }
 
-        if (row.State is { Column: Column.Testing, Substate: Contracts.Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
+        // Match StartTicketAsync's lock order so another Local Branch start cannot switch branches mid-check.
+        var repoLock = initial.Workspace_Mode == "localBranch"
+            ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1))
+            : null;
+        if (repoLock is not null)
         {
-            await CheckRevertAsync(ticketId, row, path).ConfigureAwait(false);
-            return;
-        }
-
-        if (row.State is { Column: Column.Testing, Substate: Contracts.Substate.Running or Contracts.Substate.AwaitingUser })
-        {
-            return;
-        }
-
-        string? baseline;
-        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
-        {
-            baseline = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
-                """
-                SELECT fp FROM (
-                    SELECT fingerprint_end AS fp, COALESCE(ended_at, started_at) AS at FROM test_results
-                    WHERE ticket_id = @ticketId AND fingerprint_end IS NOT NULL
-                    UNION ALL
-                    SELECT fingerprint_end, created_at FROM review_results
-                    WHERE ticket_id = @ticketId AND kind = 'code' AND fingerprint_end IS NOT NULL
-                ) ORDER BY at DESC LIMIT 1
-                """, new
-                {
-                    ticketId,
-                })).ConfigureAwait(false);
-        }
-
-        if (baseline is null)
-        {
-            return; // Nothing verified yet: there is nothing to invalidate.
-        }
-
-        var current = await TryFingerprintAsync(path).ConfigureAwait(false);
-        if (current is null || current == baseline)
-        {
-            return;
+            await repoLock.WaitAsync().ConfigureAwait(false);
         }
 
         try
         {
-            await ExecuteAsync(ticketId, new ManualChangesCommand(), "manualChanges", "system", null, default).ConfigureAwait(false);
-            log.LogInformation("Manual changes detected in the workspace of ticket {Ticket}.", ticketId);
+            var row = await ReadRowAsync(ticketId, default).ConfigureAwait(false);
+            if (row?.Workspace_Path is not { } path || row.Col is not ("testing" or "codeReview" or "done"))
+            {
+                return;
+            }
+
+            if (!await IsWorkspaceOnTicketBranchAsync(row, path).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            if (row.State is { Column: Column.Testing, Substate: Contracts.Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
+            {
+                await CheckRevertAsync(ticketId, row, path).ConfigureAwait(false);
+                return;
+            }
+
+            if (row.State is { Column: Column.Testing, Substate: Contracts.Substate.Running or Contracts.Substate.AwaitingUser })
+            {
+                return;
+            }
+
+            string? baseline;
+            await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
+            {
+                baseline = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                    """
+                    SELECT fp FROM (
+                        SELECT fingerprint_end AS fp, COALESCE(ended_at, started_at) AS at FROM test_results
+                        WHERE ticket_id = @ticketId AND fingerprint_end IS NOT NULL
+                        UNION ALL
+                        SELECT fingerprint_end, created_at FROM review_results
+                        WHERE ticket_id = @ticketId AND kind = 'code' AND fingerprint_end IS NOT NULL
+                    ) ORDER BY at DESC LIMIT 1
+                    """, new
+                    {
+                        ticketId,
+                    })).ConfigureAwait(false);
+            }
+
+            if (baseline is null)
+            {
+                return; // Nothing verified yet: there is nothing to invalidate.
+            }
+
+            var current = await TryFingerprintAsync(path).ConfigureAwait(false);
+            if (current is null || current == baseline)
+            {
+                return;
+            }
+
+            if (!await IsWorkspaceOnTicketBranchAsync(row, path).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            try
+            {
+                await ExecuteAsync(ticketId, new ManualChangesCommand(), "manualChanges", "system", null, default).ConfigureAwait(false);
+                log.LogInformation("Manual changes detected in the workspace of ticket {Ticket}.", ticketId);
+            }
+            catch (WorkflowException ex)
+            {
+                log.LogDebug("Manual changes of ticket {Ticket} not applied: {Code}", ticketId, ex.Code);
+            }
         }
-        catch (WorkflowException ex)
+        finally
         {
-            log.LogDebug("Manual changes of ticket {Ticket} not applied: {Code}", ticketId, ex.Code);
+            repoLock?.Release();
+        }
+    }
+
+    internal async Task<bool> IsWorkspaceOnTicketBranchAsync(Row row, string path, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(path))
+        {
+            return false;
+        }
+
+        var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false);
+        if (project is not null)
+        {
+            var expectedGit = ManualChangeWatcher.GitCommonDir(project.RepoPath);
+            var actualGit = ManualChangeWatcher.GitCommonDir(path);
+            if (expectedGit is not null && !string.Equals(expectedGit, actualGit, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (string.IsNullOrEmpty(row.Branch))
+        {
+            return true;
+        }
+
+        try
+        {
+            var tree = await workspaces.StatusAsync(path, ct).ConfigureAwait(false);
+            return !tree.Detached && string.Equals(tree.Branch, row.Branch, StringComparison.Ordinal);
+        }
+        catch (WorkspaceException ex)
+        {
+            log.LogDebug("Workspace branch check skipped for ticket {Ticket}: {Code}", row.Ticket_Id, ex.Code);
+            return false;
         }
     }
 
@@ -143,7 +212,7 @@ internal sealed partial class WorkflowEngine
         }
 
         var current = await TryFingerprintAsync(path).ConfigureAwait(false);
-        if (current is null)
+        if (current is null || !await IsWorkspaceOnTicketBranchAsync(row, path).ConfigureAwait(false))
         {
             return;
         }

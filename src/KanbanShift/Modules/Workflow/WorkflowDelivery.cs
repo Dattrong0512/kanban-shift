@@ -84,6 +84,11 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        if (!await IsWorkspaceOnTicketBranchAsync(row, path, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
         await RefreshDeliveryStateAsync(row, path, ct).ConfigureAwait(false);
     }
 
