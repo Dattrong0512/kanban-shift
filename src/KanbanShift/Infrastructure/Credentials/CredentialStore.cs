@@ -28,12 +28,25 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         ArgumentException.ThrowIfNullOrEmpty(secret);
         lock (MutationLock)
         {
+            var target = Target(kind, id);
+            var previous = ReadHeader(target);
             for (var attempt = 1; ; attempt++)
             {
-                WriteCore(kind, id, secret);
-                if (Read(kind, id) == secret)
+                var written = WriteCore(target, secret);
+                if (ReadCore(kind, id) == secret)
                 {
+                    if (previous.Count > 0 && (written.Generation != previous.Generation || written.Count < previous.Count))
+                    {
+                        var from = written.Generation == previous.Generation ? written.Count + 1 : 1;
+                        DeleteParts(target, previous.Generation, from, previous.Count);
+                    }
+
                     return;
+                }
+
+                if (written.Count > 0 && written.Generation != previous.Generation)
+                {
+                    DeleteParts(target, written.Generation, 1, written.Count);
                 }
 
                 if (attempt == 3)
@@ -44,31 +57,41 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         }
     }
 
-    private void WriteCore(string kind, string id, string secret)
+    private MultipartHeader WriteCore(string target, string secret)
     {
-        var target = Target(kind, id);
         var bytes = Encoding.UTF8.GetBytes(secret);
         try
         {
-            var previousParts = ReadPartCount(target);
             if (bytes.Length <= MaxBlobBytes)
             {
                 WriteBlob(target, bytes);
-                DeleteParts(target, 1, previousParts);
-                return;
+                return default;
             }
 
-            // Large secrets (OAuth token sets) are split into parts "<target>#1..n"; the main entry holds a marker.
+            // Large secrets (OAuth token sets) are written to a fresh generation "<target>#g<gen>#1..n"
+            // before atomically switching the main marker, so readers never observe torn chunks.
+            var generation = Guid.NewGuid().ToString("N")[..8];
             var parts = (bytes.Length + MaxBlobBytes - 1) / MaxBlobBytes;
-            for (var i = 0; i < parts; i++)
+            var writtenParts = 0;
+            try
             {
-                var offset = i * MaxBlobBytes;
-                var length = Math.Min(MaxBlobBytes, bytes.Length - offset);
-                WriteBlob(PartTarget(target, i + 1), bytes.AsSpan(offset, length).ToArray());
-            }
+                for (var i = 0; i < parts; i++)
+                {
+                    var offset = i * MaxBlobBytes;
+                    var length = Math.Min(MaxBlobBytes, bytes.Length - offset);
+                    WriteBlob(PartTarget(target, generation, i + 1), bytes.AsSpan(offset, length).ToArray());
+                    writtenParts = i + 1;
+                }
 
-            WriteBlob(target, Encoding.UTF8.GetBytes(ChunkMarker + parts.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            DeleteParts(target, parts + 1, previousParts);
+                var marker = $"{ChunkMarker}g{generation}:{parts.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+                WriteBlob(target, Encoding.UTF8.GetBytes(marker));
+                return new MultipartHeader(generation, parts);
+            }
+            catch
+            {
+                DeleteParts(target, generation, 1, writtenParts);
+                throw;
+            }
         }
         finally
         {
@@ -78,6 +101,14 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     public string? Read(string kind, string id)
     {
+        lock (MutationLock)
+        {
+            return ReadCore(kind, id);
+        }
+    }
+
+    private string? ReadCore(string kind, string id)
+    {
         var target = Target(kind, id);
         var head = ReadBlob(target);
         if (head is null)
@@ -85,18 +116,19 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
             return null;
         }
 
-        var parts = ParsePartCount(head);
-        if (parts == 0)
+        var header = ParseHeader(head);
+        if (header.Count == 0)
         {
             var single = Encoding.UTF8.GetString(head);
             Array.Clear(head);
             return single;
         }
 
+        Array.Clear(head);
         using var buffer = new MemoryStream();
-        for (var i = 1; i <= parts; i++)
+        for (var i = 1; i <= header.Count; i++)
         {
-            var part = ReadBlob(PartTarget(target, i));
+            var part = ReadBlob(PartTarget(target, header.Generation, i));
             if (part is null)
             {
                 return null;
@@ -115,7 +147,8 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
         lock (MutationLock)
         {
             var target = Target(kind, id);
-            DeleteParts(target, 1, ReadPartCount(target));
+            var header = ReadHeader(target);
+            DeleteParts(target, header.Generation, 1, header.Count);
             return DeleteTarget(target);
         }
     }
@@ -171,31 +204,61 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
 
     private const string ChunkMarker = "\u0000kanbanshift-parts:";
 
-    private static string PartTarget(string target, int index) => $"{target}#{index}";
+    private readonly record struct MultipartHeader(string? Generation, int Count);
 
-    private int ReadPartCount(string target)
+    private static string PartTarget(string target, string? generation, int index) =>
+        generation is null ? $"{target}#{index}" : $"{target}#g{generation}#{index}";
+
+    private static MultipartHeader ReadHeader(string target)
     {
         var head = ReadBlob(target);
-        return head is null ? 0 : ParsePartCount(head);
+        if (head is null)
+        {
+            return default;
+        }
+
+        try
+        {
+            return ParseHeader(head);
+        }
+        finally
+        {
+            Array.Clear(head);
+        }
     }
 
-    private static int ParsePartCount(byte[] head)
+    private static MultipartHeader ParseHeader(byte[] head)
     {
         var marker = Encoding.UTF8.GetBytes(ChunkMarker);
         if (head.Length <= marker.Length || !head.AsSpan(0, marker.Length).SequenceEqual(marker))
         {
-            return 0;
+            return default;
         }
 
         var text = Encoding.UTF8.GetString(head, marker.Length, head.Length - marker.Length);
-        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0;
+        if (text.StartsWith('g'))
+        {
+            var colon = text.IndexOf(':');
+            if (colon > 1
+                && int.TryParse(text.AsSpan(colon + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var versionedCount)
+                && versionedCount > 0)
+            {
+                return new MultipartHeader(text[1..colon], versionedCount);
+            }
+
+            return default;
+        }
+
+        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var legacyCount) && legacyCount > 0
+            ? new MultipartHeader(null, legacyCount)
+            : default;
     }
 
-    private void DeleteParts(string target, int from, int to)
+    private static void DeleteParts(string target, string? generation, int from, int to)
     {
         for (var i = from; i <= to; i++)
         {
-            DeleteTarget(PartTarget(target, i));
+            DeleteTarget(PartTarget(target, generation, i));
         }
     }
 
