@@ -103,6 +103,7 @@ describe('Field', () => {
     expect(input).toHaveAttribute('id', 'branch-name')
     expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(input).toHaveAccessibleDescription('Invalid branch name.')
+    expect(FIELD_INPUT_CLASS).toContain('placeholder:text-muted-foreground')
   })
 })
 

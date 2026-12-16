@@ -65,8 +65,8 @@ export function GeneralSettings({
             <p className="text-[13px] text-muted-foreground">Choose how KanbanShift adapts to your workspace lighting.</p>
           </div>
         </CardHeader>
-        <div className="p-4">
-          <div role="radiogroup" aria-label="Theme" className="grid gap-3 sm:grid-cols-3">
+        <div className="@container p-4">
+          <div role="radiogroup" aria-label="Theme" className="grid gap-3 @[460px]:grid-cols-3">
             {THEME_OPTIONS.map((option) => {
               const selected = theme === option.id
               const Icon = option.icon
@@ -78,7 +78,7 @@ export function GeneralSettings({
                   role="radio"
                   aria-checked={selected}
                   onClick={() => onThemeChange(option.id)}
-                  className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-card border p-4 text-left transition-[border-color,background-color,box-shadow] duration-150 ease-out ${
+                  className={`flex min-w-0 cursor-pointer flex-col items-start gap-1.5 rounded-card border p-4 text-left transition-[border-color,background-color,box-shadow] duration-150 ease-out ${
                     selected
                       ? 'border-primary bg-card shadow-card inset-shadow-[2px_0_0_var(--primary)]'
                       : 'border-border bg-surface hover:bg-muted/60'
@@ -101,7 +101,7 @@ export function GeneralSettings({
         ref={projectsRef}
         tabIndex={-1}
         aria-label="Projects"
-        className="rounded-card border border-border bg-card shadow-card outline-none"
+        className="rounded-card border border-border bg-card shadow-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <CardHeader>
           <div className="flex flex-col gap-0.5">

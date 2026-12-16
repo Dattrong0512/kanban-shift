@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AdditionalCliReadiness, ProviderStatus } from '../../lib/providers'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Session, SessionDetail, SessionEvent } from '../../lib/sessions'
+import { ApprovalMenu } from './ApprovalMenu'
 import { ChatPanel } from './ChatPanel'
 import { applyEvent, fromDetail, timeline, type ChatState } from './chatState'
 
@@ -1102,5 +1103,44 @@ describe('ChatPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(attempts).toBe(2))
+  })
+})
+
+describe('ApprovalMenu', () => {
+  it('anchors right-0 when opening near the right viewport edge and left-0 when space allows', () => {
+    const onSelect = vi.fn()
+    render(<ApprovalMenu value="ask" options={['ask', 'autoEdits', 'fullAccess']} onSelect={onSelect} />)
+    const trigger = screen.getByRole('button', { name: 'Approval level' })
+
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+      left: window.innerWidth - 150,
+      right: window.innerWidth - 12,
+      top: 600,
+      bottom: 632,
+      width: 138,
+      height: 32,
+      x: window.innerWidth - 150,
+      y: 600,
+      toJSON: () => ({}),
+    })
+
+    fireEvent.click(trigger)
+    expect(screen.getByRole('menu', { name: 'Approval level options' })).toHaveClass('right-0')
+    fireEvent.click(trigger)
+
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+      left: 120,
+      right: 258,
+      top: 600,
+      bottom: 632,
+      width: 138,
+      height: 32,
+      x: 120,
+      y: 600,
+      toJSON: () => ({}),
+    })
+
+    fireEvent.click(trigger)
+    expect(screen.getByRole('menu', { name: 'Approval level options' })).toHaveClass('left-0')
   })
 })
