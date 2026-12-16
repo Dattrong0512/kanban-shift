@@ -620,6 +620,68 @@ public sealed class CodexReview2WorkflowTests
         Assert.Equal(WorkflowReasons.ManualChanges, reopened.GetProperty("reason").GetString());
     }
 
+    [Fact]
+    public async Task R2_24_Delivery_commit_and_push_for_removed_or_backlog_ticket_fail_without_mutating_git()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 2, description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "echo ok",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep, CodeReviewStep);
+
+        // Ticket 0: complete, write an uncommitted file, then remove the ticket.
+        await StartAsync(env, ticket: 0);
+        var done0 = await WaitAsync(env, "done/idle", ticket: 0);
+        var wt0 = done0.GetProperty("workspacePath").GetString()!;
+        var branch0 = done0.GetProperty("branch").GetString()!;
+        await File.WriteAllTextAsync(Path.Combine(wt0, "uncommitted.txt"), "do not commit");
+
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/tickets/{env.Tickets[0]}", expected: HttpStatusCode.NoContent);
+
+        var url0 = $"/api/tickets/{env.Tickets[0]}/workflow/delivery";
+        var get0 = await env.Ctx.JsonAsync(HttpMethod.Get, url0, expected: HttpStatusCode.NotFound);
+        Assert.Equal("not_found", get0.GetProperty("code").GetString());
+
+        var commit0 = await env.Ctx.JsonAsync(HttpMethod.Post, url0 + "/commit", new
+        {
+            message = "PROJ-1: should not commit",
+            paths = new[] { "uncommitted.txt" },
+        }, HttpStatusCode.NotFound);
+        Assert.Equal("not_found", commit0.GetProperty("code").GetString());
+        Assert.Contains("?? uncommitted.txt", await GitTestRepo.RunAsync(wt0, "status", "--porcelain"), StringComparison.Ordinal);
+        Assert.Equal("initial", (await GitTestRepo.RunAsync(wt0, "log", "-1", "--format=%s")).Trim());
+
+        var push0 = await env.Ctx.JsonAsync(HttpMethod.Post, url0 + "/push", new { acknowledgeSecrets = false }, HttpStatusCode.NotFound);
+        Assert.Equal("not_found", push0.GetProperty("code").GetString());
+        Assert.DoesNotContain(branch0, await GitTestRepo.RunAsync(env.Repo.RemotePath, "branch", "--list"), StringComparison.Ordinal);
+
+        // Ticket 1: drag back to Backlog -> delivery commit and push reject with not_started without running Git.
+        await StartAsync(env, ticket: 1);
+        var done1 = await WaitAsync(env, "done/idle", ticket: 1);
+        var wt1 = done1.GetProperty("workspacePath").GetString()!;
+        await File.WriteAllTextAsync(Path.Combine(wt1, "backlog.txt"), "do not commit");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/drag", new
+        {
+            column = "backlog",
+        });
+
+        var url1 = $"/api/tickets/{env.Tickets[1]}/workflow/delivery";
+        var commit1 = await env.Ctx.JsonAsync(HttpMethod.Post, url1 + "/commit", new
+        {
+            message = "PROJ-2: should not commit",
+            paths = new[] { "backlog.txt" },
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("not_started", commit1.GetProperty("code").GetString());
+        Assert.Contains("?? backlog.txt", await GitTestRepo.RunAsync(wt1, "status", "--porcelain"), StringComparison.Ordinal);
+
+        var push1 = await env.Ctx.JsonAsync(HttpMethod.Post, url1 + "/push", new { acknowledgeSecrets = false }, HttpStatusCode.Conflict);
+        Assert.Equal("not_started", push1.GetProperty("code").GetString());
+    }
+
     private sealed class InterceptingSessions(ISessions inner, Action onStart, Func<Task> onSend) : ISessions
     {
         public Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)

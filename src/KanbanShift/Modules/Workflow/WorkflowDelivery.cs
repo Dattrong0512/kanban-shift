@@ -94,7 +94,27 @@ internal sealed partial class WorkflowEngine
 
     private async Task<(Row Row, string Path)> DeliveryWorkspaceAsync(string ticketId, CancellationToken ct)
     {
-        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_started", "This ticket has not been started.");
+        if (await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) is null)
+        {
+            throw new WorkflowException("not_found", "Ticket not found.");
+        }
+
+        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            throw new WorkflowException("not_started", "This ticket has not been started.");
+        }
+
+        if (row.Reason == "ticketRemoved")
+        {
+            throw new WorkflowException("not_found", "Ticket not found.");
+        }
+
+        if (row.Col == "backlog")
+        {
+            throw new WorkflowException("not_started", "This ticket has not been started.");
+        }
+
         if (row.Workspace_Path is not { } path || !Directory.Exists(path))
         {
             throw new WorkflowException("no_workspace", "The ticket has no workspace.");
