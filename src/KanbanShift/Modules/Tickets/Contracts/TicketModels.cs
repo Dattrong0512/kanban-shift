@@ -60,6 +60,9 @@ public sealed record TicketDetailDto(
     public IReadOnlyList<KanbanShift.Modules.IssueTracking.Contracts.JiraLinkDto> Links { get; init; } = [];
 
     public int CommentCount { get; init; }
+
+    /// <summary>The Atlassian cloud id of the Jira site this ticket was imported from (D13).</summary>
+    public string? JiraCloudId { get; init; }
 }
 
 /// <summary>Public facade of the Tickets module (D21).</summary>
