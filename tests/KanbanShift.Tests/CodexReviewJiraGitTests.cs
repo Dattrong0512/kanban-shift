@@ -349,4 +349,39 @@ public sealed class CodexReviewJiraGitTests
         Assert.Equal("secret_scan_failed", ex.Code);
         Assert.Contains("Could not scan outgoing commits for secrets:", ex.Detail, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task F18_Failed_outgoing_count_throws_rev_list_failed_instead_of_zero()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.GitAsync("update-ref", "-d", "refs/remotes/origin/main");
+
+        var git = new GitService(new SecretRedactor());
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => git.PreviewPublishAsync(repo.Path, null));
+
+        Assert.Equal("rev_list_failed", ex.Code);
+    }
+
+    [Fact]
+    public async Task F18_Workflow_delivery_does_not_report_pushed_when_upstream_ref_is_missing()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
+        await WorkflowTests.StartAsync(env);
+        var workflow = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        var workspace = workflow.GetProperty("workspacePath").GetString()!;
+        var branch = workflow.GetProperty("branch").GetString()!;
+
+        // Configure upstream tracking to a missing remote-tracking ref so rev-list --count @{upstream}..HEAD fails.
+        await GitTestRepo.RunAsync(workspace, "config", $"branch.{branch}.remote", "origin");
+        await GitTestRepo.RunAsync(workspace, "config", $"branch.{branch}.merge", $"refs/heads/{branch}");
+
+        var delivery = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow/delivery");
+        Assert.Equal(JsonValueKind.Null, delivery.GetProperty("status").ValueKind);
+        Assert.False(string.IsNullOrWhiteSpace(delivery.GetProperty("pushProblem").GetString()));
+    }
 }
