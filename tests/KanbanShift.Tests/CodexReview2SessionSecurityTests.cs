@@ -338,6 +338,46 @@ public sealed class CodexReview2SessionSecurityTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
     }
 
+    [Fact]
+    public async Task R2_10_Overlong_remember_validation_leaves_approval_pending_for_retry()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var longArg = new string('a', 520);
+        var id = (await StartSessionAsync(env, "claudeCode", $"Run [approval:make {longArg}]", mode: "write"))
+            .GetProperty("id").GetString()!;
+
+        var waiting = await WaitSessionAsync(env, id, d => SessionStatusOf(d) == "awaitingApproval", "awaitingApproval for long command");
+        var data = Assert.Single(SessionEvents(waiting, "approvalRequested")).GetProperty("data");
+        var reqId = data.GetProperty("requestId").GetString()!;
+        Assert.False(data.GetProperty("canRemember").GetBoolean());
+
+        // Attempting to remember a >500-char rule fails with 400 and MUST NOT consume the approval.
+        var bad = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(reqId)}", new
+        {
+            decision = "allow",
+            scope = "project",
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_rule", bad.GetProperty("code").GetString());
+
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await using (var c = await db.OpenReadAsync())
+        {
+            var status = await c.ExecuteScalarAsync<string>(
+                "SELECT status FROM approval_requests WHERE session_id = @id AND request_id = @reqId", new { id, reqId });
+            Assert.Equal("pending", status);
+        }
+
+        // Retrying with Once succeeds and lets the CLI finish its turn cleanly.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(reqId)}", new
+        {
+            decision = "allow",
+            scope = "once",
+        });
+        var done = await WaitSessionAsync(env, id, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "idle after retry with Once");
+        Assert.Contains(SessionMessages(done, "assistant"), m => m.GetProperty("content").GetString()!.Contains("ran make ", StringComparison.Ordinal));
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+    }
+
     [Theory]
     [InlineData("git status")]
     [InlineData("git --no-pager diff --stat")]

@@ -764,7 +764,41 @@ internal sealed partial class SessionManager(
                 throw new SessionException("not_running", "The session is not running anymore.");
             }
 
-            var pending = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            (string? Tool, string Payload)? pendingRow;
+            await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+            {
+                pendingRow = await c.QuerySingleOrDefaultAsync<(string? Tool, string Payload)?>(new CommandDefinition(
+                    "SELECT tool_name, payload_json FROM approval_requests WHERE session_id = @sessionId AND request_id = @requestId AND status = 'pending'", new
+                    {
+                        sessionId,
+                        requestId,
+                    }, cancellationToken: ct)).ConfigureAwait(false);
+            }
+
+            if (pendingRow is null)
+            {
+                throw new SessionException("unknown_approval", "That approval request is no longer pending.");
+            }
+
+            (PermissionRuleKind Kind, List<string> Patterns)? rulesToStore = null;
+            if (scope != ApprovalScope.Once)
+            {
+                rulesToStore = await PrepareRememberAsync(live, pendingRow.Value.Tool, pendingRow.Value.Payload, scope, ct).ConfigureAwait(false);
+            }
+
+            // Deliver the decision to the provider BEFORE finalizing SQLite so validation or transport errors leave the approval pending for retry.
+            // Codex can also remember for its own session (acceptForSession); the stored rule covers later sessions.
+            var agentDecision = !allow ? ApprovalDecision.Deny : scope == ApprovalScope.Once ? ApprovalDecision.Allow : ApprovalDecision.AllowForSession;
+            try
+            {
+                await agent.ResolveApprovalAsync(requestId, agentDecision, null, ct).ConfigureAwait(false);
+            }
+            catch (AgentStartException ex)
+            {
+                throw new SessionException(ex.Code, ex.Message);
+            }
+
+            var updated = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                 """
                 UPDATE approval_requests SET status = @status, decided_by = 'user', decision_scope = @scope, resolved_at = @now
                 WHERE session_id = @sessionId AND request_id = @requestId AND status = 'pending'
@@ -776,25 +810,18 @@ internal sealed partial class SessionManager(
                     scope = allow ? ScopeDb(scope) : null,
                     now = Now(),
                 }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
-            if (pending == 0)
+            if (updated == 0)
             {
                 throw new SessionException("unknown_approval", "That approval request is no longer pending.");
             }
 
-            if (scope != ApprovalScope.Once)
+            if (rulesToStore is { } toStore)
             {
-                await RememberAsync(live, sessionId, requestId, scope, ct).ConfigureAwait(false);
-            }
-
-            // Codex can also remember for its own session (acceptForSession); the stored rule covers later sessions.
-            var agentDecision = !allow ? ApprovalDecision.Deny : scope == ApprovalScope.Once ? ApprovalDecision.Allow : ApprovalDecision.AllowForSession;
-            try
-            {
-                await agent.ResolveApprovalAsync(requestId, agentDecision, null, ct).ConfigureAwait(false);
-            }
-            catch (AgentStartException ex)
-            {
-                throw new SessionException(ex.Code, ex.Message);
+                foreach (var pattern in toStore.Patterns)
+                {
+                    await permissionRules.AddAsync(live.ProjectId, scope == ApprovalScope.Ticket ? live.TicketId : null, toStore.Kind, pattern,
+                        PermissionRuleDecision.Allow, "approval", ct).ConfigureAwait(false);
+                }
             }
 
             await EmitAsync(live, "approvalResolved", new
@@ -834,8 +861,9 @@ internal sealed partial class SessionManager(
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
     }
 
-    /// <summary>"Allow for this ticket / project": store a rule per command segment (or the tool name) of the request.</summary>
-    private async Task RememberAsync(Live live, string sessionId, string requestId, ApprovalScope scope, CancellationToken ct)
+    /// <summary>"Allow for this ticket / project": computes and validates every rule pattern before consuming an approval.</summary>
+    private async Task<(PermissionRuleKind Kind, List<string> Patterns)> PrepareRememberAsync(Live live, string? tool, string payload, ApprovalScope scope,
+        CancellationToken ct)
     {
         if (scope is not (ApprovalScope.Ticket or ApprovalScope.Project))
         {
@@ -847,21 +875,16 @@ internal sealed partial class SessionManager(
             throw new SessionException("invalid_scope", "This session has no ticket; allow it once or for the project.");
         }
 
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var row = await c.QuerySingleAsync<(string? Tool, string Payload)>(new CommandDefinition(
-            "SELECT tool_name, payload_json FROM approval_requests WHERE session_id = @sessionId AND request_id = @requestId", new
-            {
-                sessionId,
-                requestId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
         var context = await PolicyContextAsync(live, ct).ConfigureAwait(false);
-        var patterns = PermissionPolicy.RulePatterns(row.Tool, JsonNode.Parse(row.Payload), context);
-        var kind = PermissionPolicy.IsShellTool(row.Tool) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
+        var patterns = PermissionPolicy.RulePatterns(tool, JsonNode.Parse(payload), context);
+        var kind = PermissionPolicy.IsShellTool(tool) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
+        var validated = new List<string>(patterns.Count);
         foreach (var pattern in patterns)
         {
-            await permissionRules.AddAsync(live.ProjectId, scope == ApprovalScope.Ticket ? live.TicketId : null, kind, pattern,
-                PermissionRuleDecision.Allow, "approval", ct).ConfigureAwait(false);
+            validated.Add(PermissionRules.Validate(kind, pattern));
         }
+
+        return (kind, validated);
     }
 
     private static string ScopeDb(ApprovalScope scope) => scope switch
