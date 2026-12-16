@@ -1,6 +1,6 @@
 import { api } from './api'
 
-export type FileChangeKind = 'staged' | 'unstaged' | 'untracked' | 'conflicted'
+type FileChangeKind = 'staged' | 'unstaged' | 'untracked' | 'conflicted'
 
 export interface FileChange {
   path: string
@@ -24,7 +24,7 @@ export interface WorkingTreeStatus {
   isClean: boolean
 }
 
-export interface BranchInfo {
+interface BranchInfo {
   name: string
   isCurrent: boolean
   upstream: string | null
@@ -36,7 +36,7 @@ export interface BranchInfo {
   subject: string
 }
 
-export interface RemoteBranchInfo {
+interface RemoteBranchInfo {
   name: string
   remote: string
   shortName: string
@@ -61,7 +61,7 @@ export interface PublishPreview {
 
 export type DiffMode = 'current' | 'base'
 
-export interface DiffFile {
+interface DiffFile {
   path: string
   oldPath: string | null
   status: string

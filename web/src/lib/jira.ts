@@ -1,8 +1,8 @@
 import { api } from './api'
 
-export type JiraConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnectRequired' | 'error'
+type JiraConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnectRequired' | 'error'
 
-export interface JiraSite {
+interface JiraSite {
   cloudId: string
   name: string
   url: string
@@ -54,7 +54,7 @@ export interface JiraField {
   hasValue: boolean
 }
 
-export type ImportOutcome = 'imported' | 'updated' | 'unchanged' | 'failed'
+type ImportOutcome = 'imported' | 'updated' | 'unchanged' | 'failed'
 
 export interface ImportResult {
   issueKey: string
@@ -83,19 +83,19 @@ export interface TicketCard {
 
 export type AcState = 'active' | 'added' | 'modified' | 'removed'
 
-export interface AcceptanceCriterion {
+interface AcceptanceCriterion {
   key: string
   text: string
   state: AcState
 }
 
-export interface TicketVersion {
+interface TicketVersion {
   number: number
   changeSummary: string | null
   createdAt: number
 }
 
-export interface JiraLink {
+interface JiraLink {
   key: string
   summary: string | null
   status: string | null

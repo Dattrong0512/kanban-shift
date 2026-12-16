@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { getSession, listTicketSessions, replaySession, type Session, type SessionEvent } from '../../lib/sessions'
 import { applyEvent, fromDetail, type ChatState } from './chatState'
@@ -17,8 +17,8 @@ export interface TicketSession {
 /**
  * The ticket's latest agent session: REST snapshot + live `SessionEvent`s from the ticket group, applied in seq order.
  * A seq gap (or a reconnect) replays `afterSeq`; when the server's buffer no longer covers it, the snapshot is reloaded.
+ * `pinnedSessionId` shows that session instead of following the latest one.
  */
-/** `pinnedSessionId` shows that session instead of following the latest one. */
 export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSessionId: string | null = null): TicketSession {
   const [chat, setChat] = useState<ChatState | null>(null)
   const [sessions, setSessions] = useState<Session[]>([])
@@ -55,7 +55,7 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
       })
       .catch((e: unknown) => {
         if (mine === generation.current) {
-          setError(e instanceof ApiError ? e.message : 'Could not load the conversation.')
+          setError(apiErrorMessage(e, 'Could not load the conversation.'))
           setLoading(false)
         }
       })

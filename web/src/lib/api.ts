@@ -21,6 +21,14 @@ export class ApiError extends Error {
   }
 }
 
+export function apiErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback
+}
+
+export function isReauthError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'reauth_required'
+}
+
 export async function api<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
   const headers: Record<string, string> = { Accept: 'application/json' }

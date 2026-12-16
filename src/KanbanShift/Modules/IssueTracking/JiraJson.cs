@@ -43,7 +43,7 @@ internal static class JiraJson
                     continue;
                 }
 
-                var fields = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("fields", out var f) ? f : item;
+                var fields = Fields(item);
                 issues.Add(new JiraIssueSummary(
                     key,
                     String(fields, "summary") ?? "",
@@ -154,7 +154,7 @@ internal static class JiraJson
             return null;
         }
 
-        var f = issue.TryGetProperty("fields", out var ff) ? ff : issue;
+        var f = Fields(issue);
         return new JiraLinkDto(key, String(f, "summary"), Named(f, "status"), relation);
     }
 
@@ -173,6 +173,9 @@ internal static class JiraJson
             _ => null,
         };
     }
+
+    public static JsonElement Fields(JsonElement issue) =>
+        issue.ValueKind == JsonValueKind.Object && issue.TryGetProperty("fields", out var f) ? f : issue;
 
     public static string? String(JsonElement obj, string property) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.String

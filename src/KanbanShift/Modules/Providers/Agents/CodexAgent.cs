@@ -5,6 +5,7 @@ using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers.Codex;
 using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.Extensions.Logging;
+using static KanbanShift.Modules.Providers.Agents.AgentJson;
 
 namespace KanbanShift.Modules.Providers.Agents;
 
@@ -538,8 +539,6 @@ internal sealed class CodexAgent : IAgentSession
     }
 
     private void Emit(AgentEvent e) => _events.Writer.TryWrite(e);
-
-    private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     public ValueTask DisposeAsync() => _rpc.DisposeAsync();
 }

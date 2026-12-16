@@ -41,8 +41,6 @@ internal static class GitRunner
 
     private static readonly Lazy<string?> GitPath = new(() => CommandProbe.Find("git"));
 
-    public static bool IsAvailable => GitPath.Value is not null;
-
     public static async Task<GitResult> RunAsync(
         string workingDirectory,
         IEnumerable<string> args,

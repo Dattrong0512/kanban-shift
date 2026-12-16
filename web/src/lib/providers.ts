@@ -6,7 +6,7 @@ export type AdditionalProviderKind = 'geminiCli'
 export type AuthState = 'unknown' | 'loggedOut' | 'loggedIn' | 'expired'
 export type ProfileAuthMode = 'subscription' | 'apiKey'
 
-export interface ProviderModel {
+interface ProviderModel {
   id: string
   displayName: string
   isDefault: boolean
@@ -22,7 +22,7 @@ export interface ProviderProfile {
   isDefault: boolean
 }
 
-export interface QuotaWindow {
+interface QuotaWindow {
   name: string
   usedPercent: number
   resetsAt: number | null
@@ -66,7 +66,7 @@ export interface ProviderStatus {
   supportedApprovalModes?: ApprovalMode[]
 }
 
-export interface AdditionalCapabilities {
+interface AdditionalCapabilities {
   streaming: boolean
   resume: boolean
   liveSteering: 'none' | 'queued' | 'inject'
@@ -97,6 +97,10 @@ export interface AdditionalCliReadiness {
 }
 
 export const listProviders = () => api<ProviderStatus[]>('/api/providers')
+
+export function isProviderReady(provider: ProviderStatus): boolean {
+  return provider.installed && (provider.auth.state === 'loggedIn' || provider.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
+}
 
 export const refreshProvider = (kind: ProviderKind) => api<ProviderStatus>(`/api/providers/${kind}/refresh`, { method: 'POST' })
 

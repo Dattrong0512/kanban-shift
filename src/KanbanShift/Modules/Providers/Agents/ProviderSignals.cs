@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using KanbanShift.Modules.Providers.Contracts;
+using static KanbanShift.Modules.Providers.Agents.AgentJson;
 
 namespace KanbanShift.Modules.Providers.Agents;
 
@@ -341,8 +342,6 @@ internal static partial class ProviderSignals
     private static double? Num(JsonNode? node) => node is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
 
     private static int? Int(JsonNode? node) => node is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
-
-    private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     [GeneratedRegex(@"usage limit|rate[ _-]?limit|hit your limit|limit reached|too many requests|\b429\b|quota exceeded|exceeded your (current )?quota|resource[_ ]exhausted", RegexOptions.IgnoreCase)]
     private static partial Regex RateLimit();

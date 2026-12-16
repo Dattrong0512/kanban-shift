@@ -10,7 +10,6 @@ using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.Workflow;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using ModelContextProtocol.Authentication;
 
 namespace KanbanShift.Tests;
 

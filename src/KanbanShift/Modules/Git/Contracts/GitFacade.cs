@@ -6,7 +6,7 @@ public sealed record GitInstallation(bool Installed, string? Version, string? Pa
 
 public sealed record RepositoryInfo(string Root, string? CurrentBranch, bool IsBare);
 
-/// <summary>Public facade of the Git module (D21). Grows with M2 (branches, worktrees, diff, fingerprint).</summary>
+/// <summary>Public facade of the Git module (D21): Git installation detection and repository root lookup.</summary>
 public sealed class GitFacade
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);

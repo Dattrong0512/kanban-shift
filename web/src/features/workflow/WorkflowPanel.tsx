@@ -3,7 +3,7 @@ import { CheckCircle2, Hourglass, Loader2, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Chip } from '../../components/Chip'
 import { Disclosure } from '../../components/Disclosure'
-import { api, ApiError } from '../../lib/api'
+import { api, apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   answerReview,
@@ -33,7 +33,7 @@ import { VerificationSettings } from './VerificationSettings'
 import { ticketStatusMeta } from './WorkflowBadge'
 import { StepHistoryList } from './WorkflowResults'
 
-export const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
+const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
 
 interface Props {
   ticketId: string
@@ -65,7 +65,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
           setStartFormOpen(false)
         }
       })
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the workflow.'))
+      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the workflow.')))
   }, [ticketId])
 
   useEffect(() => {
@@ -89,7 +89,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
 
       return true
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'The action failed.')
+      setError(apiErrorMessage(e, 'The action failed.'))
       return false
     } finally {
       setBusy(false)
@@ -117,7 +117,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
       setNotice('Worktree removed.')
       load()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not remove the worktree.')
+      setError(apiErrorMessage(e, 'Could not remove the worktree.'))
     } finally {
       setBusy(false)
     }
@@ -142,7 +142,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
       setDelivery(result.delivery)
       setNotice(`Pushed ${result.delivery.branch ?? ''}`.trim())
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'The push did not go through.')
+      setError(apiErrorMessage(e, 'The push did not go through.'))
     } finally {
       setBusy(false)
     }

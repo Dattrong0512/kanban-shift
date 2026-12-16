@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
-using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;

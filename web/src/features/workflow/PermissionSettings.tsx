@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Plus, ShieldCheck, ShieldX, Trash2, XCircle } from 'lucide-react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import {
   addPermissionRule,
   listPermissionRules,
@@ -36,7 +36,7 @@ export function PermissionSettings({ projectId }: { projectId: string }) {
           },
         }),
       )
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the permission rules.'))
+      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the permission rules.')))
   }, [projectId])
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export function PermissionSettings({ projectId }: { projectId: string }) {
       load()
       return true
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'The action failed.')
+      setError(apiErrorMessage(e, 'The action failed.'))
       return false
     } finally {
       setBusy(false)

@@ -13,7 +13,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../components'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage, isReauthError } from '../../lib/api'
 import {
   cancelJiraConnect,
   connectJiraApiToken,
@@ -32,10 +32,6 @@ import {
 import type { Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { useJiraConnection } from '../jira/JiraView'
-
-function message(e: unknown, fallback: string) {
-  return e instanceof ApiError ? e.message : fallback
-}
 
 interface Props {
   project: Project | null
@@ -115,7 +111,7 @@ function JiraConnectionCard({ connection, onChange }: { connection: JiraConnecti
         onChange(next)
       }
     } catch (e) {
-      setFailure(message(e, 'The Jira request failed.'))
+      setFailure(apiErrorMessage(e, 'The Jira request failed.'))
     } finally {
       setBusy(null)
     }
@@ -377,7 +373,7 @@ function ProjectJiraCard({
       setSource(saved.acSource)
       setNotice('Saved.')
     } catch (err) {
-      setFailure(message(err, 'Could not save the Jira settings.'))
+      setFailure(apiErrorMessage(err, 'Could not save the Jira settings.'))
     } finally {
       setBusy(false)
     }
@@ -389,11 +385,11 @@ function ProjectJiraCard({
     try {
       setFields(await listIssueFields(sample.trim().toUpperCase()))
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'reauth_required') {
+      if (isReauthError(err)) {
         onReauthRequired()
       }
 
-      setFailure(message(err, 'Could not read that issue.'))
+      setFailure(apiErrorMessage(err, 'Could not read that issue.'))
     }
   }
 
