@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers.Agents;
@@ -481,6 +482,33 @@ public sealed class CodexReview2SessionSecurityTests
         Assert.Equal("idle", whileActive[0].GetProperty("status").GetString());
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{s1}/stop");
+    }
+
+    [Fact]
+    public void R2_30_Streaming_and_partial_redaction_mask_incomplete_pem_keys_and_chunk_boundary_footers()
+    {
+        var redactor = new SecretRedactor();
+
+        // 1. Incomplete PEM key interrupted before -----END must be masked on Redact() and StreamingRedactor.Flush().
+        var incomplete = "Key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEAsupersecretpembody";
+        var partialRedacted = redactor.Redact(incomplete);
+        Assert.DoesNotContain("supersecretpembody", partialRedacted, StringComparison.Ordinal);
+        Assert.Equal("Key:\n[REDACTED]", partialRedacted);
+
+        var stream = redactor.CreateStream();
+        var emitted = stream.Feed("Key:\n-----BEGIN RSA PRIVATE KEY-----\n") + stream.Feed("MIIEpAIBAAKCAQEAsupersecretpembody");
+        Assert.DoesNotContain("supersecretpembody", emitted, StringComparison.Ordinal);
+        var flushed = stream.Flush();
+        Assert.DoesNotContain("supersecretpembody", flushed, StringComparison.Ordinal);
+        Assert.Equal("Key:\n[REDACTED]", emitted + flushed);
+
+        // 2. Complete PEM ending right at a chunk boundary (no trailing whitespace) must not split "-----END PRIVATE KEY-----".
+        var stream2 = redactor.CreateStream();
+        var chunk1 = stream2.Feed("Before\n-----BEGIN PRIVATE KEY-----\nMIIEsecretbody\n-----END PRIVATE KEY-----");
+        var chunk2 = stream2.Feed("\nAfter safe text") + stream2.Flush();
+        Assert.DoesNotContain("MIIEsecretbody", chunk1, StringComparison.Ordinal);
+        Assert.DoesNotContain("KEY-----", chunk2, StringComparison.Ordinal);
+        Assert.Equal("Before\n[REDACTED]\nAfter safe text", chunk1 + chunk2);
     }
 
     [Theory]
