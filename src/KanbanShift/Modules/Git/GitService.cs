@@ -186,27 +186,42 @@ internal sealed class GitService(SecretRedactor redactor)
                 string.IsNullOrWhiteSpace(detail) ? null : detail);
         }
 
+        string remoteBranch;
+        var remoteBranchExists = exists.Ok;
+        if (useUpstream)
+        {
+            (remoteBranch, remoteRef) = await ResolveUpstreamTargetAsync(repo, status.Branch, remote, ct).ConfigureAwait(false);
+            remoteBranchExists = (await GitRunner.RunAsync(repo, ["show-ref", "--verify", "--quiet", remoteRef], readOnly: true, ct: ct).ConfigureAwait(false)).Ok;
+        }
+        else
+        {
+            remoteBranch = status.Branch;
+        }
+
         var (warnings, secretScanFailed) = await ScanOutgoingForSecretsAsync(repo, rangeArgs, ct).ConfigureAwait(false);
 
+        var refspec = $"refs/heads/{status.Branch}:refs/heads/{remoteBranch}";
         string command;
         string[] pushArgs;
         if (useUpstream)
         {
-            command = "git push";
-            pushArgs = ["push"];
+            command = string.Equals(status.Branch, remoteBranch, StringComparison.Ordinal)
+                ? "git push"
+                : $"git push {remote} {status.Branch}:{remoteBranch}";
+            pushArgs = ["push", "--", remote, refspec];
         }
         else if (status.Upstream is null)
         {
             command = $"git push -u {remote} {status.Branch}";
-            pushArgs = ["push", "--set-upstream", remote, status.Branch];
+            pushArgs = ["push", "--set-upstream", "--", remote, refspec];
         }
         else
         {
             command = $"git push {remote} {status.Branch}";
-            pushArgs = ["push", remote, status.Branch];
+            pushArgs = ["push", "--", remote, refspec];
         }
 
-        var preview = new PublishPreview(status.Branch, remote, useUpstream, exists.Ok, commitsToPush, command, warnings)
+        var preview = new PublishPreview(status.Branch, remote, useUpstream, remoteBranchExists, commitsToPush, command, warnings)
         {
             SecretScanFailed = secretScanFailed,
         };
@@ -378,6 +393,39 @@ internal sealed class GitService(SecretRedactor redactor)
 
         var fallback = remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes[0];
         return (fallback, null);
+    }
+
+    private static async Task<(string RemoteBranch, string RemoteRef)> ResolveUpstreamTargetAsync(
+        string repo, string localBranch, string remote, CancellationToken ct)
+    {
+        var upstream = await GitRunner
+            .RunAsync(repo, ["rev-parse", "--symbolic-full-name", "@{upstream}"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+        var expectedPrefix = $"refs/remotes/{remote}/";
+        var trackingRef = upstream.Ok ? upstream.Stdout.Trim() : string.Empty;
+        if (!trackingRef.StartsWith(expectedPrefix, StringComparison.Ordinal))
+        {
+            throw new GitOperationException(
+                "invalid_upstream",
+                "Could not resolve the upstream branch for this checkout. Check the branch tracking configuration.");
+        }
+
+        var trackingBranch = trackingRef[expectedPrefix.Length..];
+        var mergeCfg = await GitRunner
+            .RunAsync(repo, ["config", "--get", $"branch.{localBranch}.merge"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+        var mergeRef = mergeCfg.Ok ? mergeCfg.Stdout.Trim() : string.Empty;
+        var remoteBranch = mergeRef.StartsWith("refs/heads/", StringComparison.Ordinal)
+            ? mergeRef["refs/heads/".Length..]
+            : trackingBranch;
+        if (string.IsNullOrWhiteSpace(remoteBranch) || remoteBranch.StartsWith('-'))
+        {
+            throw new GitOperationException(
+                "invalid_upstream",
+                "Could not resolve the upstream branch for this checkout. Check the branch tracking configuration.");
+        }
+
+        return (remoteBranch, trackingRef);
     }
 
     private static string? FindUpstreamRemote(string? upstream, IReadOnlyList<string> remotes)

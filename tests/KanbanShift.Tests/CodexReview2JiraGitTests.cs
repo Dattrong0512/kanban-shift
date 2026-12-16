@@ -186,6 +186,53 @@ public sealed class CodexReview2JiraGitTests
         Assert.True(Directory.Exists(created.Path));
     }
 
+    [Fact]
+    public async Task R2_33_Push_uses_explicit_non_forced_refspec_ignoring_push_default_and_push_remote()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        using var decoy = new TempDir();
+        await GitTestRepo.RunAsync(decoy.Path, "init", "--bare", "-q", "-b", "main");
+        await repo.GitAsync("remote", "add", "decoy", decoy.Path);
+
+        // Create a second local branch that also exists on origin, then add an unpushed commit to it.
+        await repo.GitAsync("switch", "-q", "-c", "extra");
+        repo.Write("extra.txt", "extra-initial\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "extra initial");
+        await repo.GitAsync("push", "-q", "-u", "origin", "extra");
+        repo.Write("extra.txt", "extra-unpushed\n");
+        await repo.GitAsync("commit", "-q", "-am", "extra unpushed commit");
+
+        // Switch back to main, add one commit, and configure aggressive implicit push settings.
+        await repo.GitAsync("switch", "-q", "main");
+        repo.Write("main-change.txt", "main commit\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "main previewed commit");
+        await repo.GitAsync("config", "push.default", "matching");
+        await repo.GitAsync("config", "remote.pushDefault", "decoy");
+        await repo.GitAsync("config", "branch.main.pushRemote", "decoy");
+
+        var git = new GitService(new SecretRedactor());
+        var preview = await git.PreviewPublishAsync(repo.Path, null);
+        Assert.Equal("origin", preview.Remote);
+        Assert.True(preview.HasUpstream);
+        Assert.Equal(1, preview.CommitsToPush);
+
+        var pushed = await git.PushAsync(repo.Path, null, acknowledgeSecrets: false);
+        Assert.Equal("origin", pushed.Remote);
+        Assert.Equal("main", pushed.Branch);
+
+        // Only origin/main received the previewed commit; extra was NOT pushed and decoy received NOTHING.
+        var originMain = await GitTestRepo.RunAsync(repo.RemotePath, "log", "--format=%s", "main");
+        Assert.Contains("main previewed commit", originMain, StringComparison.Ordinal);
+
+        var originExtra = await GitTestRepo.RunAsync(repo.RemotePath, "log", "--format=%s", "extra");
+        Assert.DoesNotContain("extra unpushed commit", originExtra, StringComparison.Ordinal);
+
+        var decoyRefs = await GitTestRepo.RunAsync(decoy.Path, "for-each-ref");
+        Assert.Equal(string.Empty, decoyRefs.Trim());
+    }
+
     private static async Task CreateJunctionAsync(string linkPath, string targetPath)
     {
         var psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe")
