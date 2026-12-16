@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CheckCircle2, XCircle } from 'lucide-react'
 import { api } from '../../lib/api'
 
 interface Profile {
@@ -7,26 +8,33 @@ interface Profile {
   model: string
 }
 
+interface StatusMessage {
+  kind: 'saved' | 'error'
+  text: string
+}
+
 export function EmbeddingSettings({ path, refresh }: { path: string; refresh: () => void }) {
   const url = path + '/embeddings'
   const [profile, setProfile] = useState<Profile | null>(null)
   const [key, setKey] = useState('')
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<StatusMessage | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    api<Profile>(url).then(setProfile).catch(() => setStatus('Could not read embedding settings.'))
+    api<Profile>(url)
+      .then(setProfile)
+      .catch(() => setStatus({ kind: 'error', text: 'Could not read embedding settings.' }))
   }, [url])
 
   const save = async () => {
     setBusy(true)
-    setStatus('')
+    setStatus(null)
     try {
       const saved = await api<Profile>(url, { method: 'PUT', body: { ...profile, key } })
       setProfile(saved)
-      setStatus('Saved. Text search remains available if embeddings fail.')
+      setStatus({ kind: 'saved', text: 'Saved. Text search remains available if embeddings fail.' })
       refresh()
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : 'Could not configure embeddings.')
+      setStatus({ kind: 'error', text: e instanceof Error ? e.message : 'Could not configure embeddings.' })
     } finally {
       setKey('')
       setBusy(false)
@@ -41,7 +49,7 @@ export function EmbeddingSettings({ path, refresh }: { path: string; refresh: ()
         <select className={field} aria-label="Embedding provider" value={profile.provider}
           onChange={(e) => {
             setKey('')
-            setStatus('')
+            setStatus(null)
             setProfile({ provider: e.target.value, endpoint: '', model: '' })
           }}>
           <option value="none">Text search only</option>
@@ -61,7 +69,18 @@ export function EmbeddingSettings({ path, refresh }: { path: string; refresh: ()
           {busy ? 'Configuring…' : profile.provider === 'local' ? 'Install and enable local search' : profile.provider === 'openai' ? 'Allow sending data and save' : 'Save settings'}
         </button>
       </fieldset>}
-      {status && <p role="status">{status}</p>}
+      {status?.kind === 'saved' && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 text-[12px] text-success">
+          <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>{status.text}</span>
+        </p>
+      )}
+      {status?.kind === 'error' && (
+        <p role="alert" className="mt-2 flex items-center gap-1.5 text-[12px] text-danger">
+          <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>{status.text}</span>
+        </p>
+      )}
     </details>
   )
 }

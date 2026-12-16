@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AppShell } from './AppShell'
+import { AppShell, type View } from './AppShell'
 import { SignInRequired } from './SignInRequired'
 import { Onboarding } from '../features/onboarding/Onboarding'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
@@ -22,6 +22,7 @@ export function App() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [initial, setInitial] = useState<OnboardingState | null>(null)
   const [screen, setScreen] = useState<'onboarding' | 'workspace'>('workspace')
+  const [initialView, setInitialView] = useState<View>('board')
   const [currentId, setCurrentId] = useState<string | null>(readCurrent)
 
   useEffect(() => {
@@ -84,7 +85,7 @@ export function App() {
   if (auth === 'error') return <div className="flex h-full items-center justify-center text-danger">Cannot reach the KanbanShift server.</div>
   if (auth === 'unauthenticated' || connection === 'unauthorized') return <SignInRequired />
 
-  if (screen === 'onboarding')
+  if (screen === 'onboarding') {
     return (
       <Onboarding
         projects={projects ?? []}
@@ -93,14 +94,23 @@ export function App() {
           setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
           setCurrentId(p.id)
         }}
-        onLaunch={() => setScreen('workspace')}
+        onLaunch={() => {
+          setInitialView('board')
+          setScreen('workspace')
+        }}
+        onOpenProviders={() => {
+          setInitialView('settings')
+          setScreen('workspace')
+        }}
       />
     )
+  }
 
   return (
     <AppShell
       connection={connection}
       system={system}
+      initialView={initialView}
       projects={projects ?? []}
       currentProject={current}
       onSelectProject={selectProject}
