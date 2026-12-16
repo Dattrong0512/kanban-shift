@@ -9,6 +9,7 @@ using KanbanShift.Infrastructure.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 
 namespace KanbanShift.Tests;
 
@@ -26,7 +27,7 @@ public sealed class HostFixture : IAsyncDisposable
     /// <summary>Isolated Credential Manager prefix so tests never touch the user's real KanbanShift secrets.</summary>
     public CredentialStore Credentials { get; } = new("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
 
-    public static async Task<HostFixture> StartAsync(Action<IServiceCollection>? configure = null)
+    public static async Task<HostFixture> StartAsync(Action<IServiceCollection>? configure = null, IFileProvider? spaFiles = null)
     {
         var f = new HostFixture();
         f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) { f.OpenedUrls.Add(url); } }, Time: f.Time,
@@ -34,7 +35,7 @@ public sealed class HostFixture : IAsyncDisposable
             {
                 s.AddSingleton(f.Credentials);
                 configure?.Invoke(s);
-            }));
+            }, SpaFiles: spaFiles));
         f._dir.AppPaths.EnsureCreated();
         await KanbanShiftHost.InitializeAsync(f.App);
         await f.App.StartAsync();
@@ -265,6 +266,24 @@ public class SecurityTests
         Assert.Equal("nosniff", res.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.Equal("no-referrer", res.Headers.GetValues("Referrer-Policy").Single());
         Assert.Equal("DENY", res.Headers.GetValues("X-Frame-Options").Single());
+    }
+
+    [Fact]
+    public async Task Auth_fallback_preserves_no_store_cache_control()
+    {
+        using var spaDir = new TempDir();
+        await File.WriteAllTextAsync(Path.Combine(spaDir.Path, "index.html"), "<!doctype html><title>KanbanShift</title>");
+        using var spaFiles = new PhysicalFileProvider(spaDir.Path);
+        await using var f = await HostFixture.StartAsync(spaFiles: spaFiles);
+        using var c = f.Client();
+
+        using var auth = await c.GetAsync("/auth");
+        Assert.Equal(HttpStatusCode.OK, auth.StatusCode);
+        Assert.Equal("no-store", auth.Headers.CacheControl?.ToString());
+
+        using var app = await c.GetAsync("/board");
+        Assert.Equal(HttpStatusCode.OK, app.StatusCode);
+        Assert.Equal("no-cache", app.Headers.CacheControl?.ToString());
     }
 
     [Fact]
