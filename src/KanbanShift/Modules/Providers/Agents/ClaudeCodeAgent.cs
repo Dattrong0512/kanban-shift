@@ -189,7 +189,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
         if (spec.McpToken is not null)
         {
-            redactor.Register(spec.McpToken);
+            redactor.RegisterScope("mcp:" + spec.SessionId, spec.McpToken);
         }
 
         ManagedProcess process;
