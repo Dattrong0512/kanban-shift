@@ -57,7 +57,7 @@ The dashboard opens in your browser on `127.0.0.1`. Run `kanban-shift doctor` if
   verification gates and pausing when human input is required.
 - Waiting tickets show why they are waiting: verification slot, busy workspace, subscription limit or agent slot.
 - Compatible reruns within the same revision resume the previous agent session and send only what changed.
-- When the subscription quota is used up, the next step waits for the reset. It never switches to API billing.
+- When the subscription quota is used up, the next step stops until you retry after the reset. It never switches to API billing.
 
 **Agents**
 - Streaming chat per ticket in three modes: Ask, Change code and Change scope.
