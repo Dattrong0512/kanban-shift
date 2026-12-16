@@ -222,7 +222,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
-        var resume = await ResumableAsync(ticketId, step, revision, provider, profile, spec, sections).ConfigureAwait(false);
+        // D15: write workflow steps use the project's default approval level; read-only steps always stay ReadOnly.
+        var approvalMode = spec.Mode == AgentMode.Write
+            ? await approvalPreferences.GetDefaultAsync(row.Project_Id, provider).ConfigureAwait(false)
+            : ApprovalMode.ReadOnly;
+
+        var resume = await ResumableAsync(ticketId, step, revision, provider, profile, spec, sections, approvalMode).ConfigureAwait(false);
 
         string? fingerprint = null;
         if (step is Column.PlanReview or Column.CodeReview)
@@ -288,7 +293,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return; // Another run of this ticket is already running (unique index): this start was superseded.
         }
 
-        if (resume is not null && await ResumeAsync(runId, resume).ConfigureAwait(false))
+        if (resume is not null && await ResumeAsync(runId, resume, spec.Mode == AgentMode.Write ? approvalMode : null).ConfigureAwait(false))
         {
             return;
         }
@@ -301,6 +306,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 WorkspacePath = row.Workspace_Path,
                 SystemPrompt = brief,
                 OutputJsonSchema = spec.Schema,
+                ApprovalMode = approvalMode,
             }).ConfigureAwait(false);
         }
         catch (SessionException ex)
@@ -416,7 +422,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
     /// with the same provider, profile and mode. Only the changed brief sections are sent. Anything else starts a new session.
     /// </summary>
     private async Task<ResumePlan?> ResumableAsync(string ticketId, Column step, int revision, ProviderKind provider, string? profile,
-        StepSpec spec, IReadOnlyList<BriefSection> sections)
+        StepSpec spec, IReadOnlyList<BriefSection> sections, ApprovalMode approvalMode)
     {
         PreviousRun? previous;
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
@@ -445,6 +451,13 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return null;
         }
 
+        if (spec.Mode != AgentMode.Write && session.ApprovalMode != ApprovalMode.ReadOnly)
+        {
+            return null;
+        }
+
+        _ = approvalMode;
+
         List<BriefSection>? before;
         try
         {
@@ -464,10 +477,15 @@ internal sealed partial class WorkflowEngine : IEventHandler
     }
 
     /// <summary>Queues the delta on the resumed session. If the session cannot take it, the run falls back to a new session.</summary>
-    private async Task<bool> ResumeAsync(string runId, ResumePlan resume)
+    private async Task<bool> ResumeAsync(string runId, ResumePlan resume, ApprovalMode? writeApprovalMode)
     {
         try
         {
+            if (writeApprovalMode is { } mode)
+            {
+                await sessions.SetApprovalModeAsync(resume.SessionId, mode).ConfigureAwait(false);
+            }
+
             await sessions.SendAsync(resume.SessionId, resume.Delta, MessageDelivery.Queue).ConfigureAwait(false);
             return true;
         }

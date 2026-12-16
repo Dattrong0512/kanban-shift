@@ -1,4 +1,5 @@
 import { api } from './api'
+import type { ApprovalMode } from './approvals'
 
 export type ProviderKind = 'claudeCode' | 'codex' | 'geminiCli'
 export type AdditionalProviderKind = 'geminiCli'
@@ -62,6 +63,7 @@ export interface ProviderStatus {
   detectedAt: number | null
   /** D5: subscription quota as last reported by the CLI (null until a session reported it). */
   quota?: ProviderQuota | null
+  supportedApprovalModes?: ApprovalMode[]
 }
 
 export interface AdditionalCapabilities {
@@ -91,6 +93,7 @@ export interface AdditionalCliReadiness {
   capabilities: AdditionalCapabilities
   executablePath?: string | null
   pathOverridden?: boolean
+  supportedApprovalModes?: ApprovalMode[]
 }
 
 export const listProviders = () => api<ProviderStatus[]>('/api/providers')

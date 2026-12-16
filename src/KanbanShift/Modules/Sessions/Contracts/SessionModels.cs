@@ -47,7 +47,9 @@ public sealed record SessionDto(
     long CreatedAt,
     long? StartedAt,
     long? EndedAt,
-    int? QueuePosition);
+    int? QueuePosition,
+    ApprovalMode ApprovalMode = ApprovalMode.Ask,
+    ApprovalMode? PendingApprovalMode = null);
 
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
 
@@ -72,6 +74,8 @@ public sealed record StartSessionRequest(
     public string? WorkspacePath { get; init; }
     public string? SystemPrompt { get; init; }
     public string? OutputJsonSchema { get; init; }
+    public ApprovalMode? ApprovalMode { get; init; }
+    public bool ConfirmFullAccess { get; init; }
 }
 
 /// <summary>D17: the status code of a queued session says why it has not launched yet.</summary>
@@ -102,6 +106,9 @@ public static class SessionEventTypes
 
     /// <summary>A turn ended (persisted): {sessionId, status, isError, code, message, structured}. Workflow steps read their result here.</summary>
     public const string TurnCompleted = "SessionTurnCompleted";
+
+    /// <summary>Per-project default approval levels changed (project group): {projectId, provider, approvalMode}.</summary>
+    public const string ApprovalModesChanged = "ApprovalModesChanged";
 }
 
 /// <summary>Public facade of the Sessions module (M4) used by the workflow engine (M5).</summary>
@@ -116,6 +123,8 @@ public interface ISessions
     Task<SessionDetailDto?> GetDetailAsync(string sessionId, CancellationToken ct = default);
 
     Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default);
+
+    Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default);
 
     Task InterruptAsync(string sessionId, CancellationToken ct = default);
 

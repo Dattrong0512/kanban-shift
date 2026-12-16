@@ -236,6 +236,7 @@ internal sealed partial class ProviderService(
             File.WriteAllText(config, Content);
         }
 
+        CodexRules.EnsureRulesFile(home);
         return home;
     }
 
@@ -619,7 +620,8 @@ internal sealed partial class ProviderService(
             ProviderCatalog.InstallHint(kind),
             row?.Sandbox_Status,
             row?.Detected_At,
-            row?.Quota_Json is null ? null : JsonSerializer.Deserialize<ProviderQuotaDto>(row.Quota_Json, Json));
+            row?.Quota_Json is null ? null : JsonSerializer.Deserialize<ProviderQuotaDto>(row.Quota_Json, Json),
+            AgentCapabilities.WriteApprovalModes);
     }
 
     private static AuthState StateOf(string? value) => value switch

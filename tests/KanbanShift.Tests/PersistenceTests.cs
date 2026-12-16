@@ -160,6 +160,51 @@ public class MigrationTests
     }
 
     [Fact]
+    public async Task Upgrading_through_migration_0026_adds_approval_modes_and_preserves_sessions()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        var before26 = all.Where(m => m.Version < 26).ToList();
+
+        Assert.Equal(25, (await runner.MigrateAsync(before26)).Count);
+
+        await t.Db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(
+                """
+                INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, mode, workspace_path, status, last_seq, created_at, queued_at)
+                VALUES
+                    ('s-ask', 'p1', 't1', 'claudeCode', 'ask', 'C:\repo', 'completed', 1, 100, 100),
+                    ('s-rev', 'p1', 't1', 'codex', 'review', 'C:\repo', 'completed', 1, 101, 101),
+                    ('s-write', 'p1', 't1', 'claudeCode', 'write', 'C:\repo', 'completed', 1, 102, 102)
+                """, transaction: tx);
+        });
+
+        var upgraded = await runner.MigrateAsync(all);
+        Assert.Contains(26, upgraded);
+        Assert.Empty(await runner.MigrateAsync(all));
+
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Equal(1, await r.ExecuteScalarAsync<long>("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='project_provider_approvals'"));
+        var approvalCols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('project_provider_approvals')")).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("project_id", approvalCols);
+        Assert.Contains("provider_kind", approvalCols);
+        Assert.Contains("approval_mode", approvalCols);
+        Assert.Contains("full_access_confirmed_at", approvalCols);
+        Assert.Contains("updated_at", approvalCols);
+
+        var sessionCols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('agent_sessions')")).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("approval_mode", sessionCols);
+
+        var modes = (await r.QueryAsync<(string Id, string Approval_Mode)>("SELECT id, approval_mode FROM agent_sessions"))
+            .ToDictionary(x => x.Id, x => x.Approval_Mode);
+        Assert.Equal("readOnly", modes["s-ask"]);
+        Assert.Equal("readOnly", modes["s-rev"]);
+        Assert.Equal("ask", modes["s-write"]);
+    }
+
+    [Fact]
     public async Task Writer_gate_serializes_concurrent_writes()
     {
         await using var t = await TestDb.CreateAsync();
