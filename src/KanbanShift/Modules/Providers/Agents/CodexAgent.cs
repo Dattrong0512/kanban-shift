@@ -25,6 +25,7 @@ internal sealed class CodexAgent : IAgentSession
     private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Dictionary<string, JsonNode> _approvalIds = [];
     private readonly Dictionary<string, JsonNode?> _fileChanges = [];
+    private int _approvalMode;
     private string? _turnId;
     private JsonNode? _turnUsage;
     private string? _lastMessage;
@@ -36,6 +37,7 @@ internal sealed class CodexAgent : IAgentSession
         _rpc = rpc;
         _spec = spec;
         _log = log;
+        _approvalMode = (int)(spec.Mode == AgentMode.Write ? spec.ApprovalMode : ApprovalMode.ReadOnly);
         CliSessionId = threadId;
         _ = Task.Run(ReadLoopAsync);
     }
@@ -48,6 +50,9 @@ internal sealed class CodexAgent : IAgentSession
 
     public static async Task<CodexAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, string codexHome, ILogger log, CancellationToken ct)
     {
+        // D15 Layer 1: ensure Starlark forbidden rules exist in $CODEX_HOME\rules\kanbanshift.rules before app-server starts.
+        CodexRules.EnsureRulesFile(codexHome);
+        var parameters = BuildThreadParams(spec);
         var rpc = await CodexRpc.StartAsync(launcher, spec.Profile.ExecutablePath, codexHome, spec.WorkspacePath, spec.SessionId, null, ct)
             .ConfigureAwait(false);
         try
@@ -61,16 +66,6 @@ internal sealed class CodexAgent : IAgentSession
                     $"The Codex Windows sandbox is not ready ({sandbox ?? "unknown"}). Open Settings → Providers → Codex and refresh after setting it up.");
             }
 
-            var write = spec.Mode == AgentMode.Write;
-            var parameters = new JsonObject
-            {
-                ["cwd"] = spec.WorkspacePath,
-                ["model"] = spec.Model,
-                ["sandbox"] = write ? "workspace-write" : "read-only",
-                ["approvalPolicy"] = write ? "on-request" : "never",
-                ["developerInstructions"] = spec.SystemPrompt,
-                ["config"] = McpConfig(spec),
-            };
             JsonNode? started;
             if (spec.ResumeCliSessionId is not null)
             {
@@ -103,6 +98,64 @@ internal sealed class CodexAgent : IAgentSession
         }
     }
 
+    internal static string CliApprovalPolicy(AgentMode mode, ApprovalMode approvalMode)
+    {
+        if (mode != AgentMode.Write)
+        {
+            return "never";
+        }
+
+        return approvalMode switch
+        {
+            ApprovalMode.Ask => "untrusted",
+            ApprovalMode.AutoEdits => "untrusted",
+            ApprovalMode.FullAccess => "never",
+            _ => throw new AgentStartException("unsupported_approval_mode", $"Approval mode '{approvalMode}' is not valid for a Codex write session."),
+        };
+    }
+
+    /// <summary>
+    /// Builds thread/start and thread/resume parameters. Always passes <c>approvalsReviewer: "user"</c> so Codex never
+    /// routes approvals to a subagent, and never uses <c>danger-full-access</c>.
+    /// </summary>
+    internal static JsonObject BuildThreadParams(AgentSessionSpec spec)
+    {
+        var write = spec.Mode == AgentMode.Write;
+        var approvalPolicy = CliApprovalPolicy(spec.Mode, spec.ApprovalMode);
+        return new JsonObject
+        {
+            ["cwd"] = spec.WorkspacePath,
+            ["model"] = spec.Model,
+            ["sandbox"] = write ? "workspace-write" : "read-only",
+            ["approvalPolicy"] = approvalPolicy,
+            ["approvalsReviewer"] = "user",
+            ["developerInstructions"] = spec.SystemPrompt,
+            ["config"] = McpConfig(spec),
+        };
+    }
+
+    internal static JsonObject BuildTurnStartParams(AgentSessionSpec spec, string? threadId, string text, ApprovalMode approvalMode)
+    {
+        var write = spec.Mode == AgentMode.Write;
+        var parameters = new JsonObject
+        {
+            ["threadId"] = threadId,
+            ["input"] = Input(text),
+            ["approvalPolicy"] = CliApprovalPolicy(spec.Mode, approvalMode),
+            ["approvalsReviewer"] = "user",
+            ["sandboxPolicy"] = new JsonObject
+            {
+                ["type"] = write ? "workspaceWrite" : "readOnly",
+            },
+        };
+        if (!string.IsNullOrWhiteSpace(spec.OutputJsonSchema))
+        {
+            parameters["outputSchema"] = JsonNode.Parse(spec.OutputJsonSchema);
+        }
+
+        return parameters;
+    }
+
     /// <summary>D14: the only MCP server is the KanbanShift proxy, authenticated with the session's bearer token.</summary>
     private static JsonObject McpConfig(AgentSessionSpec spec)
     {
@@ -127,18 +180,22 @@ internal sealed class CodexAgent : IAgentSession
 
     public async Task SendAsync(string text, CancellationToken ct = default)
     {
-        var parameters = new JsonObject
-        {
-            ["threadId"] = CliSessionId,
-            ["input"] = Input(text),
-        };
-        if (!string.IsNullOrWhiteSpace(_spec.OutputJsonSchema))
-        {
-            parameters["outputSchema"] = JsonNode.Parse(_spec.OutputJsonSchema);
-        }
-
+        var currentMode = (ApprovalMode)Volatile.Read(ref _approvalMode);
+        var parameters = BuildTurnStartParams(_spec, CliSessionId, text, currentMode);
         var result = await Call("turn/start", parameters, ct).ConfigureAwait(false);
         _turnId = result?["turn"]?["id"]?.GetValue<string>() ?? _turnId;
+    }
+
+    public Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default)
+    {
+        if (_spec.Mode != AgentMode.Write)
+        {
+            throw new AgentStartException("read_only", "Read-only sessions cannot change approval mode.");
+        }
+
+        _ = CliApprovalPolicy(AgentMode.Write, mode);
+        Volatile.Write(ref _approvalMode, (int)mode);
+        return Task.CompletedTask;
     }
 
     public Task SteerAsync(string text, CancellationToken ct = default) =>

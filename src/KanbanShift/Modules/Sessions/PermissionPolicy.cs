@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Sessions;
@@ -15,7 +16,11 @@ internal enum PolicyVerdict
 internal sealed record PolicyDecision(PolicyVerdict Verdict, string Reason);
 
 /// <summary>What the policy knows about the request's session.</summary>
-internal sealed record PolicyContext(string Workspace, IReadOnlyCollection<string> ApprovedCommands, IReadOnlyList<PermissionRuleDto> Rules);
+internal sealed record PolicyContext(
+    string Workspace,
+    IReadOnlyCollection<string> ApprovedCommands,
+    IReadOnlyList<PermissionRuleDto> Rules,
+    ApprovalMode ApprovalMode = ApprovalMode.Ask);
 
 /// <summary>
 /// D15 permission policy, three tiers, evaluated by KanbanShift when the CLI asks for permission (Claude
@@ -87,7 +92,7 @@ internal static partial class PermissionPolicy
         },
         alwaysAllowed = new[]
         {
-            "reading and writing files inside the ticket workspace",
+            "reading files inside the ticket workspace (edits depend on the project's approval level)",
             "read-only commands (ls, cat, rg, git status/diff/log/show, Get-ChildItem …)",
             "approved verification commands of this project",
             "default build and test commands (dotnet build/test, npm test, npm run build/lint, cargo, go, pytest, mvn, gradle)",
@@ -106,9 +111,14 @@ internal static partial class PermissionPolicy
         if (ShellTools.Contains(tool))
         {
             var command = ShellCommand.FromInput(input?["command"]);
-            return command is null
-                ? new PolicyDecision(PolicyVerdict.Ask, "The command could not be read.")
-                : EvaluateCommand(command, context);
+            if (command is null)
+            {
+                return context.ApprovalMode == ApprovalMode.ReadOnly
+                    ? new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not run unreadable commands.")
+                    : new PolicyDecision(PolicyVerdict.Ask, "The command could not be read.");
+            }
+
+            return EvaluateCommand(command, context);
         }
 
         if (WriteTools.Contains(tool) || string.Equals(tool, "fileChange", StringComparison.OrdinalIgnoreCase))
@@ -124,18 +134,39 @@ internal static partial class PermissionPolicy
                 return new PolicyDecision(PolicyVerdict.Deny, "Agents may not read credential folders or files.");
             }
 
-            return path is null || IsInside(path, context.Workspace)
-                ? new PolicyDecision(PolicyVerdict.Allow, "Reading inside the ticket workspace is allowed.")
-                : ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Ask, "Reading outside the ticket workspace needs your approval.");
+            if (path is null || IsInside(path, context.Workspace))
+            {
+                return new PolicyDecision(PolicyVerdict.Allow, "Reading inside the ticket workspace is allowed.");
+            }
+
+            if (context.ApprovalMode == ApprovalMode.ReadOnly)
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not read outside the ticket workspace.");
+            }
+
+            return ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Ask, "Reading outside the ticket workspace needs your approval.");
         }
 
-        return ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Ask, $"{tool} needs your approval.");
+        if (context.ApprovalMode == ApprovalMode.ReadOnly)
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, $"Read-only sessions may not use {tool}.");
+        }
+
+        var toolDecision = ToolRules(tool, context);
+        if (toolDecision is not null)
+        {
+            return toolDecision;
+        }
+
+        return context.ApprovalMode == ApprovalMode.FullAccess
+            ? new PolicyDecision(PolicyVerdict.Allow, "Allowed under Full access.")
+            : new PolicyDecision(PolicyVerdict.Ask, $"{tool} needs your approval.");
     }
 
     public static PolicyDecision EvaluateCommand(string commandLine, PolicyContext context)
     {
         var whole = ShellCommand.Unwrap(commandLine);
-        var forbidden = Forbidden(whole);
+        var forbidden = Forbidden(whole, context.Workspace);
         if (forbidden is not null)
         {
             return new PolicyDecision(PolicyVerdict.Deny, forbidden);
@@ -150,13 +181,31 @@ internal static partial class PermissionPolicy
             }
         }
 
+        if (context.ApprovalMode == ApprovalMode.ReadOnly)
+        {
+            if (whole.Contains("$(", StringComparison.Ordinal) || whole.Contains('`', StringComparison.Ordinal) || WritesFile(whole)
+                || segments.Count == 0 || segments.Any(s => !IsReadOnly(s)))
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may only run read-only commands.");
+            }
+
+            return new PolicyDecision(PolicyVerdict.Allow, "Allowed: read-only.");
+        }
+
+        if (context.ApprovalMode == ApprovalMode.FullAccess)
+        {
+            return segments.Count == 0
+                ? new PolicyDecision(PolicyVerdict.Ask, "Empty command.")
+                : new PolicyDecision(PolicyVerdict.Allow, "Allowed under Full access inside the ticket workspace.");
+        }
+
         var normalizedWhole = string.Join(" && ", segments);
         if (context.ApprovedCommands.Any(c => Same(c, normalizedWhole) || Same(c, whole)))
         {
             return new PolicyDecision(PolicyVerdict.Allow, "Approved verification command of this project.");
         }
 
-        // Command substitution and file redirection can do anything: never automatic.
+        // Command substitution and file redirection can do anything: never automatic outside Full access.
         if (whole.Contains("$(", StringComparison.Ordinal) || whole.Contains('`', StringComparison.Ordinal) || WritesFile(whole))
         {
             return AllowedByRules(segments, context)
@@ -232,6 +281,11 @@ internal static partial class PermissionPolicy
 
     private static PolicyDecision EvaluateWrite(string tool, JsonNode? input, PolicyContext context)
     {
+        if (context.ApprovalMode == ApprovalMode.ReadOnly)
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not edit files.");
+        }
+
         var paths = WritePaths(input).ToList();
         if (paths.Count == 0)
         {
@@ -254,7 +308,21 @@ internal static partial class PermissionPolicy
             return new PolicyDecision(PolicyVerdict.Deny, "Agents may not edit the repository's .git folder.");
         }
 
-        return new PolicyDecision(PolicyVerdict.Allow, "Writing inside the ticket workspace is allowed.");
+        if (MatchRule(tool.ToLowerInvariant(), PermissionRuleKind.Tool, PermissionRuleDecision.Deny, context) is { } deny)
+        {
+            return new PolicyDecision(PolicyVerdict.Deny, $"Denied by a {Scope(deny)} rule: {deny.Pattern}");
+        }
+
+        if (context.ApprovalMode == ApprovalMode.Ask)
+        {
+            return MatchRule(tool.ToLowerInvariant(), PermissionRuleKind.Tool, PermissionRuleDecision.Allow, context) is { } allow
+                ? new PolicyDecision(PolicyVerdict.Allow, $"Allowed by a {Scope(allow)} rule.")
+                : new PolicyDecision(PolicyVerdict.Ask, "Editing files inside the ticket workspace needs your approval.");
+        }
+
+        return context.ApprovalMode == ApprovalMode.FullAccess
+            ? new PolicyDecision(PolicyVerdict.Allow, "Allowed under Full access inside the ticket workspace.")
+            : new PolicyDecision(PolicyVerdict.Allow, "Writing inside the ticket workspace is allowed.");
     }
 
     private static IEnumerable<string> WritePaths(JsonNode? input)
@@ -290,11 +358,39 @@ internal static partial class PermissionPolicy
     }
 
     /// <summary>Tier 1. Returns the reason, or null.</summary>
-    private static string? Forbidden(string whole)
+    private static string? Forbidden(string whole, string workspace)
     {
         if (DownloadAndRun().IsMatch(whole))
         {
             return "Downloading and running a script is never allowed for agents.";
+        }
+
+        foreach (Match m in Redirect().Matches(whole))
+        {
+            var target = m.Groups["target"].Value.Trim('"', '\'');
+            var lower = target.ToLowerInvariant();
+            if (lower is "/dev/null" or "nul" or "$null" or "&1" or "&2")
+            {
+                continue;
+            }
+
+            if (IsCredentialPath(target))
+            {
+                return "Agents may not write to credential folders or files.";
+            }
+
+            if (!string.IsNullOrWhiteSpace(workspace))
+            {
+                if (!IsInside(target, workspace))
+                {
+                    return $"Writing outside the ticket workspace is not allowed ({target}).";
+                }
+
+                if (IsInGitDir(target, workspace))
+                {
+                    return "Agents may not edit the repository's .git folder.";
+                }
+            }
         }
 
         foreach (var segment in ShellCommand.Segments(whole))

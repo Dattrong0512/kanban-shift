@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -17,11 +18,86 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     public static readonly AgentCapabilities Caps = new(SteeringMode.Queued, Resume: true, Interrupt: true, NativeStructuredOutput: true,
         ApprovalRequests: true);
 
-    /// <summary>D15 always-denied Git operations, as Claude Code permission rules (`Bash(cmd *)` = cmd with any arguments).</summary>
+    /// <summary>D15 always-denied Git and credential commands for Layer 1 CLI enforcement.</summary>
+    internal static readonly string[] AlwaysDeniedCommands =
+    [
+        "git push",
+        "git commit",
+        "git reset --hard",
+        "git clean",
+        "git switch",
+        "git checkout",
+        "git branch -d",
+        "git branch -D",
+        "git branch --delete",
+        "git branch -m",
+        "git branch -M",
+        "git branch --move",
+        "git branch -f",
+        "git branch --force",
+        "git worktree remove",
+        "git worktree prune",
+        "git worktree move",
+        "git update-ref",
+        "git filter-branch",
+        "git filter-repo",
+        "git credential",
+        "cmdkey",
+        "vaultcmd",
+    ];
+
+    /// <summary>D15 always-denied file rules for Layer 1 CLI enforcement (.git and credential folders).</summary>
+    internal static readonly string[] AlwaysDeniedFileRules =
+    [
+        "Edit(.git/**)",
+        "Write(.git/**)",
+        "MultiEdit(.git/**)",
+        "NotebookEdit(.git/**)",
+        "Edit(**/.git/**)",
+        "Write(**/.git/**)",
+        "Read(~/.ssh/**)",
+        "Edit(~/.ssh/**)",
+        "Write(~/.ssh/**)",
+        "Read(~/.aws/**)",
+        "Edit(~/.aws/**)",
+        "Write(~/.aws/**)",
+        "Read(~/.azure/**)",
+        "Edit(~/.azure/**)",
+        "Write(~/.azure/**)",
+        "Read(~/.gnupg/**)",
+        "Edit(~/.gnupg/**)",
+        "Write(~/.gnupg/**)",
+        "Read(~/.git-credentials)",
+        "Edit(~/.git-credentials)",
+        "Write(~/.git-credentials)",
+        "Read(~/.npmrc)",
+        "Edit(~/.npmrc)",
+        "Write(~/.npmrc)",
+        "Read(~/.netrc)",
+        "Edit(~/.netrc)",
+        "Write(~/.netrc)",
+        "Read(~/.claude/.credentials*)",
+        "Edit(~/.claude/.credentials*)",
+        "Write(~/.claude/.credentials*)",
+        "Read(~/.codex/auth.json)",
+        "Edit(~/.codex/auth.json)",
+        "Write(~/.codex/auth.json)",
+    ];
+
+    /// <summary>D15 always-denied operations as Claude Code permission rules (Layer 1, enforced even under bypassPermissions).</summary>
     internal static readonly string[] AlwaysDeniedTools =
-        new[] { "git push", "git commit", "git reset --hard", "git clean", "git switch", "git branch -d", "git branch -D", "git worktree remove" }
-            .SelectMany(c => new[] { $"Bash({c})", $"Bash({c} *)" })
+        AlwaysDeniedCommands
+            .SelectMany(c => new[]
+            {
+                $"Bash({c})",
+                $"Bash({c} *)",
+                $"PowerShell({c})",
+                $"PowerShell({c} *)",
+            })
+            .Concat(AlwaysDeniedFileRules)
             .ToArray();
+
+    private static readonly TimeSpan ControlTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>Read-only steps (D8, D11): only reading tools, never a permission prompt.</summary>
     private static readonly string[] ReadOnlyTools = ["Read", "Grep", "Glob"];
@@ -33,6 +109,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(new UnboundedChannelOptions { SingleReader = true });
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Dictionary<string, JsonNode?> _approvalInputs = [];
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonObject>> _pendingControls = new();
     private string? _messageId;
     private string? _turnAssistantError;
     private string? _turnApiErrorType;
@@ -41,11 +118,14 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private bool _interruptRequested;
     private int _controlId;
     private readonly string? _mcpConfigPath;
+    private readonly string? _settingsPath;
 
-    private ClaudeCodeAgent(ManagedProcess process, AgentSessionSpec spec, string cliSessionId, string? mcpConfigPath, SecretRedactor redactor, ILogger log)
+    private ClaudeCodeAgent(ManagedProcess process, AgentSessionSpec spec, string cliSessionId, string? mcpConfigPath, string? settingsPath,
+        SecretRedactor redactor, ILogger log)
     {
         _process = process;
         _mcpConfigPath = mcpConfigPath;
+        _settingsPath = settingsPath;
         _spec = spec;
         _redactor = redactor;
         _log = log;
@@ -67,7 +147,32 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
         // The bearer token goes in a user-only file, never on the command line (visible to every process of the user).
         var mcpConfigPath = PrivateFile.Write(mcpConfigDirectory, "claude-" + spec.SessionId, McpConfig(spec).ToJsonString());
-        var args = BuildArguments(spec, cliSessionId, mcpConfigPath);
+        string? settingsPath = null;
+        if (spec.Mode == AgentMode.Write)
+        {
+            try
+            {
+                settingsPath = PrivateFile.Write(mcpConfigDirectory, "claude-settings-" + spec.SessionId, BuildSettings().ToJsonString());
+            }
+            catch
+            {
+                PrivateFile.Delete(mcpConfigPath);
+                throw;
+            }
+        }
+
+        List<string> args;
+        try
+        {
+            args = BuildArguments(spec, cliSessionId, mcpConfigPath, settingsPath);
+        }
+        catch
+        {
+            PrivateFile.Delete(mcpConfigPath);
+            PrivateFile.Delete(settingsPath);
+            throw;
+        }
+
         Dictionary<string, string>? env = null;
         if (spec.Profile.AuthMode == ProfileAuthMode.ApiKey && spec.Profile.ApiKey is { } key)
         {
@@ -92,10 +197,11 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         catch
         {
             PrivateFile.Delete(mcpConfigPath);
+            PrivateFile.Delete(settingsPath);
             throw;
         }
 
-        return new ClaudeCodeAgent(process, spec, cliSessionId, mcpConfigPath, redactor, log);
+        return new ClaudeCodeAgent(process, spec, cliSessionId, mcpConfigPath, settingsPath, redactor, log);
     }
 
     /// <summary>D14: the agent sees only the KanbanShift MCP proxy, never the user's or the repository's MCP servers.</summary>
@@ -121,7 +227,33 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         return mcp;
     }
 
-    internal static List<string> BuildArguments(AgentSessionSpec spec, string cliSessionId, string mcpConfigPath)
+    /// <summary>D15 Layer 1 settings file: hard permissions.deny floor enforced before allow/bypass.</summary>
+    internal static JsonObject BuildSettings()
+    {
+        var deny = new JsonArray();
+        foreach (var rule in AlwaysDeniedTools)
+        {
+            deny.Add(rule);
+        }
+
+        return new JsonObject
+        {
+            ["permissions"] = new JsonObject
+            {
+                ["deny"] = deny,
+            },
+        };
+    }
+
+    internal static string CliPermissionMode(ApprovalMode mode) => mode switch
+    {
+        ApprovalMode.Ask => "manual",
+        ApprovalMode.AutoEdits => "acceptEdits",
+        ApprovalMode.FullAccess => "bypassPermissions",
+        _ => throw new AgentStartException("unsupported_approval_mode", $"Approval mode '{mode}' is not valid for a Claude Code write session."),
+    };
+
+    internal static List<string> BuildArguments(AgentSessionSpec spec, string cliSessionId, string mcpConfigPath, string? settingsPath = null)
     {
         var args = new List<string>
         {
@@ -157,10 +289,26 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
         if (spec.Mode == AgentMode.Write)
         {
-            args.AddRange(["--permission-mode", "manual", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"]);
+            var permissionMode = CliPermissionMode(spec.ApprovalMode);
 
-            // D15 defence in depth: Claude refuses these itself even before asking KanbanShift, whose policy denies them too.
+            // --allow-dangerously-skip-permissions enables live set_permission_mode switching into bypassPermissions
+            // without changing the requested startup --permission-mode (verified against Claude Code 2.1.346).
+            args.AddRange([
+                "--permission-mode",
+                permissionMode,
+                "--permission-prompts",
+                "host",
+                "--permission-prompt-tool",
+                "stdio",
+                "--allow-dangerously-skip-permissions",
+            ]);
+
+            // D15 defence in depth: Claude refuses these itself even under bypassPermissions, and Layer 2 denies them too.
             args.AddRange(["--disallowedTools", string.Join(',', AlwaysDeniedTools)]);
+            if (!string.IsNullOrWhiteSpace(settingsPath))
+            {
+                args.AddRange(["--settings", settingsPath]);
+            }
         }
         else
         {
@@ -245,6 +393,46 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         }, ct);
     }
 
+    public async Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default)
+    {
+        if (_spec.Mode != AgentMode.Write)
+        {
+            throw new AgentStartException("read_only", "Read-only sessions cannot change approval mode.");
+        }
+
+        var cliMode = CliPermissionMode(mode);
+        var requestId = "ks-perm-" + Interlocked.Increment(ref _controlId);
+        var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingControls[requestId] = tcs;
+        try
+        {
+            await WriteAsync(new JsonObject
+            {
+                ["type"] = "control_request",
+                ["request_id"] = requestId,
+                ["request"] = new JsonObject
+                {
+                    ["subtype"] = "set_permission_mode",
+                    ["mode"] = cliMode,
+                },
+            }, ct).ConfigureAwait(false);
+            var reply = await tcs.Task.WaitAsync(ControlTimeout, ct).ConfigureAwait(false);
+            if (Str(reply["subtype"]) != "success")
+            {
+                var err = Str(reply["error"]) ?? "Claude Code rejected the permission mode change.";
+                throw new AgentStartException("approval_mode_failed", _redactor.Redact(err));
+            }
+        }
+        catch (TimeoutException)
+        {
+            throw new AgentStartException("approval_mode_failed", "Claude Code did not confirm the permission mode change.");
+        }
+        finally
+        {
+            _pendingControls.TryRemove(requestId, out _);
+        }
+    }
+
     private async Task WriteAsync(JsonObject message, CancellationToken ct)
     {
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
@@ -311,6 +499,11 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             // Still exiting; the session is ending anyway.
         }
 
+        foreach (var (_, pending) in _pendingControls)
+        {
+            pending.TrySetException(new AgentStartException("process_exited", "Claude Code exited before answering the control request."));
+        }
+
         _events.Writer.TryWrite(new AgentEvent(AgentEventKind.Exited)
         {
             ExitCode = exitCode,
@@ -343,6 +536,15 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 break;
             case "control_request" when Str(msg["request"]?["subtype"]) == "can_use_tool":
                 HandlePermission(Str(msg["request_id"]) ?? "", (JsonObject)msg["request"]!);
+                break;
+            case "control_response":
+                if (msg["response"] is JsonObject ctrlResp
+                    && Str(ctrlResp["request_id"]) is { Length: > 0 } ctrlId
+                    && _pendingControls.TryRemove(ctrlId, out var pending))
+                {
+                    pending.TrySetResult((JsonObject)ctrlResp.DeepClone());
+                }
+
                 break;
             case "rate_limit_event":
                 if (ProviderSignals.FromClaude(msg["rate_limit_info"], DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } quota)
@@ -560,6 +762,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         await _process.StopAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         await _process.DisposeAsync().ConfigureAwait(false);
         PrivateFile.Delete(_mcpConfigPath);
+        PrivateFile.Delete(_settingsPath);
         _writeLock.Dispose();
     }
 }

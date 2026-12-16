@@ -53,6 +53,7 @@ internal sealed partial class SessionManager(
     SecretRedactor redactor,
     SessionOptions options,
     PermissionRules permissionRules,
+    ApprovalPreferences approvalPreferences,
     WorkspaceLeases leases,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
     TimeProvider time,
@@ -78,6 +79,9 @@ internal sealed partial class SessionManager(
 
         /// <summary>The ticket workspace: writes inside it are allowed, outside denied (D15).</summary>
         public string Workspace { get; init; } = string.Empty;
+        public AgentMode Mode { get; init; }
+        public ApprovalMode ApprovalMode { get; set; } = ApprovalMode.Ask;
+        public ApprovalMode? PendingApprovalMode { get; set; }
         public int RingCapacity { get; } = ringCapacity;
         public Queue<SessionEventDto> Ring { get; } = new();
         public CancellationTokenSource Life { get; } = new();
@@ -123,7 +127,8 @@ internal sealed partial class SessionManager(
         long Created_At,
         long Queued_At,
         long? Started_At,
-        long? Ended_At);
+        long? Ended_At,
+        string Approval_Mode);
 
     private sealed record MessageRow(string Id, long Seq_First, long Seq_Last, string Role, string Content, string Status, long Created_At, long? Completed_At);
 
@@ -131,7 +136,7 @@ internal sealed partial class SessionManager(
 
     private const string SessionColumns =
         "id, project_id, ticket_id, provider_kind, profile_id, model, mode, workspace_path, system_prompt, output_schema, cli_session_id, status, " +
-        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at";
+        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode";
 
     // ================================================================ hosted service
 
@@ -234,6 +239,7 @@ internal sealed partial class SessionManager(
         }
 
         var prompt = request.SystemPrompt ?? DefaultBrief(ticket);
+        var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, request, caps, ct).ConfigureAwait(false);
         var id = Ulid.NewUlid(time.GetUtcNow());
         var now = Now();
         try
@@ -253,9 +259,9 @@ internal sealed partial class SessionManager(
 
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, workspace_path, system_prompt,
+                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, approval_mode, workspace_path, system_prompt,
                                                output_schema, status, last_seq, created_at, queued_at)
-                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @workspace, @prompt, @schema, 'queued', 1, @now, @now)
+                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @approvalMode, @workspace, @prompt, @schema, 'queued', 1, @now, @now)
                     """, new
                     {
                         id,
@@ -265,6 +271,7 @@ internal sealed partial class SessionManager(
                         profile = request.ProfileId,
                         model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
                         mode = ModeDb(request.Mode),
+                        approvalMode = ApprovalPreferences.ModeDb(approvalMode),
                         workspace,
                         prompt,
                         schema = request.OutputJsonSchema,
@@ -460,6 +467,178 @@ internal sealed partial class SessionManager(
         }
 
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>
+    /// Updates the session's approval level. When a turn is active, the change is queued for the next turn without
+    /// restarting or interrupting the running turn; when idle, it is applied immediately to the running CLI.
+    /// Read-only sessions (Ask / Review) always stay read-only.
+    /// </summary>
+    public async Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default)
+    {
+        var gate = Gate(sessionId);
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false)
+                      ?? throw new SessionException("not_found", "Session not found.");
+            if (ModeOf(row.Mode) != AgentMode.Write)
+            {
+                if (mode == ApprovalMode.ReadOnly)
+                {
+                    return await ToDtoAsync(row, ct).ConfigureAwait(false);
+                }
+
+                throw new SessionException("read_only", "Read-only sessions cannot change approval mode.");
+            }
+
+            var kind = KindOf(row.Provider_Kind);
+            var supported = launcher.CapabilitiesOf(kind).SupportedApprovalModes;
+            if (!supported.Contains(mode))
+            {
+                throw new SessionException("unsupported_approval_mode",
+                    $"Approval mode '{ApprovalPreferences.ModeDb(mode)}' is not supported by {row.Provider_Kind}.");
+            }
+
+            if (mode == ApprovalMode.FullAccess)
+            {
+                var confirmed = await approvalPreferences.IsFullAccessConfirmedAsync(row.Project_Id, ct).ConfigureAwait(false);
+                if (!confirmed)
+                {
+                    if (!confirmFullAccess)
+                    {
+                        throw new SessionException("full_access_confirmation_required",
+                            "Confirm the Full access risk dialog before enabling it for this project.");
+                    }
+
+                    await approvalPreferences.ConfirmFullAccessAsync(row.Project_Id, kind, ct).ConfigureAwait(false);
+                }
+            }
+
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                "UPDATE agent_sessions SET approval_mode = @mode WHERE id = @id", new
+                {
+                    id = sessionId,
+                    mode = ApprovalPreferences.ModeDb(mode),
+                }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+
+            if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
+            {
+                if (live.Agent is { } agent && !live.TurnActive && live.Status == SessionStatus.Idle)
+                {
+                    if (live.ApprovalMode != mode || live.PendingApprovalMode is not null)
+                    {
+                        try
+                        {
+                            await agent.SetApprovalModeAsync(mode, ct).ConfigureAwait(false);
+                        }
+                        catch (AgentStartException ex)
+                        {
+                            throw new SessionException(ex.Code, ex.Message);
+                        }
+
+                        live.ApprovalMode = mode;
+                        live.PendingApprovalMode = null;
+                        await EmitAsync(live, "approvalModeChanged", new
+                        {
+                            approvalMode = ApprovalPreferences.ModeDb(mode),
+                            pendingApprovalMode = (string?)null,
+                            pending = false,
+                        }, persist: true, ct).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    live.PendingApprovalMode = mode == live.ApprovalMode ? null : mode;
+                    await EmitAsync(live, "approvalModeChanged", new
+                    {
+                        approvalMode = ApprovalPreferences.ModeDb(live.ApprovalMode),
+                        pendingApprovalMode = live.PendingApprovalMode is { } p ? ApprovalPreferences.ModeDb(p) : null,
+                        pending = live.PendingApprovalMode is not null,
+                    }, persist: true, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
+    }
+
+    private async Task<ApprovalMode> ResolveStartApprovalModeAsync(string projectId, StartSessionRequest request, AgentCapabilities caps, CancellationToken ct)
+    {
+        // D8 / D11 / D15 invariant: Ask and Review sessions always remain strictly read-only regardless of selector.
+        if (request.Mode != AgentMode.Write)
+        {
+            return ApprovalMode.ReadOnly;
+        }
+
+        if (request.ApprovalMode is { } requested)
+        {
+            if (!caps.SupportedApprovalModes.Contains(requested))
+            {
+                throw new SessionException("unsupported_approval_mode",
+                    $"Approval mode '{ApprovalPreferences.ModeDb(requested)}' is not supported by {request.Provider}.");
+            }
+
+            if (requested == ApprovalMode.FullAccess)
+            {
+                var confirmed = await approvalPreferences.IsFullAccessConfirmedAsync(projectId, ct).ConfigureAwait(false);
+                if (!confirmed)
+                {
+                    if (!request.ConfirmFullAccess)
+                    {
+                        throw new SessionException("full_access_confirmation_required",
+                            "Confirm the Full access risk dialog before enabling it for this project.");
+                    }
+
+                    await approvalPreferences.ConfirmFullAccessAsync(projectId, request.Provider, ct).ConfigureAwait(false);
+                }
+            }
+
+            return requested;
+        }
+
+        var projectDefault = await approvalPreferences.GetDefaultAsync(projectId, request.Provider, ct).ConfigureAwait(false);
+        return caps.SupportedApprovalModes.Contains(projectDefault) ? projectDefault : ApprovalMode.Ask;
+    }
+
+    private async Task ApplyPendingApprovalModeAsync(Live live, CancellationToken ct)
+    {
+        if (live.Mode != AgentMode.Write || live.PendingApprovalMode is not { } pending || live.Agent is not { } agent
+            || live.Finished || live.StopStatus is not null)
+        {
+            return;
+        }
+
+        live.PendingApprovalMode = null;
+        if (live.ApprovalMode == pending)
+        {
+            return;
+        }
+
+        try
+        {
+            await agent.SetApprovalModeAsync(pending, ct).ConfigureAwait(false);
+            live.ApprovalMode = pending;
+            await EmitAsync(live, "approvalModeChanged", new
+            {
+                approvalMode = ApprovalPreferences.ModeDb(pending),
+                pendingApprovalMode = (string?)null,
+                pending = false,
+            }, persist: true, ct).ConfigureAwait(false);
+        }
+        catch (AgentStartException ex)
+        {
+            log.LogWarning("Session {Session}: could not apply pending approval mode {Mode}: {Message}", live.Id, pending, ex.Message);
+            await EmitAsync(live, "error", new
+            {
+                code = ex.Code,
+                message = redactor.Redact(ex.Message),
+            }, persist: true, ct).ConfigureAwait(false);
+        }
     }
 
     public async Task InterruptAsync(string sessionId, CancellationToken ct = default)
@@ -720,12 +899,16 @@ internal sealed partial class SessionManager(
                         continue;
                     }
 
+                    var mode = ModeOf(row.Mode);
+                    var approvalMode = mode == AgentMode.Write ? ApprovalPreferences.ModeOf(row.Approval_Mode) : ApprovalMode.ReadOnly;
                     var live = new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity)
                     {
                         Seq = row.Last_Seq,
                         BaseSeq = row.Last_Seq,
                         Subscription = subscription,
                         Workspace = row.Workspace_Path,
+                        Mode = mode,
+                        ApprovalMode = approvalMode,
                     };
                     _live[row.Id] = live;
                     await SetLiveStatusAsync(live, SessionStatus.Starting, null, null, default).ConfigureAwait(false);
@@ -755,8 +938,10 @@ internal sealed partial class SessionManager(
         {
             var profile = await providers.ResolveAsync(live.Kind, row.Profile_Id, ct).ConfigureAwait(false);
             var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId);
-            var spec = new AgentSessionSpec(live.Id, row.Workspace_Path, ModeOf(row.Mode), profile, row.Model ?? profile.Model, row.System_Prompt,
-                row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id);
+            var mode = ModeOf(row.Mode);
+            var effectiveApproval = mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
+            var spec = new AgentSessionSpec(live.Id, row.Workspace_Path, mode, profile, row.Model ?? profile.Model, row.System_Prompt,
+                row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval);
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is AgentStartException or ProviderException or OperationCanceledException or IOException
@@ -795,6 +980,7 @@ internal sealed partial class SessionManager(
             }
 
             await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, CancellationToken.None).ConfigureAwait(false);
+            await ApplyPendingApprovalModeAsync(live, CancellationToken.None).ConfigureAwait(false);
             await DispatchNextAsync(live, CancellationToken.None).ConfigureAwait(false);
         }
         finally
@@ -1261,7 +1447,8 @@ internal sealed partial class SessionManager(
         }
 
         var rules = await permissionRules.ForSessionAsync(live.ProjectId, live.TicketId, ct).ConfigureAwait(false);
-        return new PolicyContext(live.Workspace, approved, rules);
+        var effectiveMode = live.Mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
+        return new PolicyContext(live.Workspace, approved, rules, effectiveMode);
     }
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)
@@ -1323,6 +1510,7 @@ internal sealed partial class SessionManager(
             return;
         }
 
+        await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false);
         await DispatchNextAsync(live, default).ConfigureAwait(false);
     }
 
@@ -1727,10 +1915,19 @@ internal sealed partial class SessionManager(
         }
 
         var kind = KindOf(row.Provider_Kind);
-        var lastSeq = _live.TryGetValue(row.Id, out var live) ? live.Seq : row.Last_Seq;
-        return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, row.Model, ModeOf(row.Mode), StatusOf(row.Status),
+        var mode = ModeOf(row.Mode);
+        var isLive = _live.TryGetValue(row.Id, out var live);
+        var lastSeq = isLive ? live!.Seq : row.Last_Seq;
+        var approvalMode = mode != AgentMode.Write
+            ? ApprovalMode.ReadOnly
+            : isLive
+                ? live!.ApprovalMode
+                : ApprovalPreferences.ModeOf(row.Approval_Mode);
+        var pendingApprovalMode = mode == AgentMode.Write && isLive ? live!.PendingApprovalMode : null;
+        return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, row.Model, mode, StatusOf(row.Status),
             row.Status_Code, row.Status_Detail, lastSeq, launcher.CapabilitiesOf(kind).LiveSteering,
-            row.Usage_Json is null ? null : JsonElement.Parse(row.Usage_Json), row.Created_At, row.Started_At, row.Ended_At, position);
+            row.Usage_Json is null ? null : JsonElement.Parse(row.Usage_Json), row.Created_At, row.Started_At, row.Ended_At, position,
+            approvalMode, pendingApprovalMode);
     }
 
     private static bool IsSubscription(IReadOnlyList<ProviderStatusDto> statuses, ProviderKind kind, string? profileId)

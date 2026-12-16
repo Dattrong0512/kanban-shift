@@ -9,9 +9,20 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace KanbanShift.Modules.Sessions;
 
-public sealed record StartTicketSessionRequest(ProviderKind Provider, AgentMode? Mode, string Text, string? ProfileId, string? Model);
+public sealed record StartTicketSessionRequest(
+    ProviderKind Provider,
+    AgentMode? Mode,
+    string Text,
+    string? ProfileId,
+    string? Model,
+    ApprovalMode? ApprovalMode = null,
+    bool ConfirmFullAccess = false);
 
-public sealed record SendSessionMessageRequest(string Text, MessageDelivery? Delivery);
+public sealed record SendSessionMessageRequest(
+    string Text,
+    MessageDelivery? Delivery,
+    ApprovalMode? ApprovalMode = null,
+    bool ConfirmFullAccess = false);
 
 public sealed record ResolveApprovalRequest(ApprovalDecision Decision, ApprovalScope? Scope);
 
@@ -23,6 +34,8 @@ public sealed class SessionsModule : IAppModule
         services.TryAddSingleton(new SessionOptions());
         services.AddSingleton<IHookPolicy, HookPolicy>();
         services.AddSingleton<PermissionRules>();
+        services.AddSingleton<ApprovalPreferences>();
+        services.AddSingleton<IApprovalPreferences>(sp => sp.GetRequiredService<ApprovalPreferences>());
         services.AddSingleton<WorkspaceLeases>();
         services.AddSingleton<IWorkspaceLeases>(sp => sp.GetRequiredService<WorkspaceLeases>());
         services.AddSingleton<SessionManager>();
@@ -37,7 +50,11 @@ public sealed class SessionsModule : IAppModule
             Results.Ok(await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false)));
         ticket.MapPost("", (string ticketId, StartTicketSessionRequest body, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.StartAsync(new StartSessionRequest(ticketId, body.Provider, body.Mode ?? AgentMode.Ask, body.Text, body.ProfileId,
-                body.Model), ct)));
+                body.Model)
+            {
+                ApprovalMode = body.ApprovalMode,
+                ConfirmFullAccess = body.ConfirmFullAccess,
+            }, ct)));
 
         var session = api.MapGroup("/sessions/{sessionId}");
         session.MapGet("", async (string sessionId, SessionManager sessions, CancellationToken ct) =>
@@ -45,7 +62,17 @@ public sealed class SessionsModule : IAppModule
         session.MapGet("/events", async (string sessionId, long? afterSeq, SessionManager sessions, CancellationToken ct) =>
             await sessions.ReplayAsync(sessionId, afterSeq ?? 0, ct).ConfigureAwait(false) is { } replay ? Results.Ok(replay) : NotFound());
         session.MapPost("/messages", (string sessionId, SendSessionMessageRequest body, SessionManager sessions, CancellationToken ct) =>
-            Run(() => sessions.SendAsync(sessionId, body.Text, body.Delivery ?? MessageDelivery.Queue, ct)));
+            Run(async () =>
+            {
+                if (body.ApprovalMode is { } nextApproval)
+                {
+                    await sessions.SetApprovalModeAsync(sessionId, nextApproval, body.ConfirmFullAccess, ct).ConfigureAwait(false);
+                }
+
+                return await sessions.SendAsync(sessionId, body.Text, body.Delivery ?? MessageDelivery.Queue, ct).ConfigureAwait(false);
+            }));
+        session.MapPatch("/approval-mode", (string sessionId, UpdateApprovalModeRequest body, SessionManager sessions, CancellationToken ct) =>
+            Run(() => sessions.SetApprovalModeAsync(sessionId, body.ApprovalMode, body.ConfirmFullAccess, ct)));
         session.MapPost("/interrupt", async (string sessionId, SessionManager sessions, CancellationToken ct) =>
         {
             try
@@ -82,6 +109,25 @@ public sealed class SessionsModule : IAppModule
                     error = "Rule not found.",
                     code = "not_found",
                 }, statusCode: StatusCodes.Status404NotFound));
+
+        // D15 per-project default approval levels per provider.
+        var approvals = api.MapGroup("/projects/{projectId}/approval-modes");
+        approvals.MapGet("", async (string projectId, ApprovalPreferences store, CancellationToken ct) =>
+            Results.Ok(await store.ListAsync(projectId, ct).ConfigureAwait(false)));
+        approvals.MapPut("/{provider}", (string projectId, string provider, UpdateApprovalModeRequest body, ApprovalPreferences store,
+            CancellationToken ct) =>
+        {
+            if (!ApprovalPreferences.TryParseProvider(provider, out var kind))
+            {
+                return Task.FromResult(Results.Json(new
+                {
+                    error = "Provider not found.",
+                    code = "not_found",
+                }, statusCode: StatusCodes.Status404NotFound));
+            }
+
+            return Run(() => store.SetAsync(projectId, kind, body.ApprovalMode, body.ConfirmFullAccess, ct));
+        });
     }
 
     private static async Task<IResult> Run<T>(Func<Task<T>> action)
@@ -101,7 +147,7 @@ public sealed class SessionsModule : IAppModule
         var status = ex.Code switch
         {
             "not_found" => StatusCodes.Status404NotFound,
-            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" => StatusCodes.Status409Conflict,
+            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "full_access_confirmation_required" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
         return Results.Json(new
