@@ -1,0 +1,121 @@
+import {
+  CheckCircle2,
+  FastForward,
+  GitCommitHorizontal,
+  Play,
+  RotateCcw,
+  Send,
+  Upload,
+  type LucideIcon,
+} from 'lucide-react'
+import type { Column, Delivery, Substate, Workflow, WorkflowAction } from '../../lib/workflow'
+
+export type PrimaryActionId = 'start' | 'confirmAc' | 'approve' | 'answer' | 'continue' | 'runTests' | 'retry' | 'commit' | 'push'
+
+export interface PrimaryAction {
+  id: PrimaryActionId
+  label: string
+  icon: LucideIcon
+}
+
+const ACTIONS: Record<PrimaryActionId, PrimaryAction> = {
+  start: { id: 'start', label: 'Start', icon: Play },
+  confirmAc: { id: 'confirmAc', label: 'Confirm AC', icon: CheckCircle2 },
+  approve: { id: 'approve', label: 'Approve', icon: CheckCircle2 },
+  answer: { id: 'answer', label: 'Answer', icon: Send },
+  continue: { id: 'continue', label: 'Continue', icon: FastForward },
+  runTests: { id: 'runTests', label: 'Run tests', icon: Play },
+  retry: { id: 'retry', label: 'Retry', icon: RotateCcw },
+  commit: { id: 'commit', label: 'Commit', icon: GitCommitHorizontal },
+  push: { id: 'push', label: 'Push', icon: Upload },
+}
+
+interface Input {
+  column: Column
+  substate: Substate
+  workflow: Workflow | null
+  delivery: Delivery | null
+  /** Backlog only: the Start form is already visible, so the header does not repeat Start. */
+  startFormVisible: boolean
+}
+
+/**
+ * The ONE contextual primary action of the sticky ticket header (plan §5).
+ * Done never offers "Commit 0 files": Commit needs uncommitted files, Push needs commits ahead.
+ */
+export function resolvePrimaryAction({ column, substate, workflow, delivery, startFormVisible }: Input): PrimaryAction | null {
+  const can = (a: WorkflowAction) => !!workflow?.allowedActions.includes(a)
+
+  if (column === 'backlog') {
+    return startFormVisible ? null : ACTIONS.start
+  }
+
+  if (substate === 'awaitingUser') {
+    if (can('confirmAc')) {
+      return ACTIONS.confirmAc
+    }
+
+    if (can('approveImplementation')) {
+      return ACTIONS.approve
+    }
+
+    if (can('answer')) {
+      return ACTIONS.answer
+    }
+
+    if (can('continue')) {
+      return ACTIONS.continue
+    }
+
+    if (can('runTests')) {
+      return ACTIONS.runTests
+    }
+
+    return null
+  }
+
+  if ((substate === 'blocked' || substate === 'interrupted') && can('retry')) {
+    return ACTIONS.retry
+  }
+
+  if (column === 'testing' && can('runTests')) {
+    return ACTIONS.runTests
+  }
+
+  if (column === 'done' && delivery && !delivery.stepRunning) {
+    if (delivery.files.length > 0) {
+      return ACTIONS.commit
+    }
+
+    if (delivery.commitsToPush > 0 && !delivery.pushProblem && delivery.pushCommand !== null) {
+      return ACTIONS.push
+    }
+  }
+
+  return null
+}
+
+/** Submits a form rendered in the Overview (AC confirmation, review answers); focuses the first empty answer instead. */
+export function submitOverviewForm(formId: string) {
+  const form = document.getElementById(formId) as HTMLFormElement | null
+
+  if (!form) {
+    return
+  }
+
+  const empty = Array.from(form.querySelectorAll<HTMLTextAreaElement>('textarea[id^="answer-"]')).find((el) => !el.value.trim())
+
+  if (empty) {
+    empty.focus()
+    return
+  }
+
+  form.requestSubmit()
+}
+
+/** Scrolls to the Git delivery card and focuses the commit message. */
+export function focusGitDelivery() {
+  const card = document.getElementById('git-delivery')
+  card?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+  card?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
+}

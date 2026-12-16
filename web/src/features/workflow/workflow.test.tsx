@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderStatus } from '../../lib/providers'
-import type { Workflow } from '../../lib/workflow'
+import type { Delivery, Workflow } from '../../lib/workflow'
 import { Board } from '../board/Board'
+import { resolvePrimaryAction } from './primaryAction'
+import { StepProgressBar } from './StepProgressBar'
 import { WorkflowPanel } from './WorkflowPanel'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -54,6 +56,22 @@ const startPreview = (problems: string[] = []) => ({
   problems,
 })
 
+const delivery = (over: Partial<Delivery> = {}): Delivery => ({
+  status: 'uncommitted',
+  workspacePath: 'C:/wt/PROJ-1',
+  branch: 'PROJ-1-sign-in',
+  files: [],
+  upstream: null,
+  commitsToPush: 0,
+  pushCommand: 'git push -u origin PROJ-1-sign-in',
+  secretWarnings: [],
+  pushProblem: null,
+  stepRunning: false,
+  commitMessage: 'PROJ-1: Sign in',
+  prDescription: '## PROJ-1',
+  ...over,
+})
+
 function stub(current: () => Workflow, bodies: Record<string, unknown>, preview: () => unknown = () => startPreview()) {
   vi.stubGlobal(
     'fetch',
@@ -74,6 +92,9 @@ function stub(current: () => Workflow, bodies: Record<string, unknown>, preview:
     }),
   )
 }
+
+const startForm = () => screen.getByRole('form', { name: 'Start ticket' })
+const startButton = () => within(startForm()).getByRole('button', { name: 'Start' })
 
 describe('WorkflowPanel', () => {
   it('fetches remote branches and uses the selected base in both preview and Start', async () => {
@@ -99,7 +120,7 @@ describe('WorkflowPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Fetch branches' }))
     await screen.findByRole('option', { name: 'origin/develop' })
     fireEvent.change(screen.getByRole('combobox', { name: 'Remote base branch' }), { target: { value: 'origin/develop' } })
-    const start = screen.getByRole('button', { name: /Start ticket/ })
+    const start = startButton()
     expect(start).toBeDisabled()
     await waitFor(() => expect(start).toBeEnabled())
     expect(bodies['/api/tickets/t1/workflow/start/preview']?.baseBranch).toBe('origin/develop')
@@ -115,35 +136,40 @@ describe('WorkflowPanel', () => {
 
     expect(await screen.findByText('PROJ-1-sign-in')).toBeInTheDocument()
     expect(screen.getByText('C:/repo/.worktrees/PROJ-1-sign-in')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('button', { name: /Start ticket/ })).toBeEnabled())
+    await waitFor(() => expect(startButton()).toBeEnabled())
 
     problems = ['PROJ-2 is already working on a Local Branch in this repository.']
     fireEvent.click(screen.getByRole('radio', { name: /Branch in my checkout/ }))
 
     expect(await screen.findByText(/already working on a Local Branch/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Start ticket/ })).toBeDisabled()
+    expect(startButton()).toBeDisabled()
     expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({ workspaceMode: 'localBranch', reuseExisting: false })
   })
 
-  it('starts a ticket in a worktree with the ready agent', async () => {
+  it('starts a ticket in a worktree with the ready agent and moves Stop into the overflow menu', async () => {
     const bodies: Record<string, unknown> = {}
     let w = workflow()
     stub(() => w, bodies)
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
 
-    const start = await screen.findByRole('button', { name: /Start ticket/ })
+    await screen.findByRole('form', { name: 'Start ticket' })
     await waitFor(() => expect(screen.getByRole('combobox', { name: /Code agent/ })).toHaveValue('claudeCode'))
-    await waitFor(() => expect(start).toBeEnabled())
+    await waitFor(() => expect(startButton()).toBeEnabled())
     w = workflow({ column: 'explain', substate: 'running', branch: 'PROJ-1-sign-in', workspaceMode: 'worktree', allowedActions: ['cancel', 'changeCode', 'changeScope'] })
-    fireEvent.click(start)
+    fireEvent.click(startButton())
 
     await waitFor(() =>
       expect(bodies['/api/tickets/t1/workflow/start']).toEqual({ workspaceMode: 'worktree', reuseExisting: false, codeProvider: 'claudeCode' }),
     )
     expect(await screen.findByRole('heading', { name: 'Explain' })).toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Stop step/ })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Retry step/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Workflow progress' }).querySelector('[aria-current="step"]')).toHaveTextContent('Explain')
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    const menu = screen.getByRole('menu', { name: 'Ticket actions' })
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Cancel step' }))
+    await waitFor(() => expect(Object.keys(bodies)).toContain('/api/tickets/t1/workflow/cancel'))
   })
 
   it('lets the user edit and confirm proposed acceptance criteria', async () => {
@@ -159,7 +185,8 @@ describe('WorkflowPanel', () => {
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     expect(await screen.findByText('Needs you')).toBeInTheDocument()
-    expect(screen.getByText('Confirm the acceptance criteria to continue.')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Needs your input' })).toHaveTextContent('Confirm the acceptance criteria to continue to planning.')
+    expect(screen.getByRole('button', { name: 'Confirm AC' })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Acceptance criterion 1'), { target: { value: 'Sign in with email' } })
     fireEvent.click(screen.getByRole('button', { name: /Add criterion/ }))
     fireEvent.change(screen.getByLabelText('Acceptance criterion 2'), { target: { value: 'Wrong password shows an error' } })
@@ -167,6 +194,22 @@ describe('WorkflowPanel', () => {
     await waitFor(() =>
       expect(bodies['/api/tickets/t1/workflow/confirm-ac']).toEqual({ items: ['Sign in with email', 'Wrong password shows an error'] }),
     )
+  })
+
+  it('submits the AC form from the header Confirm AC button', async () => {
+    const bodies: Record<string, unknown> = {}
+    const w = workflow({
+      column: 'explain',
+      substate: 'awaitingUser',
+      reason: 'confirmAc',
+      acceptanceCriteria: { ticketVersion: 1, source: 'kanbanshift', status: 'proposed', items: [{ key: 'AC-1', text: 'Sign in works' }] },
+      allowedActions: ['confirmAc', 'changeCode', 'changeScope'],
+    })
+    stub(() => w, bodies)
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm AC' }))
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/confirm-ac']).toEqual({ items: ['Sign in works'] }))
   })
 
   it('asks the user the review questions and shows the finding dialogue by id', async () => {
@@ -230,12 +273,15 @@ describe('WorkflowPanel', () => {
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     expect(await screen.findByText('Code review needs your answer')).toBeInTheDocument()
-    expect(screen.getByText('Needs your answer')).toBeInTheDocument()
+    const reviewRow = screen.getByRole('button', { name: /^Code review/ })
+    expect(reviewRow).toHaveTextContent('Needs your answer')
     expect(screen.getByText('Agents disagree')).toBeInTheDocument()
+    fireEvent.click(reviewRow)
     expect(screen.getByText("Implementer: won't fix — Out of scope.")).toBeInTheDocument()
     expect(screen.getByText('Still open')).toBeInTheDocument()
 
-    const send = screen.getByRole('button', { name: /Send answers/ })
+    const form = screen.getByRole('form', { name: 'Review questions' })
+    const send = within(form).getByRole('button', { name: 'Answer' })
     fireEvent.change(screen.getByLabelText('Answer to F-3'), { target: { value: '3 attempts' } })
     expect(send).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Answer to F-1'), { target: { value: 'Accept it for now.' } })
@@ -250,7 +296,7 @@ describe('WorkflowPanel', () => {
     )
   })
 
-  it('offers retry for a blocked step and sends change requests as a new revision', async () => {
+  it('offers Retry for a blocked step and sends change requests from Advanced as a new revision', async () => {
     const bodies: Record<string, unknown> = {}
     const w = workflow({
       column: 'planReview',
@@ -283,14 +329,17 @@ describe('WorkflowPanel', () => {
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     expect(await screen.findByText('Blocked')).toBeInTheDocument()
-    expect(screen.getByText('Changes requested')).toBeInTheDocument()
+    const planRow = screen.getByRole('button', { name: /^Plan/ })
+    expect(planRow).toHaveTextContent('Changes requested')
+    fireEvent.click(planRow)
     expect(screen.getByText('AC-2 is not met')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'src/login.ts:4' })).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mark F1 resolved' }))
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/reviews/r1/findings/F1']).toEqual({ resolved: true }))
-    fireEvent.click(screen.getByRole('button', { name: /Retry step/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(Object.keys(bodies)).toContain('/api/tickets/t1/workflow/retry'))
 
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     fireEvent.change(screen.getByLabelText('What should change'), { target: { value: 'Use OAuth' } })
     fireEvent.click(screen.getByRole('button', { name: 'Change scope' }))
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/changeScope']).toEqual({ text: 'Use OAuth' }))
@@ -319,15 +368,23 @@ describe('WorkflowPanel', () => {
     stub(() => w, bodies)
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: /Edit plan/ }))
+    const planRow = await screen.findByRole('button', { name: /^Plan/ })
+    expect(planRow).toHaveTextContent('Approved')
+    fireEvent.click(planRow)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     fireEvent.change(screen.getByLabelText('Plan text'), { target: { value: '1. Add form\n2. Lock account' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save and review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/plan']).toEqual({ markdown: '1. Add form\n2. Lock account' }))
 
-    fireEvent.click(await screen.findByRole('button', { name: /Export to repo/ }))
-    expect(screen.getByRole('group', { name: 'Confirm export' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }))
+    const confirm = screen.getByRole('group', { name: 'Confirm export' })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('group', { name: 'Confirm export' })).not.toBeInTheDocument()
+
+    // "Export plan" in the overflow menu opens the same confirmation.
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export plan' }))
+    expect(screen.getByRole('group', { name: 'Confirm export' })).toBeInTheDocument()
   })
 
   it('shows test results and lets the user approve a suggested verification command', async () => {
@@ -377,6 +434,9 @@ describe('WorkflowPanel', () => {
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     expect(await screen.findByText(/No approved verification commands/)).toBeInTheDocument()
+    const testsRow = screen.getByRole('button', { name: /^Tests/ })
+    expect(testsRow).toHaveTextContent('Failed')
+    fireEvent.click(testsRow)
     const results = screen.getByRole('region', { name: 'Test results' })
     expect(results).toHaveTextContent('Failed')
     expect(results).toHaveTextContent('exit 1')
@@ -384,6 +444,75 @@ describe('WorkflowPanel', () => {
     expect(await screen.findByText('Suggested')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Approve/ }))
     await waitFor(() => expect(calls).toContain('POST /api/verification-commands/c1/approve'))
+  })
+
+  it('shows Git delivery only at Done and never offers Commit for zero files', async () => {
+    const w = workflow({
+      column: 'done',
+      substate: 'idle',
+      workspacePath: 'C:/wt/PROJ-1',
+      workspaceMode: 'worktree',
+      branch: 'PROJ-1-sign-in',
+      allowedActions: ['runTests', 'changeCode', 'changeScope'],
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => Promise.resolve(json(url.endsWith('/delivery') ? delivery({ status: 'committed', files: [], commitsToPush: 1 }) : w))),
+    )
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const card = await screen.findByRole('region', { name: 'Git delivery' })
+    await within(card).findByText('No uncommitted changes.')
+    expect(screen.queryByRole('button', { name: /^Commit/ })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Push' })).toBeInTheDocument()
+  })
+})
+
+describe('resolvePrimaryAction', () => {
+  const base = { workflow: null, delivery: null, startFormVisible: false }
+
+  it('picks one contextual action per state', () => {
+    expect(resolvePrimaryAction({ ...base, column: 'backlog', substate: 'idle' })?.label).toBe('Start')
+    expect(resolvePrimaryAction({ ...base, column: 'backlog', substate: 'idle', startFormVisible: true })).toBeNull()
+
+    const awaiting = (actions: Workflow['allowedActions']) =>
+      resolvePrimaryAction({ ...base, column: 'planReview', substate: 'awaitingUser', workflow: workflow({ allowedActions: actions }) })?.label
+    expect(awaiting(['confirmAc'])).toBe('Confirm AC')
+    expect(awaiting(['approveImplementation', 'changeScope'])).toBe('Approve')
+    expect(awaiting(['answer', 'runTests'])).toBe('Answer')
+    expect(awaiting(['continue'])).toBe('Continue')
+    expect(awaiting(['runTests', 'changeCode'])).toBe('Run tests')
+
+    const blocked = workflow({ allowedActions: ['retry'] })
+    expect(resolvePrimaryAction({ ...base, column: 'implement', substate: 'blocked', workflow: blocked })?.label).toBe('Retry')
+    expect(resolvePrimaryAction({ ...base, column: 'testing', substate: 'idle', workflow: workflow({ allowedActions: ['runTests'] }) })?.label).toBe('Run tests')
+    expect(resolvePrimaryAction({ ...base, column: 'implement', substate: 'running', workflow: workflow({ allowedActions: ['cancel'] }) })).toBeNull()
+  })
+
+  it('offers Commit only with files, Push only with commits ahead, and nothing when there is nothing to deliver', () => {
+    const done = { ...base, column: 'done' as const, substate: 'idle' as const }
+    expect(resolvePrimaryAction({ ...done, delivery: delivery({ files: [{ path: 'a.ts', kind: 'unstaged' }] }) })?.label).toBe('Commit')
+    expect(resolvePrimaryAction({ ...done, delivery: delivery({ files: [], commitsToPush: 2 }) })?.label).toBe('Push')
+    expect(resolvePrimaryAction({ ...done, delivery: delivery({ files: [], commitsToPush: 0 }) })).toBeNull()
+    expect(resolvePrimaryAction({ ...done, delivery: delivery({ files: [], commitsToPush: 2, pushProblem: 'No remote.' }) })).toBeNull()
+    expect(resolvePrimaryAction({ ...done, delivery: delivery({ files: [{ path: 'a.ts', kind: 'unstaged' }], stepRunning: true }) })).toBeNull()
+  })
+})
+
+describe('StepProgressBar', () => {
+  it('lists the seven steps and marks the current one', () => {
+    render(<StepProgressBar column="implement" substate="running" />)
+    const nav = screen.getByRole('navigation', { name: 'Workflow progress' })
+    expect(within(nav).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Explain',
+      'Plan',
+      'Plan Review',
+      'Implement',
+      'Testing',
+      'Code Review',
+      'Done',
+    ])
+    expect(nav.querySelector('[aria-current="step"]')).toHaveTextContent('Implement')
   })
 })
 
