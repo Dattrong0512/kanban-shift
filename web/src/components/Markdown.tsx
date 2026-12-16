@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { stripAnsi } from './AnsiText'
 
 /**
  * D12: Markdown from AI, Jira and tool output is untrusted. Raw HTML is dropped (never rendered), unsafe URL schemes are removed,
@@ -62,10 +63,11 @@ function urlTransform(url: string): string {
 }
 
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
+  const clean = stripAnsi(text)
   return (
     <div className={`break-words ${className ?? ''}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={urlTransform} components={components}>
-        {text}
+        {clean}
       </ReactMarkdown>
     </div>
   )
