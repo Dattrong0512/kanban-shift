@@ -323,4 +323,30 @@ public sealed class CodexReviewJiraGitTests
         Assert.Equal(1, originPreview.CommitsToPush);
         Assert.Equal("git push", originPreview.Command);
     }
+
+    [Fact]
+    public async Task F39_Failed_outgoing_secret_scan_surfaces_warning_and_blocks_silent_push()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        repo.Write("outgoing.txt", "content to scan\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "outgoing commit");
+
+        // Remove only the blob object so rev-list --count succeeds (1 commit) while git log --patch fails.
+        var blobHash = (await repo.GitAsync("rev-parse", "HEAD:outgoing.txt")).Trim();
+        var blobPath = Path.Combine(repo.Path, ".git", "objects", blobHash[..2], blobHash[2..]);
+        File.SetAttributes(blobPath, FileAttributes.Normal);
+        File.Delete(blobPath);
+
+        var git = new GitService(new SecretRedactor());
+        var preview = await git.PreviewPublishAsync(repo.Path, null);
+
+        Assert.True(preview.SecretScanFailed);
+        var warning = Assert.Single(preview.SecretWarnings);
+        Assert.StartsWith("Could not scan outgoing commits for secrets:", warning, StringComparison.Ordinal);
+
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => git.PushAsync(repo.Path, null, acknowledgeSecrets: false));
+        Assert.Equal("secret_scan_failed", ex.Code);
+        Assert.Contains("Could not scan outgoing commits for secrets:", ex.Detail, StringComparison.Ordinal);
+    }
 }
