@@ -14,9 +14,11 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\KanbanShift\KanbanShift.csproj" />
-    <!-- Fake claude.exe / codex.exe used by provider and session tests; built first, not referenced. -->
+    <!-- Fake claude.exe / codex.exe / gemini.exe / opencode.exe used by provider and session tests; built first, not referenced. -->
     <ProjectReference Include="..\FakeAgents\Claude\FakeClaude.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\FakeAgents\Codex\FakeCodex.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\FakeAgents\Gemini\FakeGemini.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\FakeAgents\OpenCode\FakeOpenCode.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <None Update="Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />

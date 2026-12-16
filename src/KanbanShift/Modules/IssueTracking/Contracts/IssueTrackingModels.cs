@@ -7,6 +7,7 @@ public enum JiraConnectionStatus
     Disconnected,
     Connecting,
     Connected,
+    ReconnectRequired,
     Error,
 }
 
