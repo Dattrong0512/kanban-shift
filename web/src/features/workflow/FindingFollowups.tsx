@@ -35,7 +35,7 @@ export function FindingFollowups({ followups, threads, answers }: Props) {
               const s = followup ? STATUS[followup.status] : { icon: XCircle, label: 'Not re-checked', tone: 'text-danger' }
               const title = thread?.finding.title ?? followup?.title ?? id
               return (
-                <li key={id} className="rounded-badge border border-border p-1.5">
+                <li key={id} className="rounded-card border border-border p-1.5">
                   <p className="flex flex-wrap items-center gap-x-2">
                     <span className={`inline-flex items-center gap-1 font-semibold ${s.tone}`}>
                       <s.icon aria-hidden="true" className="size-3.5" /> {s.label}

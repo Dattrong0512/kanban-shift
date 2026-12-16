@@ -201,7 +201,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
 
       <TicketWatch ticketId={ticket.id} realtime={realtime} />
       <section aria-label="Acceptance criteria" className="border-b border-border p-3">
-        <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Acceptance criteria ({activeAc})</h3>
+        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Acceptance criteria ({activeAc})</h3>
         {ticket.acceptanceCriteria.length === 0 ? (
           <p className="text-[13px] text-warning">No acceptance criteria found in Jira. The Explain step will propose them for you to confirm.</p>
         ) : (
@@ -225,7 +225,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
       </section>
 
       <section aria-label="Description" className="border-b border-border p-3">
-        <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Description</h3>
+        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Description</h3>
         {ticket.description.trim().length > 0 ? (
           <Markdown text={ticket.description} className="text-[13px]" />
         ) : (
@@ -235,7 +235,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
 
       {ticket.links.length > 0 && (
         <section aria-label="Related issues" className="border-b border-border p-3">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Related issues ({ticket.links.length})</h3>
+          <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Related issues ({ticket.links.length})</h3>
           <ul className="flex flex-col gap-1 text-[13px]">
             {ticket.links.map((l) => (
               <li key={`${l.relation}:${l.key}`} className="flex items-baseline gap-2">
@@ -265,7 +265,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
       <Comments ticketId={ticket.id} count={ticket.commentCount} realtime={realtime} />
 
       <section aria-label="Versions" className="p-3">
-        <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Versions</h3>
+        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Versions</h3>
         {ticket.versions.length > 1 && <CompareVersions key={ticket.version} ticket={ticket} />}
         <ol className="flex flex-col gap-1 text-[12px]">
           {ticket.versions.map((v) => (
@@ -322,7 +322,7 @@ function Comments({ ticketId, count, realtime }: { ticketId: string; count: numb
 
   return (
     <section aria-label="Comments" className="border-b border-border p-3">
-      <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Comments ({count})</h3>
+      <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Comments ({count})</h3>
       {comments === null ? (
         <button
           type="button"

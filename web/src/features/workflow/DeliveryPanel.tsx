@@ -183,7 +183,7 @@ export function DeliveryPanel({ ticketId, refreshKey, realtime = null }: Props) 
   return (
     <section aria-label="Git delivery" className="flex flex-col gap-2 border-t border-border p-3 text-[13px]">
       <header className="flex items-center gap-2">
-        <h3 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Git delivery</h3>
+        <h3 className="text-[13px] font-semibold text-muted-foreground">Git delivery</h3>
         {delivery.status && <DeliveryChip status={delivery.status} />}
         <button type="button" onClick={reload} disabled={busy !== null} aria-label="Refresh delivery status"
           className="ml-auto inline-flex size-7 items-center justify-center rounded-card hover:bg-muted disabled:opacity-50">

@@ -74,7 +74,7 @@ export function VerificationSettings({ projectId, open }: { projectId: string; o
 
   return (
     <details open={open} className="border-b border-border p-3 text-[13px]">
-      <summary className="cursor-pointer text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Verification commands</summary>
+      <summary className="cursor-pointer text-[13px] font-semibold text-muted-foreground">Verification commands</summary>
       <p className="mt-2 text-[12px] text-muted-foreground">
         KanbanShift runs the approved commands in the ticket's workspace. Suggestions from the repository do nothing until you approve them.
       </p>

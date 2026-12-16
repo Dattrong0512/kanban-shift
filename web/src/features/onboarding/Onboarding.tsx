@@ -172,7 +172,7 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
         <header className="flex items-center gap-3 border-b border-border pb-4">
           <img src="/favicon.svg" alt="" className="size-10" />
           <div>
-            <h1 id="onboarding-title" className="text-[16px] font-semibold">
+            <h1 id="onboarding-title" className="font-serif text-[22px] font-medium leading-tight">
               KanbanShift
             </h1>
             <p className="text-muted-foreground">Welcome to your AI workspace</p>

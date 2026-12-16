@@ -39,7 +39,7 @@ function message(e: unknown, fallback: string) {
 }
 
 /** Settings → Providers (M4a): detection, login state, executable override and profiles. */
-export function ProvidersSettings({ realtime = null }: { realtime?: Realtime | null }) {
+export function ProvidersSettings({ realtime = null, embedded = false }: { realtime?: Realtime | null; embedded?: boolean }) {
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
 
@@ -59,19 +59,27 @@ export function ProvidersSettings({ realtime = null }: { realtime?: Realtime | n
     setProviders((list) => (list ?? []).map((p) => (p.kind === next.kind ? next : p)))
   }
 
+  const content = (
+    <div className="flex max-w-4xl flex-col gap-4">
+      {!embedded && <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>}
+      {failure && (
+        <p role="alert" className="text-danger">
+          {failure}
+        </p>
+      )}
+      {!providers && !failure && <p className="text-muted-foreground">Loading providers…</p>}
+      {providers?.map((p) => <ProviderCard key={p.kind} provider={p} onChange={replace} onReload={load} />)}
+      <AdditionalProviders />
+    </div>
+  )
+
+  if (embedded) {
+    return content
+  }
+
   return (
     <div className="flex h-full flex-col overflow-auto">
-      <div className="flex max-w-4xl flex-col gap-4 p-4">
-        <h1 className="text-[18px] font-semibold">Settings</h1>
-        {failure && (
-          <p role="alert" className="text-danger">
-            {failure}
-          </p>
-        )}
-        {!providers && !failure && <p className="text-muted-foreground">Loading providers…</p>}
-        {providers?.map((p) => <ProviderCard key={p.kind} provider={p} onChange={replace} onReload={load} />)}
-        <AdditionalProviders />
-      </div>
+      <div className="p-6">{content}</div>
     </div>
   )
 }
@@ -127,7 +135,7 @@ function ProviderCard({ provider: p, onChange, onReload }: { provider: ProviderS
           <p>
             Not detected.{' '}
             <span className="text-muted-foreground">
-              Install with <code className="rounded-badge bg-muted px-1">{p.installHint}</code> or set the executable below.
+              Install with <code className="rounded-md bg-muted px-1">{p.installHint}</code> or set the executable below.
             </span>
           </p>
         ) : (
@@ -182,7 +190,7 @@ function ProviderCard({ provider: p, onChange, onReload }: { provider: ProviderS
               <LogIn aria-hidden="true" className="size-4" /> Sign in
             </button>
             <span className="text-muted-foreground">
-              or run <code className="rounded-badge bg-muted px-1">{p.loginCommand}</code>
+              or run <code className="rounded-md bg-muted px-1">{p.loginCommand}</code>
             </span>
           </div>
         )}
