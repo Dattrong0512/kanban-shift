@@ -20,7 +20,6 @@ public sealed class FakeAgent : IDisposable
         ProviderKind.ClaudeCode => "claude.exe",
         ProviderKind.Codex => "codex.exe",
         ProviderKind.GeminiCli => "gemini.exe",
-        ProviderKind.OpenCode => "opencode.exe",
         _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, null),
     });
 
@@ -31,7 +30,6 @@ public sealed class FakeAgent : IDisposable
             ProviderKind.ClaudeCode => "Claude",
             ProviderKind.Codex => "Codex",
             ProviderKind.GeminiCli => "Gemini",
-            ProviderKind.OpenCode => "OpenCode",
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
         };
         var config = AppContext.BaseDirectory.Contains(@"\Release\", StringComparison.OrdinalIgnoreCase) ? "Release" : "Debug";

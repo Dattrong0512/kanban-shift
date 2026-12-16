@@ -10,18 +10,17 @@ using static KanbanShift.Tests.IssueTrackingTests;
 
 namespace KanbanShift.Tests;
 
-/// <summary>M11 integration tests with FakeGemini and FakeOpenCode: streaming, policy denials, read-only refusal, cancel, resume, isolation and MCP.</summary>
+/// <summary>M11 integration tests with FakeGemini: streaming, policy denials, read-only refusal, cancel, resume, isolation and MCP.</summary>
 public sealed class HeadlessProvidersTest
 {
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
-    private sealed record Env(Ctx Ctx, GitTestRepo Repo, FakeAgent Gemini, FakeAgent OpenCode, string ProjectId, string[] Tickets) : IAsyncDisposable
+    private sealed record Env(Ctx Ctx, GitTestRepo Repo, FakeAgent Gemini, string ProjectId, string[] Tickets) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
             await Ctx.DisposeAsync();
             Gemini.Dispose();
-            OpenCode.Dispose();
             Repo.Dispose();
         }
     }
@@ -45,7 +44,6 @@ public sealed class HeadlessProvidersTest
         var ctx = new Ctx(f, fake, cookie, csrf);
         var repo = await GitTestRepo.CreateAsync();
         var gemini = FakeAgent.Create(ProviderKind.GeminiCli);
-        var openCode = FakeAgent.Create(ProviderKind.OpenCode);
 
         var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new
         {
@@ -70,13 +68,9 @@ public sealed class HeadlessProvidersTest
             {
                 path = gemini.Exe,
             });
-            await ctx.JsonAsync(HttpMethod.Put, "/api/providers/additional/openCode/path", new
-            {
-                path = openCode.Exe,
-            });
         }
 
-        return new Env(ctx, repo, gemini, openCode, projectId, ticketIds);
+        return new Env(ctx, repo, gemini, projectId, ticketIds);
     }
 
     private static Task<JsonElement> StartAsync(Env env, string provider, string text, string mode = "ask", int ticket = 0,
@@ -119,67 +113,63 @@ public sealed class HeadlessProvidersTest
         throw new TimeoutException($"Session {sessionId} never reached: {what}. Last: {detail.GetRawText()}");
     }
 
-    [Theory]
-    [InlineData("geminiCli")]
-    [InlineData("openCode")]
-    public async Task Unverified_or_write_mode_or_workflow_steps_are_blocked(string provider)
+    [Fact]
+    public async Task Unverified_or_write_mode_or_workflow_steps_are_blocked()
     {
+        const string Provider = "geminiCli";
         await using var env = await SetupAsync(registerPaths: false);
 
         // Before probing, the CLI is blocked fail-closed.
-        var blocked = await StartAsync(env, provider, "Hello", expected: HttpStatusCode.BadRequest);
+        var blocked = await StartAsync(env, Provider, "Hello", expected: HttpStatusCode.BadRequest);
         Assert.Equal("provider_blocked", blocked.GetProperty("code").GetString());
 
         // A fake missing required flags stays blocked even after path configuration.
-        var fake = provider == "geminiCli" ? env.Gemini : env.OpenCode;
-        fake.SetState(new
+        env.Gemini.SetState(new
         {
-            help = provider == "geminiCli" ? "--prompt --output-format stream-json" : "--format json --agent",
+            help = "--prompt --output-format stream-json",
         });
-        var badCheck = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/providers/additional/{provider}/path", new
+        var badCheck = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/providers/additional/{Provider}/path", new
         {
-            path = fake.Exe,
+            path = env.Gemini.Exe,
         });
         Assert.False(badCheck.GetProperty("readyForAsk").GetBoolean());
         Assert.Contains("read-only", badCheck.GetProperty("blockedReason").GetString(), StringComparison.Ordinal);
-        var stillBlocked = await StartAsync(env, provider, "Hello", expected: HttpStatusCode.BadRequest);
+        var stillBlocked = await StartAsync(env, Provider, "Hello", expected: HttpStatusCode.BadRequest);
         Assert.Equal("provider_blocked", stillBlocked.GetProperty("code").GetString());
 
         // Restore full flags: Ask becomes ready, Write and Workflow remain blocked (no host approval).
-        fake.SetState(new
+        env.Gemini.SetState(new
         {
-            version = provider == "geminiCli" ? "0.73.0" : "1.19.6",
+            version = "0.73.0",
         });
-        var ready = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/providers/additional/{provider}/path", new
+        var ready = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/providers/additional/{Provider}/path", new
         {
-            path = fake.Exe,
+            path = env.Gemini.Exe,
         });
         Assert.True(ready.GetProperty("readyForAsk").GetBoolean());
         Assert.Equal(AgentCapabilities.NoHostApproval, ready.GetProperty("writeBlockedReason").GetString());
 
-        var writeBlocked = await StartAsync(env, provider, "Edit files", mode: "write", expected: HttpStatusCode.BadRequest);
+        var writeBlocked = await StartAsync(env, Provider, "Edit files", mode: "write", expected: HttpStatusCode.BadRequest);
         Assert.Equal("provider_blocked", writeBlocked.GetProperty("code").GetString());
         Assert.Contains("host approval", writeBlocked.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
 
         var workflowBlocked = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
         {
             workspaceMode = "worktree",
-            codeProvider = provider,
+            codeProvider = Provider,
         }, HttpStatusCode.Conflict);
         Assert.Equal("provider_blocked", workflowBlocked.GetProperty("code").GetString());
 
-        // D5: no in-app login endpoint exists for Gemini CLI or OpenCode.
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{provider}/login", expected: HttpStatusCode.NotFound);
+        // D5: no in-app login endpoint exists for Gemini CLI.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{Provider}/login", expected: HttpStatusCode.NotFound);
     }
 
-    [Theory]
-    [InlineData("geminiCli")]
-    [InlineData("openCode")]
-    public async Task Full_lifecycle_streams_blocks_policy_denials_refuses_writes_isolates_mcp_cancels_and_resumes(string provider)
+    [Fact]
+    public async Task Full_lifecycle_streams_blocks_policy_denials_refuses_writes_isolates_mcp_cancels_and_resumes()
     {
+        const string Provider = "geminiCli";
         await using var env = await SetupAsync();
-        var isGemini = provider == "geminiCli";
-        var fake = isGemini ? env.Gemini : env.OpenCode;
+        var fake = env.Gemini;
         var paths = env.Ctx.F.App.Services.GetRequiredService<AppPaths>();
         string[] scrubbedKeys = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
         var previousEnv = scrubbedKeys.ToDictionary(k => k, Environment.GetEnvironmentVariable);
@@ -191,7 +181,7 @@ public sealed class HeadlessProvidersTest
             Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "sk-anthropic-never-pass");
 
             // 1. Start -> stream -> tool call.
-            var started = await StartAsync(env, provider, "[tool] Explain the ticket");
+            var started = await StartAsync(env, Provider, "[tool] Explain the ticket");
             var id = started.GetProperty("id").GetString()!;
             Assert.Equal("none", started.GetProperty("steering").GetString());
             var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "first reply");
@@ -217,25 +207,12 @@ public sealed class HeadlessProvidersTest
             Assert.DoesNotContain("OPENAI_API_KEY", envNames);
             Assert.DoesNotContain("ANTHROPIC_API_KEY", envNames);
 
-            string privateConfigPath;
-            if (isGemini)
-            {
-                Assert.Equal(Path.Combine(paths.Providers, "gemini"), firstSpawn["geminiHome"]!.GetValue<string>());
-                Assert.Equal(["kanbanshift"], firstSpawn["geminiMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
-                Assert.Contains("--approval-mode", argv);
-                Assert.Contains("plan", argv);
-                Assert.Contains("--allowed-mcp-server-names", argv);
-                privateConfigPath = firstSpawn["geminiSettingsPath"]!.GetValue<string>();
-            }
-            else
-            {
-                Assert.Equal(Path.Combine(paths.Providers, "opencode", "config"), firstSpawn["xdgConfigHome"]!.GetValue<string>());
-                Assert.Equal(Path.Combine(paths.Providers, "opencode", "data"), firstSpawn["xdgDataHome"]!.GetValue<string>());
-                Assert.Equal("true", firstSpawn["opencodeDisableProjectConfig"]!.GetValue<string>());
-                Assert.Equal(["kanbanshift"], firstSpawn["opencodeMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
-                Assert.Contains("--pure", argv);
-                privateConfigPath = firstSpawn["opencodeConfigPath"]!.GetValue<string>();
-            }
+            Assert.Equal(Path.Combine(paths.Providers, "gemini"), firstSpawn["geminiHome"]!.GetValue<string>());
+            Assert.Equal(["kanbanshift"], firstSpawn["geminiMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
+            Assert.Contains("--approval-mode", argv);
+            Assert.Contains("plan", argv);
+            Assert.Contains("--allowed-mcp-server-names", argv);
+            var privateConfigPath = firstSpawn["geminiSettingsPath"]!.GetValue<string>();
 
             Assert.True(File.Exists(privateConfigPath));
 
@@ -303,7 +280,7 @@ public sealed class HeadlessProvidersTest
             detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(m => m.Contains("Echo: Resume check", StringComparison.Ordinal)),
                 "resumed turn");
             var resumeArgs = fake.Log()[^1]["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
-            Assert.Contains(isGemini ? "--resume" : "--session", resumeArgs);
+            Assert.Contains("--resume", resumeArgs);
         }
         finally
         {
@@ -314,15 +291,14 @@ public sealed class HeadlessProvidersTest
         }
     }
 
-    [Theory]
-    [InlineData("geminiCli")]
-    [InlineData("openCode")]
-    public async Task Rate_limit_and_auth_expired_stop_sessions_and_subscription_limit_queues_second_session(string provider)
+    [Fact]
+    public async Task Rate_limit_and_auth_expired_stop_sessions_and_subscription_limit_queues_second_session()
     {
+        const string Provider = "geminiCli";
         await using var env = await SetupAsync(tickets: 2);
 
         // [quota] reports usage and completes cleanly.
-        var quotaId = (await StartAsync(env, provider, "Check usage [quota]", ticket: 0)).GetProperty("id").GetString()!;
+        var quotaId = (await StartAsync(env, Provider, "Check usage [quota]", ticket: 0)).GetProperty("id").GetString()!;
         var detail = await WaitAsync(env, quotaId, d => Status(d) == "idle" && Assistant(d).Any(), "quota reply");
         Assert.Equal(JsonValueKind.Object, detail.GetProperty("session").GetProperty("usage").ValueKind);
 
@@ -342,7 +318,7 @@ public sealed class HeadlessProvidersTest
         Assert.False(string.IsNullOrWhiteSpace(rateTurn.GetProperty("data").GetProperty("message").GetString()));
 
         // [auth-expired] stops with auth_expired, directs terminal re-auth inside the isolated home, and emits a single error payload.
-        var authId = (await StartAsync(env, provider, "Check auth [auth-expired]", ticket: 1)).GetProperty("id").GetString()!;
+        var authId = (await StartAsync(env, Provider, "Check auth [auth-expired]", ticket: 1)).GetProperty("id").GetString()!;
         detail = await WaitAsync(env, authId, d => Status(d) == "failed", "auth failure");
         Assert.Equal("auth_expired", detail.GetProperty("session").GetProperty("statusCode").GetString());
         var authDetail = detail.GetProperty("session").GetProperty("statusDetail").GetString()!;
@@ -357,9 +333,9 @@ public sealed class HeadlessProvidersTest
         Assert.False(string.IsNullOrWhiteSpace(authTurn.GetProperty("data").GetProperty("message").GetString()));
 
         // D5: at most 1 concurrent subscription session per provider.
-        var first = (await StartAsync(env, provider, "[slow] hold slot", ticket: 0)).GetProperty("id").GetString()!;
+        var first = (await StartAsync(env, Provider, "[slow] hold slot", ticket: 0)).GetProperty("id").GetString()!;
         await WaitAsync(env, first, d => Status(d) == "running", "first running");
-        var second = await StartAsync(env, provider, "waiting turn", ticket: 1);
+        var second = await StartAsync(env, Provider, "waiting turn", ticket: 1);
         Assert.Equal("queued", second.GetProperty("status").GetString());
         Assert.Equal(SessionQueueCodes.SubscriptionLimit, second.GetProperty("statusCode").GetString());
 
@@ -380,7 +356,7 @@ public sealed class HeadlessProvidersTest
             })
             .Build();
         var kinds = new List<string>();
-        var openCodeSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var geminiSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var checkSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var checking = false;
         hub.On<JsonElement[]>("events", batch =>
@@ -396,12 +372,12 @@ public sealed class HeadlessProvidersTest
                     }
 
                     kinds.Add(kind);
-                    if (kind == "openCode")
+                    if (kind == "geminiCli")
                     {
-                        openCodeSeen.TrySetResult();
+                        geminiSeen.TrySetResult();
                     }
 
-                    if (checking && kinds.Contains("geminiCli") && kinds.Count(k => k == "openCode") >= 2)
+                    if (checking && kinds.Count(k => k == "geminiCli") >= 2)
                     {
                         checkSeen.TrySetResult();
                     }
@@ -410,11 +386,11 @@ public sealed class HeadlessProvidersTest
         });
         await hub.StartAsync(TestContext.Current.CancellationToken);
 
-        await env.Ctx.JsonAsync(HttpMethod.Put, "/api/providers/additional/openCode/path", new
+        await env.Ctx.JsonAsync(HttpMethod.Put, "/api/providers/additional/geminiCli/path", new
         {
-            path = env.OpenCode.Exe,
+            path = env.Gemini.Exe,
         });
-        await openCodeSeen.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
+        await geminiSeen.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
 
         lock (kinds)
         {
@@ -425,29 +401,26 @@ public sealed class HeadlessProvidersTest
         await checkSeen.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
     }
 
-    [Theory]
-    [InlineData("geminiCli")]
-    [InlineData("openCode")]
-    public async Task Auth_expired_and_concurrent_stop_never_hang_or_leak_private_files(string provider)
+    [Fact]
+    public async Task Auth_expired_and_concurrent_stop_never_hang_or_leak_private_files()
     {
+        const string Provider = "geminiCli";
         await using var env = await SetupAsync(tickets: 1);
-        var isGemini = provider == "geminiCli";
-        var fake = isGemini ? env.Gemini : env.OpenCode;
-        var configKey = isGemini ? "geminiSettingsPath" : "opencodeConfigPath";
+        var fake = env.Gemini;
         var seenConfigs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Rapid auth_expired / rate_limited failures exercise DisposeAsync racing ReadTurnAsync process exit.
         string[] directives = ["[auth-expired]", "[rate-limited]", "[auth-expired]", "[rate-limited]", "[auth-expired]"];
         for (var i = 0; i < directives.Length; i++)
         {
-            var id = (await StartAsync(env, provider, $"Race check {i} {directives[i]}")).GetProperty("id").GetString()!;
+            var id = (await StartAsync(env, Provider, $"Race check {i} {directives[i]}")).GetProperty("id").GetString()!;
             var detail = await WaitAsync(env, id, d => Status(d) == "failed", $"rapid failure {i}");
             var expectedCode = directives[i] == "[auth-expired]" ? "auth_expired" : "rate_limited";
             Assert.Equal(expectedCode, detail.GetProperty("session").GetProperty("statusCode").GetString());
         }
 
         // Concurrent interrupt and stop during an active slow turn must also finish cleanly without hanging.
-        var slowId = (await StartAsync(env, provider, "[slow] concurrent stop race")).GetProperty("id").GetString()!;
+        var slowId = (await StartAsync(env, Provider, "[slow] concurrent stop race")).GetProperty("id").GetString()!;
         await WaitAsync(env, slowId, d => Status(d) == "running", "slow session running");
         var interruptTask = env.Ctx.SendAsync(HttpMethod.Post, $"/api/sessions/{slowId}/interrupt");
         var stopTask = env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{slowId}/stop");
@@ -456,7 +429,7 @@ public sealed class HeadlessProvidersTest
         await WaitAsync(env, slowId, d => Status(d) == "cancelled", "concurrent stop cancelled");
 
         // Follow-up session confirms neither the ticket lock nor the subscription slot leaked.
-        var followUp = (await StartAsync(env, provider, "Still usable")).GetProperty("id").GetString()!;
+        var followUp = (await StartAsync(env, Provider, "Still usable")).GetProperty("id").GetString()!;
         var okDetail = await WaitAsync(env, followUp, d => Status(d) == "idle" && Assistant(d).Any(), "follow-up after races");
         Assert.Contains(Assistant(okDetail), m => m.Contains("Echo: Still usable", StringComparison.Ordinal));
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{followUp}/stop");
@@ -464,7 +437,7 @@ public sealed class HeadlessProvidersTest
 
         foreach (var entry in fake.Log())
         {
-            if (entry[configKey]?.GetValue<string>() is { Length: > 0 } path)
+            if (entry["geminiSettingsPath"]?.GetValue<string>() is { Length: > 0 } path)
             {
                 seenConfigs.Add(path);
             }

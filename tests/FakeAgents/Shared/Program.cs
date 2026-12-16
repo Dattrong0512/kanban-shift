@@ -10,7 +10,6 @@ internal static class Program
         {
             "codex" => await FakeCodex.RunAsync(args).ConfigureAwait(false),
             "gemini" => await FakeGemini.RunAsync(args).ConfigureAwait(false),
-            "opencode" => await FakeOpenCode.RunAsync(args).ConfigureAwait(false),
             _ => await FakeClaude.RunAsync(args).ConfigureAwait(false),
         };
     }

@@ -280,7 +280,7 @@ internal sealed partial class ProviderService(
 
     public async Task MarkAuthExpiredAsync(ProviderKind kind, string detail, CancellationToken ct = default)
     {
-        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        if (kind == ProviderKind.GeminiCli)
         {
             // Headless subscriptions have no stored profile. The session records the failure.
             return;
@@ -305,7 +305,7 @@ internal sealed partial class ProviderService(
 
     public async Task ReportQuotaAsync(ProviderKind kind, ProviderQuotaDto quota, CancellationToken ct = default)
     {
-        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        if (kind == ProviderKind.GeminiCli)
         {
             return;
         }
@@ -512,7 +512,7 @@ internal sealed partial class ProviderService(
 
     public async Task<ResolvedProfile> ResolveAsync(ProviderKind kind, string? profileId, CancellationToken ct = default)
     {
-        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        if (kind == ProviderKind.GeminiCli)
         {
             return additional.Resolve(kind, profileId);
         }

@@ -404,7 +404,7 @@ function AdditionalProviders() {
   return (
     <section aria-label="Additional CLI checks" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[14px] font-semibold">Gemini CLI and OpenCode</h2>
+        <h2 className="text-[14px] font-semibold">Gemini CLI</h2>
         <button type="button" className={secondaryButton + ' ml-auto'} disabled={checking} onClick={() => void check()}>
           {checking ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-4" />}
           {checking ? 'Checking…' : 'Check additional CLIs'}
