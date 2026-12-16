@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure.Credentials;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Sqlite;
@@ -542,5 +543,52 @@ public sealed class CodexReviewSessionSecurityTests
 
         Assert.Equal(1, proxy.Revoke("sess-f38"));
         Assert.Contains(grant.BearerToken, redactor.Redact("token=" + grant.BearerToken), StringComparison.Ordinal);
+    }
+
+    // ================================================================ F-29
+
+    [Fact]
+    public async Task F29_concurrent_multipart_credential_writes_and_reads_never_return_torn_data()
+    {
+        var store = new CredentialStore("KanbanShift-Test-F29-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var payloadA = JsonSerializer.Serialize(new { gen = "A", body = new string('A', 6000) });
+            var payloadB = JsonSerializer.Serialize(new { gen = "B", body = new string('B', 7500) });
+            store.Write("oauth", "conn1", payloadA);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var writer = Task.Run(() =>
+            {
+                for (var i = 0; i < 25; i++)
+                {
+                    store.Write("oauth", "conn1", (i % 2 == 0) ? payloadB : payloadA);
+                }
+            }, cts.Token);
+
+            var readers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+            {
+                while (!writer.IsCompleted)
+                {
+                    var value = store.Read("oauth", "conn1");
+                    Assert.NotNull(value);
+                    Assert.True(value == payloadA || value == payloadB, $"Observed torn multipart credential (len={value.Length}).");
+                }
+            }, cts.Token)).ToArray();
+
+            await Task.WhenAll([writer, .. readers]);
+
+            // Old generation parts must have been cleaned up: only main target + active generation parts remain.
+            var targets = store.ListTargets();
+            Assert.All(targets, t => Assert.StartsWith(store.Target("oauth", "conn1"), t, StringComparison.Ordinal));
+            Assert.True(targets.Count <= 4, $"Expected at most 4 targets (1 marker + <=3 parts), found {targets.Count}: {string.Join(", ", targets)}");
+
+            Assert.True(store.Delete("oauth", "conn1"));
+            Assert.Empty(store.ListTargets());
+        }
+        finally
+        {
+            store.DeleteAll();
+        }
     }
 }
