@@ -298,11 +298,11 @@ public class SecurityTests
         await hub.StartAsync();
         await f.App.Services.GetRequiredService<EventStore>().PublishAsync(EventEnvelope.Create("TestPing", new
         {
-            hello = "đăng nhập"
+            hello = "hello — signalr"
         }));
         var batch = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var ping = batch.First(e => e.GetProperty("type").GetString() == "TestPing");
-        Assert.Equal("đăng nhập", ping.GetProperty("payload").GetProperty("hello").GetString());
+        Assert.Equal("hello — signalr", ping.GetProperty("payload").GetProperty("hello").GetString());
     }
 
     [Fact]
