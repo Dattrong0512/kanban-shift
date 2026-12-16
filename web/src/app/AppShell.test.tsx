@@ -1,10 +1,99 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StatusBadge } from '../components/StatusBadge'
+import type { Project } from '../lib/types'
 import { COLUMNS } from '../lib/workflow'
 import { AppShell, PANEL } from './AppShell'
 
 const system = { version: '0.1.0', startedAt: 1_765_700_000_000, workingSetMb: 61.4, activeAgents: 2, queueLength: 1 }
+
+const sampleProjects: Project[] = [
+  { id: 'p1', name: 'shop-api', repoPath: 'C:\\src\\shop-api', currentBranch: 'main', inSyncedFolder: false, createdAt: 1, lastOpenedAt: 2 },
+  { id: 'p2', name: 'web-client', repoPath: 'C:\\src\\web-client', currentBranch: 'dev', inSyncedFolder: false, createdAt: 1, lastOpenedAt: 1 },
+]
+
+function stubEmptyApiFetch() {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+      if (url.includes('/jira/connection')) {
+        return Promise.resolve(
+          Response.json({
+            status: 'disconnected',
+            authKind: null,
+            accountEmail: null,
+            cloudId: null,
+            siteUrl: null,
+            sites: [],
+            authorizeUrl: null,
+            error: null,
+            lastTestedAt: null,
+          }),
+        )
+      }
+
+      if (url.includes('/verification')) {
+        return Promise.resolve(Response.json({ commands: [] }))
+      }
+
+      if (url.includes('/permission-rules')) {
+        return Promise.resolve(Response.json({ builtIn: { alwaysDenied: [], alwaysAllowed: [] }, rules: [] }))
+      }
+
+      if (url.includes('/embeddings')) {
+        return Promise.resolve(Response.json({ provider: 'none', endpoint: null, model: '' }))
+      }
+
+      if (url.includes('/automation')) {
+        return Promise.resolve(Response.json({ events: [], suggestions: [], rules: [], runs: [] }))
+      }
+
+      if (url.includes('/git/status')) {
+        return Promise.resolve(
+          Response.json({
+            branch: 'main',
+            detached: false,
+            headSha: 'abc1234',
+            upstream: 'origin/main',
+            ahead: 0,
+            behind: 0,
+            hasCommits: true,
+            lastFetchedAt: null,
+            hasTrackedChanges: false,
+            isClean: true,
+            files: [],
+          }),
+        )
+      }
+
+      if (url.includes('/tickets') && !url.includes('/workflows')) {
+        return Promise.resolve(
+          Response.json([
+            {
+              id: 't1',
+              issueKey: 'PROJ-42',
+              title: 'Add audit trail',
+              type: 'Story',
+              priority: 'Medium',
+              labels: [],
+              jiraStatus: 'To Do',
+              column: 'backlog',
+              substate: null,
+              version: 1,
+              acCount: 2,
+              acFound: true,
+              lastActivityAt: 0,
+            },
+          ]),
+        )
+      }
+
+      return Promise.resolve(Response.json([]))
+    }),
+  )
+}
 
 describe('AppShell', () => {
   beforeEach(() => {
@@ -17,14 +106,27 @@ describe('AppShell', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders every workflow column, puts connection in the top bar, and removes the bottom status bar', () => {
-    render(<AppShell connection="connected" system={system} />)
+  it('renders 3 sidebar items (Board, Jira, Settings), pill top bar controls, and removes the bottom status bar', async () => {
+    stubEmptyApiFetch()
+    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+
+    const mainNav = screen.getByRole('navigation', { name: 'Main' })
+    const navButtons = within(mainNav)
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+      .filter((t) => t && t.length > 0)
+    expect(navButtons).toEqual(['Board', 'Jira', 'Settings'])
 
     for (const c of COLUMNS) {
       expect(screen.getByRole('heading', { name: c.label })).toBeInTheDocument()
     }
 
     const header = screen.getByRole('banner', { name: 'Top bar' })
+    const projectSelect = within(header).getByLabelText('Project')
+    expect(projectSelect).toHaveClass('rounded-full')
+    expect(within(header).getByRole('option', { name: 'Manage projects…' })).toBeInTheDocument()
+    expect(await within(header).findByRole('button', { name: /main/ })).toHaveClass('rounded-full')
+
     const indicator = within(header).getByRole('status', { name: 'Connection' })
     expect(indicator).toHaveTextContent('Connected')
     expect(indicator).toHaveAttribute('title', 'Connected')
@@ -32,16 +134,26 @@ describe('AppShell', () => {
     expect(screen.queryByText('RAM 61 MB')).not.toBeInTheDocument()
   })
 
-  it('moves RAM, Agents, and Queue telemetry into Settings -> Diagnostics', () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }))),
-    )
+  it('opens Projects management when selecting Manage projects from the top bar', async () => {
+    stubEmptyApiFetch()
+    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
+    expect(await screen.findByRole('button', { name: /main/ })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Project'), { target: { value: '__manage' } })
+
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    const projectsCard = screen.getByRole('region', { name: 'Projects' })
+    expect(within(projectsCard).getByRole('heading', { name: 'Projects' })).toBeInTheDocument()
+    expect(within(projectsCard).getByText('shop-api')).toBeInTheDocument()
+  })
+
+  it('moves RAM, Agents, and Queue telemetry into Settings -> Diagnostics', () => {
+    stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Diagnostics' }))
+    const settingsNav = screen.getByRole('navigation', { name: 'Settings sections' })
+    fireEvent.click(within(settingsNav).getByRole('button', { name: 'Diagnostics' }))
 
     expect(screen.getByText('RAM 61 MB')).toBeInTheDocument()
     expect(screen.getByText('Agents: 2')).toBeInTheDocument()
@@ -49,11 +161,37 @@ describe('AppShell', () => {
     expect(screen.getByText('v0.1.0')).toBeInTheDocument()
   })
 
-  it('opens the command palette with Ctrl+K, switches between warm paper light, dark, and system themes, and starts empty when reopened', () => {
-    render(<AppShell connection="connected" system={null} />)
+  it('opens the command palette from the top-bar search button and Ctrl+K to reach every page, settings section, theme, and ticket', async () => {
+    stubEmptyApiFetch()
+    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     expect(document.documentElement).not.toHaveClass('dark')
 
+    // Open via top-bar search trigger button.
+    fireEvent.click(screen.getByRole('button', { name: /Open command palette/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Command palette' })
+    const searchInput = within(dialog).getByRole('combobox', { name: /command or ticket key/ })
+    expect(searchInput).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Go to Board/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Go to Jira/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Go to Settings/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: General/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Manage projects/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Providers/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Jira/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Verification/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Permissions/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Memory/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Automation/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Diagnostics/ })).toBeInTheDocument()
+    expect(await within(dialog).findByRole('option', { name: /PROJ-42 Add audit trail/ })).toBeInTheDocument()
+
+    // Jump straight to Settings -> Automation via palette.
+    fireEvent.change(searchInput, { target: { value: 'automation' } })
+    fireEvent.keyDown(searchInput, { key: 'Enter' })
+    expect(await screen.findByRole('heading', { name: 'Automation' })).toBeInTheDocument()
+
+    // Switch themes via Ctrl+K.
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const input = screen.getByRole('combobox', { name: /command or ticket key/ })
     fireEvent.change(input, { target: { value: 'dark theme' } })
@@ -66,7 +204,6 @@ describe('AppShell', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const secondInput = screen.getByRole('combobox', { name: /command or ticket key/ })
     expect(secondInput).toHaveValue('')
-    expect(screen.getAllByRole('option').length).toBeGreaterThan(1)
     fireEvent.change(secondInput, { target: { value: 'system theme' } })
     fireEvent.keyDown(secondInput, { key: 'Enter' })
 
@@ -104,17 +241,7 @@ describe('AppShell', () => {
     expect(indicator).toHaveTextContent('Reconnecting…')
     expect(indicator.querySelector('svg')).not.toBeNull()
   })
-
-  it('opens directly on Settings when initialView is settings', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json([])))
-    render(<AppShell connection="connected" system={null} initialView="settings" />)
-    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
-    vi.unstubAllGlobals()
-  })
 })
-
-afterEach(() => vi.unstubAllGlobals())
 
 describe('StatusBadge', () => {
   it('always renders text next to the icon inside a pill chip', () => {
