@@ -236,4 +236,47 @@ public sealed class WorkflowDeciderTests
         Assert.Equal((Column.Done, Substate.Idle, 1), (reverted.State.Column, reverted.State.Substate, reverted.State.Revision));
         Assert.False(WorkflowDecider.Decide(At(Column.Testing, Substate.Blocked), new ManualRevertCommand(), WithAc).Changed);
     }
+
+    [Theory]
+    [InlineData(Column.Explain)]
+    [InlineData(Column.Plan)]
+    [InlineData(Column.PlanReview)]
+    [InlineData(Column.Implement)]
+    [InlineData(Column.CodeReview)]
+    public void Step_output_schemas_satisfy_strict_object_required_rules(Column step)
+    {
+        var spec = StepContracts.Spec(step);
+        var root = System.Text.Json.Nodes.JsonNode.Parse(spec.Schema!)!;
+
+        static void AssertStrict(System.Text.Json.Nodes.JsonNode node)
+        {
+            if (node is not System.Text.Json.Nodes.JsonObject obj)
+            {
+                return;
+            }
+
+            if (obj["properties"] is System.Text.Json.Nodes.JsonObject props)
+            {
+                Assert.True(obj["additionalProperties"]?.GetValue<bool>() == false);
+                var required = (obj["required"] as System.Text.Json.Nodes.JsonArray ?? [])
+                    .Select(r => r?.GetValue<string>())
+                    .ToHashSet(StringComparer.Ordinal);
+                foreach (var (key, child) in props)
+                {
+                    Assert.Contains(key, required);
+                    if (child is not null)
+                    {
+                        AssertStrict(child);
+                    }
+                }
+            }
+
+            if (obj["items"] is { } items)
+            {
+                AssertStrict(items);
+            }
+        }
+
+        AssertStrict(root);
+    }
 }
