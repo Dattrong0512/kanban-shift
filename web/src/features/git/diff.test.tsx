@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { DiffView, parsePatch, toSplit } from './DiffView'
 
-const patch = ['diff --git a/a.txt b/a.txt', 'index 1..2 100644', '--- a/a.txt', '+++ b/a.txt', '@@ -1,3 +1,3 @@', ' one', '-two', '+TWO', ' three', ''].join('\n')
+const patch = ['diff --git a/a.txt b/a.txt', 'index 1..2 100644', '--- a/a.txt', '+++ a/a.txt', '@@ -1,3 +1,3 @@', ' one', '-two', '+TWO', ' three', ''].join('\n')
 
 describe('DiffView', () => {
   it('numbers lines and pairs a replaced line with its replacement', () => {
@@ -26,5 +26,17 @@ describe('DiffView', () => {
     expect(diff).toHaveTextContent('two')
     expect(diff).toHaveTextContent('TWO')
     expect(diff.querySelectorAll('.grid-cols-2')).toHaveLength(3)
+  })
+
+  it('renders 12.5px monospace diff lines with soft 10% status tints and ink foreground', () => {
+    render(<DiffView diff={{ path: 'a.txt', oldPath: null, binary: false, tooLarge: false, untracked: false, patch, lines: 9 }} />)
+    const diff = screen.getByLabelText('Diff of a.txt')
+    expect(diff).toHaveClass('font-mono', 'text-[12.5px]')
+
+    const addedRow = screen.getByText('TWO').closest('div')
+    expect(addedRow).toHaveClass('bg-success/10', 'text-foreground')
+
+    const deletedRow = screen.getByText('two').closest('div')
+    expect(deletedRow).toHaveClass('bg-danger/10', 'text-foreground')
   })
 })
