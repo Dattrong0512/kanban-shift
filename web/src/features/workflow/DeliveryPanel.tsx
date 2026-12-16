@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, ClipboardCopy, GitCommitHorizontal, Loader2, RefreshCw, Upload, XCircle } from 'lucide-react'
+import { Button } from '../../components/Button'
+import { Card } from '../../components/Card'
+import { Disclosure } from '../../components/Disclosure'
 import { ApiError } from '../../lib/api'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { commitDelivery, getDelivery, pushDelivery, type Delivery } from '../../lib/workflow'
 import { DeliveryChip } from './DeliveryChip'
 
@@ -8,6 +12,12 @@ interface Props {
   ticketId: string
   /** Changes whenever the workflow moves, so the panel re-reads the workspace. */
   refreshKey: string
+  /** SignalR connection so the open panel refreshes on WorkflowDeliveryChanged for this ticket. */
+  realtime?: Realtime | null
+  /** Optional callback to keep the sticky header primary action synchronized with current delivery state. */
+  onDeliveryChange?: (delivery: Delivery | null) => void
+  /** When false, Commit uses secondary styling because the sticky header already owns the primary button. */
+  primaryCommit?: boolean
 }
 
 interface Failure {
@@ -24,28 +34,43 @@ function toFailure(e: unknown, fallback: string): Failure {
 }
 
 /** D26 Git delivery of the ticket's own workspace: commit selected files, push (never forced), copy a PR description. */
-export function DeliveryPanel({ ticketId, refreshKey }: Props) {
+export function DeliveryPanel({
+  ticketId,
+  refreshKey,
+  realtime = null,
+  onDeliveryChange,
+  primaryCommit = true,
+}: Props) {
   const [delivery, setDelivery] = useState<Delivery | null>(null)
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState<string | null>(null)
   const [reviewed, setReviewed] = useState<Delivery | null>(null)
   const latest = useRef(0)
+  const lastDeliveryEventId = useRef<string | null>(null)
   const [busy, setBusy] = useState<'commit' | 'push' | 'load' | null>(null)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  const publishState = useCallback(
+    (next: Delivery | null) => {
+      setDelivery(next)
+      onDeliveryChange?.(next)
+    },
+    [onDeliveryChange],
+  )
 
   const load = useCallback(() => {
     const request = ++latest.current
     getDelivery(ticketId)
       .then((d) => {
         if (request === latest.current) {
-          setDelivery(d)
+          publishState(d)
           setFailure(null)
         }
       })
       .catch((e: unknown) => {
         if (request === latest.current) {
-          setDelivery(null)
+          publishState(null)
           setFailure(toFailure(e, 'Could not read the workspace.'))
         }
       })
@@ -54,11 +79,38 @@ export function DeliveryPanel({ ticketId, refreshKey }: Props) {
           setBusy((b) => (b === 'load' ? null : b))
         }
       })
-  }, [ticketId])
+  }, [ticketId, publishState])
 
   useEffect(() => {
     load()
   }, [load, refreshKey])
+
+  useEffect(() => {
+    if (!realtime) {
+      return undefined
+    }
+
+    const leave = realtime.subscribeTicket(ticketId)
+    const unsubscribe = realtime.subscribe((batch: EventEnvelope[]) => {
+      let latestMatch: EventEnvelope | null = null
+
+      for (const e of batch) {
+        if (e.type === 'WorkflowDeliveryChanged' && e.ticketId === ticketId) {
+          latestMatch = e
+        }
+      }
+
+      if (latestMatch && latestMatch.id !== lastDeliveryEventId.current) {
+        lastDeliveryEventId.current = latestMatch.id
+        load()
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      leave()
+    }
+  }, [realtime, ticketId, load])
 
   const reload = () => {
     setBusy('load')
@@ -67,14 +119,15 @@ export function DeliveryPanel({ ticketId, refreshKey }: Props) {
 
   if (!delivery) {
     return failure ? (
-      <section aria-label="Git delivery" className="p-3 text-[12px] text-danger">
-        <p role="alert" className="flex items-center gap-1">
-          <XCircle aria-hidden="true" className="size-3.5" /> {failure.message}
+      <Card as="section" padding="md" aria-label="Git delivery" className="text-[13px] text-danger">
+        <p role="alert" className="flex items-center gap-1.5">
+          <XCircle aria-hidden="true" className="size-4 shrink-0" />
+          <span>{failure.message}</span>
         </p>
-        <button type="button" onClick={reload} disabled={busy !== null} className="mt-2 rounded-card border border-border px-2 py-1 text-foreground">
+        <Button variant="secondary" onClick={reload} disabled={busy !== null} className="mt-2 h-8 px-3 text-[13px]">
           Retry
-        </button>
-      </section>
+        </Button>
+      </Card>
     ) : null
   }
 
@@ -112,7 +165,7 @@ export function DeliveryPanel({ ticketId, refreshKey }: Props) {
 
     try {
       const r = await commitDelivery(ticketId, text, selected)
-      setDelivery(r.delivery)
+      publishState(r.delivery)
       setMessage(null)
       setExcluded(new Set())
       setNotice(`Committed ${r.sha?.slice(0, 7) ?? ''}`.trim())
@@ -131,7 +184,7 @@ export function DeliveryPanel({ ticketId, refreshKey }: Props) {
 
     try {
       const r = await pushDelivery(ticketId, secretsReviewed)
-      setDelivery(r.delivery)
+      publishState(r.delivery)
       setNotice(`Pushed ${r.delivery.branch ?? ''}`.trim())
     } catch (e) {
       setFailure(toFailure(e, 'The push did not go through.'))
@@ -150,114 +203,155 @@ export function DeliveryPanel({ ticketId, refreshKey }: Props) {
   }
 
   return (
-    <section aria-label="Git delivery" className="flex flex-col gap-2 border-t border-border p-3 text-[13px]">
+    <Card as="section" id="git-delivery" padding="md" aria-label="Git delivery" className="flex flex-col gap-3 text-[13px]">
       <header className="flex items-center gap-2">
         <h3 className="text-[13px] font-semibold text-muted-foreground">Git delivery</h3>
         {delivery.status && <DeliveryChip status={delivery.status} />}
-        <button type="button" onClick={reload} disabled={busy !== null} aria-label="Refresh delivery status"
-          className="ml-auto inline-flex size-7 items-center justify-center rounded-card hover:bg-muted disabled:opacity-50">
-          <RefreshCw aria-hidden="true" className={`size-3.5 ${busy === 'load' ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-        </button>
+        <Button
+          variant="icon"
+          onClick={reload}
+          disabled={busy !== null}
+          aria-label="Refresh delivery status"
+          className="ml-auto"
+        >
+          <RefreshCw aria-hidden="true" className={`size-4 ${busy === 'load' ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+        </Button>
       </header>
+
       <p className="text-[12px] text-muted-foreground">
-        <span className="font-mono">{delivery.branch ?? 'detached HEAD'}</span> in <span className="break-all font-mono">{delivery.workspacePath}</span>.
-        Nothing is committed or pushed until you click.
+        Branch <span className="font-mono text-[12.5px] text-foreground">{delivery.branch ?? 'detached HEAD'}</span>; nothing is committed or pushed until you click.
       </p>
+
       {delivery.stepRunning && (
-        <p className="flex items-center gap-1 text-[12px] text-warning">
-          <AlertTriangle aria-hidden="true" className="size-3.5" /> Wait for the running step to finish before committing or pushing.
+        <p className="flex items-center gap-1.5 text-[12px] text-warning">
+          <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>Wait for the running step to finish before committing or pushing.</span>
         </p>
       )}
 
       {delivery.files.length > 0 ? (
-        <fieldset className="flex flex-col gap-1">
-          <legend className="mb-1 text-[12px] text-muted-foreground">Files to commit ({selected.length} of {delivery.files.length})</legend>
-          <ul className="flex max-h-40 flex-col gap-0.5 overflow-auto">
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-[12px] font-medium text-muted-foreground">
+            Files to commit ({selected.length} of {delivery.files.length})
+          </legend>
+          <ul className="flex max-h-40 flex-col gap-1 overflow-auto rounded-card border border-border bg-surface p-2">
             {delivery.files.map((f) => (
               <li key={f.path}>
-                <label className="flex items-center gap-2 font-mono text-[12px]">
+                <label className="flex cursor-pointer items-center gap-2 font-mono text-[12.5px]">
                   <input type="checkbox" checked={!excluded.has(f.path)} onChange={() => toggle(f.path)} />
                   <span className="break-all">{f.path}</span>
-                  <span className="ml-auto shrink-0 font-sans text-muted-foreground">{f.kind}</span>
+                  <span className="ml-auto shrink-0 font-sans text-[12px] text-muted-foreground">{f.kind}</span>
                 </label>
               </li>
             ))}
           </ul>
           <label className="flex flex-col gap-1">
-            <span className="text-[12px] text-muted-foreground">Commit message</span>
-            <textarea value={text} onChange={(e) => setMessage(e.target.value)} rows={4}
-              className="rounded-card border border-border bg-background p-2 font-mono text-[12px]" />
+            <span className="text-[12px] font-medium text-muted-foreground">Commit message</span>
+            <textarea
+              value={text}
+              onChange={(e) => setMessage(e.target.value)}
+              rows={3}
+              className="rounded-input border border-input bg-card p-2.5 font-mono text-[12.5px] text-foreground"
+            />
           </label>
-          <button type="button" onClick={() => void commit()} disabled={busy !== null || delivery.stepRunning || selected.length === 0 || !text.trim()}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-card bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50">
-            {busy === 'commit' ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <GitCommitHorizontal aria-hidden="true" className="size-3.5" />}
-            Commit {selected.length} file{selected.length === 1 ? '' : 's'}
-          </button>
+          {selected.length > 0 ? (
+            <Button
+              variant={primaryCommit ? 'primary' : 'secondary'}
+              onClick={() => void commit()}
+              disabled={busy !== null || delivery.stepRunning || !text.trim()}
+            >
+              {busy === 'commit' ? (
+                <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+              ) : (
+                <GitCommitHorizontal aria-hidden="true" className="size-4" />
+              )}
+              Commit {selected.length} file{selected.length === 1 ? '' : 's'}
+            </Button>
+          ) : (
+            <p className="text-[12px] text-muted-foreground">Select at least one file to commit.</p>
+          )}
         </fieldset>
       ) : (
-        <p className="flex items-center gap-1 text-[12px] text-muted-foreground">
-          <Check aria-hidden="true" className="size-3.5" /> No uncommitted changes.
+        <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          <Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+          <span>No uncommitted changes.</span>
         </p>
       )}
 
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-2">
         {delivery.pushProblem ? (
-          <p className="flex items-center gap-1 text-[12px] text-muted-foreground">
-            <AlertTriangle aria-hidden="true" className="size-3.5" /> {delivery.pushProblem}
+          <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+            <span>{delivery.pushProblem}</span>
           </p>
         ) : (
           delivery.pushCommand && (
             <p className="text-[12px] text-muted-foreground">
               {delivery.commitsToPush > 0 ? `${delivery.commitsToPush} commit${delivery.commitsToPush === 1 ? '' : 's'} to push` : 'Nothing to push'}:{' '}
-              <code className="font-mono">{delivery.pushCommand}</code>
+              <code className="font-mono text-[12.5px]">{delivery.pushCommand}</code>
             </p>
           )
         )}
+
         {delivery.secretWarnings.length > 0 && (
-          <div role="alert" className="flex flex-col gap-1 text-[12px] text-warning">
-            <p className="flex items-center gap-1">
-              <AlertTriangle aria-hidden="true" className="size-3.5" /> The commits to push look like they contain secrets:
+          <div role="alert" className="flex flex-col gap-1.5 rounded-card border border-warning/40 bg-warning/8 p-2.5 text-[12px] text-warning">
+            <p className="flex items-center gap-1.5 font-medium">
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Outgoing commits may contain secrets:</span>
             </p>
-            <ul className="font-mono">
+            <ul className="font-mono text-[12.5px]">
               {delivery.secretWarnings.map((w) => (
-                <li key={w} className="break-all">{w}</li>
+                <li key={w} className="break-all">
+                  {w}
+                </li>
               ))}
             </ul>
-            <label className="flex items-center gap-2 text-foreground">
+            <label className="flex cursor-pointer items-center gap-2 text-foreground">
               <input type="checkbox" checked={secretsReviewed} onChange={(e) => setReviewed(e.target.checked ? delivery : null)} /> I reviewed these, push anyway
             </label>
           </div>
         )}
+
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => void push()} disabled={busy !== null || !canPush || needsAck}
-            className="inline-flex h-8 items-center gap-1.5 rounded-card border border-border px-3 font-semibold disabled:opacity-50">
-            {busy === 'push' ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Upload aria-hidden="true" className="size-3.5" />}
+          <Button variant="secondary" onClick={() => void push()} disabled={busy !== null || !canPush || needsAck} className="h-8 px-3 text-[13px]">
+            {busy === 'push' ? (
+              <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+            ) : (
+              <Upload aria-hidden="true" className="size-3.5" />
+            )}
             {delivery.upstream ? 'Push' : 'Publish branch'}
-          </button>
-          <button type="button" onClick={() => void copy()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-card border border-border px-3 font-semibold">
+          </Button>
+          <Button variant="ghost" onClick={() => void copy()} className="h-8 px-3 text-[13px]">
             <ClipboardCopy aria-hidden="true" className="size-3.5" /> Copy PR description
-          </button>
+          </Button>
         </div>
-        <details>
-          <summary className="cursor-pointer text-[12px] text-muted-foreground">Preview PR description</summary>
-          <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2 font-mono text-[12px]">{delivery.prDescription}</pre>
-        </details>
+
+        <Disclosure title="Preview PR description">
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-[12.5px] text-foreground">
+            {delivery.prDescription}
+          </pre>
+        </Disclosure>
       </div>
 
       {notice && (
-        <p role="status" className="flex items-center gap-1 text-[12px] text-success">
-          <Check aria-hidden="true" className="size-3.5" /> {notice}
+        <p role="status" className="flex items-center gap-1.5 text-[12px] text-success">
+          <Check aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>{notice}</span>
         </p>
       )}
       {failure && (
-        <div role="alert" className="flex flex-col gap-1 text-[12px] text-danger">
-          <p className="flex items-center gap-1">
-            <XCircle aria-hidden="true" className="size-3.5" /> {failure.message}
+        <div role="alert" className="flex flex-col gap-1.5 text-[12px] text-danger">
+          <p className="flex items-center gap-1.5">
+            <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>{failure.message}</span>
           </p>
-          {failure.detail && <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2 font-mono text-foreground">{failure.detail}</pre>}
+          {failure.detail && (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-[12.5px] text-foreground">
+              {failure.detail}
+            </pre>
+          )}
         </div>
       )}
-    </section>
+    </Card>
   )
 }

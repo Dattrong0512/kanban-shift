@@ -103,6 +103,23 @@ describe('Git delivery', () => {
     expect(posts).toEqual([])
   })
 
+  it('never renders "Commit 0 files": no files hides Commit, and unchecking every file hides it too', async () => {
+    setup(delivery)
+    const login = await screen.findByRole('checkbox', { name: /login.ts/ })
+    fireEvent.click(login)
+    fireEvent.click(screen.getByRole('checkbox', { name: /notes.txt/ }))
+    expect(screen.queryByRole('button', { name: /^Commit/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Select at least one file to commit.')).toBeInTheDocument()
+    fireEvent.click(login)
+    expect(screen.getByRole('button', { name: 'Commit 1 file' })).toBeInTheDocument()
+  })
+
+  it('shows no Commit button when the workspace is clean', async () => {
+    setup({ ...delivery, status: 'committed', files: [] })
+    expect(await screen.findByText('No uncommitted changes.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Commit/ })).not.toBeInTheDocument()
+  })
+
   it('shows Pushed only on the Done card', () => {
     const ticket = {
       id: 't1', issueKey: 'PROJ-1', title: 'Sign in', type: null, priority: null, labels: [], jiraStatus: null,
