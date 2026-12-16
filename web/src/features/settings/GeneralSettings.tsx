@@ -1,0 +1,209 @@
+import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, FolderGit2, GitBranch, Monitor, Moon, Plus, Sun, Trash2, type LucideIcon } from 'lucide-react'
+import { Button, Card, CardHeader, CardTitle, Chip } from '../../components'
+import type { Theme } from '../../lib/theme'
+import type { Project } from '../../lib/types'
+
+const THEME_OPTIONS: { id: Theme; label: string; description: string; icon: LucideIcon }[] = [
+  { id: 'light', label: 'Light', description: 'Warm paper surfaces (default).', icon: Sun },
+  { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces for low-light work.', icon: Moon },
+  { id: 'system', label: 'System', description: 'Follow your operating system color preference.', icon: Monitor },
+]
+
+interface Props {
+  theme: Theme
+  onThemeChange: (theme: Theme) => void
+  projects: Project[]
+  currentProjectId: string | null
+  onSelectProject?: (id: string) => void
+  onAddProject?: () => void
+  onRemoveProject?: (id: string) => Promise<void>
+  focusProjectsToken?: number
+}
+
+/** Settings -> General: workspace appearance (Light/Dark/System) and local repository management. */
+export function GeneralSettings({
+  theme,
+  onThemeChange,
+  projects,
+  currentProjectId,
+  onSelectProject,
+  onAddProject,
+  onRemoveProject,
+  focusProjectsToken = 0,
+}: Props) {
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [removing, setRemoving] = useState(false)
+  const projectsRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (focusProjectsToken > 0 && projectsRef.current) {
+      projectsRef.current.focus()
+      if (typeof projectsRef.current.scrollIntoView === 'function') {
+        projectsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    }
+  }, [focusProjectsToken])
+
+  const confirmRemove = async (id: string) => {
+    setRemoving(true)
+
+    try {
+      await onRemoveProject?.(id)
+    } finally {
+      setRemoving(false)
+      setConfirming(null)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Card as="section" aria-label="Appearance" padding="none">
+        <CardHeader>
+          <div className="flex flex-col gap-0.5">
+            <CardTitle serif>Appearance</CardTitle>
+            <p className="text-[13px] text-muted-foreground">Choose how KanbanShift adapts to your workspace lighting.</p>
+          </div>
+        </CardHeader>
+        <div className="p-4">
+          <div role="radiogroup" aria-label="Theme" className="grid gap-3 sm:grid-cols-3">
+            {THEME_OPTIONS.map((option) => {
+              const selected = theme === option.id
+              const Icon = option.icon
+
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => onThemeChange(option.id)}
+                  className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-card border p-4 text-left transition-[border-color,background-color,box-shadow] duration-150 ease-out ${
+                    selected
+                      ? 'border-primary bg-card shadow-card inset-shadow-[2px_0_0_var(--primary)]'
+                      : 'border-border bg-surface hover:bg-muted/60'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-foreground">
+                    <Icon aria-hidden="true" className={`size-4 ${selected ? 'text-primary' : 'text-muted-foreground'}`} />
+                    {option.label}
+                  </span>
+                  <span className="text-[13px] text-muted-foreground">{option.description}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      </Card>
+
+      <section
+        id="settings-projects"
+        ref={projectsRef}
+        tabIndex={-1}
+        aria-label="Projects"
+        className="rounded-card border border-border bg-card shadow-card outline-none"
+      >
+        <CardHeader>
+          <div className="flex flex-col gap-0.5">
+            <CardTitle serif>Projects</CardTitle>
+            <p className="text-[13px] text-muted-foreground">Manage local Git repositories. Removing a project never deletes files on disk.</p>
+          </div>
+          {onAddProject && projects.length > 0 && (
+            <Button variant="secondary" onClick={onAddProject}>
+              <Plus aria-hidden="true" className="size-4" />
+              Add project
+            </Button>
+          )}
+        </CardHeader>
+
+        <div className="p-4">
+          {projects.length === 0 ? (
+            <div className="flex flex-col items-start gap-3 py-2">
+              <h3 className="font-serif text-[24px] font-medium leading-tight text-foreground">No projects yet</h3>
+              <p className="text-[14px] text-muted-foreground">Add a local Git repository to start turning Jira tickets into verified code.</p>
+              {onAddProject && (
+                <Button variant="primary" onClick={onAddProject}>
+                  <Plus aria-hidden="true" className="size-4" />
+                  Add project
+                </Button>
+              )}
+            </div>
+          ) : (
+            <ul aria-label="Configured projects" className="flex flex-col gap-2.5">
+              {projects.map((p) => {
+                const active = p.id === currentProjectId
+
+                return (
+                  <li
+                    key={p.id}
+                    className={`rounded-card border bg-surface p-3.5 transition-colors duration-150 ease-out ${
+                      active ? 'border-primary' : 'border-border'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <FolderGit2 aria-hidden="true" className={`size-4 shrink-0 ${active ? 'text-primary' : 'text-muted-foreground'}`} />
+                      <span className="font-semibold text-foreground">{p.name}</span>
+                      {active && (
+                        <Chip tone="success" icon={CheckCircle2}>
+                          Active
+                        </Chip>
+                      )}
+                      {p.currentBranch && (
+                        <span className="inline-flex items-center gap-1 font-mono text-[12.5px] text-muted-foreground">
+                          <GitBranch aria-hidden="true" className="size-3.5" />
+                          {p.currentBranch}
+                        </span>
+                      )}
+                      <span className="ml-auto flex items-center gap-2">
+                        {!active && onSelectProject && (
+                          <Button variant="ghost" onClick={() => onSelectProject(p.id)}>
+                            Switch
+                          </Button>
+                        )}
+                        {onRemoveProject && confirming === p.id ? (
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span className="text-[12px] text-muted-foreground">Remove from KanbanShift? Files stay on disk.</span>
+                            <button
+                              type="button"
+                              disabled={removing}
+                              onClick={() => void confirmRemove(p.id)}
+                              className="inline-flex h-8 cursor-pointer items-center rounded-pill bg-danger px-3 text-[13px] font-medium text-white transition-opacity duration-150 ease-out hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              Remove
+                            </button>
+                            <Button variant="secondary" disabled={removing} onClick={() => setConfirming(null)}>
+                              Cancel
+                            </Button>
+                          </span>
+                        ) : (
+                          onRemoveProject && (
+                            <Button
+                              variant="icon"
+                              aria-label={`Remove ${p.name}`}
+                              title="Remove project"
+                              onClick={() => setConfirming(p.id)}
+                              className="hover:text-danger"
+                            >
+                              <Trash2 aria-hidden="true" className="size-4" />
+                            </Button>
+                          )
+                        )}
+                      </span>
+                    </div>
+                    <code className="mt-1.5 block truncate font-mono text-[12.5px] text-muted-foreground">{p.repoPath}</code>
+                    {p.inSyncedFolder && (
+                      <p className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] text-warning">
+                        <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+                        <span>Inside a synced folder (OneDrive/Dropbox): consider moving the repository to e.g. C:\src for reliable Git and worktrees.</span>
+                      </p>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      </section>
+    </div>
+  )
+}
