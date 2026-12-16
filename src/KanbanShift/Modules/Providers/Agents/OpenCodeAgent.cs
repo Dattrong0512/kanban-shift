@@ -33,11 +33,13 @@ internal sealed class OpenCodeAgent : IAgentSession
         SingleReader = true,
     });
     private readonly SemaphoreSlim _turnLock = new(1, 1);
-    private ManagedProcess? _activeProcess;
+    private TurnProcess? _activeProcess;
     private Task? _activeRead;
     private volatile bool _turnInterrupted;
-    private volatile bool _disposed;
+    private int _disposedState;
     private int? _lastExitCode;
+
+    private bool IsDisposed => Volatile.Read(ref _disposedState) != 0;
 
     private OpenCodeAgent(
         ProcessLauncher launcher,
@@ -218,18 +220,32 @@ internal sealed class OpenCodeAgent : IAgentSession
 
     public async Task SendAsync(string text, CancellationToken ct = default)
     {
-        await _turnLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_disposed)
+            await _turnLock.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new AgentStartException("process_exited", "OpenCode session is already closed.");
+        }
+
+        try
+        {
+            if (IsDisposed)
             {
                 throw new AgentStartException("process_exited", "OpenCode session is already closed.");
             }
 
-            if (_activeRead is not null)
+            var previousRead = Volatile.Read(ref _activeRead);
+            if (previousRead is not null)
             {
-                await _activeRead.ConfigureAwait(false);
-                _activeRead = null;
+                await previousRead.ConfigureAwait(false);
+                Volatile.Write(ref _activeRead, null);
+            }
+
+            if (IsDisposed)
+            {
+                throw new AgentStartException("process_exited", "OpenCode session is already closed.");
             }
 
             _turnInterrupted = false;
@@ -262,6 +278,12 @@ internal sealed class OpenCodeAgent : IAgentSession
                 return;
             }
 
+            if (IsDisposed)
+            {
+                await process.DisposeAsync().ConfigureAwait(false);
+                throw new AgentStartException("process_exited", "OpenCode session is already closed.");
+            }
+
             try
             {
                 process.Process.StandardInput.Close();
@@ -271,8 +293,9 @@ internal sealed class OpenCodeAgent : IAgentSession
                 // Already closed.
             }
 
-            _activeProcess = process;
-            _activeRead = Task.Run(() => ReadTurnAsync(process), CancellationToken.None);
+            var turnProcess = new TurnProcess(process);
+            Volatile.Write(ref _activeProcess, turnProcess);
+            Volatile.Write(ref _activeRead, Task.Run(() => ReadTurnAsync(turnProcess), CancellationToken.None));
         }
         finally
         {
@@ -286,86 +309,84 @@ internal sealed class OpenCodeAgent : IAgentSession
     public async Task InterruptAsync(CancellationToken ct = default)
     {
         _turnInterrupted = true;
-        var process = _activeProcess;
-        if (process is not null)
-        {
-            await process.KillAsync().ConfigureAwait(false);
-        }
+        await KillActiveProcessAsync().ConfigureAwait(false);
     }
 
     public Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default) =>
         throw new NotSupportedException(AgentCapabilities.NoHostApproval);
 
-    private async Task ReadTurnAsync(ManagedProcess process)
+    private async Task ReadTurnAsync(TurnProcess turnProcess)
     {
+        var process = turnProcess.Managed;
         var parser = new StreamParser(CliSessionId, _spec.Model);
         var stderr = new StringBuilder();
         var stderrTask = DrainStderrAsync(process, stderr);
         try
         {
-            while (await process.Process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+            try
             {
-                if (line.Length == 0)
+                while (await process.Process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
-                    continue;
-                }
-
-                JsonObject? msg;
-                try
-                {
-                    msg = JsonNode.Parse(line) as JsonObject;
-                }
-                catch (JsonException)
-                {
-                    _log.LogDebug("OpenCode wrote a non-JSON line.");
-                    continue;
-                }
-
-                if (msg is null)
-                {
-                    continue;
-                }
-
-                foreach (var evt in parser.Feed(msg))
-                {
-                    if (evt.Kind == AgentEventKind.Started && evt.CliSessionId is { Length: > 0 } id)
+                    if (line.Length == 0)
                     {
-                        CliSessionId = id;
+                        continue;
                     }
 
-                    Emit(evt);
+                    JsonObject? msg;
+                    try
+                    {
+                        msg = JsonNode.Parse(line) as JsonObject;
+                    }
+                    catch (JsonException)
+                    {
+                        _log.LogDebug("OpenCode wrote a non-JSON line.");
+                        continue;
+                    }
+
+                    if (msg is null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var evt in parser.Feed(msg))
+                    {
+                        if (evt.Kind == AgentEventKind.Started && evt.CliSessionId is { Length: > 0 } id)
+                        {
+                            CliSessionId = id;
+                        }
+
+                        Emit(evt);
+                    }
                 }
             }
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
-        {
-            _log.LogDebug("OpenCode stdout closed: {Type}", ex.GetType().Name);
-        }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                _log.LogDebug("OpenCode stdout closed: {Type}", ex.GetType().Name);
+            }
 
-        await stderrTask.ConfigureAwait(false);
-        int? exitCode = null;
-        try
-        {
-            await process.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            exitCode = process.Process.ExitCode;
-        }
-        catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
-        {
-            // Still exiting.
-        }
+            await stderrTask.ConfigureAwait(false);
+            int? exitCode = null;
+            try
+            {
+                await process.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                exitCode = process.Process.ExitCode;
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or ObjectDisposedException)
+            {
+                // Still exiting or already disposed.
+            }
 
-        _lastExitCode = exitCode;
-        foreach (var evt in parser.Complete(_disposed, _turnInterrupted, exitCode, stderr.ToString().Trim()))
-        {
-            Emit(evt);
+            _lastExitCode = exitCode;
+            foreach (var evt in parser.Complete(IsDisposed, _turnInterrupted, exitCode, stderr.ToString().Trim()))
+            {
+                Emit(evt);
+            }
         }
-
-        if (ReferenceEquals(_activeProcess, process))
+        finally
         {
-            _activeProcess = null;
+            Interlocked.CompareExchange(ref _activeProcess, null, turnProcess);
+            await turnProcess.DisposeAsync().ConfigureAwait(false);
         }
-
-        await process.DisposeAsync().ConfigureAwait(false);
     }
 
     private async Task DrainStderrAsync(ManagedProcess process, StringBuilder buffer)
@@ -398,9 +419,15 @@ internal sealed class OpenCodeAgent : IAgentSession
         }
     }
 
+    private Task KillActiveProcessAsync()
+    {
+        var process = Volatile.Read(ref _activeProcess);
+        return process is null ? Task.CompletedTask : process.KillAsync();
+    }
+
     private void Emit(AgentEvent e)
     {
-        if (!_disposed)
+        if (!IsDisposed)
         {
             _events.Writer.TryWrite(e);
         }
@@ -408,32 +435,59 @@ internal sealed class OpenCodeAgent : IAgentSession
 
     public async ValueTask DisposeAsync()
     {
-        _disposed = true;
-        var process = _activeProcess;
-        if (process is not null)
+        if (Interlocked.Exchange(ref _disposedState, 1) != 0)
         {
-            await process.KillAsync().ConfigureAwait(false);
+            return;
         }
 
-        if (_activeRead is { } read)
+        var lockAcquired = false;
+        try
         {
-            try
+            await KillActiveProcessAsync().ConfigureAwait(false);
+            var read = Volatile.Read(ref _activeRead);
+            if (read is not null)
             {
-                await read.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                try
+                {
+                    await read.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is TimeoutException or ObjectDisposedException or InvalidOperationException or IOException)
+                {
+                    // Process kill already terminated the Job Object.
+                }
             }
-            catch (TimeoutException)
+
+            lockAcquired = await _turnLock.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            if (lockAcquired)
             {
-                // Process kill already terminated the Job Object.
+                await KillActiveProcessAsync().ConfigureAwait(false);
+                var trailingRead = Volatile.Read(ref _activeRead);
+                if (trailingRead is not null && !ReferenceEquals(trailingRead, read))
+                {
+                    try
+                    {
+                        await trailingRead.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is TimeoutException or ObjectDisposedException or InvalidOperationException or IOException)
+                    {
+                        // Process kill already terminated the Job Object.
+                    }
+                }
             }
         }
-
-        _events.Writer.TryWrite(new AgentEvent(AgentEventKind.Exited)
+        finally
         {
-            ExitCode = _lastExitCode,
-        });
-        _events.Writer.TryComplete();
-        PrivateFile.Delete(_configPath);
-        _turnLock.Dispose();
+            _events.Writer.TryWrite(new AgentEvent(AgentEventKind.Exited)
+            {
+                ExitCode = _lastExitCode,
+            });
+            _events.Writer.TryComplete();
+            PrivateFile.Delete(_configPath);
+            if (lockAcquired)
+            {
+                _turnLock.Dispose();
+            }
+        }
     }
 
     /// <summary>Pure JSONL parser for <c>opencode run --format json</c> events (unit-testable without spawning processes).</summary>
