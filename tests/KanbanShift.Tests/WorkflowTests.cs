@@ -266,10 +266,19 @@ public sealed class WorkflowTests
         Assert.Equal(2, w.GetProperty("plan").GetProperty("version").GetInt32());
 
         // Cancel the running implement step; Retry starts it again.
+        using (var implementTimeout = new CancellationTokenSource(WaitLimit))
+        {
+            while (!w.GetProperty("steps").EnumerateArray().Any(s => s.GetProperty("step").GetString() == "implement" && s.GetProperty("status").GetString() == "running"))
+            {
+                await Task.Delay(50, implementTimeout.Token);
+                w = await GetAsync(env);
+            }
+        }
+
         var cancelled = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
         Assert.Equal("implement/interrupted", State(cancelled));
         Assert.Contains("retry", cancelled.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
-        Script(env.Claude, script);
+        Script(env.Claude, [.. script, new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } }]);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
         w = await WaitAsync(env, "testing/blocked");
         var implementRuns = w.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "implement")

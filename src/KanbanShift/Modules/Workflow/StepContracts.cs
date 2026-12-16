@@ -524,4 +524,16 @@ internal static class StepContracts
     public static string Hash(string text) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     public static string Json<T>(T value) => JsonSerializer.Serialize(value, KanbanShift.Infrastructure.Events.EventEnvelope.Json);
+
+    public sealed record ImplementOutput(string Summary, IReadOnlyList<string> FilesChanged);
+
+    public static ImplementOutput? ParseImplement(JsonNode? n)
+    {
+        if (n is not JsonObject o || Str(o["summary"]) is not { } summary || Strings(o["filesChanged"]) is not { } filesChanged)
+        {
+            return null;
+        }
+
+        return new ImplementOutput(summary, filesChanged);
+    }
 }
