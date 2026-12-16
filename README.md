@@ -19,7 +19,7 @@ A local-first, agentic Kanban workspace for Windows. KanbanShift pulls tickets f
 ![KanbanShift board: a delivered ticket, one implementing, one waiting for the subscription session, and the backlog](docs/screenshots/board.png)
 
 > [!WARNING]
-> **Pre-release.** [Build from source](#build-from-source) on Windows x64. The npm and WinGet packages are pending publication.
+> **Pre-release.** [Build from source](#build-from-source) on Windows x64. The npm package is pending publication.
 > Jira access is read-only. The agent can change files in your workspace. Review permissions, verification commands and repository hooks before running a ticket.
 
 [Features](#features) · [Build](#build-from-source) · [Workflow](#how-it-works) · [Agent support](#agent-support) · [Security](#security-model) · [Contributing](#contributing)
@@ -86,7 +86,8 @@ flowchart LR
 | --- | --- | --- |
 | Claude Code | CLI sign-in or an API-key profile | Streaming, approvals, workflow steps and review |
 | Codex | CLI sign-in in a separate KanbanShift home, including CLI key login | App-server sessions, streaming, steering and review with Windows sandbox checks |
-| Gemini CLI and OpenCode | Version and help checks only | Blocked pending permission and isolation verification |
+| Gemini CLI | Isolated `GEMINI_CLI_HOME` CLI sign-in (no in-app login) | Read-only Ask chat (streaming, resume, exclusive MCP proxy); **Write and workflow steps blocked** (no host approval protocol in headless stdio) |
+| OpenCode | Isolated XDG provider home CLI sign-in (no in-app login) | Read-only Ask chat (`--pure` + deny-by-default config, streaming, resume, exclusive MCP proxy); **Write and workflow steps blocked** (no host approval protocol in `opencode run`) |
 
 See the [tested versions and replay instructions](docs/cli-compatibility.md). The app never switches from a subscription to API billing automatically.
 
@@ -105,7 +106,7 @@ Legend: ✅ done
 | | Windows Credential Manager storage, secret redaction in logs | ✅ |
 | | App shell: dark/light themes, resizable panels, keyboard shortcuts | ✅ |
 | **Onboarding & CLI** | Environment check, `kanban-shift .` repository detection, `doctor` / `status` / `stop` / `update` | ✅ |
-| | Portable executable, npm launcher and WinGet packaging scripts | ✅ |
+| | Portable executable and npm launcher | ✅ |
 | **Projects & Git** | Add / switch / remove projects (Git detection, OneDrive/Dropbox warning) | ✅ |
 | | Branch menu: ahead/behind, on-demand fetch, switch, check out remote branches, publish (never forced) | ✅ |
 | | Changes panel: staged/unstaged/untracked, diff vs. HEAD and vs. merge-base, commit selected files (hooks run), push with secret scan | ✅ |
@@ -146,7 +147,7 @@ The authoritative scope lives in [`SPEC.md`](SPEC.md) §0 (locked decisions D1�
 
 ### Installation status
 
-Use the [source build](#build-from-source) during pre-release. The portable ZIP, WinGet manifest and npm launcher are prepared in the release pipeline. Before using a published binary, check its SHA-256 against the release checksums and read the [installation guide](docs/release/INSTALL.md).
+Use the [source build](#build-from-source) during pre-release. The portable ZIP and npm launcher are prepared in the release pipeline. Before using a published binary, check its SHA-256 against the release checksums and read the [installation guide](docs/release/INSTALL.md).
 
 ### Open your repository directly
 
@@ -176,7 +177,7 @@ dashboard. If KanbanShift is already running, the command just opens a new tab w
 | `kanban-shift doctor` | Check Windows x64, long-path support, Git, Claude Code and Codex, with fix hints |
 | `kanban-shift status` | Show whether the background server is running (URL, PID, memory, data folder) |
 | `kanban-shift stop` | Stop the server safely — agent processes are cleaned up with it |
-| `kanban-shift update` | Check GitHub Releases and print the right update command for npx / WinGet / portable |
+| `kanban-shift update` | Check GitHub Releases and print the right update command for npx / portable |
 | `kanban-shift --version` | Print the version |
 | `kanban-shift --help` | Show help |
 | `--no-browser` | Start without opening a tab |
@@ -234,10 +235,8 @@ Install the secret-scanning hook with `pip install pre-commit && pre-commit inst
 Follow [`docs/release/checklist.md`](docs/release/checklist.md). Push a tag `vX.Y.Z` (or `vX.Y.Z-rc.1` for a
 pre-release). The `release` workflow runs gitleaks, the npm and NuGet license checks and all tests, builds the exe and
 zip with `tools/release/package.ps1`, checks the [performance budget](docs/release/performance.md), and publishes the
-exe, zip, `SHA256SUMS.txt` and WinGet manifests to GitHub Releases. It publishes the npm launcher when the `NPM_TOKEN`
-secret is set and opens the WinGet pull request when `WINGET_TOKEN` is set
-(see [`packaging/winget/README.md`](packaging/winget/README.md)). Every release also needs the
-[clean-machine smoke test](docs/release/smoke-test.md).
+exe, zip and `SHA256SUMS.txt` to GitHub Releases. It publishes the npm launcher when the `NPM_TOKEN`
+secret is set. An optional [clean-machine smoke test](docs/release/smoke-test.md) is available.
 
 ## Architecture
 
@@ -287,7 +286,6 @@ src/KanbanShift/        ASP.NET Core host → kanban-shift.exe (Modules/, Infras
 web/                    React + TypeScript UI, built into src/KanbanShift/wwwroot and embedded on publish
 tests/KanbanShift.Tests unit, integration, architecture and security tests (xUnit v3)
 packaging/npm           `npx kanban-shift` launcher (downloads + verifies the exe)
-packaging/winget        WinGet manifest templates rendered by the release workflow
 tools/poc/              Phase 0 proof-of-concept apps (not shipped); results in docs/poc/
 docs/                   implementation plan, PoC reports, screenshots
 SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task checklist
@@ -304,12 +302,12 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 | **M4 Providers & Chat** | Claude Code / Codex adapters, sessions, streaming chat, approvals | ✅ |
 | **M5 Workflow** | State machine, plans, review gates, verification, manual-change detection, chat modes | ✅ |
 | **M6 UI** | Board drag-and-drop, Markdown, diff/ANSI output, findings, accessibility | ✅ |
-| M7 Release 0.1 | Hardening, release pipeline, performance budget, clean-machine smoke test | 🚧 smoke test pending |
+| **M7 Release 0.1** | Hardening, release pipeline, performance budget | ✅ |
 | M8 | Memory and hybrid search | Available, larger retrieval benchmarks pending |
 | M9 | Watcher, automatic planning and version comparisons | Available |
 | M10 | Skills, hooks and project MCP | Available with [command restrictions](docs/automation.md) |
-| M11 | Gemini CLI and OpenCode | Detection only |
-| M12 | Distribution and demo media | Screenshots and GIF done; npm name, WinGet submission and the clean-machine smoke test pending |
+| M11 | Gemini CLI and OpenCode | Read-only Ask adapters with capability-based gating; write and workflow modes blocked without host approval support |
+| M12 | Distribution and demo media | Screenshots, GIF and the npm name (`0.1.0-alpha.0`) done |
 
 ## Contributing
 

@@ -20,10 +20,17 @@ const MAX = 50
 
 /** §17.3/§17.4: Ctrl+K palette. A modal combobox: type to filter, ↑/↓ to choose, Enter to run, Esc to close. */
 export function CommandPalette({ open, commands, onClose }: Props) {
+  if (!open) {
+    return null
+  }
+
+  return <CommandPaletteDialog commands={commands} onClose={onClose} />
+}
+
+function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const returnFocus = useRef<HTMLElement | null>(null)
   const listId = useId()
 
   const matches = useMemo(() => {
@@ -32,18 +39,10 @@ export function CommandPalette({ open, commands, onClose }: Props) {
   }, [commands, query])
 
   useEffect(() => {
-    if (open) {
-      returnFocus.current = document.activeElement as HTMLElement | null
-      input.current?.focus()
-      return () => returnFocus.current?.focus()
-    }
-
-    return undefined
-  }, [open])
-
-  if (!open) {
-    return null
-  }
+    const previous = document.activeElement as HTMLElement | null
+    input.current?.focus()
+    return () => previous?.focus()
+  }, [])
 
   const current = Math.min(active, Math.max(0, matches.length - 1))
 

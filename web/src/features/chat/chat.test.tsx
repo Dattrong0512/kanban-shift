@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ProviderStatus } from '../../lib/providers'
+import type { AdditionalCliReadiness, ProviderStatus } from '../../lib/providers'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Session, SessionDetail, SessionEvent } from '../../lib/sessions'
 import { ChatPanel } from './ChatPanel'
 import { applyEvent, fromDetail, timeline, type ChatState } from './chatState'
@@ -403,5 +404,360 @@ describe('ChatPanel', () => {
     expect(screen.getByText(/Viewing an earlier session/)).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'hi' } })
     expect(screen.getByRole('button', { name: /Continue|Send|Ask/ })).toBeDisabled()
+  })
+
+  it('starts a fresh Ask session instead of resuming an ended review or write workflow session (D8)', async () => {
+    for (const endedMode of ['review', 'write'] as const) {
+      const posts: { url: string; body: unknown }[] = []
+      const ended = session({ id: `s-${endedMode}`, mode: endedMode, status: 'completed', provider: 'claudeCode' })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
+            return Promise.resolve(json(session({ id: 's-ask', mode: 'ask', status: 'queued' })))
+          }
+
+          if (url === '/api/providers') {
+            return Promise.resolve(json([claude]))
+          }
+
+          if (url === '/api/tickets/t1/sessions') {
+            return Promise.resolve(json([ended]))
+          }
+
+          if (url === '/api/tickets/t1/workflow') {
+            return Promise.resolve(json({ ticketId: 't1', projectId: 'p1', column: 'done', substate: 'idle', allowedActions: ['changeCode'] }))
+          }
+
+          return Promise.resolve(json(detail({ session: ended })))
+        }),
+      )
+
+      const { unmount } = render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+      const agent = await screen.findByRole('combobox', { name: /Agent/ })
+      await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+
+      // Must say "Ask", never "Continue", for an ended review or write session.
+      const askButton = screen.getByRole('button', { name: 'Ask' })
+      expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument()
+
+      fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Explain login.txt' } })
+      fireEvent.click(askButton)
+
+      await waitFor(() =>
+        expect(posts).toContainEqual({
+          url: '/api/tickets/t1/sessions',
+          body: { provider: 'claudeCode', mode: 'ask', text: 'Explain login.txt' },
+        }),
+      )
+      expect(posts.some((p) => p.url.includes(`/api/sessions/${ended.id}/messages`))).toBe(false)
+      unmount()
+    }
+  })
+
+  it('continues an ended Ask session when using the same provider', async () => {
+    const posts: { url: string; body: unknown }[] = []
+    const endedAsk = session({ id: 's-ask-1', mode: 'ask', status: 'completed', provider: 'claudeCode' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
+          return Promise.resolve(json(endedAsk))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([endedAsk]))
+        }
+
+        return Promise.resolve(json(detail({ session: endedAsk })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Follow up' } })
+    fireEvent.click(continueButton)
+
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: '/api/sessions/s-ask-1/messages',
+        body: { text: 'Follow up', delivery: 'queue' },
+      }),
+    )
+  })
+
+  it('refreshes provider quota on ProviderChanged and shows Rate limited badge without page reload (D5)', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const realtime = {
+      subscribeTicket: () => () => undefined,
+      subscribeProject: () => () => undefined,
+      subscribe(listener: (batch: EventEnvelope[]) => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      onStatus: () => () => undefined,
+    } as unknown as Realtime
+
+    let currentProvider: ProviderStatus = {
+      ...claude,
+      quota: { windows: [{ name: '5h', usedPercent: 39, resetsAt: null, limited: false }], limited: false, resetsAt: null, usingOverage: false, plan: null, updatedAt: 10 },
+    }
+    const rateLimitedSession = session({ status: 'failed', statusCode: 'rate_limited', statusDetail: "The provider's usage limit was reached." })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([currentProvider]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([rateLimitedSession]))
+        }
+
+        return Promise.resolve(json(detail({ session: rateLimitedSession })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={realtime} />)
+    expect(await screen.findByText('Rate limited')).toBeInTheDocument()
+    expect(screen.getByLabelText('5h window 39% used')).toBeInTheDocument()
+
+    currentProvider = {
+      ...claude,
+      quota: { windows: [{ name: '5h', usedPercent: 100, resetsAt: 2_000_000_000_000, limited: true }], limited: true, resetsAt: 2_000_000_000_000, usingOverage: false, plan: null, updatedAt: 20 },
+    }
+    act(() => {
+      for (const listener of listeners) {
+        listener([{ id: 'ev-p1', type: 'ProviderChanged', at: 20, payload: { kind: 'claudeCode' } }])
+      }
+    })
+
+    expect(await screen.findByText(/Usage limit reached/)).toBeInTheDocument()
+  })
+
+  it('shows Sign-in expired badge and Re-login button invoking official CLI login on auth_expired (D5)', async () => {
+    const posts: string[] = []
+    const expired = session({ status: 'failed', statusCode: 'auth_expired', statusDetail: 'Your provider sign-in expired.' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posts.push(url)
+          return Promise.resolve(json({ opened: true }))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([expired]))
+        }
+
+        return Promise.resolve(json(detail({ session: expired })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    expect(await screen.findByText('Sign-in expired')).toBeInTheDocument()
+    const relogin = screen.getByRole('button', { name: 'Re-login' })
+    fireEvent.click(relogin)
+
+    await waitFor(() => expect(posts).toContain('/api/providers/claudeCode/login'))
+    expect(await screen.findByText(/official login command/)).toBeInTheDocument()
+  })
+
+  it('lists ready headless CLIs as Ask only and displays Blocked reasons without letting blocked CLIs be selected', async () => {
+    const geminiReady = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      installed: true,
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeBlocked = {
+      ...geminiReady,
+      kind: 'openCode',
+      name: 'OpenCode',
+      readyForAsk: false,
+      allowedModes: [],
+      blockedReason: 'Cannot enforce read-only tool permissions.',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiReady, openCodeBlocked]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('geminiCli'))
+    expect(screen.getByRole('option', { name: 'Gemini CLI (Ask only)' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /OpenCode/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/Write mode — Blocked: The CLI cannot request host approval/)).toBeInTheDocument()
+    expect(screen.getByText(/OpenCode — Blocked: Cannot enforce read-only tool permissions\./)).toBeInTheDocument()
+  })
+
+  it('refreshes the Agent selector and Blocked warnings live when ProviderChanged arrives', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const fakeRealtime = {
+      subscribe: (listener: (batch: EventEnvelope[]) => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      subscribeProject: () => () => undefined,
+      subscribeTicket: () => () => undefined,
+      onStatus: () => () => undefined,
+    } as unknown as Realtime
+    const emit = (batch: EventEnvelope[]) => {
+      act(() => {
+        for (const listener of listeners) {
+          listener(batch)
+        }
+      })
+    }
+
+    const geminiReady: AdditionalCliReadiness = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      installed: true,
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeBlocked: AdditionalCliReadiness = {
+      ...geminiReady,
+      kind: 'openCode',
+      name: 'OpenCode',
+      version: '1.19.6',
+      verifiedVersion: '1.19.6',
+      planMode: false,
+      readyForAsk: false,
+      allowedModes: [],
+      blockedReason: 'Cannot enforce read-only tool permissions.',
+      capabilities: {
+        streaming: false,
+        resume: false,
+        liveSteering: 'none',
+        interrupt: false,
+        readOnly: false,
+        approvalRequests: false,
+        strictMcp: false,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeReady: AdditionalCliReadiness = {
+      ...geminiReady,
+      kind: 'openCode',
+      name: 'OpenCode',
+      version: '1.19.6',
+      verifiedVersion: '1.19.6',
+    }
+
+    let currentAdditional: AdditionalCliReadiness[] = [geminiReady, openCodeBlocked]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json(currentAdditional))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={fakeRealtime} />)
+
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+    expect(screen.getByRole('option', { name: 'Gemini CLI (Ask only)' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /OpenCode/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/OpenCode — Blocked: Cannot enforce read-only tool permissions\./)).toBeInTheDocument()
+
+    // Settings saves a valid OpenCode path and publishes a global ProviderChanged event (no projectId).
+    currentAdditional = [geminiReady, openCodeReady]
+    emit([{ id: 'evt-1', type: 'ProviderChanged', at: 100, payload: { kind: 'openCode' } }])
+
+    expect(await screen.findByRole('option', { name: 'OpenCode (Ask only)' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/OpenCode — Blocked:/)).not.toBeInTheDocument())
+
+    fireEvent.change(agent, { target: { value: 'openCode' } })
+    expect(agent).toHaveValue('openCode')
+    expect(screen.getByText(/Write mode — Blocked: The CLI cannot request host approval/)).toBeInTheDocument()
+
+    // If the currently selected CLI becomes Blocked again, ChatPanel updates the warning and falls back cleanly.
+    currentAdditional = [geminiReady, openCodeBlocked]
+    emit([{ id: 'evt-2', type: 'ProviderChanged', at: 200, payload: { kind: 'openCode' } }])
+
+    await waitFor(() => expect(screen.queryByRole('option', { name: /OpenCode/ })).not.toBeInTheDocument())
+    expect(await screen.findByText(/OpenCode — Blocked: Cannot enforce read-only tool permissions\./)).toBeInTheDocument()
+    expect(agent).toHaveValue('claudeCode')
   })
 })

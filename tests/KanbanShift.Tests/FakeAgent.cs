@@ -15,11 +15,25 @@ public sealed class FakeAgent : IDisposable
 
     public ProviderKind Kind { get; }
     public string Dir { get; }
-    public string Exe => Path.Combine(Dir, Kind == ProviderKind.ClaudeCode ? "claude.exe" : "codex.exe");
+    public string Exe => Path.Combine(Dir, Kind switch
+    {
+        ProviderKind.ClaudeCode => "claude.exe",
+        ProviderKind.Codex => "codex.exe",
+        ProviderKind.GeminiCli => "gemini.exe",
+        ProviderKind.OpenCode => "opencode.exe",
+        _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, null),
+    });
 
     public static FakeAgent Create(ProviderKind kind, object? state = null)
     {
-        var name = kind == ProviderKind.ClaudeCode ? "Claude" : "Codex";
+        var name = kind switch
+        {
+            ProviderKind.ClaudeCode => "Claude",
+            ProviderKind.Codex => "Codex",
+            ProviderKind.GeminiCli => "Gemini",
+            ProviderKind.OpenCode => "OpenCode",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
         var config = AppContext.BaseDirectory.Contains(@"\Release\", StringComparison.OrdinalIgnoreCase) ? "Release" : "Debug";
         var source = Path.Combine(RepoRoot(), "tests", "FakeAgents", name, "bin", config, "net11.0-windows");
         if (!Directory.Exists(source))
