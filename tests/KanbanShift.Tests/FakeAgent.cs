@@ -4,7 +4,7 @@ using KanbanShift.Modules.Providers.Contracts;
 
 namespace KanbanShift.Tests;
 
-/// <summary>A private copy of the fake claude.exe / codex.exe with its own state, scenario and invocation log.</summary>
+/// <summary>A private copy of the fake claude.exe / codex.exe / gemini.exe with its own state, scenario and invocation log.</summary>
 public sealed class FakeAgent : IDisposable
 {
     private FakeAgent(ProviderKind kind, string dir)
