@@ -320,4 +320,67 @@ describe('board realtime reconciliation', () => {
     await waitFor(() => expect(result.current.tickets.tickets[0]?.title).toBe('Updated while offline'))
     await waitFor(() => expect(result.current.cards.get('t1')?.column).toBe('done'))
   })
+
+  it('clears previous project tickets and workflow cards immediately when switching projects while loading or failing (F-22)', async () => {
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+    let resolveProjectBTickets: ((res: Response) => void) | null = null
+    let resolveProjectBCards: ((res: Response) => void) | null = null
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/projects/pA/tickets') {
+          return Promise.resolve(json([ticket({ id: 'tA', issueKey: 'A-1', title: 'Project A ticket' })]))
+        }
+
+        if (url === '/api/projects/pA/workflows') {
+          return Promise.resolve(json([card({ ticketId: 'tA', column: 'implement', substate: 'running' })]))
+        }
+
+        if (url === '/api/projects/pB/tickets') {
+          return new Promise<Response>((resolve) => {
+            resolveProjectBTickets = resolve
+          })
+        }
+
+        if (url === '/api/projects/pB/workflows') {
+          return new Promise<Response>((resolve) => {
+            resolveProjectBCards = resolve
+          })
+        }
+
+        return Promise.resolve(json({ error: 'failed' }, 500))
+      }),
+    )
+
+    const { result, rerender } = renderHook(
+      ({ projectId }: { projectId: string | null }) => ({
+        tickets: useTickets(projectId, null),
+        cards: useWorkflowCards(projectId, null),
+      }),
+      { initialProps: { projectId: 'pA' as string | null } },
+    )
+
+    await waitFor(() => expect(result.current.tickets.tickets.map((t) => t.id)).toEqual(['tA']))
+    await waitFor(() => expect(result.current.cards.get('tA')?.column).toBe('implement'))
+
+    // Switch to project B while requests are pending: project A data disappears immediately.
+    rerender({ projectId: 'pB' })
+    expect(result.current.tickets.tickets).toEqual([])
+    expect(result.current.tickets.error).toBeNull()
+    expect(result.current.cards.size).toBe(0)
+
+    // When project B's fetches fail, project A data must remain cleared and B's error surfaces.
+    await act(async () => {
+      resolveProjectBTickets!(json({ error: 'Project B offline' }, 503))
+      resolveProjectBCards!(json({ error: 'Project B offline' }, 503))
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(result.current.tickets.error).toBe('Project B offline'))
+    expect(result.current.tickets.tickets).toEqual([])
+    expect(result.current.cards.size).toBe(0)
+  })
 })

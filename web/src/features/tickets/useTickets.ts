@@ -11,28 +11,44 @@ export interface TicketsState {
   refresh: () => void
 }
 
+interface TicketsSnapshot {
+  projectId: string | null
+  tickets: TicketCard[]
+  error: string | null
+}
+
+const EMPTY_TICKETS: TicketCard[] = []
+
 /** Board cards of a project, reloaded whenever a ticket of that project changes. */
 export function useTickets(projectId: string | null, rt: Realtime | null): TicketsState {
-  const [tickets, setTickets] = useState<TicketCard[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<TicketsSnapshot>({
+    projectId: null,
+    tickets: EMPTY_TICKETS,
+    error: null,
+  })
   const latest = useRef(0)
 
   const refresh = useCallback(() => {
+    const request = ++latest.current
+
     if (!projectId) {
       return
     }
 
-    const request = ++latest.current
     listTickets(projectId)
       .then((list) => {
         if (request === latest.current) {
-          setTickets(list)
-          setError(null)
+          setSnapshot({ projectId, tickets: list, error: null })
         }
       })
       .catch((e: unknown) => {
         if (request === latest.current) {
-          setError(apiErrorMessage(e, 'Could not load tickets.'))
+          const message = apiErrorMessage(e, 'Could not load tickets.')
+          setSnapshot((prev) => ({
+            projectId,
+            tickets: prev.projectId === projectId ? prev.tickets : EMPTY_TICKETS,
+            error: message,
+          }))
         }
       })
   }, [projectId])
@@ -43,5 +59,10 @@ export function useTickets(projectId: string | null, rt: Realtime | null): Ticke
 
   useRealtimeEvents(rt, TICKET_EVENTS, projectId, refresh)
 
-  return { tickets: projectId ? tickets : [], error, refresh }
+  const matches = projectId !== null && snapshot.projectId === projectId
+  return {
+    tickets: matches ? snapshot.tickets : EMPTY_TICKETS,
+    error: matches ? snapshot.error : null,
+    refresh,
+  }
 }
