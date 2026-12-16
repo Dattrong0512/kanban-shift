@@ -1,11 +1,106 @@
 'use strict'
-const test = require('node:test')
+
 const assert = require('node:assert/strict')
+const { execFile, execFileSync, spawn } = require('node:child_process')
+const crypto = require('node:crypto')
+const { EventEmitter } = require('node:events')
 const fs = require('node:fs')
+const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
-const crypto = require('node:crypto')
-const { ensureBinary, releaseUrl, cacheDir, sha256File } = require('../lib/launcher')
+const test = require('node:test')
+const { promisify } = require('node:util')
+
+const execFileAsync = promisify(execFile)
+
+const {
+  assertSupportedPlatform,
+  cacheDir,
+  ensureBinary,
+  isServerCommand,
+  launchBinary,
+  releaseUrl,
+  run,
+  sha256File,
+} = require('../lib/launcher')
+
+function isProcessAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function waitForDead(pid, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (!isProcessAlive(pid)) {
+      return true
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return !isProcessAlive(pid)
+}
+
+async function withTimeout(promise, timeoutMs, message) {
+  let timer = null
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    if (timer) {
+      clearTimeout(timer)
+    }
+  }
+}
+
+async function startFakeReleaseServer(handler) {
+  const server = http.createServer(handler)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  return {
+    server,
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(resolve)
+        if (typeof server.closeAllConnections === 'function') {
+          server.closeAllConnections()
+        }
+      }),
+  }
+}
+
+function findSingleFileExe() {
+  if (process.env.KANBANSHIFT_E2E_EXE && fs.existsSync(process.env.KANBANSHIFT_E2E_EXE)) {
+    return path.resolve(process.env.KANBANSHIFT_E2E_EXE)
+  }
+
+  const repoRoot = path.resolve(__dirname, '..', '..', '..')
+  const candidates = [
+    path.join(repoRoot, 'publish', 'kanban-shift.exe'),
+    path.join(repoRoot, 'out', 'publish', 'kanban-shift.exe'),
+  ]
+  const distDir = path.join(repoRoot, 'dist')
+  if (fs.existsSync(distDir)) {
+    for (const entry of fs.readdirSync(distDir)) {
+      if (/^kanban-shift-.*-win-x64\.exe$/i.test(entry)) {
+        candidates.unshift(path.join(distDir, entry))
+      }
+    }
+  }
+
+  for (const file of candidates) {
+    if (fs.existsSync(file)) {
+      return file
+    }
+  }
+  return null
+}
 
 test('release URL points at the tagged GitHub release asset', () => {
   assert.equal(
@@ -15,27 +110,433 @@ test('release URL points at the tagged GitHub release asset', () => {
 })
 
 test('binaries are cached per version under LOCALAPPDATA', () => {
-  assert.equal(cacheDir('1.0.0', { LOCALAPPDATA: 'C:\\L' }), path.join('C:\\L', 'KanbanShift', 'bin', '1.0.0'))
+  assert.equal(
+    cacheDir('1.0.0', { LOCALAPPDATA: 'C:\\L' }),
+    path.join('C:\\L', 'KanbanShift', 'bin', '1.0.0'),
+  )
 })
 
 test('a cached binary with the right hash is used without downloading', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-'))
-  const dir = cacheDir('9.9.9', { LOCALAPPDATA: root })
-  fs.mkdirSync(dir, { recursive: true })
-  const exe = path.join(dir, 'kanban-shift.exe')
-  fs.writeFileSync(exe, 'fake-binary')
-  const sha256 = crypto.createHash('sha256').update('fake-binary').digest('hex')
-  assert.equal(await sha256File(exe), sha256)
-  const got = await ensureBinary({ manifest: { version: '9.9.9', file: 'x.exe', sha256 }, env: { LOCALAPPDATA: root }, log: () => {} })
-  assert.equal(got, exe)
-  fs.rmSync(root, { recursive: true, force: true })
+  try {
+    const dir = cacheDir('9.9.9', { LOCALAPPDATA: root })
+    fs.mkdirSync(dir, { recursive: true })
+    const exe = path.join(dir, 'kanban-shift.exe')
+    fs.writeFileSync(exe, 'fake-binary')
+    const sha256 = crypto.createHash('sha256').update('fake-binary').digest('hex')
+    assert.equal(await sha256File(exe), sha256)
+    const got = await ensureBinary({
+      manifest: { version: '9.9.9', file: 'x.exe', sha256 },
+      env: { LOCALAPPDATA: root },
+      log: () => {},
+      platform: 'win32',
+      arch: 'x64',
+    })
+    assert.equal(got, exe)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })
 
-test('development copies without checksums refuse to run', async () => {
-  await assert.rejects(ensureBinary({ manifest: { version: '0.0.0-dev', file: null, sha256: null }, env: {}, log: () => {} }), /development copy/)
+test('pre-release copies without checksums refuse to run with a clear message', async () => {
+  await assert.rejects(
+    ensureBinary({
+      manifest: { version: '0.1.0-alpha.0', file: null, sha256: null },
+      env: {},
+      log: () => {},
+      platform: 'win32',
+      arch: 'x64',
+    }),
+    /no bundled release checksum/i,
+  )
 })
 
-test('KANBANSHIFT_BINARY overrides for local builds', async () => {
-  const got = await ensureBinary({ manifest: { version: '0.0.0-dev' }, env: { KANBANSHIFT_BINARY: 'C:\\dev\\kanban-shift.exe' }, log: () => {} })
+test('KANBANSHIFT_BINARY overrides for local builds on Windows x64', async () => {
+  const got = await ensureBinary({
+    manifest: { version: '0.1.0-alpha.0' },
+    env: { KANBANSHIFT_BINARY: 'C:\\dev\\kanban-shift.exe' },
+    log: () => {},
+    platform: 'win32',
+    arch: 'x64',
+  })
   assert.equal(got, 'C:\\dev\\kanban-shift.exe')
+})
+
+test('rejects non-Windows-x64 platforms with a clear message', async () => {
+  for (const [platform, arch] of [
+    ['linux', 'x64'],
+    ['darwin', 'arm64'],
+    ['darwin', 'x64'],
+    ['win32', 'arm64'],
+    ['win32', 'ia32'],
+  ]) {
+    assert.throws(
+      () => assertSupportedPlatform(platform, arch),
+      new RegExp(`Windows x64 only.*${platform}/${arch}`),
+    )
+    await assert.rejects(
+      ensureBinary({
+        manifest: { version: '0.1.0', file: 'x.exe', sha256: 'a'.repeat(64) },
+        env: {},
+        log: () => {},
+        platform,
+        arch,
+      }),
+      /Windows x64 only/,
+    )
+  }
+})
+
+test('downloads asset from local fake release server with redirect, verifies SHA-256, and caches', async () => {
+  const payload = Buffer.from('kanban-shift-fake-release-payload-v1')
+  const sha256 = crypto.createHash('sha256').update(payload).digest('hex')
+  const file = 'kanban-shift-0.1.0-rc.1-win-x64.exe'
+  let assetHits = 0
+
+  const fake = await startFakeReleaseServer((req, res) => {
+    if (req.url === `/v0.1.0-rc.1/${file}`) {
+      res.writeHead(302, { Location: `/assets/${file}` })
+      res.end()
+      return
+    }
+    if (req.url === `/assets/${file}`) {
+      assetHits += 1
+      res.writeHead(200, { 'Content-Length': String(payload.length) })
+      res.end(payload)
+      return
+    }
+    res.writeHead(404)
+    res.end('not found')
+  })
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-dl-'))
+  try {
+    const manifest = { version: '0.1.0-rc.1', file, sha256 }
+    const logs = []
+    const exe = await ensureBinary({
+      manifest,
+      env: { LOCALAPPDATA: root },
+      log: (m) => logs.push(m),
+      platform: 'win32',
+      arch: 'x64',
+      releaseBaseUrl: fake.baseUrl,
+    })
+
+    assert.equal(assetHits, 1)
+    assert.equal(await sha256File(exe), sha256)
+    assert.ok(logs.some((line) => line.includes('Downloading KanbanShift 0.1.0-rc.1')))
+
+    // Second invocation must reuse the verified cached binary without hitting the server again.
+    const cached = await ensureBinary({
+      manifest,
+      env: { LOCALAPPDATA: root },
+      log: () => {},
+      platform: 'win32',
+      arch: 'x64',
+      releaseBaseUrl: fake.baseUrl,
+    })
+    assert.equal(cached, exe)
+    assert.equal(assetHits, 1)
+  } finally {
+    await fake.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects tampered download with bad SHA-256 and leaves no corrupt binary in cache', async () => {
+  const expectedPayload = Buffer.from('legitimate-binary')
+  const expectedSha = crypto.createHash('sha256').update(expectedPayload).digest('hex')
+  const tamperedPayload = Buffer.from('tampered-binary-bytes')
+  const file = 'kanban-shift-0.1.0-rc.1-win-x64.exe'
+
+  const fake = await startFakeReleaseServer((req, res) => {
+    if (req.url === `/v0.1.0-rc.1/${file}`) {
+      res.writeHead(200, { 'Content-Length': String(tamperedPayload.length) })
+      res.end(tamperedPayload)
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-bad-'))
+  try {
+    await assert.rejects(
+      ensureBinary({
+        manifest: { version: '0.1.0-rc.1', file, sha256: expectedSha },
+        env: { LOCALAPPDATA: root },
+        log: () => {},
+        platform: 'win32',
+        arch: 'x64',
+        releaseBaseUrl: fake.baseUrl,
+      }),
+      /Checksum mismatch/,
+    )
+
+    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root })
+    const leftovers = fs.existsSync(dir) ? fs.readdirSync(dir) : []
+    assert.deepEqual(leftovers, [])
+  } finally {
+    await fake.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects untrusted hosts and redirects to untrusted hosts', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-host-'))
+  const file = 'kanban-shift-0.1.0-rc.1-win-x64.exe'
+  const sha256 = 'a'.repeat(64)
+
+  const redirector = await startFakeReleaseServer((req, res) => {
+    res.writeHead(302, { Location: 'https://evil.example/payload.exe' })
+    res.end()
+  })
+
+  try {
+    await assert.rejects(
+      ensureBinary({
+        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        env: { LOCALAPPDATA: root },
+        log: () => {},
+        platform: 'win32',
+        arch: 'x64',
+        releaseBaseUrl: 'http://evil.example/releases',
+      }),
+      /Refusing to download from evil\.example/,
+    )
+
+    await assert.rejects(
+      ensureBinary({
+        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        env: { LOCALAPPDATA: root },
+        log: () => {},
+        platform: 'win32',
+        arch: 'x64',
+        releaseBaseUrl: redirector.baseUrl,
+      }),
+      /Refusing to download from evil\.example/,
+    )
+  } finally {
+    await redirector.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('classifies server launches versus one-shot subcommands', () => {
+  assert.equal(isServerCommand([]), true)
+  assert.equal(isServerCommand(['.']), true)
+  assert.equal(isServerCommand(['.', '--no-browser']), true)
+  assert.equal(isServerCommand(['--no-browser', 'C:\\repo']), true)
+  assert.equal(isServerCommand(['doctor']), false)
+  assert.equal(isServerCommand(['status']), false)
+  assert.equal(isServerCommand(['stop']), false)
+  assert.equal(isServerCommand(['--version']), false)
+  assert.equal(isServerCommand(['--help']), false)
+})
+
+test('console-less Ctrl+C (SIGINT) terminates child and grandchild with zero orphans', async () => {
+  const helperScript = [
+    'const { spawn } = require("node:child_process");',
+    'const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 60000)"], { stdio: "ignore", windowsHide: true });',
+    'process.stdout.write(`PIDS ${process.pid} ${grand.pid}\\n`);',
+    'setInterval(() => {}, 60000);',
+  ].join(' ')
+
+  const signalTarget = new EventEmitter()
+  let childPid = null
+  let grandPid = null
+  let stdout = ''
+  let readyResolve
+  const ready = new Promise((resolve) => {
+    readyResolve = resolve
+  })
+
+  const runPromise = launchBinary(process.execPath, ['-e', helperScript], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    signalTarget,
+    stopServerOnSignal: false,
+    onSpawn: (child) => {
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString('utf8')
+        const match = stdout.match(/PIDS (\d+) (\d+)/)
+        if (match) {
+          childPid = Number(match[1])
+          grandPid = Number(match[2])
+          readyResolve()
+        }
+      })
+    },
+  })
+
+  await withTimeout(ready, 5000, 'helper did not print PIDs')
+
+  assert.ok(isProcessAlive(childPid), 'child should be alive before SIGINT')
+  assert.ok(isProcessAlive(grandPid), 'grandchild should be alive before SIGINT')
+
+  signalTarget.emit('SIGINT')
+  await runPromise
+
+  assert.equal(await waitForDead(childPid), true, `child PID ${childPid} still alive`)
+  assert.equal(await waitForDead(grandPid), true, `grandchild PID ${grandPid} still alive (orphan)`)
+})
+
+test('bin/kanban-shift.js forwards arguments, repo cwd, and KANBANSHIFT_LAUNCHER=npm', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-bin-'))
+  const repoDir = path.join(work, 'sample-repo')
+  fs.mkdirSync(repoDir, { recursive: true })
+  const binScript = path.resolve(__dirname, '..', 'bin', 'kanban-shift.js')
+
+  try {
+    // Use node.exe as KANBANSHIFT_BINARY to verify exact argument, cwd, and env forwarding through bin/kanban-shift.js.
+    const probe = 'console.log(JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(1), launcher: process.env.KANBANSHIFT_LAUNCHER }))'
+    const output = execFileSync(process.execPath, [binScript, '-e', probe, '.'], {
+      cwd: repoDir,
+      env: { ...process.env, KANBANSHIFT_BINARY: process.execPath },
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+
+    const parsed = JSON.parse(output.trim())
+    assert.equal(parsed.cwd.toLowerCase(), repoDir.toLowerCase())
+    assert.deepEqual(parsed.argv, ['.'])
+    assert.equal(parsed.launcher, 'npm')
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true })
+  }
+})
+
+test('end-to-end against real single-file kanban-shift.exe via local fake release server (download, verify, repo dot, console-less Ctrl+C)', async (t) => {
+  const realExe = findSingleFileExe()
+  if (!realExe) {
+    t.skip('No published single-file kanban-shift.exe found (set KANBANSHIFT_E2E_EXE or run dotnet publish).')
+    return
+  }
+
+  const version = '0.1.0-rc.1'
+  const file = `kanban-shift-${version}-win-x64.exe`
+  const sha256 = await sha256File(realExe)
+  const stat = fs.statSync(realExe)
+  let downloadCount = 0
+
+  const fake = await startFakeReleaseServer((req, res) => {
+    if (req.url === `/v${version}/${file}`) {
+      res.writeHead(302, { Location: `/assets/${file}` })
+      res.end()
+      return
+    }
+    if (req.url === `/assets/${file}`) {
+      downloadCount += 1
+      res.writeHead(200, { 'Content-Length': String(stat.size) })
+      fs.createReadStream(realExe).pipe(res)
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-e2e-'))
+  const localAppData = path.join(work, 'localappdata')
+  const ksHome = path.join(work, 'home')
+  const extractDir = path.join(work, 'extract')
+  const repoDir = path.join(work, 'repo')
+  const pkgDir = path.join(work, 'pkg')
+  const instance = `npm-e2e-${crypto.randomBytes(4).toString('hex')}`
+
+  fs.mkdirSync(localAppData, { recursive: true })
+  fs.mkdirSync(ksHome, { recursive: true })
+  fs.mkdirSync(extractDir, { recursive: true })
+  fs.mkdirSync(repoDir, { recursive: true })
+  fs.mkdirSync(path.join(pkgDir, 'bin'), { recursive: true })
+  fs.mkdirSync(path.join(pkgDir, 'lib'), { recursive: true })
+
+  // Stage an unpacked copy of the npm package with checksums.json pointing at our fake release server asset.
+  const srcRoot = path.resolve(__dirname, '..')
+  fs.copyFileSync(path.join(srcRoot, 'bin', 'kanban-shift.js'), path.join(pkgDir, 'bin', 'kanban-shift.js'))
+  fs.copyFileSync(path.join(srcRoot, 'lib', 'launcher.js'), path.join(pkgDir, 'lib', 'launcher.js'))
+  fs.writeFileSync(
+    path.join(pkgDir, 'checksums.json'),
+    JSON.stringify({ version, file, sha256 }, null, 2),
+  )
+
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore', windowsHide: true })
+
+  const env = {
+    ...process.env,
+    LOCALAPPDATA: localAppData,
+    KANBANSHIFT_HOME: ksHome,
+    KANBANSHIFT_INSTANCE: instance,
+    DOTNET_BUNDLE_EXTRACT_BASE_DIR: extractDir,
+    KANBANSHIFT_RELEASE_BASE_URL: fake.baseUrl,
+  }
+  delete env.KANBANSHIFT_BINARY
+
+  let serverPid = null
+  try {
+    // 1. Run bin/kanban-shift.js --version: downloads from fake release server, verifies SHA-256, runs exe.
+    const binPath = path.join(pkgDir, 'bin', 'kanban-shift.js')
+    const { stdout: versionOut } = await execFileAsync(process.execPath, [binPath, '--version'], {
+      cwd: repoDir,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+    assert.ok(versionOut.trim().length > 0, 'expected non-empty --version output')
+    assert.equal(downloadCount, 1, 'should download once from fake release server')
+
+    // 2. Launch `kanban-shift . --no-browser` console-less and verify it listens, reports status, and stops cleanly on Ctrl+C (SIGINT).
+    const manifest = { version, file, sha256 }
+    const signalTarget = new EventEmitter()
+    let out = ''
+    let listeningResolve
+    const listening = new Promise((resolve) => {
+      listeningResolve = resolve
+    })
+
+    const runPromise = run({
+      argv: ['.', '--no-browser'],
+      manifest,
+      cwd: repoDir,
+      env,
+      log: () => {},
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      signalTarget,
+      onSpawn: (child) => {
+        serverPid = child.pid
+        child.stdout.on('data', (chunk) => {
+          out += chunk.toString('utf8')
+          if (/listening on http:\/\/127\.0\.0\.1:\d+/.test(out)) {
+            listeningResolve()
+          }
+        })
+      },
+    })
+
+    await withTimeout(listening, 30_000, `server did not listen; output: ${out}`)
+
+    assert.equal(downloadCount, 1, 'cached binary must be reused without re-downloading')
+    assert.ok(isProcessAlive(serverPid), 'kanban-shift.exe should be running')
+
+    // Check `status` through bin/kanban-shift.js while running.
+    const { stdout: statusOut } = await execFileAsync(process.execPath, [binPath, 'status'], {
+      cwd: repoDir,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+    assert.match(statusOut, new RegExp(`PID:\\s+${serverPid}`))
+
+    // Simulate Ctrl+C (SIGINT) in console-less mode: launcher sends `stop` over the named pipe and exits 0 with zero orphans.
+    signalTarget.emit('SIGINT')
+    const exitCode = await runPromise
+    assert.equal(exitCode, 0)
+    assert.equal(await waitForDead(serverPid, 10_000), true, `kanban-shift.exe PID ${serverPid} survived shutdown`)
+  } finally {
+    if (serverPid && isProcessAlive(serverPid)) {
+      spawn('taskkill', ['/PID', String(serverPid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+    }
+    await fake.close()
+    fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
 })

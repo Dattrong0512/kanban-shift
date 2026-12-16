@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, CheckCircle2, Clock, Hand, Info, Loader2, ShieldCheck, ShieldX, Wrench, XCircle } from 'lucide-react'
 import { isActive, type ApprovalChoice, type SessionDetail } from '../../lib/sessions'
 import { timeline, toolSummary, type ApprovalItem, type ToolItem } from './chatState'
-import { AnsiText } from '../../components/AnsiText'
+import { AnsiText, stripAnsi } from '../../components/AnsiText'
 import { Markdown } from '../../components/Markdown'
 
 interface Props {
@@ -38,7 +38,7 @@ export function ChatTimeline({ detail, busy, onDecide, onApply }: Props) {
             <li key={m.id} className="flex flex-col gap-0.5">
               <Markdown text={m.content} className="text-[13px] leading-relaxed" />
               {onApply && detail.session.mode === 'ask' && m.role === 'assistant' && m.status === 'complete' && m.content.trim() && (
-                <button type="button" disabled={busy} onClick={() => onApply(m.content)}
+                <button type="button" disabled={busy} onClick={() => onApply(stripAnsi(m.content))}
                   className="mt-1 self-start rounded-card border border-border px-2 py-1 text-[12px] hover:bg-muted disabled:opacity-50">
                   Apply as code change
                 </button>

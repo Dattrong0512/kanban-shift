@@ -82,4 +82,7 @@ internal static partial class Kernel32
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GenerateConsoleCtrlEvent(uint ctrlEvent, uint processGroupId);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial nint GetConsoleWindow();
 }

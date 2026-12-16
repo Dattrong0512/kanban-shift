@@ -27,7 +27,7 @@ function ago(ms: number | null): string {
   return `${Math.round(minutes / 60)} h ago`
 }
 
-/** Top-bar branch selector (plan §13): ahead/behind, on-demand fetch, switch, check out remote branches. */
+/** Top-bar branch selector (plan §13, §17.2): pill trigger with ahead/behind, on-demand fetch, and branch switching. */
 export function BranchMenu({ projectId, git }: Props) {
   const { status, setStatus } = git
   const [open, setOpen] = useState(false)
@@ -117,11 +117,11 @@ export function BranchMenu({ projectId, git }: Props) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         title="Branches"
-        className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 font-mono text-[12px] hover:bg-muted"
+        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-input bg-card px-3.5 font-mono text-[12.5px] text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
       >
-        <GitBranch aria-hidden="true" className="size-3.5" />
-        <span className="max-w-[200px] truncate">{label}</span>
-        {status.hasTrackedChanges && <CircleDot aria-label="uncommitted changes" className="size-3 text-warning" />}
+        <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="max-w-[180px] truncate">{label}</span>
+        {status.hasTrackedChanges && <CircleDot aria-label="uncommitted changes" className="size-3 shrink-0 text-warning" />}
         {status.ahead > 0 && (
           <span className="inline-flex items-center" aria-label={`${status.ahead} to push`}>
             <ArrowUp aria-hidden="true" className="size-3" />
@@ -134,13 +134,17 @@ export function BranchMenu({ projectId, git }: Props) {
             {status.behind}
           </span>
         )}
-        {!status.upstream && status.branch && <Cloud aria-label="not published" className="size-3 text-muted-foreground" />}
-        <ChevronDown aria-hidden="true" className="size-3 text-muted-foreground" />
+        {!status.upstream && status.branch && <Cloud aria-label="not published" className="size-3 shrink-0 text-muted-foreground" />}
+        <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       </button>
 
       {open && (
-        <div role="dialog" aria-label="Branches" className="absolute left-0 top-9 z-20 w-[360px] rounded-card border border-border bg-surface p-2 shadow-lg">
-          <div className="flex items-center gap-2 px-1 pb-2">
+        <div
+          role="dialog"
+          aria-label="Branches"
+          className="absolute left-0 top-11 z-20 w-[360px] rounded-card border border-border bg-surface p-3 shadow-card-drag"
+        >
+          <div className="flex items-center gap-2 pb-2">
             <span className="text-[12px] text-muted-foreground">
               {status.upstream ? (
                 <>
@@ -154,28 +158,30 @@ export function BranchMenu({ projectId, git }: Props) {
               type="button"
               onClick={() => void refresh()}
               disabled={busy !== null}
-              className="ml-auto inline-flex h-7 items-center gap-1 rounded-card border border-border px-2 text-[12px] disabled:opacity-50"
+              className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12px] font-medium text-foreground transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <RefreshCw aria-hidden="true" className={`size-3.5 ${busy === 'fetch' ? 'animate-spin' : ''}`} />
+              <RefreshCw aria-hidden="true" className={`size-3.5 ${busy === 'fetch' ? 'animate-spin motion-reduce:animate-none' : ''}`} />
               Fetch
             </button>
           </div>
 
           {error && (
-            <p role="alert" className="flex items-start gap-1 px-1 pb-2 text-[12px] text-danger">
-              <XCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> {error}
+            <p role="alert" className="flex items-start gap-1.5 pb-2 text-[12px] text-danger">
+              <XCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              <span>{error}</span>
             </p>
           )}
 
           {!branches && (
-            <p className="flex items-center gap-2 p-2 text-muted-foreground">
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Loading branches…
+            <p className="flex items-center gap-2 p-2 text-[13px] text-muted-foreground">
+              <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+              <span>Loading branches…</span>
             </p>
           )}
 
           {branches && (
             <div className="max-h-[320px] overflow-y-auto">
-              <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">Local</h3>
+              <h3 className="px-1.5 py-1 text-[13px] font-semibold text-muted-foreground">Local</h3>
               <ul>
                 {branches.local.map((b) => (
                   <li key={b.name}>
@@ -184,14 +190,16 @@ export function BranchMenu({ projectId, git }: Props) {
                       disabled={b.isCurrent || busy !== null}
                       onClick={() => void switchTo(b.name)}
                       title={b.worktreePath && !b.isCurrent ? `Checked out at ${b.worktreePath}` : b.subject}
-                      className="flex w-full items-center gap-2 rounded-card px-1 py-1 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-input px-2 py-1.5 text-left transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
                     >
-                      <GitBranch aria-hidden="true" className={`size-3.5 shrink-0 ${b.isCurrent ? 'text-link' : 'text-muted-foreground'}`} />
-                      <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${b.isCurrent ? 'font-semibold' : ''}`}>{b.name}</span>
-                      {busy === b.name && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
+                      <GitBranch aria-hidden="true" className={`size-3.5 shrink-0 ${b.isCurrent ? 'text-primary' : 'text-muted-foreground'}`} />
+                      <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${b.isCurrent ? 'font-semibold text-foreground' : 'text-foreground'}`}>
+                        {b.name}
+                      </span>
+                      {busy === b.name && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
                       {b.upstreamGone && <span className="text-[12px] text-warning">gone</span>}
-                      {b.ahead > 0 && <span className="font-mono text-[12px]">↑{b.ahead}</span>}
-                      {b.behind > 0 && <span className="font-mono text-[12px]">↓{b.behind}</span>}
+                      {b.ahead > 0 && <span className="font-mono text-[12px] text-muted-foreground">↑{b.ahead}</span>}
+                      {b.behind > 0 && <span className="font-mono text-[12px] text-muted-foreground">↓{b.behind}</span>}
                       {b.isCurrent && <span className="text-[12px] text-muted-foreground">current</span>}
                     </button>
                   </li>
@@ -200,7 +208,7 @@ export function BranchMenu({ projectId, git }: Props) {
 
               {remoteOnly.length > 0 && (
                 <>
-                  <h3 className="mt-2 px-1 text-[13px] font-semibold text-muted-foreground">Remote only</h3>
+                  <h3 className="mt-2 px-1.5 py-1 text-[13px] font-semibold text-muted-foreground">Remote only</h3>
                   <ul>
                     {remoteOnly.map((r) => (
                       <li key={r.name}>
@@ -209,11 +217,11 @@ export function BranchMenu({ projectId, git }: Props) {
                           disabled={busy !== null}
                           onClick={() => void switchTo(r.shortName, r.name)}
                           title={`Create local branch ${r.shortName} tracking ${r.name}`}
-                          className="flex w-full items-center gap-2 rounded-card px-1 py-1 text-left hover:bg-muted"
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-input px-2 py-1.5 text-left transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <Cloud aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{r.name}</span>
-                          {busy === r.shortName && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground">{r.name}</span>
+                          {busy === r.shortName && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
                         </button>
                       </li>
                     ))}

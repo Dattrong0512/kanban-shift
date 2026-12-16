@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
+import { vietnameseSamples } from './vietnameseSamples.mjs'
 
 const { origin, token } = JSON.parse(readFileSync(0, 'utf8'))
 // Optional README capture: KANBANSHIFT_SCREENSHOTS=<folder> saves PNGs at the main steps and a video of the run (dark theme).
@@ -29,7 +30,7 @@ try {
     }
   }
   await page.goto(origin)
-  await button('Jira tickets').click()
+  await button('Jira').click()
   await page.getByLabel('JQL', { exact: true }).fill('key = PROJ-2')
   await button('Search').click()
   await page.getByRole('checkbox', { name: 'Select PROJ-2' }).check()
@@ -70,14 +71,15 @@ try {
   await page.getByText(/Jira watcher · disabled/).waitFor()
   await page.reload()
   await button(/^PROJ-2 .*Done/).waitFor()
+  await button('Settings').click()
   await button('Memory').click()
-  await page.getByLabel('Memory text').fill('Đăng nhập bằng email')
+  await page.getByLabel('Memory text').fill(vietnameseSamples.signInWithEmail)
   await button('Add candidate').click()
   await button('Verify').click()
   await page.getByText(/verified · manual · v2/).waitFor()
   await shot('memory')
-  await page.getByLabel('Search memory').fill('dang nhap')
-  await page.getByText('Đăng nhập bằng email', { exact: true }).waitFor()
+  await page.getByLabel('Search memory').fill(vietnameseSamples.signInFolded)
+  await page.getByText(vietnameseSamples.signInWithEmail, { exact: true }).waitFor()
   await button('Archive').click()
   await page.getByText(/archived · manual · v3/).waitFor()
   await button('Automation').click()
