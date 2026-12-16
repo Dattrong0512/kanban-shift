@@ -56,7 +56,8 @@ public sealed record ResolvedProfile(
     ProfileAuthMode AuthMode,
     string? ApiKey,
     string? Model,
-    string? CodexHome);
+    string? CodexHome,
+    string? ProviderHome = null);
 
 /// <summary>Public facade of the Providers module for sessions (M4) and the workflow snapshot (M5).</summary>
 public interface IProviderRegistry
