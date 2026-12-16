@@ -82,7 +82,7 @@ interface Props {
 
 /** Jira page: connection, per-project settings, JQL search and import (M3). */
 export function JiraView({ project, realtime, importedKeys, onOpenTicket }: Props) {
-  const { connection, setConnection, error } = useJiraConnection(realtime)
+  const { connection, setConnection, error, reload } = useJiraConnection(realtime)
   const [settings, setSettings] = useState<ProjectJiraSettings | null>(null)
   const projectId = project?.id ?? null
 
@@ -119,7 +119,7 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket }: Prop
         )}
         <ConnectionCard connection={connection} onChange={setConnection} />
         {project && settings && connection?.status === 'connected' && (
-          <SettingsCard key={project.id} projectId={project.id} settings={settings} onSaved={setSettings} />
+          <SettingsCard key={project.id} projectId={project.id} settings={settings} onSaved={setSettings} onReauthRequired={reload} />
         )}
         {project && settings && connected && (
           <SearchCard
@@ -128,6 +128,7 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket }: Prop
             projectKey={settings.jiraProjectKey}
             importedKeys={importedKeys}
             onOpenTicket={onOpenTicket}
+            onReauthRequired={reload}
           />
         )}
         {!project && <p className="text-muted-foreground">Add a project first: imported tickets belong to a project board.</p>}
@@ -172,6 +173,20 @@ function ConnectionCard({ connection, onChange }: { connection: JiraConnection |
     }
   }
 
+  const toggleTokenForm = () => {
+    if (!tokenForm && connection) {
+      if (!email && connection.accountEmail) {
+        setEmail(connection.accountEmail)
+      }
+
+      if (!site && connection.siteUrl) {
+        setSite(connection.siteUrl)
+      }
+    }
+
+    setTokenForm(!tokenForm)
+  }
+
   const submitToken = (e: FormEvent) => {
     e.preventDefault()
     void run('token', async () => {
@@ -191,6 +206,11 @@ function ConnectionCard({ connection, onChange }: { connection: JiraConnection |
       </Card>
     )
   }
+
+  const needsReconnect = connection.status === 'reconnectRequired'
+  const showConnectOptions = connection.status === 'disconnected' || connection.status === 'error' || needsReconnect
+  const preferApiToken = needsReconnect && connection.authKind === 'apiToken'
+  const authLabel = connection.authKind === 'apiToken' ? 'API token' : 'Atlassian sign-in'
 
   return (
     <Card title="Atlassian connection" icon={Plug}>
@@ -218,8 +238,19 @@ function ConnectionCard({ connection, onChange }: { connection: JiraConnection |
         </div>
       )}
 
-      {(connection.status === 'disconnected' || connection.status === 'error') && (
+      {showConnectOptions && (
         <div className="flex flex-col gap-3">
+          {needsReconnect && (
+            <div role="alert" className="flex flex-col gap-1 rounded-card border border-warning/40 bg-warning/10 px-3 py-2">
+              <p className="flex flex-wrap items-center gap-1.5 font-semibold text-warning">
+                <AlertTriangle aria-hidden="true" className="size-4 shrink-0" /> Reconnect required
+                <span className="font-normal text-muted-foreground">
+                  {connection.accountEmail ? ` as ${connection.accountEmail}` : ''} · {authLabel}
+                </span>
+              </p>
+              {connection.error && <p className="text-foreground">{connection.error}</p>}
+            </div>
+          )}
           {connection.status === 'error' && connection.error && (
             <p role="alert" className="flex items-center gap-1 text-warning">
               <AlertTriangle aria-hidden="true" className="size-4 shrink-0" /> {connection.error}
@@ -230,14 +261,34 @@ function ConnectionCard({ connection, onChange }: { connection: JiraConnection |
             KanbanShift; tokens stay in Windows Credential Manager.
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={primaryButton} disabled={busy !== null} onClick={() => void run('oauth', startJiraOAuth)}>
-              {busy === 'oauth' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <LogIn aria-hidden="true" className="size-4" />}
-              Connect with Atlassian
-            </button>
-            <button type="button" className={secondaryButton} aria-expanded={tokenForm} onClick={() => setTokenForm(!tokenForm)}>
-              <KeyRound aria-hidden="true" className="size-4" /> Use an API token
-            </button>
-            {connection.status === 'error' && (
+            {preferApiToken ? (
+              <>
+                <button type="button" className={primaryButton} aria-expanded={tokenForm} disabled={busy !== null} onClick={toggleTokenForm}>
+                  <KeyRound aria-hidden="true" className="size-4" /> Reconnect with API token
+                </button>
+                <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('oauth', startJiraOAuth)}>
+                  {busy === 'oauth' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <LogIn aria-hidden="true" className="size-4" />}
+                  Connect with Atlassian
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className={primaryButton} disabled={busy !== null} onClick={() => void run('oauth', startJiraOAuth)}>
+                  {busy === 'oauth' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <LogIn aria-hidden="true" className="size-4" />}
+                  {needsReconnect ? 'Reconnect with Atlassian' : 'Connect with Atlassian'}
+                </button>
+                <button type="button" className={secondaryButton} aria-expanded={tokenForm} onClick={toggleTokenForm}>
+                  <KeyRound aria-hidden="true" className="size-4" /> Use an API token
+                </button>
+              </>
+            )}
+            {needsReconnect && (
+              <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('test', testJiraConnection)}>
+                {busy === 'test' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-4" />}
+                Test connection
+              </button>
+            )}
+            {(connection.status === 'error' || needsReconnect) && (
               <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('disconnect', disconnectJira)}>
                 <Unplug aria-hidden="true" className="size-4" /> Forget connection
               </button>
@@ -309,10 +360,12 @@ function SettingsCard({
   projectId,
   settings,
   onSaved,
+  onReauthRequired,
 }: {
   projectId: string
   settings: ProjectJiraSettings
   onSaved: (s: ProjectJiraSettings) => void
+  onReauthRequired: () => void
 }) {
   const [key, setKey] = useState(settings.jiraProjectKey ?? '')
   const [authors, setAuthors] = useState(settings.requirementAuthors?.join(', ') ?? '')
@@ -348,6 +401,10 @@ function SettingsCard({
     try {
       setFields(await listIssueFields(sample.trim().toUpperCase()))
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'reauth_required') {
+        onReauthRequired()
+      }
+
       setFailure(message(err, 'Could not read that issue.'))
     }
   }
@@ -385,7 +442,7 @@ function SettingsCard({
             <input
               className={input}
               value={(source.headings ?? []).join(', ')}
-              placeholder="Acceptance Criteria, AC, Tiêu chí chấp nhận"
+              placeholder="Acceptance Criteria, AC"
               onChange={(e) =>
                 setSource({
                   ...source,
@@ -456,11 +513,13 @@ function SearchCard({
   projectKey,
   importedKeys,
   onOpenTicket,
+  onReauthRequired,
 }: {
   projectId: string
   projectKey: string | null
   importedKeys: ReadonlySet<string>
   onOpenTicket?: (ticketId: string) => void
+  onReauthRequired: () => void
 }) {
   const [jql, setJql] = useState(() => defaultJql(projectKey))
   const [issues, setIssues] = useState<JiraIssueSummary[] | null>(null)
@@ -484,6 +543,10 @@ function SearchCard({
         setResults(null)
       }
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'reauth_required') {
+        onReauthRequired()
+      }
+
       setFailure(message(e, 'The search failed.'))
     } finally {
       setBusy(null)
@@ -499,6 +562,10 @@ function SearchCard({
       setResults(r)
       setSelected(new Set())
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'reauth_required') {
+        onReauthRequired()
+      }
+
       setFailure(message(e, 'The import failed.'))
     } finally {
       setBusy(null)

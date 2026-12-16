@@ -48,22 +48,22 @@ public sealed class MemoryTest
             runId = "r1",
             version = 2,
             revision = 4,
-            items = new[] { new Learning("guide", "Đăng nhập bằng email", "login test", ["login.txt"]) },
+            items = new[] { new Learning("guide", VietnameseSamples.SignInWithEmail, "login test", ["login.txt"]) },
         };
         var evt = EventEnvelope.Create(MemoryEvents.Proposed, payload, "p1", "t1");
         await memory.HandleAsync(evt, CancellationToken.None);
         await memory.HandleAsync(evt, CancellationToken.None);
-        var candidate = Assert.Single(await memory.ListAsync("p1", "dang nhap", false, CancellationToken.None));
+        var candidate = Assert.Single(await memory.ListAsync("p1", VietnameseSamples.SignInFolded, false, CancellationToken.None));
         Assert.Contains("login test", candidate.Sources, StringComparison.Ordinal);
-        Assert.Empty(await memory.RecallAsync("p1", "đăng nhập"));
+        Assert.Empty(await memory.RecallAsync("p1", VietnameseSamples.SignInLower));
         Assert.True(await memory.ChangeAsync("p1", new MemoryChange("verify", candidate.Id, 1, null, null), CancellationToken.None));
-        Assert.Equal("Đăng nhập bằng email", Assert.Single(await memory.RecallAsync("p1", "DANG NHAP")));
-        Assert.Empty(await memory.RecallAsync("p2", "dang nhap"));
+        Assert.Equal(VietnameseSamples.SignInWithEmail, Assert.Single(await memory.RecallAsync("p1", VietnameseSamples.SignInFoldedUpper)));
+        Assert.Empty(await memory.RecallAsync("p2", VietnameseSamples.SignInFolded));
         Assert.False(await memory.ChangeAsync("p1", new MemoryChange("archive", candidate.Id, 1, null, null), CancellationToken.None));
-        Assert.True(await memory.ChangeAsync("p1", new MemoryChange("edit", candidate.Id, 2, "Đồng bộ token", null), CancellationToken.None));
-        Assert.Empty(await memory.RecallAsync("p1", "dong bo"));
-        Assert.Empty(await memory.ListAsync("p1", "dang nhap", false, CancellationToken.None));
-        Assert.Single(await memory.ListAsync("p1", "ĐỒNG BỘ", false, CancellationToken.None));
+        Assert.True(await memory.ChangeAsync("p1", new MemoryChange("edit", candidate.Id, 2, VietnameseSamples.SyncToken, null), CancellationToken.None));
+        Assert.Empty(await memory.RecallAsync("p1", VietnameseSamples.SyncFolded));
+        Assert.Empty(await memory.ListAsync("p1", VietnameseSamples.SignInFolded, false, CancellationToken.None));
+        Assert.Single(await memory.ListAsync("p1", VietnameseSamples.SyncUpper, false, CancellationToken.None));
     }
 
     [Fact]

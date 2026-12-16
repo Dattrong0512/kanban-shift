@@ -1,0 +1,41 @@
+[
+  {
+    "method": "turn/started",
+    "params": {
+      "threadId": "threadId-test",
+      "turn": {
+        "id": "turnId-test",
+        "status": "inProgress",
+        "error": null
+      }
+    }
+  },
+  {
+    "method": "error",
+    "params": {
+      "threadId": "threadId-test",
+      "turnId": "turnId-test",
+      "willRetry": false,
+      "error": {
+        "message": "x",
+        "codexErrorInfo": "unauthorized",
+        "additionalDetails": null
+      }
+    }
+  },
+  {
+    "method": "turn/completed",
+    "params": {
+      "threadId": "threadId-test",
+      "turn": {
+        "id": "turnId-test",
+        "status": "failed",
+        "error": {
+          "message": "x",
+          "codexErrorInfo": "unauthorized",
+          "additionalDetails": null
+        }
+      }
+    }
+  }
+]

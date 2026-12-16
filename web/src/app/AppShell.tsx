@@ -3,6 +3,8 @@ import {
   Activity,
   Blocks,
   BookOpen,
+  Bot,
+  CheckCircle2,
   ChevronsLeft,
   ChevronsRight,
   FolderGit2,
@@ -14,7 +16,11 @@ import {
   Moon,
   PanelRightClose,
   PanelRightOpen,
+  Plug,
+  Search,
   Settings,
+  ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Ticket,
   WifiOff,
@@ -25,7 +31,6 @@ import { Button } from '../components/Button'
 import { CommandPalette, type Command } from '../components/CommandPalette'
 import { ResizeHandle } from '../components/ResizeHandle'
 import { Tabs, type TabItem } from '../components/Tabs'
-import { AutomationView } from '../features/automation/AutomationView'
 import { announcement } from '../features/board/announce'
 import { Board } from '../features/board/Board'
 import { useWorkflowCards } from '../features/board/useWorkflowCards'
@@ -34,9 +39,7 @@ import { BranchMenu } from '../features/git/BranchMenu'
 import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
 import { JiraView } from '../features/jira/JiraView'
-import { MemoryView } from '../features/memory/MemoryView'
-import { ProjectsView } from '../features/projects/ProjectsView'
-import { SettingsView, type SettingsTab } from '../features/settings/SettingsView'
+import { SettingsView, type SettingsSection } from '../features/settings/SettingsView'
 import { TicketPanel, type TicketPanelTab } from '../features/tickets/TicketPanel'
 import { useTickets } from '../features/tickets/useTickets'
 import { ApiError } from '../lib/api'
@@ -47,14 +50,11 @@ import { dragTicket, type Column } from '../lib/workflow'
 
 export const PANEL = { min: 360, max: 760, initial: 480 } as const
 
-type View = 'board' | 'tickets' | 'projects' | 'settings' | 'memory' | 'automation'
+export type View = 'board' | 'jira' | 'settings'
 
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: 'Board', icon: KanbanSquare },
-  { id: 'tickets', label: 'Jira tickets', icon: Ticket },
-  { id: 'memory', label: 'Memory', icon: BookOpen },
-  { id: 'automation', label: 'Automation', icon: Blocks },
-  { id: 'projects', label: 'Projects', icon: FolderGit2 },
+  { id: 'jira', label: 'Jira', icon: Ticket },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
 
@@ -67,6 +67,8 @@ const NEXT_THEME: Record<Theme, { next: Theme; label: string; icon: LucideIcon }
 interface Props {
   connection: ConnectionStatus
   system: SystemStatus | null
+  initialView?: View
+  initialSettingsSection?: SettingsSection
   projects?: Project[]
   currentProject?: Project | null
   onSelectProject?: (id: string) => void
@@ -84,6 +86,8 @@ function isTyping(target: EventTarget | null) {
 export function AppShell({
   connection,
   system,
+  initialView = 'board',
+  initialSettingsSection = 'general',
   projects = [],
   currentProject = null,
   onSelectProject,
@@ -92,8 +96,9 @@ export function AppShell({
   onLogout,
   realtime = null,
 }: Props) {
-  const [view, setView] = useState<View>('board')
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers')
+  const [view, setView] = useState<View>(initialView)
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialSettingsSection)
+  const [focusProjectsToken, setFocusProjectsToken] = useState(0)
   const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
@@ -123,6 +128,15 @@ export function AppShell({
   const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
 
   const projectId = currentProject?.id ?? null
+
+  const openSettingsSection = useCallback((section: SettingsSection, focusProjects = false) => {
+    setView('settings')
+    setSettingsSection(section)
+
+    if (focusProjects) {
+      setFocusProjectsToken((n) => n + 1)
+    }
+  }, [])
 
   const openTicketTab = useCallback(
     (ticketId: string, tab: TicketPanelTab) => {
@@ -185,17 +199,24 @@ export function AppShell({
   }, [])
 
   const commands = useMemo<Command[]>(() => {
-    const list: Command[] = NAV.map((n) => ({ id: `nav-${n.id}`, label: `Go to ${n.label}`, icon: n.icon, run: () => setView(n.id) }))
-    list.push({
-      id: 'nav-diagnostics',
-      label: 'Go to Diagnostics',
-      hint: 'Settings',
-      icon: Activity,
-      run: () => {
-        setView('settings')
-        setSettingsTab('diagnostics')
-      },
-    })
+    const list: Command[] = NAV.map((n) => ({
+      id: `nav-${n.id}`,
+      label: `Go to ${n.label}`,
+      icon: n.icon,
+      run: () => setView(n.id),
+    }))
+
+    list.push(
+      { id: 'settings-general', label: 'Settings: General', hint: 'Settings', icon: SlidersHorizontal, run: () => openSettingsSection('general') },
+      { id: 'settings-projects', label: 'Manage projects', hint: 'Settings · General', icon: FolderGit2, run: () => openSettingsSection('general', true) },
+      { id: 'settings-providers', label: 'Settings: Providers', hint: 'Settings', icon: Bot, run: () => openSettingsSection('providers') },
+      { id: 'settings-jira', label: 'Settings: Jira', hint: 'Settings', icon: Plug, run: () => openSettingsSection('jira') },
+      { id: 'settings-verification', label: 'Settings: Verification', hint: 'Settings · Project', icon: CheckCircle2, run: () => openSettingsSection('verification') },
+      { id: 'settings-permissions', label: 'Settings: Permissions', hint: 'Settings · Project', icon: ShieldCheck, run: () => openSettingsSection('permissions') },
+      { id: 'settings-memory', label: 'Settings: Memory', hint: 'Settings · Project', icon: BookOpen, run: () => openSettingsSection('memory') },
+      { id: 'settings-automation', label: 'Settings: Automation', hint: 'Settings · Project', icon: Blocks, run: () => openSettingsSection('automation') },
+      { id: 'settings-diagnostics', label: 'Settings: Diagnostics', hint: 'Settings', icon: Activity, run: () => openSettingsSection('diagnostics') },
+    )
 
     if (theme !== 'light') {
       list.push({ id: 'theme-light', label: 'Switch to light theme', icon: Sun, run: () => setTheme('light') })
@@ -215,6 +236,7 @@ export function AppShell({
       icon: panelOpen ? PanelRightClose : PanelRightOpen,
       run: () => setPanelOpen(!panelOpen),
     })
+
     list.push({
       id: 'changes',
       label: 'Show changes',
@@ -244,7 +266,7 @@ export function AppShell({
     }
 
     return list
-  }, [theme, panelOpen, selectedTicketId, board.tickets, openTicketTab, openTicket])
+  }, [theme, panelOpen, selectedTicketId, board.tickets, openSettingsSection, openTicketTab, openTicket])
 
   // §17.4: `[` collapses, `]` expands the sidebar.
   useEffect(() => {
@@ -263,7 +285,7 @@ export function AppShell({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const current = NAV.find((n) => n.id === view)!
+  const current = NAV.find((n) => n.id === view) ?? NAV[0]!
   const themeAction = NEXT_THEME[theme]
   const ThemeIcon = themeAction.icon
 
@@ -274,43 +296,55 @@ export function AppShell({
         {announced}
       </p>
       <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)]">
-        {/* Top bar */}
+        {/* Top bar (52px) */}
         <header aria-label="Top bar" className="flex items-center gap-3 border-b border-border bg-surface px-4">
-          <img src="/favicon.svg" alt="" className="size-5" />
+          <img src="/favicon.svg" alt="" className="size-5 shrink-0" />
           <span className="font-serif text-[17px] font-medium text-foreground">KanbanShift</span>
           <span className="text-muted-foreground" aria-hidden="true">
             /
           </span>
-          {projects.length > 0 ? (
-            <>
-              <label htmlFor="project-select" className="sr-only">
-                Project
-              </label>
-              <select
-                id="project-select"
-                value={currentProject?.id ?? ''}
-                onChange={(e) => {
-                  if (e.target.value === '__add') {
-                    onAddProject?.()
-                  } else {
-                    onSelectProject?.(e.target.value)
-                  }
-                }}
-                className="h-9 max-w-[240px] rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-                <option value="__add">+ Add project…</option>
-              </select>
-              {currentProject && <BranchMenu projectId={currentProject.id} git={git} />}
-            </>
-          ) : (
-            <span className="text-[13px] text-muted-foreground">No project selected</span>
-          )}
+
+          <label htmlFor="project-select" className="sr-only">
+            Project
+          </label>
+          <select
+            id="project-select"
+            value={currentProject?.id ?? ''}
+            onChange={(e) => {
+              if (e.target.value === '__manage') {
+                openSettingsSection('general', true)
+              } else if (e.target.value === '__add') {
+                onAddProject?.()
+              } else if (e.target.value) {
+                onSelectProject?.(e.target.value)
+              }
+            }}
+            className="h-9 max-w-[240px] cursor-pointer rounded-full border border-input bg-card px-3.5 text-[13px] text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
+          >
+            {projects.length === 0 && <option value="">No project selected</option>}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+            <option value="__manage">Manage projects…</option>
+            {onAddProject && <option value="__add">+ Add project…</option>}
+          </select>
+
+          {currentProject && <BranchMenu projectId={currentProject.id} git={git} />}
+
           <div className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Open command palette (Ctrl+K)"
+              title="Search or run command (Ctrl+K)"
+              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-input bg-card px-3 text-[13px] text-muted-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
+            >
+              <Search aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="hidden sm:inline">Search…</span>
+              <kbd className="rounded-pill border border-border bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">Ctrl+K</kbd>
+            </button>
             <ConnectionIndicator status={connection} />
             <Button variant="icon" aria-label={themeAction.label} onClick={() => setTheme(themeAction.next)}>
               <ThemeIcon aria-hidden="true" className="size-4" />
@@ -331,7 +365,7 @@ export function AppShell({
         </header>
 
         <div className="flex min-h-0">
-          {/* Left sidebar */}
+          {/* Left sidebar: 3 items (Board, Jira, Settings) */}
           <nav
             aria-label="Main"
             className={`flex shrink-0 flex-col border-r border-border bg-surface py-3 transition-[width] duration-150 ease-out ${
@@ -379,7 +413,7 @@ export function AppShell({
                 {boardError && (
                   <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
                     {boardError}
-                    <button type="button" onClick={() => setBoardError(null)} className="ml-auto text-muted-foreground hover:text-foreground">
+                    <button type="button" onClick={() => setBoardError(null)} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
                       Dismiss
                     </button>
                   </p>
@@ -395,27 +429,8 @@ export function AppShell({
                   />
                 </div>
               </div>
-            ) : view === 'tickets' ? (
+            ) : view === 'jira' ? (
               <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
-            ) : view === 'automation' ? (
-              projectId ? (
-                <AutomationView projectId={projectId} key={projectId} />
-              ) : (
-                <p className="p-6 text-muted-foreground">Select a project to configure automation.</p>
-              )
-            ) : view === 'memory' ? (
-              projectId ? (
-                <MemoryView key={projectId} projectId={projectId} />
-              ) : (
-                <p className="p-6 text-muted-foreground">Select a project to see its memory.</p>
-              )
-            ) : view === 'projects' ? (
-              <ProjectsView
-                projects={projects}
-                currentId={currentProject?.id ?? null}
-                onAdd={() => onAddProject?.()}
-                onRemove={(id) => onRemoveProject?.(id) ?? Promise.resolve()}
-              />
             ) : (
               <SettingsView
                 realtime={realtime}
@@ -423,8 +438,14 @@ export function AppShell({
                 system={system}
                 theme={theme}
                 onThemeChange={setTheme}
-                tab={settingsTab}
-                onTabChange={setSettingsTab}
+                projects={projects}
+                currentProject={currentProject}
+                onSelectProject={onSelectProject}
+                onAddProject={onAddProject}
+                onRemoveProject={onRemoveProject}
+                section={settingsSection}
+                onSectionChange={setSettingsSection}
+                focusProjectsToken={focusProjectsToken}
               />
             )}
           </main>
@@ -500,8 +521,20 @@ export function AppShell({
                     {panelTab === 'changes' && currentProject ? (
                       <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
                     ) : (
-                      <div className="flex flex-1 items-center justify-center p-6 text-center text-[13px] text-muted-foreground">
-                        {panelTab === 'changes' ? 'Add a project to see its changes.' : 'Select a ticket to see its overview, chat, and changes.'}
+                      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+                        {panelTab === 'changes' ? (
+                          <>
+                            <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
+                            <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
+                            {onAddProject && (
+                              <Button variant="primary" onClick={onAddProject} className="mt-1">
+                                Add project
+                              </Button>
+                            )}
+                          </>
+                        ) : (
+                          <p className="max-w-xs text-[14px]">Select a ticket to see its overview, chat, and changes.</p>
+                        )}
                       </div>
                     )}
                   </>

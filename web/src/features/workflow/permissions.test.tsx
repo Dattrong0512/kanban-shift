@@ -45,5 +45,9 @@ describe('PermissionSettings (D15)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove rule make deploy' }))
     await waitFor(() => expect(screen.queryByText('make deploy')).not.toBeInTheDocument())
     expect(calls).toContain('DELETE /api/projects/p1/permission-rules/r1')
+
+    const note = screen.getByText(/A trailing \* matches any command/)
+    expect(note).toHaveClass('text-[12px]')
+    expect(note).not.toHaveClass('text-[11px]')
   })
 })

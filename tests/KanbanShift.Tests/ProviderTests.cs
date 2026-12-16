@@ -13,16 +13,36 @@ namespace KanbanShift.Tests;
 public sealed class ProviderTests
 {
     [Fact]
-    public void Additional_cli_flags_do_not_grant_ticket_access()
+    public void Additional_cli_flags_enable_only_verified_read_only_ask_capabilities()
     {
-        var gemini = AdditionalCli.Evaluate("gemini", "0.73.0", "--prompt --output-format stream-json --approval-mode plan (read-only)", true);
-        Assert.True(gemini.JsonEvents);
-        Assert.True(gemini.PlanMode);
-        Assert.Contains("unverified", gemini.BlockedReason, StringComparison.Ordinal);
-        var openCode = AdditionalCli.Evaluate("opencode", "1.19.6", "--format json --agent --pure", true);
-        Assert.True(openCode.JsonEvents);
-        Assert.False(openCode.PlanMode);
-        Assert.Contains("read-only", openCode.BlockedReason, StringComparison.Ordinal);
+        var geminiWithoutMcp = AdditionalCli.Evaluate("gemini", "0.73.0", "--prompt --output-format stream-json --approval-mode plan (read-only)", true);
+        Assert.True(geminiWithoutMcp.JsonEvents);
+        Assert.True(geminiWithoutMcp.PlanMode);
+        Assert.False(geminiWithoutMcp.ReadyForAsk);
+        Assert.Contains("MCP", geminiWithoutMcp.BlockedReason, StringComparison.Ordinal);
+
+        var geminiReady = AdditionalCli.Evaluate("gemini", "0.73.0",
+            "--prompt --output-format stream-json --approval-mode plan --resume --allowed-mcp-server-names", true);
+        Assert.True(geminiReady.ReadyForAsk);
+        Assert.Null(geminiReady.BlockedReason);
+        Assert.Equal(["ask"], geminiReady.AllowedModes);
+        Assert.False(geminiReady.Capabilities.ApprovalRequests);
+        Assert.Equal(AgentCapabilities.NoHostApproval, geminiReady.WriteBlockedReason);
+
+        var openCodeNoPure = AdditionalCli.Evaluate("opencode", "1.19.6", "--format json --agent", true);
+        Assert.True(openCodeNoPure.JsonEvents);
+        Assert.False(openCodeNoPure.PlanMode);
+        Assert.False(openCodeNoPure.ReadyForAsk);
+        Assert.Contains("read-only", openCodeNoPure.BlockedReason, StringComparison.Ordinal);
+
+        var openCodeReady = AdditionalCli.Evaluate("opencode", "1.19.6", "--format json --agent --pure --session", true);
+        Assert.True(openCodeReady.ReadyForAsk);
+        Assert.Null(openCodeReady.BlockedReason);
+        Assert.Equal(["ask"], openCodeReady.AllowedModes);
+        Assert.True(openCodeReady.Capabilities.Resume);
+        Assert.False(openCodeReady.Capabilities.ApprovalRequests);
+        Assert.Equal(AgentCapabilities.NoHostApproval, openCodeReady.WriteBlockedReason);
+
         Assert.False(AdditionalCli.Evaluate("gemini", null, "", false).Installed);
         Assert.False(AdditionalCli.Evaluate("opencode", "1.0.0", "--format text", true).JsonEvents);
     }

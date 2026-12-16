@@ -24,9 +24,12 @@ internal sealed class CodexAgent : IAgentSession
     private readonly ILogger _log;
     private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Dictionary<string, JsonNode> _approvalIds = [];
+    private readonly Dictionary<string, JsonNode?> _fileChanges = [];
     private string? _turnId;
     private JsonNode? _turnUsage;
     private string? _lastMessage;
+    private JsonObject? _lastTurnError;
+    private bool _turnRateLimitReached;
 
     private CodexAgent(CodexRpc rpc, AgentSessionSpec spec, string threadId, ILogger log)
     {
@@ -249,6 +252,9 @@ internal sealed class CodexAgent : IAgentSession
         {
             case "turn/started":
                 _turnUsage = null;
+                _lastTurnError = null;
+                _turnRateLimitReached = false;
+                _fileChanges.Clear();
                 _turnId = Str(p?["turn"]?["id"]) ?? _turnId;
                 break;
             case "item/agentMessage/delta":
@@ -259,6 +265,11 @@ internal sealed class CodexAgent : IAgentSession
                 });
                 break;
             case "item/started" when Str(p?["item"]?["type"]) is "commandExecution" or "fileChange" or "mcpToolCall":
+                if (Str(p?["item"]?["type"]) == "fileChange" && Str(p?["item"]?["id"]) is { Length: > 0 } fileItemId)
+                {
+                    _fileChanges[fileItemId] = p?["item"]?["changes"]?.DeepClone();
+                }
+
                 Emit(new AgentEvent(AgentEventKind.ToolStarted)
                 {
                     CallId = Str(p?["item"]?["id"]),
@@ -279,10 +290,18 @@ internal sealed class CodexAgent : IAgentSession
             case "account/rateLimits/updated":
                 if (ProviderSignals.FromCodex(p?["rateLimits"], DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } quota)
                 {
+                    _turnRateLimitReached = quota.Limited;
                     Emit(new AgentEvent(AgentEventKind.Quota)
                     {
                         Quota = quota,
                     });
+                }
+
+                break;
+            case "error":
+                if (p?["error"] is JsonObject err && !(p["willRetry"] is JsonValue wr && wr.TryGetValue<bool>(out var retry) && retry))
+                {
+                    _lastTurnError = err.DeepClone().AsObject();
                 }
 
                 break;
@@ -354,7 +373,7 @@ internal sealed class CodexAgent : IAgentSession
             "interrupted" => "interrupted",
             _ => "failed",
         };
-        var error = turn?["error"] as JsonObject;
+        var error = MergeTurnError(turn?["error"] as JsonObject, _lastTurnError);
         var message = Str(error?["message"]);
 
         // With outputSchema, Codex's final agent message IS the JSON (PoC-Codex); it is validated by the caller.
@@ -372,6 +391,9 @@ internal sealed class CodexAgent : IAgentSession
         }
 
         _lastMessage = null;
+        var code = status != "failed" ? null : ProviderSignals.ClassifyCodex(error, _turnRateLimitReached);
+        _lastTurnError = null;
+        _turnRateLimitReached = false;
         Emit(new AgentEvent(AgentEventKind.TurnCompleted)
         {
             Status = status,
@@ -379,8 +401,39 @@ internal sealed class CodexAgent : IAgentSession
             Structured = structured,
             IsError = status == "failed",
             Text = message,
-            Code = status != "failed" ? null : ProviderSignals.Classify(message, ProviderSignals.CodexErrorCode(error?["codexErrorInfo"])),
+            Code = code,
         });
+    }
+
+    private static JsonObject? MergeTurnError(JsonObject? completedError, JsonObject? notificationError)
+    {
+        if (completedError is null)
+        {
+            return notificationError;
+        }
+
+        if (notificationError is null)
+        {
+            return completedError;
+        }
+
+        if (completedError["codexErrorInfo"] is not null || completedError["misalignment"] is not null)
+        {
+            return completedError;
+        }
+
+        var merged = completedError.DeepClone().AsObject();
+        if (notificationError["codexErrorInfo"] is { } info)
+        {
+            merged["codexErrorInfo"] = info.DeepClone();
+        }
+
+        if (notificationError["misalignment"] is { } misalignment)
+        {
+            merged["misalignment"] = misalignment.DeepClone();
+        }
+
+        return merged;
     }
 
     private void HandleApproval(JsonObject msg, string? method, JsonObject? p)
@@ -397,15 +450,26 @@ internal sealed class CodexAgent : IAgentSession
         }
 
         var isFile = method is "item/fileChange/requestApproval" or "applyPatchApproval";
+        var callId = Str(p?["itemId"]);
+        JsonNode? fileChanges = null;
+        if (isFile)
+        {
+            fileChanges = p?["changes"]?.DeepClone();
+            if (fileChanges is null && callId is not null && _fileChanges.TryGetValue(callId, out var cached))
+            {
+                fileChanges = cached?.DeepClone();
+            }
+        }
+
         Emit(new AgentEvent(AgentEventKind.ApprovalRequested)
         {
             RequestId = requestId,
             ToolName = isFile ? "fileChange" : "commandExecution",
-            CallId = Str(p?["itemId"]),
+            CallId = callId,
             Input = isFile
                 ? new JsonObject
                 {
-                    ["changes"] = p?["changes"]?.DeepClone(),
+                    ["changes"] = fileChanges,
                 }
                 : new JsonObject
                 {

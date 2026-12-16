@@ -37,7 +37,7 @@ public static class BranchSlug
         return (boundary > 0 ? cut[..boundary] : cut).Trim('-');
     }
 
-    /// <summary>e.g. ("PROJ-102", "Sửa lỗi đăng nhập") → "PROJ-102-sua-loi-dang-nhap". Validate with `git check-ref-format` before use.</summary>
+    /// <summary>e.g. ("PROJ-102", "Fix login bug") → "PROJ-102-fix-login-bug" (diacritics are folded via <see cref="VietFold"/>). Validate with `git check-ref-format` before use.</summary>
     public static string ForTicket(string ticketKey, string? title)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ticketKey);

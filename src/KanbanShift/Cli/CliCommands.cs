@@ -100,7 +100,7 @@ public static class CliCommands
         return ExitProblem;
     }
 
-    public static async Task<int> UpdateAsync(TextWriter o, HttpMessageHandler? handler = null, string? exePath = null)
+    public static async Task<int> UpdateAsync(TextWriter o, HttpMessageHandler? handler = null)
     {
         o.WriteLine($"Current version: {AppInfo.Version}");
         string? latestTag;
@@ -138,7 +138,7 @@ public static class CliCommands
             return ExitOk;
         }
         o.WriteLine();
-        o.WriteLine(InstallMethod.UpdateInstructions(InstallMethod.Detect(exePath ?? Environment.ProcessPath), latest.ToString()));
+        o.WriteLine(InstallMethod.UpdateInstructions(InstallMethod.Detect(), latest.ToString()));
         return ExitOk;
     }
 }

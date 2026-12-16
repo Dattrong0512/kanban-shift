@@ -1,4 +1,4 @@
-# Clean-machine smoke test helper (D31, docs/release/smoke-test.md). Run it on the clean Windows x64 machine against the
+# Optional clean-machine smoke test helper (D31, docs/release/smoke-test.md). Run it on a clean Windows x64 machine against the
 # exe downloaded from the GitHub Release, next to SHA256SUMS.txt. It automates what can be checked from a script and
 # writes a Markdown table to -Report; SmartScreen and the browser sign-in are checked by hand (see the checklist).
 # Every scenario uses its own data folder, instance name and extraction folder.
@@ -34,15 +34,59 @@ function New-Scenario([string]$Name)
     return $s
 }
 
+function Format-ProcessArguments([string[]]$Arguments)
+{
+    $quoted = foreach ($a in $Arguments)
+    {
+        if ($null -eq $a -or $a.Length -eq 0)
+        {
+            '""'
+        }
+        elseif ($a -match '[\s"]')
+        {
+            '"' + ($a -replace '"', '\"') + '"'
+        }
+        else
+        {
+            $a
+        }
+    }
+
+    return $quoted -join ' '
+}
+
+function Stop-ProcessTree($Process)
+{
+    if ($null -eq $Process -or $Process.HasExited)
+    {
+        return
+    }
+
+    if ($PSVersionTable.PSVersion.Major -ge 7)
+    {
+        $Process.Kill($true)
+    }
+    else
+    {
+        & taskkill /PID $Process.Id /T /F 2>$null | Out-Null
+        if (-not $Process.HasExited)
+        {
+            try
+            {
+                $Process.Kill()
+            }
+            catch
+            {
+            }
+        }
+    }
+}
+
 # Runs the exe to completion (or until it is listening, for -UntilListening) and returns exit code, output, timing.
 function Invoke-Exe($Scenario, [string[]]$Arguments, [switch]$UntilListening, [int]$TimeoutSeconds = 60)
 {
     $psi = [Diagnostics.ProcessStartInfo]::new($Exe)
-    foreach ($a in $Arguments)
-    {
-        $psi.ArgumentList.Add($a)
-    }
-
+    $psi.Arguments = Format-ProcessArguments $Arguments
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -57,11 +101,26 @@ function Invoke-Exe($Scenario, [string[]]$Arguments, [switch]$UntilListening, [i
         $out = [Text.StringBuilder]::new()
         while ($true)
         {
-            $line = $p.StandardOutput.ReadLine()
+            $remainingMs = [int](($TimeoutSeconds * 1000) - $clock.ElapsedMilliseconds)
+            if ($remainingMs -le 0)
+            {
+                Stop-ProcessTree $p
+                return [pscustomobject]@{ Process = $null; ExitCode = 'timeout'; Out = $out.ToString(); Err = 'did not start listening before timeout'; Ms = $clock.ElapsedMilliseconds; Url = $null }
+            }
+
+            $lineTask = $p.StandardOutput.ReadLineAsync()
+            if (-not $lineTask.Wait($remainingMs))
+            {
+                Stop-ProcessTree $p
+                return [pscustomobject]@{ Process = $null; ExitCode = 'timeout'; Out = $out.ToString(); Err = 'did not start listening before timeout'; Ms = $clock.ElapsedMilliseconds; Url = $null }
+            }
+
+            $line = $lineTask.Result
             if ($null -eq $line)
             {
-                $p.WaitForExit()
-                return [pscustomobject]@{ Process = $null; ExitCode = $p.ExitCode; Out = $out.ToString(); Err = $stderr.Result; Ms = $clock.ElapsedMilliseconds; Url = $null }
+                $p.WaitForExit(5000) | Out-Null
+                $errText = if ($stderr.Wait(5000)) { $stderr.Result } else { '' }
+                return [pscustomobject]@{ Process = $null; ExitCode = $p.ExitCode; Out = $out.ToString(); Err = $errText; Ms = $clock.ElapsedMilliseconds; Url = $null }
             }
 
             [void]$out.AppendLine($line)
@@ -76,11 +135,13 @@ function Invoke-Exe($Scenario, [string[]]$Arguments, [switch]$UntilListening, [i
     $stdout = $p.StandardOutput.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSeconds * 1000))
     {
-        $p.Kill($true)
+        Stop-ProcessTree $p
         return [pscustomobject]@{ Process = $null; ExitCode = 'timeout'; Out = ''; Err = 'did not exit'; Ms = $clock.ElapsedMilliseconds; Url = $null }
     }
 
-    return [pscustomobject]@{ Process = $null; ExitCode = $p.ExitCode; Out = $stdout.Result; Err = $stderr.Result; Ms = $clock.ElapsedMilliseconds; Url = $null }
+    $outText = if ($stdout.Wait(5000)) { $stdout.Result } else { '' }
+    $errText = if ($stderr.Wait(5000)) { $stderr.Result } else { '' }
+    return [pscustomobject]@{ Process = $null; ExitCode = $p.ExitCode; Out = $outText; Err = $errText; Ms = $clock.ElapsedMilliseconds; Url = $null }
 }
 
 function Stop-Exe($Scenario, $Run)
@@ -90,7 +151,7 @@ function Stop-Exe($Scenario, $Run)
         Invoke-Exe $Scenario @('stop') | Out-Null
         if (-not $Run.Process.WaitForExit(30000))
         {
-            $Run.Process.Kill($true)
+            Stop-ProcessTree $Run.Process
         }
     }
 }
@@ -169,7 +230,7 @@ try
         }
         catch
         {
-            $code = [int]$_.Exception.Response.StatusCode
+            $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
             Add-Result 'API refuses unauthenticated calls' ($(if ($code -eq 401) { 'PASS' } else { 'FAIL' })) "HTTP $code"
         }
 
@@ -200,35 +261,56 @@ try
     $t = New-Scenario 'deleted-dll'
     Invoke-Exe $t @('doctor') | Out-Null
     $dll = Find-NativeSqlite $t
-    Remove-Item $dll.FullName -Force
-    $r = Invoke-Exe $t @('--no-browser') -UntilListening
-    Test-FailsClearly 'Unpacked e_sqlite3.dll deleted' $r '(?i)e_sqlite3'
-    Stop-Exe $t $r
+    if (-not $dll)
+    {
+        Add-Result 'Unpacked e_sqlite3.dll deleted' 'FAIL' "e_sqlite3.dll not found under $($t.Extract)"
+    }
+    else
+    {
+        Remove-Item $dll.FullName -Force
+        $r = Invoke-Exe $t @('--no-browser') -UntilListening
+        Test-FailsClearly 'Unpacked e_sqlite3.dll deleted' $r '(?i)e_sqlite3'
+        Stop-Exe $t $r
+    }
 
     # 3. Unpacked DLL locked exclusively (scanner or cleanup tool holding it).
     $t = New-Scenario 'locked-dll'
     Invoke-Exe $t @('doctor') | Out-Null
     $dll = Find-NativeSqlite $t
-    $lock = [IO.File]::Open($dll.FullName, 'Open', 'Read', 'None')
-    try
+    if (-not $dll)
     {
-        $r = Invoke-Exe $t @('--no-browser') -UntilListening
-        Test-FailsClearly 'Unpacked e_sqlite3.dll locked' $r '(?i)e_sqlite3'
-        Stop-Exe $t $r
+        Add-Result 'Unpacked e_sqlite3.dll locked' 'FAIL' "e_sqlite3.dll not found under $($t.Extract)"
     }
-    finally
+    else
     {
-        $lock.Dispose()
+        $lock = [IO.File]::Open($dll.FullName, 'Open', 'Read', 'None')
+        try
+        {
+            $r = Invoke-Exe $t @('--no-browser') -UntilListening
+            Test-FailsClearly 'Unpacked e_sqlite3.dll locked' $r '(?i)e_sqlite3'
+            Stop-Exe $t $r
+        }
+        finally
+        {
+            $lock.Dispose()
+        }
     }
 
     # 4. Unpacked DLL corrupted (wrong bytes, as a broken download or tampering would leave it).
     $t = New-Scenario 'corrupt-dll'
     Invoke-Exe $t @('doctor') | Out-Null
     $dll = Find-NativeSqlite $t
-    [IO.File]::WriteAllBytes($dll.FullName, [byte[]](1..4096 | ForEach-Object { 0x41 }))
-    $r = Invoke-Exe $t @('--no-browser') -UntilListening
-    Test-FailsClearly 'Unpacked e_sqlite3.dll corrupted' $r '(?i)e_sqlite3'
-    Stop-Exe $t $r
+    if (-not $dll)
+    {
+        Add-Result 'Unpacked e_sqlite3.dll corrupted' 'FAIL' "e_sqlite3.dll not found under $($t.Extract)"
+    }
+    else
+    {
+        [IO.File]::WriteAllBytes($dll.FullName, [byte[]](1..4096 | ForEach-Object { 0x41 }))
+        $r = Invoke-Exe $t @('--no-browser') -UntilListening
+        Test-FailsClearly 'Unpacked e_sqlite3.dll corrupted' $r '(?i)e_sqlite3'
+        Stop-Exe $t $r
+    }
 
     # 5. Data folder not writable.
     $t = New-Scenario 'readonly-home'
@@ -254,14 +336,28 @@ try
     }
 
     # --- Defender ---
-    $detections = Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.Resources -match 'kanban-shift|ks-smoke|e_sqlite3' }
-    Add-Result 'Defender detections' ($(if ($detections) { 'FAIL' } else { 'PASS' })) ($(if ($detections) { ($detections.Resources -join '; ') } else { 'none for the exe or unpacked DLLs' }))
+    if (Get-Command Get-MpThreatDetection -ErrorAction SilentlyContinue)
+    {
+        $detections = Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.Resources -match 'kanban-shift|ks-smoke|e_sqlite3|vec0' }
+        Add-Result 'Defender detections' ($(if ($detections) { 'FAIL' } else { 'PASS' })) ($(if ($detections) { ($detections.Resources -join '; ') } else { 'none for the exe or unpacked DLLs' }))
+    }
+    else
+    {
+        Add-Result 'Defender detections' 'INFO' 'Get-MpThreatDetection cmdlet unavailable; check Windows Security manually'
+    }
 }
 finally
 {
     $lines = @('| Check | Outcome | Detail |', '|---|---|---|')
     $lines += $results | ForEach-Object { "| $($_.Check) | $($_.Outcome) | $($_.Detail -replace '\|', '/') |" }
-    $lines | Out-File -Encoding utf8 $Report
+    $reportPath = if ([IO.Path]::IsPathRooted($Report)) { $Report } else { Join-Path (Get-Location).Path $Report }
+    $reportDir = Split-Path -Parent $reportPath
+    if ($reportDir -and -not (Test-Path -LiteralPath $reportDir))
+    {
+        New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+    }
+
+    [IO.File]::WriteAllText($reportPath, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
     Write-Host "Results written to $Report"
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
     $resolved = (Resolve-Path -LiteralPath $work).Path
