@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, Clock, HelpCircle, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
 import { AnsiText } from '../../components/AnsiText'
 import { Markdown } from '../../components/Markdown'
-import { columnLabel, type ReviewResult, type StepRun, type TestResult, type Workflow } from '../../lib/workflow'
+import { columnLabel, type ReviewResult, type StepRun, type TestResult } from '../../lib/workflow'
 import { FindingFollowups } from './FindingFollowups'
 import { FindingsList } from './FindingsList'
 
@@ -166,37 +166,5 @@ export function StepHistoryList({ steps }: { steps: StepRun[] }) {
         )
       })}
     </ol>
-  )
-}
-
-interface Props {
-  workflow: Workflow
-  busy?: boolean
-  onMark?: (reviewId: string, findingId: string, resolved: boolean) => void
-}
-
-/** Standalone workflow results sections (kept exported for direct consumers). */
-export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: Props) {
-  return (
-    <div className="flex flex-col gap-3">
-      {workflow.tests.length > 0 && (
-        <section aria-label="Test results" className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-semibold text-muted-foreground">Test results</h3>
-          <TestRunList tests={workflow.tests} />
-        </section>
-      )}
-      {workflow.reviews.length > 0 && (
-        <section aria-label="Reviews" className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-semibold text-muted-foreground">Reviews</h3>
-          <ReviewRunList ticketId={workflow.ticketId} reviews={workflow.reviews} steps={workflow.steps} busy={busy} onMark={onMark} />
-        </section>
-      )}
-      {workflow.steps.length > 0 && (
-        <section aria-label="Step history" className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-semibold text-muted-foreground">Step history</h3>
-          <StepHistoryList steps={workflow.steps} />
-        </section>
-      )}
-    </div>
   )
 }

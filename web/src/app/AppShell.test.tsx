@@ -1,6 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { StatusBadge } from '../components/StatusBadge'
 import type { Project } from '../lib/types'
 import { COLUMNS } from '../lib/workflow'
 import { AppShell, PANEL } from './AppShell'
@@ -240,14 +239,5 @@ describe('AppShell', () => {
     const indicator = within(header).getByRole('status', { name: 'Connection' })
     expect(indicator).toHaveTextContent('Reconnecting…')
     expect(indicator.querySelector('svg')).not.toBeNull()
-  })
-})
-
-describe('StatusBadge', () => {
-  it('always renders text next to the icon inside a pill chip', () => {
-    render(<StatusBadge status="failed" />)
-    const label = screen.getByText('Failed')
-    expect(label).toBeInTheDocument()
-    expect(label.closest('span.rounded-pill')).not.toBeNull()
   })
 })

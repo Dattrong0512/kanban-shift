@@ -44,7 +44,7 @@ export const APPROVAL_MODES: Record<ApprovalMode, ApprovalModeMeta> = {
   },
 }
 
-export interface ProviderApprovalDefault {
+interface ProviderApprovalDefault {
   provider: ProviderKind
   approvalMode: ApprovalMode
   supportedModes: ApprovalMode[]

@@ -40,7 +40,7 @@ export interface StepRun {
 }
 
 /** D11 review dialogue: the producer's answer to one finding. */
-export interface FindingResponse {
+interface FindingResponse {
   id: string
   status: 'fixed' | 'wont_fix'
   note: string
@@ -64,7 +64,7 @@ export interface FindingFollowup {
 }
 
 /** Something only the user can decide: a reviewer question, or the agents disagreeing on a finding. */
-export interface ReviewQuestion {
+interface ReviewQuestion {
   id: string
   kind: 'question' | 'disagreement'
   text: string
@@ -75,7 +75,7 @@ export interface ReviewAnswer {
   answer: string
 }
 
-export interface AcItem {
+interface AcItem {
   key: string
   text: string
 }
@@ -129,7 +129,7 @@ export interface ReviewResult {
   stepRunId: string | null
 }
 
-export interface TestCommandResult {
+interface TestCommandResult {
   name: string
   command: string
   required: boolean
@@ -193,7 +193,7 @@ export interface Workflow {
   waitingDetail?: string | null
 }
 
-export type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
+type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
 
 export interface StartTicketBody {
   workspaceMode: WorkspaceMode
@@ -282,7 +282,7 @@ export interface WorkflowCard {
 
 export type DeliveryStatus = 'uncommitted' | 'committed' | 'pushed'
 
-export interface DeliveryFile {
+interface DeliveryFile {
   path: string
   kind: 'staged' | 'unstaged' | 'untracked' | 'conflicted'
 }

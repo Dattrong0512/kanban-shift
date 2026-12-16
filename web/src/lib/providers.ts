@@ -6,7 +6,7 @@ export type AdditionalProviderKind = 'geminiCli'
 export type AuthState = 'unknown' | 'loggedOut' | 'loggedIn' | 'expired'
 export type ProfileAuthMode = 'subscription' | 'apiKey'
 
-export interface ProviderModel {
+interface ProviderModel {
   id: string
   displayName: string
   isDefault: boolean
@@ -22,7 +22,7 @@ export interface ProviderProfile {
   isDefault: boolean
 }
 
-export interface QuotaWindow {
+interface QuotaWindow {
   name: string
   usedPercent: number
   resetsAt: number | null
@@ -66,7 +66,7 @@ export interface ProviderStatus {
   supportedApprovalModes?: ApprovalMode[]
 }
 
-export interface AdditionalCapabilities {
+interface AdditionalCapabilities {
   streaming: boolean
   resume: boolean
   liveSteering: 'none' | 'queued' | 'inject'

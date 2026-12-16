@@ -139,7 +139,7 @@ export interface ApprovalItem {
   scope: 'once' | 'ticket' | 'project' | null
 }
 
-export interface NoticeItem {
+interface NoticeItem {
   kind: 'notice'
   seq: number
   tone: 'danger' | 'muted' | 'policy'

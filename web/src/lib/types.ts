@@ -9,7 +9,7 @@ export interface EnvironmentCheck {
   fix?: string | null
 }
 
-export interface PendingProject {
+interface PendingProject {
   path: string
   repoRoot: string | null
   branch: string | null

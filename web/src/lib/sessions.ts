@@ -14,7 +14,7 @@ export type SessionStatus =
   | 'interrupted'
 
 export type AgentMode = 'ask' | 'write' | 'review'
-export type SteeringMode = 'none' | 'queued' | 'inject'
+type SteeringMode = 'none' | 'queued' | 'inject'
 export type MessageDelivery = 'queue' | 'steer' | 'interrupt'
 
 export interface Session {
@@ -71,7 +71,7 @@ export interface SessionReplay {
   gap: boolean
 }
 
-export const ACTIVE_STATUSES: readonly SessionStatus[] = ['queued', 'starting', 'running', 'awaitingApproval', 'idle']
+const ACTIVE_STATUSES: readonly SessionStatus[] = ['queued', 'starting', 'running', 'awaitingApproval', 'idle']
 
 export const isActive = (s: SessionStatus) => ACTIVE_STATUSES.includes(s)
 
