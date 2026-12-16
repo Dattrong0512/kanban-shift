@@ -12,7 +12,7 @@ Read `SPEC.md` §0 (Locked Decisions D1–D31) and `docs/IMPLEMENTATION-PLAN.md`
 ## Architecture (D21)
 - One project `src/KanbanShift`. Modules are folders under `Modules/`; internals are `internal`; each module exposes one small public facade + events. A module never queries another module's tables. Architecture tests enforce this.
 - Persistence: SQLite + Dapper, embedded `NNNN_name.sql` migrations, single writer connection (P-2), ULID ids, Unix-ms timestamps.
-- Infrastructure lives in `Infrastructure/` (Sqlite, Events, Jobs, Processes, Credentials, Realtime, Security, Redaction, Text, Windows).
+- Infrastructure lives in `Infrastructure/` (Credentials, Diagnostics, Events, Hosting, Jobs, Migrations, Processes, Realtime, Redaction, Security, Sqlite, Text, Windows).
 
 ## Code style
 - C#: Allman braces, one statement per line, braces on every `if`/`else`/`for`/`foreach`/`while` (even one-liners),
@@ -21,6 +21,6 @@ Read `SPEC.md` §0 (Locked Decisions D1–D31) and `docs/IMPLEMENTATION-PLAN.md`
 - TypeScript/React: one statement per line, braces on every `if`; keep components small and typed.
 
 ## Working
-- Build: `dotnet build kanban-shift.slnx` · Test: `dotnet test kanban-shift.slnx` · Web: `cd web && npm ci && npm run dev`.
+- Build: `dotnet build kanban-shift.slnx` · Test: `dotnet test --solution kanban-shift.slnx` · Web: `cd web; npm ci; npm run dev`.
 - Publish: `dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o publish` (builds the web app automatically).
 - UI work follows `docs/IMPLEMENTATION-PLAN.md` §17 (design tokens, Lucide icons, status = icon + text, keyboard access).

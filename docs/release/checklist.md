@@ -198,7 +198,7 @@ Once `v0.1.0-rc.N` (or `main`) passes the automated release workflow and any opt
 Before tagging `v1.0.0`:
 
 - [ ] All remaining feature branches planned for 1.0 are merged to `main` and CI is green.
-- [ ] `README.md`, `docs/release/INSTALL.md`, `docs/cli-compatibility.md`, and `TASKS.md` match the shipped code and remove the pre-release warning banner.
+- [ ] `README.md`, `docs/release/INSTALL.md`, `docs/cli-compatibility.md`, and `TASKS.md` match the shipped code and reflect the target release version.
 - [ ] Code signing decision for 1.0 is finalized (Option B recommended before 1.0 to eliminate SmartScreen warnings for new users).
 - [ ] Subscription policies ([subscription-policy.md](../poc/subscription-policy.md)) re-verified.
 - [ ] Optional: push `v1.0.0-rc.1` first if you want a pre-release verification pass (including an optional clean VM smoke test per [smoke-test.md](smoke-test.md)):
