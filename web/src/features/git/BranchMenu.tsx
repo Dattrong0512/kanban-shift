@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, CircleDot, Cloud, GitBranch, Loader2, RefreshCw, XCircle } from 'lucide-react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import { gitBranches, gitFetch, gitSwitch, type BranchList } from '../../lib/git'
 import type { GitStatusState } from './useGitStatus'
 
@@ -51,7 +51,7 @@ export function BranchMenu({ projectId, git }: Props) {
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setError(e instanceof ApiError ? e.message : 'Could not list branches.')
+          setError(apiErrorMessage(e, 'Could not list branches.'))
         }
       })
 
@@ -84,7 +84,7 @@ export function BranchMenu({ projectId, git }: Props) {
     try {
       await action()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Git command failed.')
+      setError(apiErrorMessage(e, 'Git command failed.'))
     } finally {
       setBusy(null)
     }

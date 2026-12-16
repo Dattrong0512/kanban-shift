@@ -42,7 +42,7 @@ import { JiraView } from '../features/jira/JiraView'
 import { SettingsView, type SettingsSection } from '../features/settings/SettingsView'
 import { TicketPanel, type TicketPanelTab } from '../features/tickets/TicketPanel'
 import { useTickets } from '../features/tickets/useTickets'
-import { ApiError } from '../lib/api'
+import { apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
@@ -167,7 +167,7 @@ export function AppShell({
       }
 
       setBoardError(null)
-      dragTicket(ticketId, target).catch((e: unknown) => setBoardError(e instanceof ApiError ? e.message : 'Could not move the ticket.'))
+      dragTicket(ticketId, target).catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
     },
     [workflows, openTicketTab],
   )

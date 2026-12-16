@@ -12,7 +12,7 @@ namespace KanbanShift.Tests;
 
 public class McpProxyTests
 {
-    internal static async Task<McpClient> ConnectAgentAsync(IssueTrackingTests.Ctx ctx, AgentMcpAccess access)
+    internal static async Task<McpClient> ConnectAgentAsync(AgentMcpAccess access)
     {
         var transport = new HttpClientTransport(new HttpClientTransportOptions
         {
@@ -67,13 +67,13 @@ public class McpProxyTests
         using var cookieRes = await http.SendAsync(withCookie);
         Assert.Equal(HttpStatusCode.Unauthorized, cookieRes.StatusCode);
 
-        await using (var client = await ConnectAgentAsync(ctx, access))
+        await using (var client = await ConnectAgentAsync(access))
         {
             Assert.NotEmpty(await client.ListToolsAsync());
         }
 
         Assert.Equal(1, proxy.Revoke("session-1"));
-        await Assert.ThrowsAnyAsync<Exception>(async () => await ConnectAgentAsync(ctx, access));
+        await Assert.ThrowsAnyAsync<Exception>(async () => await ConnectAgentAsync(access));
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class McpProxyTests
     {
         var (ctx, access, _) = await SetupAsync();
         await using var _ = ctx;
-        await using var client = await ConnectAgentAsync(ctx, access);
+        await using var client = await ConnectAgentAsync(access);
 
         var names = (await client.ListToolsAsync()).Select(t => t.Name).ToHashSet();
         Assert.Contains("getJiraIssue", names);
@@ -119,7 +119,7 @@ public class McpProxyTests
         await using var _ = ctx;
         var secret = FakeAtlassianMcp.Token;
         ctx.Fake.AddIssue("PROJ-1", "Big", new string('x', 30_000) + " token=" + secret);
-        await using var client = await ConnectAgentAsync(ctx, access);
+        await using var client = await ConnectAgentAsync(access);
 
         var issue = await client.CallToolAsync("getJiraIssue", new Dictionary<string, object?>
         {
@@ -176,13 +176,13 @@ public class McpProxyTests
         var ticketId = imported[0].GetProperty("ticketId").GetString();
 
         var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
-        await using var client = await ConnectAgentAsync(ctx, proxy.Grant("s-9", projectId, ticketId));
+        await using var client = await ConnectAgentAsync(proxy.Grant("s-9", projectId, ticketId));
         var context = Text(await client.CallToolAsync(AgentMcpHandlers.TicketContextTool));
         Assert.Contains("PROJ-9 (version 1): Checkout", context, StringComparison.Ordinal);
         Assert.Contains("- AC-1: Card payments work", context, StringComparison.Ordinal);
         Assert.Contains("- AC-2: Receipt is emailed", context, StringComparison.Ordinal);
 
-        await using var otherProject = await ConnectAgentAsync(ctx, proxy.Grant("s-10", "another-project", ticketId));
+        await using var otherProject = await ConnectAgentAsync(proxy.Grant("s-10", "another-project", ticketId));
         Assert.True((await otherProject.CallToolAsync(AgentMcpHandlers.TicketContextTool)).IsError);
     }
 

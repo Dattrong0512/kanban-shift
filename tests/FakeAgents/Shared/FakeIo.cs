@@ -204,6 +204,4 @@ internal static class FakeIo
         var i = Array.IndexOf(args, name);
         return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
     }
-
-    public static JsonNode? ToNode(object? value) => value is null ? null : JsonSerializer.SerializeToNode(value);
 }

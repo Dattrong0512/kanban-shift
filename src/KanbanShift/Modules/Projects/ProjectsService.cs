@@ -124,7 +124,7 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
 
     public async Task<bool> RemoveAsync(string id, CancellationToken ct = default)
     {
-        // M5 adds the guard "stop running executions first" (plan §13). Source files are never deleted.
+        // Soft-deletes the project row; source files are never deleted.
         var now = time.GetUtcNow();
         var removed = await db.WriteAsync(async (c, tx) =>
         {

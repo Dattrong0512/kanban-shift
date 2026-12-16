@@ -10,7 +10,7 @@ import { StartTicketForm } from './StartTicketForm'
 import { VerificationSettings } from './VerificationSettings'
 
 /** Concise one-sentence explanations for workflow attention states (§7 text-reduction rule). */
-export const REASON_TEXT: Record<string, string> = {
+const REASON_TEXT: Record<string, string> = {
   confirmAc: 'Confirm the acceptance criteria to continue to planning.',
   manualChanges: 'Files changed outside an agent step; run tests when ready or ask the agent to change code.',
   invalidStructuredOutput: 'The agent returned invalid structured output twice.',
@@ -33,7 +33,7 @@ export const REASON_TEXT: Record<string, string> = {
   approveImplementation: 'Review the updated plan before allowing code changes.',
 }
 
-export interface ReconnectBanner {
+interface ReconnectBanner {
   message: string
 }
 

@@ -1,0 +1,291 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Dapper;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
+using Microsoft.Data.Sqlite;
+
+namespace KanbanShift.Modules.Sessions;
+
+internal sealed partial class SessionManager
+{
+    // ================================================================ persistence helpers
+
+    private async Task EmitAsync<T>(Live live, string type, T data, bool persist, CancellationToken ct)
+    {
+        var seq = ++live.Seq;
+        var at = Now();
+        var element = JsonSerializer.SerializeToElement(data, EventEnvelope.Json);
+        var dto = new SessionEventDto(seq, type, at, element);
+        lock (live.Ring)
+        {
+            live.Ring.Enqueue(dto);
+            while (live.Ring.Count > live.RingCapacity)
+            {
+                live.Ring.Dequeue();
+            }
+        }
+
+        if (persist)
+        {
+            await db.WriteAsync(async (c, tx) =>
+            {
+                await c.ExecuteAsync(new CommandDefinition(
+                    "INSERT INTO session_events(session_id, seq, type, payload_json, at) VALUES (@id, @seq, @type, @payload, @at)", new
+                    {
+                        id = live.Id,
+                        seq,
+                        type,
+                        payload = element.GetRawText(),
+                        at,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition("UPDATE agent_sessions SET last_seq = MAX(last_seq, @seq) WHERE id = @id", new
+                {
+                    id = live.Id,
+                    seq,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
+        }
+
+        // Streamed only to the ticket's group: board clients never receive deltas.
+        realtime.Enqueue(new EventEnvelope(Ulid.NewUlid(time.GetUtcNow()), SessionEventTypes.Event, at,
+            JsonSerializer.SerializeToElement(dto, EventEnvelope.Json), null, live.TicketId, live.Id, null, seq));
+    }
+
+    private async Task SetLiveStatusAsync(Live live, SessionStatus status, string? code, string? detail, CancellationToken ct, bool ended = false)
+    {
+        var changed = live.Status != status || code is not null || ended;
+        live.Status = status;
+        if (!changed)
+        {
+            return;
+        }
+
+        var value = StatusDb(status);
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE agent_sessions SET status = @value, status_code = @code, status_detail = @detail,
+                    ended_at = CASE WHEN @ended THEN @now ELSE ended_at END
+                WHERE id = @id
+                """, new
+                {
+                    id = live.Id,
+                    value,
+                    code,
+                    detail,
+                    ended,
+                    now = Now(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await AppendChangedAsync(c, tx, live.Id, live.ProjectId, live.TicketId, value, code, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        outbox.Notify();
+        await EmitAsync(live, "status", new
+        {
+            status = value,
+            code,
+            detail,
+        }, persist: true, ct).ConfigureAwait(false);
+    }
+
+    private async Task SetRowStatusAsync(SessionRow row, string status, string? code, string? detail, bool ended, CancellationToken ct)
+    {
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE agent_sessions SET status = @status, status_code = @code, status_detail = @detail,
+                    ended_at = CASE WHEN @ended THEN @now ELSE ended_at END
+                WHERE id = @id
+                """, new
+                {
+                    id = row.Id,
+                    status,
+                    code,
+                    detail,
+                    ended,
+                    now = Now(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, status, code, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+        outbox.Notify();
+    }
+
+    private Task AppendChangedAsync(SqliteConnection c, SqliteTransaction tx, string id, string projectId, string? ticketId, string status, string? code,
+        CancellationToken ct) =>
+        EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.Changed, new
+        {
+            sessionId = id,
+            status,
+            code,
+        }, projectId, ticketId, id, at: time.GetUtcNow()), ct);
+
+    private Task<int> InsertApprovalRequestAsync(Live live, string requestId, string? toolName, JsonNode? redactedInput, string status, string? decidedBy,
+        string policyReason, bool resolved)
+    {
+        var now = Now();
+        return db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, decided_by,
+                                                    policy_reason, created_at, resolved_at)
+            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, @status, @decidedBy, @reason, @now, @resolvedAt)
+            """, new
+            {
+                id = Ulid.NewUlid(time.GetUtcNow()),
+                session = live.Id,
+                ticket = live.TicketId,
+                requestId,
+                tool = toolName,
+                payload = redactedInput?.ToJsonString() ?? "{}",
+                status,
+                decidedBy,
+                reason = policyReason,
+                now,
+                resolvedAt = resolved ? (long?)now : null,
+            }, tx)));
+    }
+
+    private static Task<int> InsertMessageAsync(SqliteConnection c, SqliteTransaction tx, string id, string sessionId, long seq, string role, string content,
+        string status, long now, CancellationToken ct) =>
+        c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO session_messages(id, session_id, seq_first, seq_last, role, content, status, created_at, completed_at)
+            VALUES (@id, @sessionId, @seq, @seq, @role, @content, @status, @now, CASE WHEN @status = 'complete' THEN @now END)
+            """, new
+            {
+                id,
+                sessionId,
+                seq,
+                role,
+                content,
+                status,
+                now,
+            }, tx, cancellationToken: ct));
+
+    private async Task<SessionRow?> ReadRowAsync(string id, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.QuerySingleOrDefaultAsync<SessionRow>(new CommandDefinition($"SELECT {SessionColumns} FROM agent_sessions WHERE id = @id", new
+        {
+            id,
+        }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
+    private async Task<SessionDto> ToDtoAsync(SessionRow row, CancellationToken ct)
+    {
+        int? position = null;
+        if (row.Status == "queued")
+        {
+            await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+            position = 1 + await c.ExecuteScalarAsync<int>(new CommandDefinition(
+                "SELECT COUNT(*) FROM agent_sessions WHERE status = 'queued' AND (queued_at < @at OR (queued_at = @at AND id < @id))", new
+                {
+                    at = row.Queued_At,
+                    id = row.Id,
+                }, cancellationToken: ct)).ConfigureAwait(false);
+        }
+
+        var kind = KindOf(row.Provider_Kind);
+        var mode = ModeOf(row.Mode);
+        var isLive = _live.TryGetValue(row.Id, out var live);
+        var lastSeq = isLive ? live!.Seq : row.Last_Seq;
+        var approvalMode = mode != AgentMode.Write
+            ? ApprovalMode.ReadOnly
+            : isLive
+                ? live!.ApprovalMode
+                : ApprovalPreferences.ModeOf(row.Approval_Mode);
+        var pendingApprovalMode = mode == AgentMode.Write && isLive ? live!.PendingApprovalMode : null;
+        return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, row.Model, mode, StatusOf(row.Status),
+            row.Status_Code, row.Status_Detail, lastSeq, launcher.CapabilitiesOf(kind).LiveSteering,
+            row.Usage_Json is null ? null : JsonElement.Parse(row.Usage_Json), row.Created_At, row.Started_At, row.Ended_At, position,
+            approvalMode, pendingApprovalMode);
+    }
+
+    private static bool IsSubscription(IReadOnlyList<ProviderStatusDto> statuses, ProviderKind kind, string? profileId)
+    {
+        var profiles = statuses.FirstOrDefault(s => s.Kind == kind)?.Profiles ?? [];
+        var profile = profileId is null ? profiles.FirstOrDefault(p => p.IsDefault) : profiles.FirstOrDefault(p => p.Id == profileId);
+        return profile?.AuthMode != ProfileAuthMode.ApiKey;
+    }
+
+    private SemaphoreSlim Gate(string sessionId) => _gates.GetOrAdd(sessionId, _ => new SemaphoreSlim(1, 1));
+
+    private long Now() => time.GetUtcNow().ToUnixTimeMilliseconds();
+
+    private JsonNode? RedactJson(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        var text = node.ToJsonString();
+        var redacted = redactor.Redact(text);
+        if (redacted == text)
+        {
+            return node.DeepClone();
+        }
+
+        try
+        {
+            return JsonNode.Parse(redacted);
+        }
+        catch (JsonException)
+        {
+            return JsonValue.Create(redacted);
+        }
+    }
+
+    private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max] + $"\n… ({text.Length - max} more characters)";
+
+    private static string ValidateText(string? text)
+    {
+        var value = (text ?? "").Trim();
+        if (value.Length == 0)
+        {
+            throw new SessionException("invalid_message", "Write a message first.");
+        }
+
+        if (value.Length > MaxMessageLength)
+        {
+            throw new SessionException("invalid_message", "The message is too long.");
+        }
+
+        return value;
+    }
+
+    private static string DefaultBrief(TicketDetailDto ticket) =>
+        $"""
+        You are helping with Jira ticket {ticket.IssueKey}: {ticket.Title}.
+        The working directory is the project's repository. Call the kanbanshift MCP tool `kanbanshift_get_ticket_context` with issueKey
+        "{ticket.IssueKey}" for the description, acceptance criteria, comments and linked issues before answering.
+        """;
+
+    private static bool IsTerminal(string status) => status is "completed" or "failed" or "cancelled" or "interrupted";
+
+    private static string KindDb(ProviderKind kind) => JsonNamingPolicy.CamelCase.ConvertName(kind.ToString());
+
+    private static ProviderKind KindOf(string value) => Enum.Parse<ProviderKind>(value, ignoreCase: true);
+
+    private static string ModeDb(AgentMode mode) => mode switch
+    {
+        AgentMode.Write => "write",
+        AgentMode.Review => "review",
+        _ => "ask",
+    };
+
+    private static AgentMode ModeOf(string value) => value switch
+    {
+        "write" => AgentMode.Write,
+        "review" => AgentMode.Review,
+        _ => AgentMode.Ask,
+    };
+
+    private static string StatusDb(SessionStatus status) => JsonNamingPolicy.CamelCase.ConvertName(status.ToString());
+
+    private static SessionStatus StatusOf(string value) => Enum.Parse<SessionStatus>(value, ignoreCase: true);
+}

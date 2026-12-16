@@ -10,7 +10,7 @@ export default tseslint.config(
     extends: [js.configs.recommended, ...tseslint.configs.recommended, reactHooks.configs.flat.recommended],
     languageOptions: { ecmaVersion: 2023, globals: globals.browser },
     rules: {
-      // No emoji/inline HTML injection paths: markdown rendering arrives later, sanitized (plan §10).
+      // D12: prevent raw HTML injection; untrusted Markdown renders through the sanitized <Markdown> component.
       'no-restricted-syntax': ['error', { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: 'Use sanitized rendering.' }],
     },
   },

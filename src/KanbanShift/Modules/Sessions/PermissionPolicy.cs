@@ -33,8 +33,6 @@ internal sealed record PolicyContext(
 /// </summary>
 internal static partial class PermissionPolicy
 {
-    public const string ShellTool = "shell";
-
     private static readonly HashSet<string> ShellTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "Bash", "PowerShell", "commandExecution", "shell", "run_shell_command",

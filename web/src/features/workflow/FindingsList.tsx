@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AlertOctagon, AlertTriangle, FileCode2, HelpCircle, Info, Loader2, MessageSquareWarning, type LucideIcon } from 'lucide-react'
 import { Markdown } from '../../components/Markdown'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import type { FileDiff } from '../../lib/git'
 import { workspaceDiff, type ReviewFinding, type ReviewResult } from '../../lib/workflow'
 import { DiffView } from '../git/DiffView'
@@ -38,7 +38,7 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
     setError(null)
     workspaceDiff(ticketId, f.file!)
       .then(setDiff)
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the diff.'))
+      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the diff.')))
   }
 
   const resolvedCount = review.findings.filter((f) => review.resolved.includes(f.id)).length

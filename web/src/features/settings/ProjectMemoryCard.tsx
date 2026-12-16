@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Archive, BookOpen, CheckCircle2, GitMerge, PencilLine, RefreshCw, Search, XCircle } from 'lucide-react'
+import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS } from '../../components'
+import { api } from '../../lib/api'
+import { EmbeddingSettings } from '../memory/EmbeddingSettings'
+
+interface MemoryEntry {
+  id: string
+  kind: string
+  state: 'candidate' | 'verified' | 'archived'
+  revision: number
+  body: string
+  sources: string
+}
+
+interface MemorySource {
+  ticketId: string
+  version: number
+  runId: string
+  evidence: string
+  files: string[]
+}
+
+export function MemoryCard({ projectId }: { projectId: string }) {
+  const path = `/api/projects/${encodeURIComponent(projectId)}/memory`
+  const [entries, setEntries] = useState<MemoryEntry[]>([])
+  const [query, setQuery] = useState('')
+  const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState<MemoryEntry | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [related, setRelated] = useState<{ key: string; matches: MemoryEntry[] } | null>(null)
+  const [version, setVersion] = useState(0)
+
+  const refresh = useCallback(() => setVersion((v) => v + 1), [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      api<MemoryEntry[]>(path + '?q=' + encodeURIComponent(query), { signal: controller.signal })
+        .then(setEntries)
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setError('Could not load project memory.')
+          }
+        })
+    }, 150)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [path, query, version])
+
+  const findRelated = async (entry: MemoryEntry) => {
+    setBusy(true)
+    setError('')
+    setRelated(null)
+
+    try {
+      const matches = await api<MemoryEntry[]>(path + '/' + entry.id + '/related?revision=' + entry.revision)
+      setRelated({ key: entry.id + '/' + entry.revision, matches })
+    } catch {
+      setError('Could not find related entries.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const change = async (action: string, entry?: MemoryEntry | null, target?: MemoryEntry) => {
+    setBusy(true)
+    setError('')
+
+    try {
+      setRelated(null)
+      await api(path, {
+        method: 'POST',
+        body: {
+          action,
+          id: entry?.id,
+          revision: entry?.revision ?? 0,
+          body: draft.trim(),
+          targetId: target?.id,
+          targetRevision: target?.revision,
+        },
+      })
+
+      if (action === 'add' || action === 'edit') {
+        setEditing(null)
+        setDraft('')
+        setQuery('')
+      }
+
+      refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update memory.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card as="section" aria-label="Memory" padding="none">
+      <CardHeader>
+        <div className="flex flex-col gap-0.5">
+          <CardTitle serif>Memory</CardTitle>
+          <p className="text-[13px] text-muted-foreground">Only verified entries appear in workflow briefs; edits require verification again.</p>
+        </div>
+        <Button variant="secondary" onClick={refresh}>
+          <RefreshCw aria-hidden="true" className="size-4" />
+          Refresh
+        </Button>
+      </CardHeader>
+
+      <div className="@container flex flex-col gap-4 p-4">
+        <EmbeddingSettings path={path} refresh={refresh} />
+
+        <div className="flex items-center gap-2">
+          <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <input
+            aria-label="Search memory"
+            className={`${FIELD_INPUT_CLASS} flex-1`}
+            placeholder="Search project knowledge…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <textarea
+            aria-label="Memory text"
+            className="min-h-[84px] w-full rounded-input border border-input bg-card p-3 text-[14px] text-foreground placeholder:text-muted-foreground"
+            rows={3}
+            maxLength={2000}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Record a reusable project fact…"
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" disabled={busy || !draft.trim()} onClick={() => void change(editing ? 'edit' : 'add', editing)}>
+              {editing ? 'Save as candidate' : 'Add candidate'}
+            </Button>
+            {editing && (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setEditing(null)
+                  setDraft('')
+                }}
+              >
+                Cancel
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {error && (
+          <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+            <XCircle aria-hidden="true" className="size-4 shrink-0" />
+            <span>{error}</span>
+          </p>
+        )}
+
+        {entries.length === 0 && <p className="text-[14px] text-muted-foreground">No matching entries.</p>}
+
+        {entries.map((entry) => {
+          const sources = JSON.parse(entry.sources) as MemorySource[]
+
+          return (
+            <article key={entry.id} className="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-3.5 text-[13px]">
+              <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                {entry.state === 'verified' ? (
+                  <CheckCircle2 aria-hidden="true" className="size-3.5 text-success" />
+                ) : entry.state === 'archived' ? (
+                  <Archive aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <BookOpen aria-hidden="true" className="size-3.5" />
+                )}
+                <span>
+                  {entry.state} · {entry.kind} · v{entry.revision}
+                </span>
+              </div>
+              <p className="whitespace-pre-wrap break-words text-[14px] text-foreground">{entry.body}</p>
+              {sources.length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-link">Evidence ({sources.length})</summary>
+                  {sources.map((s) => (
+                    <p className="mt-1 break-words text-[12px] text-muted-foreground" key={s.runId}>
+                      {s.ticketId} v{s.version} · {s.evidence} {s.files.join(', ')}
+                    </p>
+                  ))}
+                </details>
+              )}
+              <fieldset disabled={busy} className="flex flex-wrap items-center gap-2">
+                {entry.state !== 'verified' && (
+                  <Button variant="secondary" onClick={() => void change('verify', entry)}>
+                    <CheckCircle2 aria-hidden="true" className="size-4 text-success" />
+                    Verify
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setEditing(entry)
+                    setDraft(entry.body)
+                  }}
+                >
+                  <PencilLine aria-hidden="true" className="size-4" />
+                  Edit
+                </Button>
+                {entry.state !== 'archived' && (
+                  <Button variant="secondary" onClick={() => void change('archive', entry)}>
+                    <Archive aria-hidden="true" className="size-4" />
+                    Archive
+                  </Button>
+                )}
+                {entry.state === 'verified' && (
+                  <Button variant="secondary" onClick={() => void findRelated(entry)}>
+                    <Search aria-hidden="true" className="size-4" />
+                    Find similar
+                  </Button>
+                )}
+                <label className="inline-flex h-9 items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-[13px] font-medium text-foreground shadow-card focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+                  <GitMerge aria-hidden="true" className="size-4 text-muted-foreground" />
+                  <select
+                    aria-label="Merge into"
+                    className="max-w-44 border-0 bg-transparent text-[13px] text-foreground outline-none"
+                    value=""
+                    onChange={(e) => {
+                      const target = entries.find((m) => m.id === e.target.value)
+
+                      if (target && window.confirm('Archive this entry and transfer its sources to “' + target.body + '”?')) {
+                        void change('merge', entry, target)
+                      }
+                    }}
+                  >
+                    <option value="">Merge into…</option>
+                    {entries
+                      .filter((m) => m.id !== entry.id && m.state !== 'archived')
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.body.slice(0, 80)}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </fieldset>
+              {related?.key === entry.id + '/' + entry.revision && (
+                <div className="rounded-card border border-border bg-muted p-3">
+                  <p role="status" className="text-[13px] text-foreground">
+                    {related.matches.length ? 'Similar verified entries' : 'No suggestions. Check embedding settings or verify more entries.'}
+                  </p>
+                  {related.matches.map((target) => (
+                    <div className="mt-2 flex items-center justify-between gap-2" key={target.id}>
+                      <p className="break-words text-[13px]">{target.body}</p>
+                      <Button
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          if (window.confirm('Archive this entry and transfer its sources to “' + target.body + '”?')) {
+                            void change('merge', entry, target)
+                          }
+                        }}
+                      >
+                        <GitMerge aria-hidden="true" className="size-4" />
+                        Merge into this
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
+          )
+        })}
+      </div>
+    </Card>
+  )
+}

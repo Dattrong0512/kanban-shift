@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Check, CheckCircle2, Plus, Search, Trash2, XCircle } from 'lucide-react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import {
   addVerification,
   approveVerification,
@@ -30,7 +30,7 @@ export function VerificationSettings({ projectId, open }: { projectId: string; o
   const load = useCallback(() => {
     listVerification(projectId)
       .then((r) => setCommands(r.commands))
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the verification commands.'))
+      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the verification commands.')))
   }, [projectId])
 
   useEffect(() => {
@@ -46,7 +46,7 @@ export function VerificationSettings({ projectId, open }: { projectId: string; o
       load()
       return true
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'The action failed.')
+      setError(apiErrorMessage(e, 'The action failed.'))
       return false
     } finally {
       setBusy(false)

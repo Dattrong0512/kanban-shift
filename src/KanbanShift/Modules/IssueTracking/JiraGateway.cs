@@ -402,9 +402,9 @@ internal sealed class JiraGateway : IAsyncDisposable
                 status = n;
             }
 
-            if (root.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String)
+            if (JiraJson.String(root, "message") is { } m)
             {
-                message = m.GetString() ?? text;
+                message = m;
             }
         }
 

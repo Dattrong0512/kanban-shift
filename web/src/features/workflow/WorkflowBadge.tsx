@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, CircleDot, Hand, Hourglass, Loader2, PauseCircle, type LucideIcon } from 'lucide-react'
-import { Chip, type ChipTone } from '../../components/Chip'
+import type { ChipTone } from '../../components/Chip'
 import { columnLabel, type Column, type Substate } from '../../lib/workflow'
 
 export interface StatusMeta {
@@ -39,14 +39,4 @@ export function ticketStatusMeta(column: Column, substate: Substate, waiting = f
   }
 
   return SUBSTATE_MAP[substate] ?? SUBSTATE_MAP.idle
-}
-
-/** A running step that waits for a slot or its workspace (D17) shows Waiting, not Running. */
-export function WorkflowBadge({ substate, waiting = false }: { substate: Substate; waiting?: boolean }) {
-  const s = substate === 'running' && waiting ? WAITING : (SUBSTATE_MAP[substate] ?? SUBSTATE_MAP.idle)
-  return (
-    <Chip tone={s.tone} icon={s.icon} spin={s.spin}>
-      {s.label}
-    </Chip>
-  )
 }
