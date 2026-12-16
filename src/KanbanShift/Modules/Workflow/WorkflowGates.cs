@@ -6,7 +6,24 @@ namespace KanbanShift.Modules.Workflow;
 /// <summary>D7 manual-change detection and the test-evidence half of the Final Code Review gate (D11, D27).</summary>
 internal sealed partial class WorkflowEngine
 {
-    private sealed record TestEvidence(string Status, long Revision, long Ticket_Version, string Config_Hash, string? Fingerprint_End);
+    private sealed record TestEvidence(
+        string Id,
+        string Status,
+        long Revision,
+        long Ticket_Version,
+        string Config_Hash,
+        string? Fingerprint_Start,
+        string? Fingerprint_End);
+
+    private sealed record ReviewEvidence(
+        string Id,
+        long Revision,
+        long Ticket_Version,
+        long? Plan_Version,
+        string Effective,
+        string? Fingerprint_Start,
+        string? Fingerprint_End,
+        string Gate_Problems_Json);
 
     /// <summary>
     /// Called by <see cref="ManualChangeWatcher"/> after files changed in a verified ticket's workspace. Only a real content change
@@ -71,64 +88,138 @@ internal sealed partial class WorkflowEngine
         }
     }
 
-    private sealed record StaleResult(string Id, string? Fingerprint_End);
-
     /// <summary>
     /// D7 revert: the manual edit was undone and the workspace is back to exactly the code whose tests and code review passed in this
-    /// revision. Those results describe the code again: restore them and the ticket returns to Done.
+    /// revision with the current ticket version, approved plan and verification configuration. Restore them and return to Done.
     /// </summary>
     private async Task CheckRevertAsync(string ticketId, Row row, string path)
     {
-        StaleResult? test;
-        StaleResult? review;
-        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
-        {
-            test = await c.QueryFirstOrDefaultAsync<StaleResult>(new CommandDefinition(
-                """
-                SELECT id, fingerprint_end FROM test_results WHERE ticket_id = @ticketId AND revision = @revision
-                ORDER BY started_at DESC, rowid DESC LIMIT 1
-                """, new
-                {
-                    ticketId,
-                    revision = row.Revision,
-                })).ConfigureAwait(false);
-            review = await c.QueryFirstOrDefaultAsync<StaleResult>(new CommandDefinition(
-                """
-                SELECT id, fingerprint_end FROM review_results WHERE ticket_id = @ticketId AND kind = 'code' AND revision = @revision
-                    AND effective = 'stale' AND gate_problems_json = '[]'
-                ORDER BY created_at DESC, rowid DESC LIMIT 1
-                """, new
-                {
-                    ticketId,
-                    revision = row.Revision,
-                })).ConfigureAwait(false);
-        }
-
-        if (test?.Fingerprint_End is null || review is null || test.Fingerprint_End != review.Fingerprint_End)
+        var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
+        if (ticket is null)
         {
             return;
         }
 
+        var ac = await ReadAcAsync(ticketId, confirmedOnly: true).ConfigureAwait(false);
+        if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
+        {
+            return;
+        }
+
+        var plan = await ReadPlanAsync(ticketId, null).ConfigureAwait(false);
+        if (plan is not { Status: "approved" } || plan.TicketVersion != ticket.Version)
+        {
+            return;
+        }
+
+        var approved = await verification.ListAsync(row.Project_Id, approvedOnly: true).ConfigureAwait(false);
+        var currentConfigHash = VerificationCommands.ConfigHash(approved);
+
+        TestEvidence? test;
+        ReviewEvidence? review;
+        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
+        {
+            test = await c.QueryFirstOrDefaultAsync<TestEvidence>(new CommandDefinition(
+                """
+                SELECT id, status, revision, ticket_version, config_hash, fingerprint_start, fingerprint_end
+                FROM test_results
+                WHERE ticket_id = @ticketId
+                ORDER BY started_at DESC, rowid DESC LIMIT 1
+                """, new
+                {
+                    ticketId,
+                })).ConfigureAwait(false);
+            review = await c.QueryFirstOrDefaultAsync<ReviewEvidence>(new CommandDefinition(
+                """
+                SELECT id, revision, ticket_version, plan_version, effective, fingerprint_start, fingerprint_end, gate_problems_json
+                FROM review_results
+                WHERE ticket_id = @ticketId AND kind = 'code'
+                ORDER BY created_at DESC, rowid DESC LIMIT 1
+                """, new
+                {
+                    ticketId,
+                })).ConfigureAwait(false);
+        }
+
         var current = await TryFingerprintAsync(path).ConfigureAwait(false);
-        if (current != test.Fingerprint_End)
+        if (current is null)
+        {
+            return;
+        }
+
+        if (TestEvidenceProblem(test, "stale", row.Revision, ticket.Version, approved.Count, currentConfigHash, current) is not null)
+        {
+            return;
+        }
+
+        if (review is null || review.Effective != "stale" || review.Revision != row.Revision || review.Ticket_Version != ticket.Version
+            || review.Plan_Version != plan.Version || review.Gate_Problems_Json != "[]"
+            || review.Fingerprint_Start is null || review.Fingerprint_End is null
+            || review.Fingerprint_Start != review.Fingerprint_End || review.Fingerprint_End != current)
         {
             return;
         }
 
         try
         {
-            await ExecuteAsync(ticketId, new ManualRevertCommand(), "manualRevert", "system", async (c, tx, _) =>
+            var decision = await ExecuteAsync(ticketId, new ManualRevertCommand(), "manualRevert", "system", null, default,
+                afterDecide: async (c, tx, currentRow, _) =>
+                {
+                    if (currentRow.Revision != row.Revision)
+                    {
+                        return false;
+                    }
+
+                    var latestTestId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                        "SELECT id FROM test_results WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 1", new
+                        {
+                            ticketId,
+                        }, tx)).ConfigureAwait(false);
+                    var latestReviewId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                        "SELECT id FROM review_results WHERE ticket_id = @ticketId AND kind = 'code' ORDER BY created_at DESC, rowid DESC LIMIT 1", new
+                        {
+                            ticketId,
+                        }, tx)).ConfigureAwait(false);
+                    if (latestTestId != test!.Id || latestReviewId != review.Id)
+                    {
+                        return false;
+                    }
+
+                    var testUpdated = await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE test_results SET status = 'passed'
+                        WHERE id = @id AND ticket_id = @ticketId AND revision = @revision AND ticket_version = @ticketVersion
+                            AND config_hash = @configHash AND fingerprint_start = @fp AND fingerprint_end = @fp AND status = 'stale'
+                        """, new
+                        {
+                            id = test.Id,
+                            ticketId,
+                            revision = row.Revision,
+                            ticketVersion = ticket.Version,
+                            configHash = currentConfigHash,
+                            fp = current,
+                        }, tx)).ConfigureAwait(false);
+                    var reviewUpdated = await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE review_results SET effective = 'passed'
+                        WHERE id = @id AND ticket_id = @ticketId AND kind = 'code' AND revision = @revision
+                            AND ticket_version = @ticketVersion AND plan_version = @planVersion
+                            AND fingerprint_start = @fp AND fingerprint_end = @fp AND effective = 'stale' AND gate_problems_json = '[]'
+                        """, new
+                        {
+                            id = review.Id,
+                            ticketId,
+                            revision = row.Revision,
+                            ticketVersion = ticket.Version,
+                            planVersion = plan.Version,
+                            fp = current,
+                        }, tx)).ConfigureAwait(false);
+                    return testUpdated == 1 && reviewUpdated == 1;
+                }).ConfigureAwait(false);
+            if (decision.Changed)
             {
-                await c.ExecuteAsync(new CommandDefinition("UPDATE test_results SET status = 'passed' WHERE id = @id AND status = 'stale'", new
-                {
-                    id = test.Id,
-                }, tx)).ConfigureAwait(false);
-                await c.ExecuteAsync(new CommandDefinition("UPDATE review_results SET effective = 'passed' WHERE id = @id AND effective = 'stale'", new
-                {
-                    id = review.Id,
-                }, tx)).ConfigureAwait(false);
-            }, default).ConfigureAwait(false);
-            log.LogInformation("Manual changes of ticket {Ticket} were reverted; earlier results restored.", ticketId);
+                log.LogInformation("Manual changes of ticket {Ticket} were reverted; earlier results restored.", ticketId);
+            }
         }
         catch (WorkflowException ex)
         {
@@ -147,7 +238,7 @@ internal sealed partial class WorkflowEngine
         {
             test = await c.QueryFirstOrDefaultAsync<TestEvidence>(new CommandDefinition(
                 """
-                SELECT status, revision, ticket_version, config_hash, fingerprint_end FROM test_results
+                SELECT id, status, revision, ticket_version, config_hash, fingerprint_start, fingerprint_end FROM test_results
                 WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 1
                 """, new
                 {
@@ -155,23 +246,31 @@ internal sealed partial class WorkflowEngine
                 })).ConfigureAwait(false);
         }
 
-        if (test is null || test.Status != "passed")
+        var approved = await verification.ListAsync(projectId, approvedOnly: true).ConfigureAwait(false);
+        return TestEvidenceProblem(test, "passed", run.Revision, run.Ticket_Version, approved.Count, VerificationCommands.ConfigHash(approved),
+            reviewedFingerprint);
+    }
+
+    private static string? TestEvidenceProblem(TestEvidence? test, string expectedStatus, long revision, long ticketVersion, int approvedCommandCount,
+        string currentConfigHash, string expectedFingerprint)
+    {
+        if (test is null || test.Status != expectedStatus)
         {
             return "There is no passing test run for this code.";
         }
 
-        if (test.Revision != run.Revision || test.Ticket_Version != run.Ticket_Version)
+        if (test.Revision != revision || test.Ticket_Version != ticketVersion)
         {
             return "The last passing test run belongs to an older revision of this ticket.";
         }
 
-        var approved = await verification.ListAsync(projectId, approvedOnly: true).ConfigureAwait(false);
-        if (VerificationCommands.ConfigHash(approved) != test.Config_Hash)
+        if (approvedCommandCount == 0 || currentConfigHash != test.Config_Hash)
         {
             return "The verification commands changed after the tests ran.";
         }
 
-        if (test.Fingerprint_End != reviewedFingerprint)
+        if (test.Fingerprint_Start is null || test.Fingerprint_End is null || test.Fingerprint_Start != test.Fingerprint_End
+            || test.Fingerprint_End != expectedFingerprint)
         {
             return "The code changed after the tests passed.";
         }

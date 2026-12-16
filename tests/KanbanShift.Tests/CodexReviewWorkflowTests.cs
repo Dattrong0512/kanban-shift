@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Workflow;
 using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.WorkflowTests;
 
 namespace KanbanShift.Tests;
@@ -105,5 +108,73 @@ public sealed class CodexReviewWorkflowTests
         var after = await GetAsync(env);
         Assert.Equal("plan/running", State(after));
         Assert.DoesNotContain(after.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "implement");
+    }
+
+    [Fact]
+    public async Task F02_Manual_revert_does_not_restore_done_after_verification_config_change_or_failed_test()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "echo ok",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Sign in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } },
+            new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
+
+        await StartAsync(env);
+        var done = await WaitAsync(env, "done/idle");
+        var workspace = done.GetProperty("workspacePath").GetString()!;
+        var engine = env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>();
+
+        // Edit workspace after Done -> testing/awaitingUser (manualChanges), evidence stale.
+        var editPath = Path.Combine(workspace, "manual.txt");
+        await File.WriteAllTextAsync(editPath, "manual edit");
+        await engine.CheckManualChangesAsync(env.Tickets[0]);
+        var manual = await GetAsync(env);
+        Assert.Equal("testing/awaitingUser", State(manual));
+        Assert.Equal("manualChanges", manual.GetProperty("reason").GetString());
+        Assert.Equal("stale", manual.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("stale", manual.GetProperty("reviews")[0].GetProperty("effective").GetString());
+
+        // Change approved verification commands, then revert the file: must NOT restore Done.
+        var extra = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "extra",
+            command = "echo extra",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        File.Delete(editPath);
+        await engine.CheckManualChangesAsync(env.Tickets[0]);
+        var afterConfigChange = await GetAsync(env);
+        Assert.Equal("testing/awaitingUser", State(afterConfigChange));
+        Assert.Equal("stale", afterConfigChange.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("stale", afterConfigChange.GetProperty("reviews")[0].GetProperty("effective").GetString());
+
+        // Restore original verification config, but mark latest test as failed: revert must still NOT restore Done.
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/verification-commands/{extra.GetProperty("id").GetString()}", expected: HttpStatusCode.NoContent);
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        var testId = afterConfigChange.GetProperty("tests")[0].GetProperty("id").GetString()!;
+        await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_results SET status = 'failed' WHERE id = @id", new { id = testId }, tx));
+        await engine.CheckManualChangesAsync(env.Tickets[0]);
+        var afterFailedTest = await GetAsync(env);
+        Assert.Equal("testing/awaitingUser", State(afterFailedTest));
+        Assert.Equal("failed", afterFailedTest.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("stale", afterFailedTest.GetProperty("reviews")[0].GetProperty("effective").GetString());
+
+        // When the matching stale passing test and config are intact, revert cleanly restores Done.
+        await db.WriteAsync((c, tx) => c.ExecuteAsync("UPDATE test_results SET status = 'stale' WHERE id = @id", new { id = testId }, tx));
+        await engine.CheckManualChangesAsync(env.Tickets[0]);
+        var restored = await GetAsync(env);
+        Assert.Equal("done/idle", State(restored));
+        Assert.Equal("passed", restored.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("passed", restored.GetProperty("reviews")[0].GetProperty("effective").GetString());
     }
 }
