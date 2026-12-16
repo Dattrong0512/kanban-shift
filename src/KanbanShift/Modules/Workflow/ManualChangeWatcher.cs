@@ -26,30 +26,67 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
     /// <summary>D26: Done tickets also watch their repository's refs, so a commit or push made outside the app updates the badge.</summary>
     private readonly ConcurrentDictionary<string, Watch> _refWatches = new(StringComparer.Ordinal);
 
-    private sealed record Watched(string Ticket_Id, string Workspace_Path);
+    private CancellationTokenSource? _startupCts;
+    private Task? _startupReconcile;
+
+    private sealed record Watched(string Ticket_Id, string Col, string Workspace_Path);
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        await using var c = await db.OpenReadAsync(cancellationToken).ConfigureAwait(false);
-        var rows = await c.QueryAsync<Watched>(new CommandDefinition(
-            "SELECT ticket_id, workspace_path FROM ticket_workflow WHERE col IN ('testing', 'codeReview', 'done') AND workspace_path IS NOT NULL",
-            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        List<Watched> rows;
+        await using (var c = await db.OpenReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            rows = [.. await c.QueryAsync<Watched>(new CommandDefinition(
+                "SELECT ticket_id, col, workspace_path FROM ticket_workflow WHERE col IN ('testing', 'codeReview', 'done') AND workspace_path IS NOT NULL",
+                cancellationToken: cancellationToken)).ConfigureAwait(false)];
+        }
+
         foreach (var row in rows)
         {
             Start(row.Ticket_Id, row.Workspace_Path);
+            if (row.Col == "done")
+            {
+                StartRefs(row.Ticket_Id, row.Workspace_Path);
+            }
         }
 
-        var done = await c.QueryAsync<Watched>(new CommandDefinition(
-            "SELECT ticket_id, workspace_path FROM ticket_workflow WHERE col = 'done' AND workspace_path IS NOT NULL",
-            cancellationToken: cancellationToken)).ConfigureAwait(false);
-        foreach (var row in done)
+        if (rows.Count > 0)
         {
-            StartRefs(row.Ticket_Id, row.Workspace_Path);
+            var next = new CancellationTokenSource();
+            var previous = Interlocked.Exchange(ref _startupCts, next);
+            if (previous is not null)
+            {
+                await previous.CancelAsync().ConfigureAwait(false);
+                previous.Dispose();
+            }
+
+            var token = next.Token;
+            _startupReconcile = Task.Run(() => ReconcileStartupAsync(rows, token), CancellationToken.None);
         }
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    private async Task ReconcileStartupAsync(List<Watched> rows, CancellationToken ct)
     {
+        foreach (var row in rows)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await CheckAsync(row.Ticket_Id).ConfigureAwait(false);
+        }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        var cts = Interlocked.Exchange(ref _startupCts, null);
+        if (cts is not null)
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
+            cts.Dispose();
+        }
+
         foreach (var id in _watches.Keys)
         {
             Stop(id);
@@ -60,11 +97,28 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
             StopRefs(id);
         }
 
-        return Task.CompletedTask;
+        if (_startupReconcile is { } reconcile)
+        {
+            try
+            {
+                await reconcile.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            {
+                // Shutting down; remaining reconciliation will run on the next startup.
+            }
+        }
     }
 
     public void Dispose()
     {
+        var cts = Interlocked.Exchange(ref _startupCts, null);
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         foreach (var id in _watches.Keys)
         {
             Stop(id);

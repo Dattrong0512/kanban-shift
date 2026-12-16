@@ -397,6 +397,111 @@ public sealed class CodexReviewWorkflowTests
         Assert.Equal("passed", done.GetProperty("tests")[0].GetProperty("status").GetString());
     }
 
+    [Fact]
+    public async Task F06_ManualChangeWatcher_reconciles_offline_edits_and_offline_commits_on_startup()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 2, description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "if not exist login.txt exit /b 1",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            },
+            new
+            {
+                match = "Current step: Plan.",
+                structured = Plan,
+            },
+            new
+            {
+                match = "Current step: PlanReview.",
+                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
+            },
+            new
+            {
+                match = "Current step: Implement.",
+                structured = new
+                {
+                    summary = "Added login.",
+                    filesChanged = new[] { "login.txt" },
+                },
+                writeFiles = new Dictionary<string, string>
+                {
+                    ["login.txt"] = "v1",
+                },
+            },
+            new
+            {
+                match = "Current step: CodeReview.",
+                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
+            });
+
+        await StartAsync(env, ticket: 0);
+        var done0 = await WaitAsync(env, "done/idle", ticket: 0);
+        await StartAsync(env, ticket: 1);
+        var done1 = await WaitAsync(env, "done/idle", ticket: 1);
+
+        var wt0 = done0.GetProperty("workspacePath").GetString()!;
+        var wt1 = done1.GetProperty("workspacePath").GetString()!;
+        await WaitForDeliveryStatusAsync(env, env.Tickets[0], "uncommitted");
+        await WaitForDeliveryStatusAsync(env, env.Tickets[1], "uncommitted");
+
+        // Stop watcher to simulate KanbanShift being closed during offline file edits and offline Git commits.
+        var watcher = env.Ctx.F.App.Services.GetRequiredService<ManualChangeWatcher>();
+        await watcher.StopAsync(CancellationToken.None);
+
+        await File.WriteAllTextAsync(Path.Combine(wt0, "login.txt"), "edited offline");
+        await GitTestRepo.RunAsync(wt1, "add", "login.txt");
+        await GitTestRepo.RunAsync(wt1, "commit", "-m", "PROJ-2: offline commit");
+
+        await watcher.StartAsync(CancellationToken.None);
+
+        // Ticket 0 must reopen to Testing (AwaitingUser/manualChanges) with invalidated evidence.
+        var reopened = await WaitAsync(env, "testing/awaitingUser", ticket: 0);
+        Assert.Equal("manualChanges", reopened.GetProperty("reason").GetString());
+        Assert.Equal("stale", reopened.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal("stale", reopened.GetProperty("reviews")[0].GetProperty("effective").GetString());
+
+        // Ticket 1 had only an offline commit (same working tree content): stays Done and updates its delivery badge.
+        await WaitForDeliveryStatusAsync(env, env.Tickets[1], "committed");
+        Assert.Equal("done/idle", State(await GetAsync(env, ticket: 1)));
+    }
+
+    private static async Task WaitForDeliveryStatusAsync(SessionsTests.Env env, string ticketId, string expected)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        string? last = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            var cards = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+            var card = cards.EnumerateArray().FirstOrDefault(c => c.GetProperty("ticketId").GetString() == ticketId);
+            if (card.ValueKind == JsonValueKind.Object && card.TryGetProperty("delivery", out var d) && d.ValueKind == JsonValueKind.String)
+            {
+                last = d.GetString();
+                if (last == expected)
+                {
+                    return;
+                }
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"Delivery status for {ticketId} never became {expected}. Last: {last}");
+    }
+
     private static async Task<string> WaitForRunningStepIdAsync(SessionsTests.Env env, string step, string? excludingId = null, int ticket = 0)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
