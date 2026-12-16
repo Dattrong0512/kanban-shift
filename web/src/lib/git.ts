@@ -148,3 +148,19 @@ export function changedPaths(status: WorkingTreeStatus): string[] {
 
   return result
 }
+
+/** Expands selected rename destination paths to include their original path so path-limited commits record the full rename. */
+export function expandCommitPaths(status: WorkingTreeStatus, selected: string[]): string[] {
+  const selectedSet = new Set(selected)
+  const result = [...selected]
+  const seen = new Set(selected)
+
+  for (const f of status.files) {
+    if (f.originalPath && (f.indexStatus === 'R' || f.worktreeStatus === 'R') && selectedSet.has(f.path) && !seen.has(f.originalPath)) {
+      seen.add(f.originalPath)
+      result.push(f.originalPath)
+    }
+  }
+
+  return result
+}

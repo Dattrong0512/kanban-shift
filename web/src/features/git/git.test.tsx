@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChangesPanel } from './ChangesPanel'
 import { DiffView } from './DiffView'
 import type { GitStatusState } from './useGitStatus'
-import { changedPaths, type WorkingTreeStatus } from '../../lib/git'
+import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from '../../lib/git'
 
 const status: WorkingTreeStatus = {
   branch: 'feature/login',
@@ -35,6 +35,21 @@ afterEach(() => vi.unstubAllGlobals())
 describe('changedPaths', () => {
   it('lists each path once in group order', () => {
     expect(changedPaths(status)).toEqual(['src/a.ts', 'src/b.ts', 'new.txt'])
+  })
+})
+
+describe('expandCommitPaths', () => {
+  it('includes originalPath for selected staged renames but not unselected renames or copies', () => {
+    const renamed: WorkingTreeStatus = {
+      ...status,
+      files: [
+        { path: 'src/new.ts', originalPath: 'src/old.ts', indexStatus: 'R', worktreeStatus: '.', kind: 'staged' },
+        { path: 'src/other-new.ts', originalPath: 'src/other-old.ts', indexStatus: 'R', worktreeStatus: '.', kind: 'staged' },
+        { path: 'src/copy.ts', originalPath: 'src/base.ts', indexStatus: 'C', worktreeStatus: '.', kind: 'staged' },
+      ],
+    }
+
+    expect(expandCommitPaths(renamed, ['src/new.ts', 'src/copy.ts'])).toEqual(['src/new.ts', 'src/copy.ts', 'src/old.ts'])
   })
 })
 

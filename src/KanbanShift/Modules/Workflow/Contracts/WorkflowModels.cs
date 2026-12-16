@@ -245,7 +245,7 @@ public sealed record WorkflowCardDto(
 }
 
 /// <summary>A changed file of the ticket's workspace; <paramref name="Kind"/> is staged, unstaged, untracked or conflicted.</summary>
-public sealed record DeliveryFileDto(string Path, string Kind);
+public sealed record DeliveryFileDto(string Path, string Kind, string? OriginalPath = null);
 
 /// <summary>
 /// D26 Git delivery of a ticket's workspace: what can be committed, what Push would do, and the deterministic commit message and
