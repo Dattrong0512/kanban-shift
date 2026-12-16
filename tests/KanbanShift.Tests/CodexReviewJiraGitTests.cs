@@ -3,6 +3,7 @@ using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.IssueTracking.Contracts;
+using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Workflow;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -137,5 +138,85 @@ public sealed class CodexReviewJiraGitTests
         // Legacy rows without jira_cloud_id still reject a different Jira site origin and accept the original site.
         Assert.True(JiraSiteIdentity.Matches(legacyCloudId, legacyUrl, "cloud-1", "https://acme.atlassian.net"));
         Assert.False(JiraSiteIdentity.Matches(legacyCloudId, legacyUrl, "cloud-2", "https://beta.atlassian.net"));
+    }
+
+    [Fact]
+    public async Task F32_Mcp_proxy_cache_is_isolated_by_project_and_invalidated_on_site_switch_disconnect_and_reconnect()
+    {
+        await using var ctx = await IssueTrackingTests.SetupAsync();
+        ctx.Fake.Sites.Add(new
+        {
+            id = "cloud-2",
+            name = "beta",
+            url = "https://beta.atlassian.net",
+            scopes = new[] { "read:jira-work" },
+        });
+        await ctx.ConnectAsync();
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-1",
+        });
+
+        ctx.Fake.AddIssue("PROJ-1", "Site A Issue", "Sensitive site A body");
+        ctx.Fake.Calls.Clear();
+
+        var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
+        await using var projectAClient = await McpProxyTests.ConnectAgentAsync(proxy.Grant("s-a", "proj-a", null));
+        await using var projectBClient = await McpProxyTests.ConnectAgentAsync(proxy.Grant("s-b", "proj-b", null));
+
+        var args = new Dictionary<string, object?>
+        {
+            ["issueIdOrKey"] = "PROJ-1",
+        };
+
+        var firstA = await projectAClient.CallToolAsync("getJiraIssue", args);
+        Assert.NotEqual(true, firstA.IsError);
+        Assert.Contains("Site A Issue", McpProxyTests.Text(firstA), StringComparison.Ordinal);
+        Assert.Equal(1, ctx.Fake.Calls.Count(c => c.Tool == "getJiraIssue"));
+
+        // Same site, connection, and project hits the 60s cache.
+        var cachedA = await projectAClient.CallToolAsync("getJiraIssue", args);
+        Assert.NotEqual(true, cachedA.IsError);
+        Assert.Contains("Site A Issue", McpProxyTests.Text(cachedA), StringComparison.Ordinal);
+        Assert.Equal(1, ctx.Fake.Calls.Count(c => c.Tool == "getJiraIssue"));
+
+        // Another project does not share proj-a's cached entry.
+        var firstB = await projectBClient.CallToolAsync("getJiraIssue", args);
+        Assert.NotEqual(true, firstB.IsError);
+        Assert.Equal(2, ctx.Fake.Calls.Count(c => c.Tool == "getJiraIssue"));
+
+        // Switching sites invalidates/scopes the cache so proj-a never sees cloud-1 data on cloud-2.
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-2",
+        });
+        ctx.Fake.AddIssue("PROJ-1", "Site B Issue", "Site B body");
+
+        var afterSwitch = await projectAClient.CallToolAsync("getJiraIssue", args);
+        Assert.NotEqual(true, afterSwitch.IsError);
+        Assert.Contains("Site B Issue", McpProxyTests.Text(afterSwitch), StringComparison.Ordinal);
+        Assert.DoesNotContain("Site A Issue", McpProxyTests.Text(afterSwitch), StringComparison.Ordinal);
+        Assert.Equal(3, ctx.Fake.Calls.Count(c => c.Tool == "getJiraIssue"));
+        Assert.Equal("cloud-2", ctx.Fake.Calls.Last(c => c.Tool == "getJiraIssue").Args.GetProperty("cloudId").GetString());
+
+        // Disconnecting Jira immediately stops cached responses from being served.
+        await ctx.JsonAsync(HttpMethod.Delete, "/api/jira/connection", expected: HttpStatusCode.NoContent);
+        var afterDisconnect = await projectAClient.CallToolAsync("getJiraIssue", args);
+        Assert.True(afterDisconnect.IsError);
+        Assert.Contains("Connect Jira first", McpProxyTests.Text(afterDisconnect), StringComparison.Ordinal);
+        Assert.DoesNotContain("Site B Issue", McpProxyTests.Text(afterDisconnect), StringComparison.Ordinal);
+
+        // Reconnecting (new connection id / generation) fetches fresh data even on the same site.
+        await ctx.ConnectAsync();
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-2",
+        });
+        ctx.Fake.AddIssue("PROJ-1", "Reconnected Issue", "Fresh after reconnect");
+
+        var afterReconnect = await projectAClient.CallToolAsync("getJiraIssue", args);
+        Assert.NotEqual(true, afterReconnect.IsError);
+        Assert.Contains("Reconnected Issue", McpProxyTests.Text(afterReconnect), StringComparison.Ordinal);
+        Assert.Equal(4, ctx.Fake.Calls.Count(c => c.Tool == "getJiraIssue"));
     }
 }

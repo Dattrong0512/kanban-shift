@@ -80,7 +80,12 @@ public interface IIssueTracker
 
     /// <summary>Raw read-only tool call for the Agent MCP Proxy; the caller enforces the allowlist. cloudId is injected.</summary>
     Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default);
+
+    /// <summary>Active usable Jira connection scope for read-cache isolation; throws when disconnected, unconfigured, or requiring reconnect.</summary>
+    Task<JiraCacheScope> GetActiveCacheScopeAsync(CancellationToken ct = default);
 }
+
+public sealed record JiraCacheScope(string ConnectionId, string CloudId, long Generation);
 
 public sealed record JiraToolResult(bool IsError, string Text);
 
