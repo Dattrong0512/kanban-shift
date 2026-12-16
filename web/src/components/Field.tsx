@@ -18,7 +18,7 @@ export interface FieldProps {
 
 /** Shared input styling for Warm Paper controls (10px radius, 3:1 `--input` border). */
 export const FIELD_INPUT_CLASS =
-  'h-9 w-full rounded-input border border-input bg-card px-3 text-[14px] text-foreground placeholder:text-subtle-foreground transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50'
+  'h-9 w-full rounded-input border border-input bg-card px-3 text-[14px] text-foreground placeholder:text-muted-foreground transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50'
 
 type ControlElementProps = {
   id?: string

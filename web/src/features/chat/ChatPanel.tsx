@@ -613,16 +613,114 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
     <div className="flex min-h-0 flex-1 flex-col bg-surface">
       {session && (
         <header className="flex flex-col gap-2 border-b border-border bg-surface px-4 py-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <div className="flex items-center gap-2 text-[13px]">
             <SessionStatusBadge session={session} />
             <SessionApprovalBadge session={session} />
-            <span className="min-w-0 truncate text-[12px] text-muted-foreground">
+            <span
+              className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground"
+              title={`${PROVIDER_NAME[session.provider]}${session.model ? ` · ${session.model}` : ''} · ${SESSION_MODE[session.mode] ?? session.mode}`}
+            >
               {PROVIDER_NAME[session.provider]}
               {session.model && <span className="font-mono text-[12.5px]"> · {session.model}</span>}
               <span> · {SESSION_MODE[session.mode] ?? session.mode}</span>
             </span>
-            <div className="ml-auto flex items-center gap-1.5">
-              {session.status === 'queued' && !viewingOld && (
+            <div ref={menuRef} className="relative shrink-0">
+              <Button
+                ref={menuButtonRef}
+                variant="icon"
+                aria-label="Session options"
+                title="Sessions and usage"
+                aria-haspopup="true"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((o) => !o)}
+              >
+                <MoreHorizontal aria-hidden="true" className="size-4" />
+              </Button>
+              {menuOpen && (
+                <div
+                  role="region"
+                  aria-label="Session options"
+                  className="absolute right-0 top-10 z-20 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-card border border-border bg-card p-3 shadow-card-drag"
+                >
+                  {quota && (
+                    <section aria-label="Usage" className="flex flex-col gap-1.5">
+                      <h3 className="text-[13px] font-semibold text-muted-foreground">Usage</h3>
+                      <div className="text-[13px] text-foreground">
+                        <QuotaMeter quota={quota} />
+                      </div>
+                    </section>
+                  )}
+                  <section aria-label="Sessions" className={`flex flex-col gap-1.5 ${quota ? 'border-t border-border pt-2.5' : ''}`}>
+                    <h3 className="text-[13px] font-semibold text-muted-foreground">Sessions ({sessions.length})</h3>
+                    <div
+                      role="menu"
+                      aria-label="Session history"
+                      onKeyDown={(e) => {
+                        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') {
+                          return
+                        }
+
+                        e.preventDefault()
+                        const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+                        const index = items.indexOf(document.activeElement as HTMLButtonElement)
+
+                        if (items.length === 0) {
+                          return
+                        }
+
+                        const nextIndex = e.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length
+                        items[nextIndex]?.focus()
+                      }}
+                      className="flex max-h-56 flex-col gap-0.5 overflow-y-auto"
+                    >
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={viewSessionId === null}
+                        onClick={() => {
+                          setViewSessionId(null)
+                          setMenuOpen(false)
+                          menuButtonRef.current?.focus()
+                        }}
+                        className={`flex w-full cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 ease-out hover:bg-muted ${
+                          viewSessionId === null ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
+                        }`}
+                      >
+                        <Check aria-hidden="true" className={`size-3.5 shrink-0 ${viewSessionId === null ? 'text-primary' : 'opacity-0'}`} />
+                        <span className="min-w-0 flex-1 truncate">Latest session</span>
+                      </button>
+                      {sessions.map((s, i) => {
+                        const selected = viewSessionId === s.id
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            onClick={() => {
+                              setViewSessionId(s.id)
+                              setMenuOpen(false)
+                              menuButtonRef.current?.focus()
+                            }}
+                            className={`flex w-full cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] transition-colors duration-150 ease-out hover:bg-muted ${
+                              selected ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
+                            }`}
+                          >
+                            <Check aria-hidden="true" className={`size-3.5 shrink-0 ${selected ? 'text-primary' : 'opacity-0'}`} />
+                            <span className="min-w-0 flex-1 truncate">{sessionLabel(s, i, sessions.length)}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {!viewingOld && (session.status === 'queued' || running || active) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {session.status === 'queued' && (
                 <button
                   type="button"
                   onClick={() => void run(() => runNextSession(session.id), 'Could not move the session forward.')}
@@ -632,7 +730,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
                   <ListStart aria-hidden="true" className="size-3.5" /> Run next
                 </button>
               )}
-              {running && !viewingOld && (
+              {running && (
                 <button
                   type="button"
                   onClick={() => void run(() => interruptSession(session.id), 'Could not interrupt.')}
@@ -642,7 +740,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
                   <Square aria-hidden="true" className="size-3.5" /> Interrupt
                 </button>
               )}
-              {active && !viewingOld && (
+              {active && (
                 <button
                   type="button"
                   onClick={() => void run(() => stopSession(session.id), 'Could not stop the session.')}
@@ -652,100 +750,8 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
                   <Power aria-hidden="true" className="size-3.5 text-danger" /> End session
                 </button>
               )}
-              <div ref={menuRef} className="relative">
-                <Button
-                  ref={menuButtonRef}
-                  variant="icon"
-                  aria-label="Session options"
-                  title="Sessions and usage"
-                  aria-haspopup="true"
-                  aria-expanded={menuOpen}
-                  onClick={() => setMenuOpen((o) => !o)}
-                >
-                  <MoreHorizontal aria-hidden="true" className="size-4" />
-                </Button>
-                {menuOpen && (
-                  <div
-                    role="region"
-                    aria-label="Session options"
-                    className="absolute right-0 top-10 z-20 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-card border border-border bg-card p-3 shadow-card-drag"
-                  >
-                    {quota && (
-                      <section aria-label="Usage" className="flex flex-col gap-1.5">
-                        <h3 className="text-[13px] font-semibold text-muted-foreground">Usage</h3>
-                        <div className="text-[13px] text-foreground">
-                          <QuotaMeter quota={quota} />
-                        </div>
-                      </section>
-                    )}
-                    <section aria-label="Sessions" className={`flex flex-col gap-1.5 ${quota ? 'border-t border-border pt-2.5' : ''}`}>
-                      <h3 className="text-[13px] font-semibold text-muted-foreground">Sessions ({sessions.length})</h3>
-                      <div
-                        role="menu"
-                        aria-label="Session history"
-                        onKeyDown={(e) => {
-                          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') {
-                            return
-                          }
-
-                          e.preventDefault()
-                          const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
-                          const index = items.indexOf(document.activeElement as HTMLButtonElement)
-
-                          if (items.length === 0) {
-                            return
-                          }
-
-                          const nextIndex = e.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length
-                          items[nextIndex]?.focus()
-                        }}
-                        className="flex max-h-56 flex-col gap-0.5 overflow-y-auto"
-                      >
-                        <button
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={viewSessionId === null}
-                          onClick={() => {
-                            setViewSessionId(null)
-                            setMenuOpen(false)
-                            menuButtonRef.current?.focus()
-                          }}
-                          className={`flex w-full cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 ease-out hover:bg-muted ${
-                            viewSessionId === null ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
-                          }`}
-                        >
-                          <Check aria-hidden="true" className={`size-3.5 shrink-0 ${viewSessionId === null ? 'text-primary' : 'opacity-0'}`} />
-                          <span className="min-w-0 flex-1 truncate">Latest session</span>
-                        </button>
-                        {sessions.map((s, i) => {
-                          const selected = viewSessionId === s.id
-                          return (
-                            <button
-                              key={s.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={selected}
-                              onClick={() => {
-                                setViewSessionId(s.id)
-                                setMenuOpen(false)
-                                menuButtonRef.current?.focus()
-                              }}
-                              className={`flex w-full cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] transition-colors duration-150 ease-out hover:bg-muted ${
-                                selected ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
-                              }`}
-                            >
-                              <Check aria-hidden="true" className={`size-3.5 shrink-0 ${selected ? 'text-primary' : 'opacity-0'}`} />
-                              <span className="min-w-0 flex-1 truncate">{sessionLabel(s, i, sessions.length)}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </section>
-                  </div>
-                )}
-              </div>
             </div>
-          </div>
+          )}
 
           {surfaceQuota && (
             <div className="flex items-center gap-2 text-[12px]">

@@ -212,7 +212,7 @@ export function InlineRework({ busy, onSend }: { busy: boolean; onSend: (scope: 
         onChange={(e) => setText(e.target.value)}
         rows={2}
         placeholder="Describe what should change…"
-        className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-subtle-foreground"
+        className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground"
       />
       <div className="flex flex-wrap gap-2">
         <Button

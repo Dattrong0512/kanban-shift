@@ -17,9 +17,23 @@ interface Props {
  */
 export function ApprovalMenu({ value, pendingValue = null, options, disabled = false, note = null, onSelect }: Props) {
   const [open, setOpen] = useState(false)
+  const [alignRight, setAlignRight] = useState(true)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+
+  const toggleMenu = () => {
+    const next = !open
+
+    if (next && triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect()
+      const menuWidth = 288
+      const fitsLeft = rect.left + menuWidth <= window.innerWidth - 16
+      setAlignRight(!fitsLeft)
+    }
+
+    setOpen(next)
+  }
 
   const displayMode = pendingValue ?? value
   const activeMeta = APPROVAL_MODES[displayMode] ?? APPROVAL_MODES.ask
@@ -67,7 +81,7 @@ export function ApprovalMenu({ value, pendingValue = null, options, disabled = f
 
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
-      setOpen((prev) => !prev)
+      toggleMenu()
     }
   }
 
@@ -121,7 +135,7 @@ export function ApprovalMenu({ value, pendingValue = null, options, disabled = f
         aria-haspopup="menu"
         aria-expanded={open}
         title={pendingValue ? `Applies from next turn: ${activeMeta.label}` : activeMeta.help}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={toggleMenu}
         onKeyDown={onTriggerKeyDown}
         className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-pill border bg-surface px-2.5 text-[12px] font-medium transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${toneClass}`}
       >
@@ -137,7 +151,7 @@ export function ApprovalMenu({ value, pendingValue = null, options, disabled = f
           role="menu"
           aria-label="Approval level options"
           onKeyDown={onMenuKeyDown}
-          className="absolute bottom-10 left-0 z-30 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-0.5 rounded-card border border-border bg-card p-1.5 shadow-card-drag"
+          className={`absolute bottom-10 ${alignRight ? 'right-0' : 'left-0'} z-30 flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-0.5 rounded-card border border-border bg-card p-1.5 shadow-card-drag`}
         >
           {options.map((option) => {
             const meta = APPROVAL_MODES[option]
