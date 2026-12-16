@@ -177,4 +177,37 @@ public class PermissionPolicyTest
     {
         Assert.Equal(expected, ShellCommand.Segments(command));
     }
+
+    [Fact]
+    public void Claude_write_arguments_pass_verified_disallowed_git_tool_syntax()
+    {
+        var profile = new KanbanShift.Modules.Providers.Contracts.ResolvedProfile(
+            KanbanShift.Modules.Providers.Contracts.ProviderKind.ClaudeCode,
+            @"C:\bin\claude.exe",
+            "p1",
+            KanbanShift.Modules.Providers.Contracts.ProfileAuthMode.Subscription,
+            null,
+            "sonnet",
+            null);
+        var writeSpec = new KanbanShift.Modules.Providers.Contracts.AgentSessionSpec("s1", Workspace,
+            KanbanShift.Modules.Providers.Contracts.AgentMode.Write, profile, "sonnet", null, null, null, null, null);
+        var askSpec = writeSpec with { Mode = KanbanShift.Modules.Providers.Contracts.AgentMode.Ask };
+
+        var writeArgs = KanbanShift.Modules.Providers.Agents.ClaudeCodeAgent.BuildArguments(writeSpec, "cli-1", @"C:\tmp\mcp.json");
+        var askArgs = KanbanShift.Modules.Providers.Agents.ClaudeCodeAgent.BuildArguments(askSpec, "cli-1", @"C:\tmp\mcp.json");
+
+        var idx = writeArgs.IndexOf("--disallowedTools");
+        Assert.True(idx >= 0 && idx + 1 < writeArgs.Count);
+        var rules = writeArgs[idx + 1].Split(',');
+        foreach (var cmd in new[] { "git push", "git commit", "git reset --hard", "git clean", "git switch", "git branch -d", "git branch -D", "git worktree remove" })
+        {
+            Assert.Contains($"Bash({cmd})", rules);
+            Assert.Contains($"Bash({cmd} *)", rules);
+        }
+
+        Assert.Contains("--permission-prompt-tool", writeArgs);
+        Assert.DoesNotContain("--disallowedTools", askArgs);
+        Assert.Contains("--tools", askArgs);
+        Assert.Contains("Read,Grep,Glob", askArgs);
+    }
 }

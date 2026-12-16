@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -9,20 +11,37 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Authentication;
 using ModelContextProtocol.Protocol;
 
 namespace KanbanShift.Tests;
 
 /// <summary>
-/// Local stand-in for the Atlassian Remote MCP server (Streamable HTTP, Basic auth) built on the official SDK.
-/// Tools answer with JSON text like the real server, including {error, message, statusCode} tool errors.
+/// Local stand-in for the Atlassian Remote MCP server (Streamable HTTP, Basic auth + OAuth 2.1 DCR/PKCE/refresh)
+/// built on the official SDK. Tools answer with JSON text like the real server, including {error, message, statusCode}
+/// tool errors.
 /// </summary>
 public sealed class FakeAtlassianMcp : IAsyncDisposable
 {
     public const string Email = "dev@example.com";
     public const string Token = "fake-atlassian-token-123";
 
+    private static readonly string[] DefaultScopes =
+    [
+        "read:me",
+        "read:account",
+        "offline_access",
+        "read:jira:agent-interface",
+        "search:jira:agent-interface",
+        "read:confluence:agent-interface",
+        "search:confluence:agent-interface",
+    ];
+
     private readonly WebApplication _app;
+    private int _refreshAttempts;
+    private int _mcpRequestCount;
+    private int _unauthorizedMcpResponses;
+    private int _tokenGeneration = 1;
 
     private FakeAtlassianMcp(WebApplication app)
     {
@@ -30,6 +49,8 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
     }
 
     public Uri Endpoint { get; private set; } = null!;
+
+    public string BaseOrigin { get; private set; } = "";
 
     public ConcurrentQueue<(string Tool, JsonElement Args)> Calls { get; } = new();
 
@@ -51,6 +72,68 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
 
     /// <summary>Comments returned by listJiraIssueComments, by issue key.</summary>
     public Dictionary<string, List<object>> Comments { get; } = new(StringComparer.Ordinal);
+
+    public string ValidApiToken { get; set; } = Token;
+
+    public bool RejectBasicAuth { get; set; }
+
+    public int BasicAuthFailureStatus { get; set; } = StatusCodes.Status401Unauthorized;
+
+    public string ClientId { get; set; } = "fake-dcr-client-1";
+
+    public string CurrentAccessToken { get; set; } = "oauth-access-token-gen1-secret987654";
+
+    public string CurrentRefreshToken { get; set; } = "oauth-refresh-token-gen1-secret987654";
+
+    public int AccessTokenExpiresInSeconds { get; set; } = 3600;
+
+    /// <summary>When true, the MCP endpoint rejects CurrentAccessToken with 401 so OAuth refresh is exercised.</summary>
+    public bool ExpireCurrentAccessToken { get; set; }
+
+    /// <summary>When true, every Bearer token is rejected with 401 (even after refresh), to verify single-retry guard.</summary>
+    public bool AlwaysRejectBearer { get; set; }
+
+    /// <summary>When set (e.g. 400 or 401 or 503), POST /oauth/token with grant_type=refresh_token returns this status.</summary>
+    public int? FailRefreshStatus { get; set; }
+
+    public string FailRefreshError { get; set; } = "invalid_grant";
+
+    public int RefreshAttempts => Volatile.Read(ref _refreshAttempts);
+
+    public int McpRequestCount => Volatile.Read(ref _mcpRequestCount);
+
+    public int UnauthorizedMcpResponses => Volatile.Read(ref _unauthorizedMcpResponses);
+
+    public void ResetCounters()
+    {
+        Volatile.Write(ref _refreshAttempts, 0);
+        Volatile.Write(ref _mcpRequestCount, 0);
+        Volatile.Write(ref _unauthorizedMcpResponses, 0);
+    }
+
+    public TokenContainer CreateTokenContainer(bool expired = false) => new()
+    {
+        TokenType = "Bearer",
+        AccessToken = CurrentAccessToken,
+        RefreshToken = CurrentRefreshToken,
+        ExpiresIn = AccessTokenExpiresInSeconds,
+        Scope = string.Join(" ", DefaultScopes),
+        ObtainedAt = expired ? DateTimeOffset.UtcNow.AddHours(-2) : DateTimeOffset.UtcNow,
+        ClientId = ClientId,
+        TokenEndpointAuthMethod = "none",
+        AuthorizationServer = BaseOrigin,
+    };
+
+    public async Task CompleteAuthorizeCallbackAsync(Uri authorizeUrl)
+    {
+        var query = HttpUtility.ParseQueryString(authorizeUrl.Query);
+        var redirectUri = query["redirect_uri"] ?? throw new InvalidOperationException("Missing redirect_uri in authorize URL.");
+        var state = query["state"] ?? throw new InvalidOperationException("Missing state in authorize URL.");
+        var callback = $"{redirectUri}?code=fake-auth-code&state={Uri.EscapeDataString(state)}&iss={Uri.EscapeDataString(BaseOrigin)}";
+        using var http = new HttpClient();
+        using var response = await http.GetAsync(callback).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
 
     public static async Task<FakeAtlassianMcp> StartAsync()
     {
@@ -77,25 +160,170 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
 
         var app = builder.Build();
         self = new FakeAtlassianMcp(app);
-        var expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Email}:{Token}"));
+
+        app.MapGet("/.well-known/oauth-protected-resource/v2/mcp", () => Results.Json(new
+        {
+            resource = self.Endpoint.AbsoluteUri,
+            authorization_servers = new[] { self.BaseOrigin },
+            scopes_supported = DefaultScopes,
+        }));
+
+        app.MapGet("/.well-known/oauth-authorization-server", () => Results.Json(new
+        {
+            issuer = self.BaseOrigin,
+            authorization_endpoint = self.BaseOrigin + "/oauth/authorize",
+            token_endpoint = self.BaseOrigin + "/oauth/token",
+            registration_endpoint = self.BaseOrigin + "/oauth/register",
+            response_types_supported = new[] { "code" },
+            grant_types_supported = new[] { "authorization_code", "refresh_token" },
+            token_endpoint_auth_methods_supported = new[] { "none", "client_secret_post" },
+            code_challenge_methods_supported = new[] { "S256" },
+            scopes_supported = DefaultScopes,
+            authorization_response_iss_parameter_supported = true,
+        }));
+
+        app.MapPost("/oauth/register", async (HttpRequest req) =>
+        {
+            using var doc = await JsonDocument.ParseAsync(req.Body).ConfigureAwait(false);
+            var redirectUris = doc.RootElement.TryGetProperty("redirect_uris", out var ru) && ru.ValueKind == JsonValueKind.Array
+                ? ru.EnumerateArray().Select(x => x.GetString() ?? "").ToArray()
+                : Array.Empty<string>();
+            return Results.Json(new
+            {
+                client_id = self.ClientId,
+                token_endpoint_auth_method = "none",
+                redirect_uris = redirectUris,
+                grant_types = new[] { "authorization_code", "refresh_token" },
+                response_types = new[] { "code" },
+            }, statusCode: StatusCodes.Status201Created);
+        });
+
+        app.MapPost("/oauth/token", async (HttpRequest req) => await self.HandleTokenRequestAsync(req).ConfigureAwait(false));
+
         app.Use(async (http, next) =>
         {
-            if (http.Request.Headers.Authorization.ToString() != expected)
+            if (!http.Request.Path.StartsWithSegments("/v2/mcp", StringComparison.Ordinal))
             {
-                http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await next().ConfigureAwait(false);
+                return;
+            }
+
+            Interlocked.Increment(ref self._mcpRequestCount);
+            if (!self.TryAuthorizeMcp(http))
+            {
                 return;
             }
 
             http.Response.Headers["X-Ratelimit-Limit"] = "100";
-            http.Response.Headers["X-Ratelimit-Remaining"] = self.RateLimitRemaining.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            http.Response.Headers["X-Ratelimit-Reset"] = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
-            await next();
+            http.Response.Headers["X-Ratelimit-Remaining"] = self.RateLimitRemaining.ToString(CultureInfo.InvariantCulture);
+            http.Response.Headers["X-Ratelimit-Reset"] = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            await next().ConfigureAwait(false);
         });
         app.MapMcp("/v2/mcp");
-        await app.StartAsync();
+        await app.StartAsync().ConfigureAwait(false);
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        self.BaseOrigin = address.TrimEnd('/');
         self.Endpoint = new Uri(new Uri(address), "/v2/mcp");
         return self;
+    }
+
+    private bool TryAuthorizeMcp(HttpContext http)
+    {
+        var authHeader = http.Request.Headers.Authorization.ToString();
+        if (authHeader.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            var expectedBasic = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Email}:{ValidApiToken}"));
+            if (!RejectBasicAuth && string.Equals(authHeader, expectedBasic, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            Interlocked.Increment(ref _unauthorizedMcpResponses);
+            http.Response.StatusCode = BasicAuthFailureStatus;
+            return false;
+        }
+
+        if (authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            var bearer = authHeader["Bearer ".Length..].Trim();
+            if (!AlwaysRejectBearer && !ExpireCurrentAccessToken && string.Equals(bearer, CurrentAccessToken, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        Interlocked.Increment(ref _unauthorizedMcpResponses);
+        http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        http.Response.Headers.WWWAuthenticate = $"Bearer resource_metadata=\"{BaseOrigin}/.well-known/oauth-protected-resource/v2/mcp\"";
+        return false;
+    }
+
+    private async Task<IResult> HandleTokenRequestAsync(HttpRequest req)
+    {
+        var form = await req.ReadFormAsync().ConfigureAwait(false);
+        var grantType = form["grant_type"].ToString();
+        var clientId = form["client_id"].ToString();
+        if (!string.Equals(clientId, ClientId, StringComparison.Ordinal))
+        {
+            return Results.Json(new
+            {
+                error = "invalid_client",
+                error_description = "Unknown client_id.",
+            }, statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        if (grantType == "authorization_code")
+        {
+            return Results.Json(new
+            {
+                token_type = "Bearer",
+                access_token = CurrentAccessToken,
+                refresh_token = CurrentRefreshToken,
+                expires_in = AccessTokenExpiresInSeconds,
+                scope = string.Join(" ", DefaultScopes),
+            });
+        }
+
+        if (grantType == "refresh_token")
+        {
+            Interlocked.Increment(ref _refreshAttempts);
+            if (FailRefreshStatus is { } failStatus)
+            {
+                return Results.Json(new
+                {
+                    error = FailRefreshError,
+                    error_description = "Refresh token was rejected.",
+                }, statusCode: failStatus);
+            }
+
+            var refresh = form["refresh_token"].ToString();
+            if (!string.Equals(refresh, CurrentRefreshToken, StringComparison.Ordinal))
+            {
+                return Results.Json(new
+                {
+                    error = "invalid_grant",
+                    error_description = "Refresh token is invalid or revoked.",
+                }, statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var gen = Interlocked.Increment(ref _tokenGeneration);
+            CurrentAccessToken = $"oauth-access-token-gen{gen}-secret987654";
+            CurrentRefreshToken = $"oauth-refresh-token-gen{gen}-secret987654";
+            ExpireCurrentAccessToken = false;
+            return Results.Json(new
+            {
+                token_type = "Bearer",
+                access_token = CurrentAccessToken,
+                refresh_token = CurrentRefreshToken,
+                expires_in = AccessTokenExpiresInSeconds,
+                scope = string.Join(" ", DefaultScopes),
+            });
+        }
+
+        return Results.Json(new
+        {
+            error = "unsupported_grant_type",
+        }, statusCode: StatusCodes.Status400BadRequest);
     }
 
     public static readonly string[] ToolNames =

@@ -1,0 +1,76 @@
+[
+  {
+    "type": "system",
+    "subtype": "init",
+    "session_id": "session_id-test",
+    "apiKeySource": "none"
+  },
+  {
+    "type": "rate_limit_event",
+    "session_id": "session_id-test",
+    "rate_limit_info": {
+      "status": "rejected",
+      "resetsAt": 1797248400,
+      "rateLimitType": "five_hour",
+      "overageStatus": "rejected",
+      "overageDisabledReason": "org_level_disabled",
+      "isUsingOverage": false,
+      "unifiedWindows": {
+        "five_hour": {
+          "utilization": 1.0,
+          "resetsAt": 1797248400,
+          "status": "rejected"
+        },
+        "seven_day": {
+          "utilization": 0.31,
+          "resetsAt": 1797645600,
+          "status": "allowed"
+        }
+      }
+    }
+  },
+  {
+    "type": "assistant",
+    "message": {
+      "id": "id-test",
+      "type": "message",
+      "role": "assistant",
+      "model": "<synthetic>",
+      "content": [
+        {
+          "type": "text",
+          "text": "x"
+        }
+      ],
+      "stop_reason": "stop_sequence",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "parent_tool_use_id": null,
+    "session_id": "session_id-test",
+    "error": "rate_limit",
+    "is_api_error_message": true,
+    "api_error_status": 429,
+    "api_error_type": "rate_limit_error",
+    "api_error_origin": "first_party"
+  },
+  {
+    "type": "result",
+    "subtype": "success",
+    "is_error": true,
+    "num_turns": 1,
+    "stop_reason": "stop_sequence",
+    "terminal_reason": "api_error",
+    "api_error_status": 429,
+    "api_error_type": "rate_limit_error",
+    "api_error_origin": "first_party",
+    "session_id": "session_id-test",
+    "result": "x",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0
+    }
+  }
+]
