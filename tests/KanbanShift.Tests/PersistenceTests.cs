@@ -87,6 +87,79 @@ public class MigrationTests
     }
 
     [Fact]
+    public async Task Upgrading_through_migration_0025_drops_opencode_and_preserves_other_sessions()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        var through24 = all.Where(m => m.Version <= 24).ToList();
+
+        Assert.Equal(24, (await runner.MigrateAsync(through24)).Count);
+
+        await t.Db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(
+                """
+                INSERT INTO ticket_workflow(ticket_id, project_id, col, substate, updated_at)
+                VALUES ('t1', 'p1', 'explain', 'idle', 1);
+                INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, mode, workspace_path, status, created_at, queued_at)
+                VALUES
+                    ('s-claude', 'p1', 't1', 'claudeCode', 'ask', 'C:\repo', 'completed', 1, 1),
+                    ('s-codex',  'p1', 't1', 'codex',      'ask', 'C:\repo', 'completed', 2, 2),
+                    ('s-gemini', 'p1', 't1', 'geminiCli',  'ask', 'C:\repo', 'completed', 3, 3),
+                    ('s-oc',     'p1', 't1', 'openCode',   'ask', 'C:\repo', 'completed', 4, 4);
+                INSERT INTO session_messages(id, session_id, seq_first, seq_last, role, content, status, created_at)
+                VALUES
+                    ('m-claude', 's-claude', 1, 1, 'user', 'hi', 'complete', 1),
+                    ('m-oc',     's-oc',     1, 1, 'user', 'hi', 'complete', 4);
+                INSERT INTO session_events(session_id, seq, type, payload_json, at)
+                VALUES
+                    ('s-gemini', 1, 'started', '{}', 3),
+                    ('s-oc',     1, 'started', '{}', 4);
+                INSERT INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, created_at)
+                VALUES
+                    ('a-codex', 's-codex', 't1', 'r1', 'shell', '{}', 'allowed', 2),
+                    ('a-oc',    's-oc',    't1', 'r1', 'bash',  '{}', 'denied',  4);
+                INSERT INTO workspace_leases(workspace, holder_kind, holder_id, ticket_id, process_id, process_started_at, acquired_at)
+                VALUES
+                    ('C:\repo\a', 'session', 's-claude', 't1', 100, 1, 1),
+                    ('C:\repo\b', 'session', 's-oc',     't1', 100, 1, 4);
+                INSERT INTO step_runs(id, ticket_id, step, attempt, revision, ticket_version, status, session_id, started_at)
+                VALUES
+                    ('sr-claude', 't1', 'explain', 1, 1, 1, 'succeeded', 's-claude', 1),
+                    ('sr-oc',     't1', 'explain', 2, 1, 1, 'failed',    's-oc',     4);
+                """, transaction: tx);
+        });
+
+        var upgraded = await runner.MigrateAsync(all);
+        Assert.Contains(25, upgraded);
+        Assert.Empty(await runner.MigrateAsync(all));
+
+        await using var r = await t.Db.OpenReadAsync();
+        Assert.Empty(await r.QueryAsync<dynamic>("PRAGMA foreign_key_check"));
+
+        var providers = (await r.QueryAsync<string>("SELECT id FROM agent_sessions ORDER BY created_at")).ToList();
+        Assert.Equal(["s-claude", "s-codex", "s-gemini"], providers);
+        Assert.Equal(1, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM session_messages WHERE session_id = 's-claude'"));
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM session_messages WHERE session_id = 's-oc'"));
+        Assert.Equal(1, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM session_events WHERE session_id = 's-gemini'"));
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM session_events WHERE session_id = 's-oc'"));
+        Assert.Equal(1, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM approval_requests WHERE session_id = 's-codex'"));
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM approval_requests WHERE session_id = 's-oc'"));
+        Assert.Equal(1, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM workspace_leases WHERE holder_id = 's-claude'"));
+        Assert.Equal(0, await r.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM workspace_leases WHERE holder_id = 's-oc'"));
+        Assert.Equal("s-claude", await r.ExecuteScalarAsync<string?>("SELECT session_id FROM step_runs WHERE id = 'sr-claude'"));
+        Assert.Null(await r.ExecuteScalarAsync<string?>("SELECT session_id FROM step_runs WHERE id = 'sr-oc'"));
+
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => t.Db.WriteAsync((c, tx) =>
+            c.ExecuteAsync(
+                """
+                INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, mode, workspace_path, status, created_at, queued_at)
+                VALUES ('s-new-oc', 'p1', 't1', 'openCode', 'ask', 'C:\repo', 'queued', 5, 5)
+                """, transaction: tx)));
+    }
+
+    [Fact]
     public async Task Upgrading_through_migration_0026_adds_approval_modes_and_preserves_sessions()
     {
         await using var t = new TestDb();
@@ -94,7 +167,8 @@ public class MigrationTests
         var all = MigrationRunner.LoadEmbedded();
         var before26 = all.Where(m => m.Version < 26).ToList();
 
-        Assert.NotEmpty(await runner.MigrateAsync(before26));
+        Assert.Equal(25, (await runner.MigrateAsync(before26)).Count);
+
         await t.Db.WriteAsync(async (c, tx) =>
         {
             await c.ExecuteAsync(

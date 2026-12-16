@@ -40,7 +40,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
         var selected = Environment.GetEnvironmentVariable("KANBANSHIFT_LIVE");
         if (string.IsNullOrEmpty(selected) || Environment.GetEnvironmentVariable("CI") == "true")
         {
-            Assert.Skip("Opt in with KANBANSHIFT_LIVE=claudeCode, codex, gemini or opencode outside CI.");
+            Assert.Skip("Opt in with KANBANSHIFT_LIVE=claudeCode, codex or gemini outside CI.");
         }
 
         var target = string.Equals(selected, "all", StringComparison.OrdinalIgnoreCase) ? "claudeCode" : selected;
@@ -65,7 +65,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
             }
         });
         var services = host.App.Services;
-        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        if (kind == ProviderKind.GeminiCli)
         {
             var checkedAll = await services.GetRequiredService<AdditionalCli>().CheckAsync(ct);
             var readiness = checkedAll.Single(c => c.Kind == kind);
@@ -79,7 +79,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
 
         var profile = await services.GetRequiredService<IProviderRegistry>().ResolveAsync(kind, null, ct);
         Assert.Equal(ProfileAuthMode.Subscription, profile.AuthMode);
-        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        if (kind == ProviderKind.GeminiCli)
         {
             var home = AdditionalCli.ProviderHome(kind, AppPaths.Default());
             Assert.True(Directory.Exists(home), $"Sign in to the KanbanShift {kind} home first ({home}).");

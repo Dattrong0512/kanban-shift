@@ -13,7 +13,7 @@ Implementation plan chi tiết: [`docs/IMPLEMENTATION-PLAN.md`](docs/IMPLEMENTAT
 Phase chỉ xác định thứ tự triển khai, không loại bỏ tính năng. Không xây abstraction chỉ để chuẩn bị cho tính năng chưa triển khai.
 
 - **Core MVP — Phase 1:** Add/Remove/Switch Project; Jira MCP và import ticket; Git branch selector, worktree, remote tracking; track changes và diff (Current Branch / Main); BeforeTicketStart hook; workflow đầy đủ gồm chat-driven rework; ticket chat, streaming, tool calls, human intervention; Claude Code và Codex (Subscription + API Key); SQLite persistence; single-file binary Windows x64.
-- **Complete MVP — Phase 2:** Semantic Memory (sqlite-vec, FTS5, embedding, dedup); Ticket Watcher (mặc định 5 phút); automatic code/doc update khi requirements đổi; Ticket Version History, code diff và doc diff; project-specific Skills, Hooks, MCP Servers; Gemini CLI và OpenCode; npm launcher; README theo phong cách Kandev.
+- **Complete MVP — Phase 2:** Semantic Memory (sqlite-vec, FTS5, embedding, dedup); Ticket Watcher (mặc định 5 phút); automatic code/doc update khi requirements đổi; Ticket Version History, code diff và doc diff; project-specific Skills, Hooks, MCP Servers; Gemini CLI; npm launcher; README theo phong cách Kandev. OpenCode support was dropped.
 
 ### D2. Platform — Windows x64 only
 
@@ -348,7 +348,7 @@ kanban-shift/
 
 ### D25. Hook Engine — Global & Repository Hooks
 
-- **Provider-agnostic:** kích hoạt bởi KanbanShift workflow events, độc lập với Claude Code, Codex, Gemini, OpenCode; không phụ thuộc native hook system của provider.
+- **Provider-agnostic:** kích hoạt bởi KanbanShift workflow events, độc lập với Claude Code, Codex, Gemini; không phụ thuộc native hook system của provider.
 - **Scope:**
   - **Global Hooks** — áp dụng cho mọi project.
   - **Repository Hooks** — chỉ áp dụng cho repository tương ứng, gồm mọi worktree của repo đó.
@@ -586,7 +586,6 @@ Sử dụng Provider Adapter Architecture để hỗ trợ nhiều AI Coding Age
 - OpenAI Codex.
 - Claude Code.
 - Gemini CLI.
-- OpenCode.
 - Các AI Coding Agent khác trong tương lai.
 
 Ưu tiên sử dụng CLI, SDK hoặc protocol chính thức của từng provider.
@@ -603,7 +602,6 @@ Bắt buộc hỗ trợ cả hai phương thức sử dụng AI:
 - ChatGPT Plus / Pro thông qua Codex.
 - Claude Pro / Max thông qua Claude Code.
 - Google AI Pro / Ultra thông qua Gemini CLI, tùy quyền lợi của gói.
-- Các subscription và authentication method được OpenCode hỗ trợ chính thức.
 
 Yêu cầu:
 

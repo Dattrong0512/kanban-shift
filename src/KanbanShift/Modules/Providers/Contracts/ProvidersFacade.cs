@@ -5,7 +5,7 @@ namespace KanbanShift.Modules.Providers.Contracts;
 
 public enum ProviderKind
 {
-    ClaudeCode, Codex, GeminiCli, OpenCode
+    ClaudeCode, Codex, GeminiCli
 }
 
 public sealed record ProviderInstallation(ProviderKind Kind, string DisplayName, string Command, bool Installed, string? Version,

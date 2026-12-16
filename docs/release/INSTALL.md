@@ -101,6 +101,6 @@ cd my-project; npx kanban-shift@latest .
 
 - Pre-release builds are not code-signed by default (see step 3 for SmartScreen verification guidance).
 - Windows x64 only (Linux, macOS and ARM64 are deferred).
-- Gemini CLI and OpenCode support read-only Ask sessions; write and workflow steps remain blocked without a host approval protocol.
+- Gemini CLI supports read-only Ask sessions; write and workflow steps remain blocked without a host approval protocol.
 - Local semantic search (`Model2Vec` opt-in download) is available; larger multilingual retrieval benchmarks remain open
   ([docs/poc/memory.md](../poc/memory.md)).
