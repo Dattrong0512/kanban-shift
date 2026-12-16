@@ -55,7 +55,8 @@ internal sealed partial class WorkflowEngine(
     ILogger<WorkflowEngine> log) : IWorkflow, ITicketRemovalHook, IHostedService, IDisposable
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
-    private readonly ConcurrentBag<Task> _background = [];
+    private readonly ConcurrentDictionary<long, Task> _background = new();
+    private long _backgroundSeq;
 
     private const string Columns = """
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
@@ -139,7 +140,7 @@ internal sealed partial class WorkflowEngine(
 
         try
         {
-            await Task.WhenAll(_background.ToArray()).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+            await Task.WhenAll(_background.Values.ToArray()).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
@@ -743,9 +744,19 @@ internal sealed partial class WorkflowEngine(
         }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
     }
 
-    private void Track(Task task)
+    internal int TrackedBackgroundTaskCount => _background.Count;
+
+    internal void Track(Task task)
     {
-        _background.Add(task);
+        if (task.IsCompleted)
+        {
+            return;
+        }
+
+        var id = Interlocked.Increment(ref _backgroundSeq);
+        _background[id] = task;
+        _ = task.ContinueWith(_ => _background.TryRemove(new KeyValuePair<long, Task>(id, task)), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     internal async Task<Row?> ReadRowAsync(string ticketId, CancellationToken ct)
