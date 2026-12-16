@@ -174,6 +174,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
+        if (await VerifyWorkspaceBranchAsync(row).ConfigureAwait(false) is { } preHookBranchProblem)
+        {
+            await CompleteAsync(ticketId, step, revision, null, preHookBranchProblem).ConfigureAwait(false);
+            return;
+        }
+
         if (!await BeforeStepAsync(ticketId, revision, row, step, default).ConfigureAwait(false))
         {
             return;
@@ -244,6 +250,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
             : ApprovalMode.ReadOnly;
 
         var resume = await ResumableAsync(ticketId, step, revision, provider, profile, spec, sections, approvalMode).ConfigureAwait(false);
+
+        if (await VerifyWorkspaceBranchAsync(row).ConfigureAwait(false) is { } branchProblem)
+        {
+            await CompleteAsync(ticketId, step, revision, null, branchProblem).ConfigureAwait(false);
+            return;
+        }
 
         string? fingerprint = null;
         if (step is Column.PlanReview or Column.CodeReview)
@@ -337,6 +349,44 @@ internal sealed partial class WorkflowEngine : IEventHandler
             id = runId,
             session = session.Id,
         }, tx))).ConfigureAwait(false);
+    }
+
+    /// <summary>Verifies the workspace belongs to the project's Git repository and still has the ticket's branch checked out.</summary>
+    private async Task<StepOutcome?> VerifyWorkspaceBranchAsync(Row row, CancellationToken ct = default)
+    {
+        if (row.Workspace_Path is not { } path || string.IsNullOrEmpty(row.Branch))
+        {
+            return null;
+        }
+
+        var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false);
+        if (project is not null)
+        {
+            var expectedGit = ManualChangeWatcher.GitCommonDir(project.RepoPath);
+            var actualGit = ManualChangeWatcher.GitCommonDir(path);
+            if (expectedGit is not null && !string.Equals(expectedGit, actualGit, StringComparison.OrdinalIgnoreCase))
+            {
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.BranchChanged,
+                    "The workspace no longer belongs to this project's Git repository.");
+            }
+        }
+
+        try
+        {
+            var tree = await workspaces.StatusAsync(path, ct).ConfigureAwait(false);
+            if (tree.Detached || !string.Equals(tree.Branch, row.Branch, StringComparison.Ordinal))
+            {
+                var actual = tree.Branch ?? "a detached HEAD";
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.BranchChanged,
+                    $"Workspace is on {actual} instead of the ticket branch {row.Branch}. Check out {row.Branch} and retry.");
+            }
+
+            return null;
+        }
+        catch (WorkspaceException ex)
+        {
+            return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.BranchChanged, ex.Message);
+        }
     }
 
     /// <summary>
