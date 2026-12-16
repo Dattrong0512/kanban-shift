@@ -127,7 +127,7 @@ export function ApprovalMenu({ value, pendingValue = null, options, disabled = f
       >
         <ActiveIcon aria-hidden="true" className={`size-3.5 shrink-0 ${iconClass}`} />
         <span>{activeMeta.label}</span>
-        {pendingValue && pendingValue !== value && <span className="text-[11px] text-muted-foreground">(next turn)</span>}
+        {pendingValue && pendingValue !== value && <span className="text-[12px] text-muted-foreground">(next turn)</span>}
         <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
       </button>
 
@@ -179,7 +179,7 @@ export function ApprovalMenu({ value, pendingValue = null, options, disabled = f
               </button>
             )
           })}
-          {note && <p className="border-t border-border/60 px-2.5 pt-1.5 pb-1 text-[11px] text-muted-foreground">{note}</p>}
+          {note && <p className="border-t border-border/60 px-2.5 pt-1.5 pb-1 text-[12px] text-muted-foreground">{note}</p>}
         </div>
       )}
     </div>

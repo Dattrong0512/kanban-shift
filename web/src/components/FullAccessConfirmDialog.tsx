@@ -45,7 +45,7 @@ export function FullAccessConfirmDialog({ open, projectName = null, busy = false
         aria-modal="true"
         aria-labelledby="full-access-dialog-title"
         aria-describedby="full-access-dialog-body"
-        className="flex w-full max-w-md flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-card-drag"
+        className="flex w-full max-w-md flex-col gap-3 rounded-dialog border border-border bg-card p-5 shadow-card-drag"
       >
         <div className="flex items-start gap-2.5">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
