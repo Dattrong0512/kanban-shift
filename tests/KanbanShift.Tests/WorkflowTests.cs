@@ -143,6 +143,64 @@ public sealed class WorkflowTests
         Assert.All(sessions.EnumerateArray(), s => Assert.Equal("completed", s.GetProperty("status").GetString()));
     }
 
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    public async Task Rerun_steps_resume_their_session_with_only_the_changed_brief(string provider)
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        var agent = provider == "codex" ? env.Codex : env.Claude;
+        Script(agent,
+            new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Plan to review v2", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: PlanReview.", structured = Review("changes_requested", ("AC-1", "met"), ("AC-2", "not_met")) },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = provider,
+        });
+        var w = await WaitAsync(env, "testing/blocked");
+        var runs = w.GetProperty("steps").EnumerateArray().Reverse()
+            .Select(s => (Step: s.GetProperty("step").GetString(), Session: s.GetProperty("sessionId").GetString()))
+            .ToList();
+        Assert.Equal(["explain", "plan", "planReview", "plan", "planReview", "implement"], runs.Select(r => r.Step));
+
+        // The second Plan and Plan Review runs continue the first runs' sessions instead of starting new ones.
+        Assert.Equal(runs[1].Session, runs[3].Session);
+        Assert.Equal(runs[2].Session, runs[4].Session);
+        Assert.Equal(4, runs.Select(r => r.Session).Distinct().Count());
+        if (provider == "claudeCode")
+        {
+            Assert.Equal(2, env.Claude.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--resume")));
+        }
+
+        // The resumed Plan session receives only what changed: the review findings, not the ticket again.
+        var detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{runs[1].Session}");
+        var user = detail.GetProperty("messages").EnumerateArray().Where(m => m.GetProperty("role").GetString() == "user")
+            .Select(m => m.GetProperty("content").GetString()!)
+            .ToList();
+        Assert.Equal(2, user.Count);
+        Assert.StartsWith("KanbanShift update", user[1], StringComparison.Ordinal);
+        Assert.Contains("<<<UNTRUSTED review-findings", user[1], StringComparison.Ordinal);
+        Assert.Contains("Wrong password path missing", user[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("As a user I want to sign in", user[1], StringComparison.Ordinal);
+
+        // The resumed review receives the new plan version only.
+        detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{runs[2].Session}");
+        var reviewDelta = detail.GetProperty("messages").EnumerateArray().Where(m => m.GetProperty("role").GetString() == "user")
+            .Select(m => m.GetProperty("content").GetString()!)
+            .Last();
+        Assert.Contains("Plan to review v2", reviewDelta, StringComparison.Ordinal);
+        Assert.DoesNotContain("acceptance-criteria", reviewDelta, StringComparison.Ordinal);
+
+        var sessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        Assert.All(sessions.EnumerateArray(), s => Assert.Equal("completed", s.GetProperty("status").GetString()));
+    }
+
     [Fact]
     public async Task Missing_ac_are_proposed_confirmed_and_a_rejected_plan_loops_back_with_the_findings()
     {
@@ -246,7 +304,15 @@ public sealed class WorkflowTests
             structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() },
         });
         await StartAsync(env, ticket: 1);
-        await WaitAsync(env, "explain/running", ticket: 1);
+        var running = await WaitAsync(env, "explain/running", ticket: 1);
+        using var timeout = new CancellationTokenSource(WaitLimit);
+        while (running.GetProperty("steps").GetArrayLength() == 0)
+        {
+            await Task.Delay(50, timeout.Token);
+            running = await GetAsync(env, ticket: 1);
+        }
+
+        Assert.Equal("running", running.GetProperty("steps")[0].GetProperty("status").GetString());
         await env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>().StartAsync(CancellationToken.None);
         w = await GetAsync(env, ticket: 1);
         Assert.Equal(("explain/interrupted", "appRestarted"), (State(w), w.GetProperty("reason").GetString()));
@@ -470,6 +536,14 @@ public sealed class WorkflowTests
         Assert.Contains("retry", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
         await Task.Delay(1000);
         Assert.Equal("explain/blocked", State(await GetAsync(env)));
+
+        // The provider reported the limit with a reset time: Retry before it does not spawn the CLI again.
+        var spawns = env.Claude.Log().Count;
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        w = await WaitAsync(env, "explain/blocked");
+        Assert.Equal("rateLimited", w.GetProperty("reason").GetString());
+        Assert.Contains("did not start", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(spawns, env.Claude.Log().Count);
     }
 
     [Fact]
