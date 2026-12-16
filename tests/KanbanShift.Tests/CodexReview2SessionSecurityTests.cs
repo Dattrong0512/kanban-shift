@@ -113,4 +113,48 @@ public sealed class CodexReview2SessionSecurityTests
         Assert.Equal(["ls", "git push"], ShellCommand.Segments(ShellCommand.Unwrap("ls\ngit push")));
         Assert.Equal(["ls", "git push"], ShellCommand.Segments(ShellCommand.Unwrap("bash -lc \"ls\ngit push\"")));
     }
+
+    [Theory]
+    [InlineData("./ls")]
+    [InlineData(".\\git.exe status")]
+    [InlineData(@"C:\evil\ls.exe")]
+    [InlineData("GIT_PAGER=calc git log")]
+    [InlineData("git -c core.pager=calc status")]
+    [InlineData("git --config-env=core.pager=P status")]
+    [InlineData("git --exec-path=/tmp status")]
+    [InlineData("git --git-dir=/tmp status")]
+    [InlineData("git --work-tree=/tmp status")]
+    [InlineData("git -C ../other status")]
+    [InlineData("git grep -O calc foo")]
+    [InlineData("rg --pre foo bar")]
+    [InlineData("rg --pre=foo bar")]
+    [InlineData("sed -i s/a/b/ file.txt")]
+    [InlineData("sort -o out.txt in.txt")]
+    [InlineData("sort --output=out.txt in.txt")]
+    [InlineData("sort --compress-program=calc in.txt")]
+    [InlineData("find . -fprintf out.txt %p")]
+    [InlineData("find . -fls out.txt")]
+    [InlineData("find . -fprint0 out.txt")]
+    [InlineData("uniq in.txt out.txt")]
+    [InlineData("Where-Object { Remove-Item x }")]
+    public void R2_27_Path_qualified_executables_and_mutating_flags_are_never_auto_allowed_as_read_only(string command)
+    {
+        var ask = PermissionPolicy.EvaluateCommand(command, new PolicyContext(Workspace, [], [], ApprovalMode.Ask));
+        Assert.NotEqual(PolicyVerdict.Allow, ask.Verdict);
+
+        var readOnly = PermissionPolicy.EvaluateCommand(command, new PolicyContext(Workspace, [], [], ApprovalMode.ReadOnly));
+        Assert.Equal(PolicyVerdict.Deny, readOnly.Verdict);
+    }
+
+    [Theory]
+    [InlineData("git status")]
+    [InlineData("git --no-pager diff --stat")]
+    [InlineData("rg -n TODO src")]
+    [InlineData("sort -u in.txt")]
+    [InlineData("uniq -c in.txt")]
+    public void R2_27_Safe_bare_read_only_commands_remain_allowed(string command)
+    {
+        var readOnly = PermissionPolicy.EvaluateCommand(command, new PolicyContext(Workspace, [], [], ApprovalMode.ReadOnly));
+        Assert.Equal(PolicyVerdict.Allow, readOnly.Verdict);
+    }
 }
