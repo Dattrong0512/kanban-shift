@@ -631,6 +631,50 @@ public sealed class CodexReviewWorkflowTests
         Assert.Equal("noVerificationCommands", testing.GetProperty("reason").GetString());
     }
 
+    [Fact]
+    public async Task F27_Completed_background_tasks_are_evicted_while_in_flight_tasks_are_awaited_on_shutdown()
+    {
+        await using var host = await HostFixture.StartAsync();
+        var engine = host.App.Services.GetRequiredService<WorkflowEngine>();
+
+        engine.Track(Task.CompletedTask);
+        Assert.Equal(0, engine.TrackedBackgroundTaskCount);
+
+        var completedSources = Enumerable.Range(0, 10)
+            .Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            .ToList();
+        foreach (var tcs in completedSources)
+        {
+            engine.Track(tcs.Task);
+        }
+
+        Assert.Equal(10, engine.TrackedBackgroundTaskCount);
+        foreach (var tcs in completedSources)
+        {
+            tcs.SetResult();
+        }
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline && engine.TrackedBackgroundTaskCount > 0)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.Equal(0, engine.TrackedBackgroundTaskCount);
+
+        var inFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.Track(inFlight.Task);
+        Assert.Equal(1, engine.TrackedBackgroundTaskCount);
+
+        var stopTask = engine.StopAsync(CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(stopTask.IsCompleted);
+
+        inFlight.SetResult();
+        await stopTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, engine.TrackedBackgroundTaskCount);
+    }
+
     private static async Task WaitForDeliveryStatusAsync(SessionsTests.Env env, string ticketId, string expected)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
