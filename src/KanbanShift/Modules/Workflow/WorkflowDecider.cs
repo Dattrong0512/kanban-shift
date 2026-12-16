@@ -65,7 +65,7 @@ internal abstract record WorkflowCommand;
 
 internal sealed record StartCommand : WorkflowCommand;
 
-internal sealed record StepCompletedCommand(Column Step, int Revision, StepOutcome Outcome) : WorkflowCommand;
+internal sealed record StepCompletedCommand(Column Step, int Revision, StepOutcome Outcome, string? RunId = null) : WorkflowCommand;
 
 internal sealed record ConfirmAcCommand : WorkflowCommand;
 
@@ -119,7 +119,7 @@ internal sealed record Decision(WorkflowState State, IReadOnlyList<WorkflowEffec
 }
 
 /// <summary>Gate data the decider needs but cannot compute (read by the engine inside the command transaction).</summary>
-internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false);
+internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false, string? ActiveRunId = null);
 
 /// <summary>
 /// Plan §7.2: the workflow state machine as a pure function. No I/O: the engine loads the state and context, applies the decision
@@ -228,8 +228,18 @@ internal static class WorkflowDecider
 
     private static Decision StepCompleted(WorkflowState s, StepCompletedCommand c, DecideContext ctx)
     {
-        // D27: a completion from an older revision, or for a step that is no longer running, changes nothing.
+        // D27: a completion from an older revision, a cancelled/superseded attempt, or a step that is no longer running changes nothing.
         if (c.Revision != s.Revision || c.Step != s.Column || s.Substate != Substate.Running)
+        {
+            return Decision.Ignore(s);
+        }
+
+        if (c.RunId is not null && !string.Equals(c.RunId, ctx.ActiveRunId, StringComparison.Ordinal))
+        {
+            return Decision.Ignore(s);
+        }
+
+        if (c.RunId is null && ctx.ActiveRunId is not null)
         {
             return Decision.Ignore(s);
         }
