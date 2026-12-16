@@ -294,6 +294,50 @@ public sealed class CodexReview2SessionSecurityTests
         }
     }
 
+    [Fact]
+    public async Task R2_09_Resumed_codex_session_persists_and_resolves_new_approval_with_reused_rpc_id()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var id = (await StartSessionAsync(env, "codex", "First [approval:make first]", mode: "write"))
+            .GetProperty("id").GetString()!;
+
+        var firstWaiting = await WaitSessionAsync(env, id, d => SessionStatusOf(d) == "awaitingApproval", "first codex approval");
+        var req1 = Assert.Single(SessionEvents(firstWaiting, "approvalRequested"))
+            .GetProperty("data").GetProperty("requestId").GetString()!;
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(req1)}", new
+        {
+            decision = "allow",
+        });
+        await WaitSessionAsync(env, id, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "idle after first codex approval");
+
+        // Stop the Codex process so the next message spawns a fresh process whose RPC request counter restarts at 0.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+        await WaitSessionAsync(env, id, d => SessionStatusOf(d) == "cancelled", "stopped before resume");
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+        {
+            text = "Second [approval:make second]",
+            delivery = "queue",
+        });
+        var secondWaiting = await WaitSessionAsync(env, id,
+            d => SessionStatusOf(d) == "awaitingApproval" && SessionEvents(d, "approvalRequested").Count() == 2,
+            "second codex approval after resume");
+        var req2 = SessionEvents(secondWaiting, "approvalRequested").Last()
+            .GetProperty("data").GetProperty("requestId").GetString()!;
+        Assert.NotEqual(req1, req2);
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(req2)}", new
+        {
+            decision = "allow",
+        });
+        var resumedDone = await WaitSessionAsync(env, id,
+            d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(m => m.GetProperty("content").GetString()!.Contains("ran make second", StringComparison.Ordinal)),
+            "second codex approval completed");
+        Assert.Equal("idle", SessionStatusOf(resumedDone));
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+    }
+
     [Theory]
     [InlineData("git status")]
     [InlineData("git --no-pager diff --stat")]
