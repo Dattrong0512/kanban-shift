@@ -309,40 +309,29 @@ internal sealed partial class SessionManager
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
         live.TurnActive = false;
         var usage = RedactJson(e.Usage);
+        var message = e.IsError == true ? redactor.Redact(e.Text) : null;
+        var structured = RedactJson(e.Structured);
         await EmitAsync(live, "turnCompleted", new
         {
             status = e.Status,
             code = e.Code,
-            message = e.IsError == true ? redactor.Redact(e.Text) : null,
-            structured = RedactJson(e.Structured),
+            message,
+            structured,
             usage,
         }, persist: true, default).ConfigureAwait(false);
-        // Persisted (outbox) so the workflow engine gets the step result even if it is busy or the app restarts.
-        await db.WriteAsync(async (c, tx) =>
-        {
-            if (usage is not null)
-            {
-                await c.ExecuteAsync(new CommandDefinition("UPDATE agent_sessions SET usage_json = @usage WHERE id = @id", new
-                {
-                    id = live.Id,
-                    usage = usage.ToJsonString(),
-                }, tx)).ConfigureAwait(false);
-            }
 
-            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
+        if (usage is not null)
+        {
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE agent_sessions SET usage_json = @usage WHERE id = @id", new
             {
-                sessionId = live.Id,
-                status = e.Status,
-                isError = e.IsError == true,
-                code = e.Code,
-                message = e.IsError == true ? redactor.Redact(e.Text) : null,
-                structured = RedactJson(e.Structured),
-            }, live.ProjectId, live.TicketId, live.Id, at: time.GetUtcNow())).ConfigureAwait(false);
-        }).ConfigureAwait(false);
-        outbox.Notify();
+                id = live.Id,
+                usage = usage.ToJsonString(),
+            }, tx))).ConfigureAwait(false);
+        }
 
         if (e.Code == "auth_expired")
         {
+            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
             // D5: stop and ask the user to sign in again with the official command; never retry silently.
             await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
@@ -354,6 +343,7 @@ internal sealed partial class SessionManager
 
         if (e.Code is "rate_limited" or "provider_policy")
         {
+            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
             // D5: a usage limit or a refusal by the provider stops the session and waits for the user. Never retried,
             // never switched to API billing behind the user's back; queued messages stay queued.
             live.StopStatus = SessionStatus.Failed;
@@ -363,6 +353,26 @@ internal sealed partial class SessionManager
             return;
         }
 
+        // F-11: if a user queued a follow-up (or Stop & send interrupted the turn with a queued replacement),
+        // dispatch that follow-up BEFORE publishing SessionEventTypes.TurnCompleted so the workflow engine does not
+        // close the session mid-turn.
+        var canDrainQueue = e.Status == "interrupted" || (e.IsError != true && e.Status is "completed" or "success" or null);
+        if (canDrainQueue && await HasQueuedMessagesAsync(live.Id).ConfigureAwait(false))
+        {
+            if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
+            {
+                await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
+                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                    "Could not apply the requested approval mode; queued turns were held back.", default).ConfigureAwait(false);
+                ArmIdleTimer(live);
+                return;
+            }
+
+            await DispatchNextAsync(live, default).ConfigureAwait(false);
+            return;
+        }
+
+        await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
         if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
         {
             await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
@@ -372,6 +382,31 @@ internal sealed partial class SessionManager
         }
 
         await DispatchNextAsync(live, default).ConfigureAwait(false);
+    }
+
+    private async Task<bool> HasQueuedMessagesAsync(string sessionId)
+    {
+        await using var c = await db.OpenReadAsync().ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS(SELECT 1 FROM session_messages WHERE session_id = @id AND status = 'queued')", new
+            {
+                id = sessionId,
+            })).ConfigureAwait(false);
+    }
+
+    private async Task PublishTurnCompletedAsync(Live live, AgentEvent e, string? redactedErrorMessage, JsonNode? redactedStructured)
+    {
+        // Persisted (outbox) so the workflow engine gets the step result even if it is busy or the app restarts.
+        await db.WriteAsync((c, tx) => EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
+        {
+            sessionId = live.Id,
+            status = e.Status,
+            isError = e.IsError == true,
+            code = e.Code,
+            message = redactedErrorMessage,
+            structured = redactedStructured,
+        }, live.ProjectId, live.TicketId, live.Id, at: time.GetUtcNow()))).ConfigureAwait(false);
+        outbox.Notify();
     }
 
     internal static string StopDetailFor(ProviderKind kind, string code)
