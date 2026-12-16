@@ -44,13 +44,17 @@ jobs:
       - name: Version from tag
         id: v
         shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $version = "${{ github.ref_name }}".TrimStart('v')
-          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Bad tag ${{ github.ref_name }}" }
+          if ($env:TAG_NAME -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
+            throw "Bad tag '$($env:TAG_NAME)'"
+          }
+          $version = $Matches[1]
           "version=$version" >> $env:GITHUB_OUTPUT
-          "prerelease=$($version.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "prerelease=$($version.Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Web — install, lint, test, build
         shell: pwsh
         working-directory: web
@@ -154,13 +158,21 @@ jobs:
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ steps.v.outputs.version }}
+          IS_PRERELEASE: ${{ steps.v.outputs.prerelease }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $flags = @('--generate-notes', '--title', "KanbanShift ${{ steps.v.outputs.version }}")
-          if ("${{ steps.v.outputs.prerelease }}" -eq 'true') { $flags += '--prerelease' }
-          gh release create "${{ github.ref_name }}" dist/* @flags
+          if ($env:TAG_NAME -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Bad tag '$($env:TAG_NAME)'"
+          }
+          $flags = @('--generate-notes', '--title', "KanbanShift $($env:RELEASE_VERSION)")
+          if ($env:IS_PRERELEASE -eq 'true') {
+            $flags += '--prerelease'
+          }
+          gh release create $env:TAG_NAME dist/* @flags
       - name: npm publish
         if: ${{ env.HAS_NPM_TOKEN == 'true' }}
         env:
