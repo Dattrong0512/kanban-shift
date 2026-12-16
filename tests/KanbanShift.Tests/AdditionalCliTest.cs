@@ -244,5 +244,9 @@ public sealed class AdditionalCliTest
         Assert.False(openCodeUnverifiedVersion.VersionVerified);
         Assert.False(openCodeUnverifiedVersion.Capabilities.Resume);
         Assert.False(openCodeUnverifiedVersion.Capabilities.ApprovalRequests);
+
+        var paths = new KanbanShift.Infrastructure.AppPaths(@"C:\ks-home");
+        Assert.Equal(@"C:\ks-home\providers\gemini", AdditionalCli.ProviderHome(ProviderKind.GeminiCli, paths));
+        Assert.Equal(@"C:\ks-home\providers\opencode", AdditionalCli.ProviderHome(ProviderKind.OpenCode, paths));
     }
 }

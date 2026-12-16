@@ -269,17 +269,20 @@ internal sealed partial class AdditionalCli(ProcessLauncher launcher, SecretReda
         return new ResolvedProfile(kind, readiness.ExecutablePath, expectedProfile, ProfileAuthMode.Subscription, null, null, null);
     }
 
+    public static string ProviderHome(ProviderKind kind, AppPaths paths) => Path.Combine(paths.Providers, CommandOf(kind));
+
     public async Task<IAgentSession> StartAsync(AgentSessionSpec spec, AppPaths paths, CancellationToken ct)
     {
         var caps = CapabilitiesOf(spec.Profile.Kind);
         var privateDir = Path.Combine(paths.Runtime, "mcp");
+        var home = spec.Profile.ProviderHome ?? ProviderHome(spec.Profile.Kind, paths);
         return spec.Profile.Kind switch
         {
             ProviderKind.GeminiCli => await GeminiCliAgent.StartAsync(
                 launcher,
                 spec,
                 caps,
-                Path.Combine(paths.Providers, "gemini"),
+                home,
                 privateDir,
                 redactor,
                 logs.CreateLogger<GeminiCliAgent>(),
@@ -288,7 +291,7 @@ internal sealed partial class AdditionalCli(ProcessLauncher launcher, SecretReda
                 launcher,
                 spec,
                 caps,
-                Path.Combine(paths.Providers, "opencode"),
+                home,
                 privateDir,
                 redactor,
                 logs.CreateLogger<OpenCodeAgent>(),
