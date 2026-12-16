@@ -33,7 +33,7 @@ import { VerificationSettings } from './VerificationSettings'
 import { ticketStatusMeta } from './WorkflowBadge'
 import { StepHistoryList } from './WorkflowResults'
 
-export const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
+const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
 
 interface Props {
   ticketId: string
