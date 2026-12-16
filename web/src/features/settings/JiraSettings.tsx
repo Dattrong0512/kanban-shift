@@ -145,7 +145,7 @@ function JiraConnectionCard({ connection, onChange }: { connection: JiraConnecti
     })
   }
 
-  const needsReconnect = (connection?.status as string | undefined) === 'reconnectRequired'
+  const needsReconnect = connection?.status === 'reconnectRequired'
   const showConnectOptions = connection !== null && (connection.status === 'disconnected' || connection.status === 'error' || needsReconnect)
   const preferApiToken = needsReconnect && connection?.authKind === 'apiToken'
   const authLabel = connection?.authKind === 'apiToken' ? 'API token' : 'Atlassian sign-in'

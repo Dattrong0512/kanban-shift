@@ -1,5 +1,8 @@
+using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using KanbanShift.Cli;
+using KanbanShift.Infrastructure.Security;
 
 namespace KanbanShift.Tests;
 
@@ -57,9 +60,8 @@ public class CliTests
     [Fact]
     public void Install_method_is_detected()
     {
-        Assert.Equal(InstallKind.Npx, InstallMethod.Detect(@"C:\x\kanban-shift.exe", n => n == "KANBANSHIFT_LAUNCHER" ? "npm" : null));
-        Assert.Equal(InstallKind.WinGet, InstallMethod.Detect(@"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\Dattrong0512.KanbanShift_x\kanban-shift.exe", _ => null));
-        Assert.Equal(InstallKind.Portable, InstallMethod.Detect(@"C:\tools\kanban-shift.exe", _ => null));
+        Assert.Equal(InstallKind.Npx, InstallMethod.Detect(n => n == "KANBANSHIFT_LAUNCHER" ? "npm" : null));
+        Assert.Equal(InstallKind.Portable, InstallMethod.Detect(_ => null));
     }
 
     private sealed class FakeHandler(HttpStatusCode status, string body) : HttpMessageHandler
@@ -77,7 +79,7 @@ public class CliTests
     {
         using var handler = new FakeHandler(HttpStatusCode.OK, """{"tag_name":"v99.0.0"}""");
         var o = new StringWriter();
-        var code = await CliCommands.UpdateAsync(o, handler, @"C:\tools\kanban-shift.exe");
+        var code = await CliCommands.UpdateAsync(o, handler);
         Assert.Equal(0, code);
         Assert.Equal(CliCommands.ReleasesApi, handler.Requested!.ToString());
         Assert.Contains("Latest release:  99.0.0", o.ToString(), StringComparison.Ordinal);
@@ -91,5 +93,69 @@ public class CliTests
         var o = new StringWriter();
         Assert.Equal(0, await CliCommands.UpdateAsync(o, handler));
         Assert.Contains("No release has been published yet", o.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Npm_launcher_dot_forwards_current_git_repository_to_running_instance()
+    {
+        await using var f = await HostFixture.StartAsync();
+        using var primary = SingleInstance.Acquire(f.Identity);
+        Assert.True(primary.IsPrimary);
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+
+        var (root, exe) = FindRepoAndExe();
+        var launcher = Path.Combine(root, "packaging", "npm", "bin", "kanban-shift.js");
+        Assert.True(File.Exists(launcher), $"Expected npm launcher at {launcher}");
+        Assert.True(File.Exists(exe), $"Expected built exe at {exe}");
+
+        var psi = new ProcessStartInfo("node")
+        {
+            WorkingDirectory = repo.Path,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(launcher);
+        psi.ArgumentList.Add(".");
+        psi.Environment["KANBANSHIFT_BINARY"] = exe;
+        psi.Environment["KANBANSHIFT_INSTANCE"] = f.Identity.PipeName["KanbanShift-".Length..];
+
+        using var process = Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        var errText = await stderr;
+        Assert.True(process.ExitCode == 0, $"Launcher exited {process.ExitCode}: {errText}");
+        Assert.Contains("already running", await stdout, StringComparison.OrdinalIgnoreCase);
+
+        var (cookie, _) = await f.LoginAsync();
+        using var client = f.Client();
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/onboarding");
+        req.Headers.Add("Cookie", cookie);
+        using var res = await client.SendAsync(req);
+        res.EnsureSuccessStatusCode();
+
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var pending = doc.RootElement.GetProperty("pendingProject");
+        Assert.Equal(repo.Path, pending.GetProperty("path").GetString(), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(repo.Path, pending.GetProperty("repoRoot").GetString(), StringComparer.OrdinalIgnoreCase);
+        Assert.False(pending.GetProperty("alreadyAdded").GetBoolean());
+    }
+
+    private static (string Root, string Exe) FindRepoAndExe()
+    {
+        var bin = new DirectoryInfo(AppContext.BaseDirectory);
+        var tfm = bin.Parent!.Name;
+        var configuration = bin.Parent.Parent!.Name;
+        var root = bin;
+        while (!File.Exists(Path.Combine(root.FullName, "kanban-shift.slnx")))
+        {
+            root = root.Parent!;
+        }
+
+        var exe = Path.Combine(root.FullName, "src", "KanbanShift", "bin", configuration, tfm, bin.Name, "kanban-shift.exe");
+        return (root.FullName, exe);
     }
 }
