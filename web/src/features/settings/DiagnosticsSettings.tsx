@@ -34,22 +34,22 @@ export function DiagnosticsSettings({ connection, system }: Props) {
             {CONNECTION_LABELS[connection]}
           </Chip>
         </CardHeader>
-        <div className="flex flex-col gap-4 p-4">
+        <div className="@container flex flex-col gap-4 p-4">
           {system ? (
-            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-card border border-border bg-surface p-3">
+            <dl className="grid gap-3 @[380px]:grid-cols-2 @[600px]:grid-cols-4">
+              <div className="min-w-0 rounded-card border border-border bg-surface p-3">
                 <dt className="text-[13px] font-semibold text-muted-foreground">Memory</dt>
                 <dd className="mt-1 font-mono text-[15px] text-foreground">RAM {system.workingSetMb.toFixed(0)} MB</dd>
               </div>
-              <div className="rounded-card border border-border bg-surface p-3">
+              <div className="min-w-0 rounded-card border border-border bg-surface p-3">
                 <dt className="text-[13px] font-semibold text-muted-foreground">Active agents</dt>
                 <dd className="mt-1 font-mono text-[15px] text-foreground">Agents: {system.activeAgents}</dd>
               </div>
-              <div className="rounded-card border border-border bg-surface p-3">
+              <div className="min-w-0 rounded-card border border-border bg-surface p-3">
                 <dt className="text-[13px] font-semibold text-muted-foreground">Session queue</dt>
                 <dd className="mt-1 font-mono text-[15px] text-foreground">Queue: {system.queueLength}</dd>
               </div>
-              <div className="rounded-card border border-border bg-surface p-3">
+              <div className="min-w-0 rounded-card border border-border bg-surface p-3">
                 <dt className="text-[13px] font-semibold text-muted-foreground">Version</dt>
                 <dd className="mt-1 font-mono text-[15px] text-foreground">v{system.version}</dd>
               </div>

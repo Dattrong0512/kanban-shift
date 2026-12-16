@@ -149,7 +149,7 @@ function VerificationCard({ projectId }: { projectId: string }) {
         </Button>
       </CardHeader>
 
-      <div className="flex flex-col gap-4 p-4">
+      <div className="@container flex flex-col gap-4 p-4">
         {commands && commands.length === 0 && <p className="text-[14px] text-muted-foreground">No commands yet. Detect from the repository or add one below.</p>}
         {commands && commands.length > 0 && (
           <ul aria-label="Verification commands" className="flex flex-col gap-2">
@@ -191,17 +191,17 @@ function VerificationCard({ projectId }: { projectId: string }) {
           </ul>
         )}
 
-        <form onSubmit={add} aria-label="Add verification command" className="grid gap-3 rounded-card border border-border bg-surface p-3.5 sm:grid-cols-2">
-          <Field id="settings-verify-name" label="Name">
+        <form onSubmit={add} aria-label="Add verification command" className="grid gap-3 rounded-card border border-border bg-surface p-3.5 @[480px]:grid-cols-2">
+          <Field id="settings-verify-name" label="Name" className="min-w-0">
             <input value={name} onChange={(e) => setName(e.target.value)} className={FIELD_INPUT_CLASS} />
           </Field>
-          <Field id="settings-verify-command" label="Command">
+          <Field id="settings-verify-command" label="Command" className="min-w-0">
             <input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="npm test" className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`} />
           </Field>
-          <Field id="settings-verify-cwd" label="Folder">
+          <Field id="settings-verify-cwd" label="Folder" className="min-w-0">
             <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="workspace root" className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`} />
           </Field>
-          <Field id="settings-verify-timeout" label="Timeout (s)">
+          <Field id="settings-verify-timeout" label="Timeout (s)" className="min-w-0">
             <input
               type="number"
               min={5}
@@ -211,11 +211,11 @@ function VerificationCard({ projectId }: { projectId: string }) {
               className={FIELD_INPUT_CLASS}
             />
           </Field>
-          <label className="flex items-center gap-2 text-[13px] text-foreground sm:col-span-2">
+          <label className="flex items-center gap-2 text-[13px] text-foreground @[480px]:col-span-2">
             <input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} />
             <span>Required (a failure sends the ticket back to Implement)</span>
           </label>
-          <div className="sm:col-span-2">
+          <div className="@[480px]:col-span-2">
             <Button type="submit" variant="primary" disabled={busy || !name.trim() || !command.trim()}>
               <Plus aria-hidden="true" className="size-4" />
               Add command
@@ -293,12 +293,12 @@ function PermissionsCard({ projectId }: { projectId: string }) {
         </div>
       </CardHeader>
 
-      <div className="flex flex-col gap-4 p-4">
+      <div className="@container flex flex-col gap-4 p-4">
         {data && (
-          <div className="grid gap-3 md:grid-cols-2">
-            <section aria-label="Always denied" className="rounded-card border border-border bg-surface p-3">
+          <div className="grid gap-3 @[480px]:grid-cols-2">
+            <section aria-label="Always denied" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
               <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-danger">
-                <ShieldX aria-hidden="true" className="size-4" />
+                <ShieldX aria-hidden="true" className="size-4 shrink-0" />
                 <span>Always denied</span>
               </h3>
               <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
@@ -307,9 +307,9 @@ function PermissionsCard({ projectId }: { projectId: string }) {
                 ))}
               </ul>
             </section>
-            <section aria-label="Allowed without asking" className="rounded-card border border-border bg-surface p-3">
+            <section aria-label="Allowed without asking" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
               <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-success">
-                <ShieldCheck aria-hidden="true" className="size-4" />
+                <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />
                 <span>Allowed without asking</span>
               </h3>
               <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
@@ -374,7 +374,7 @@ function PermissionsCard({ projectId }: { projectId: string }) {
             id="settings-rule-pattern"
             label="Pattern"
             hint="A trailing * matches any command starting with the prefix."
-            className="min-w-48 flex-1"
+            className="min-w-0 basis-48 flex-1"
           >
             <input
               value={pattern}
@@ -508,7 +508,7 @@ function MemoryCard({ projectId }: { projectId: string }) {
         </Button>
       </CardHeader>
 
-      <div className="flex flex-col gap-4 p-4">
+      <div className="@container flex flex-col gap-4 p-4">
         <EmbeddingSettings path={path} refresh={refresh} />
 
         <div className="flex items-center gap-2">
@@ -525,7 +525,7 @@ function MemoryCard({ projectId }: { projectId: string }) {
         <div className="flex flex-col gap-2">
           <textarea
             aria-label="Memory text"
-            className="min-h-[84px] w-full rounded-input border border-input bg-card p-3 text-[14px] text-foreground placeholder:text-subtle-foreground"
+            className="min-h-[84px] w-full rounded-input border border-input bg-card p-3 text-[14px] text-foreground placeholder:text-muted-foreground"
             rows={3}
             maxLength={2000}
             value={draft}
@@ -781,13 +781,13 @@ function AutomationCard({ projectId }: { projectId: string }) {
           </p>
         )}
 
-        <fieldset disabled={busy} className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
-          <fieldset className="flex flex-col gap-3" disabled={!!draft.sourceHash}>
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
+          <fieldset className="flex min-w-0 flex-col gap-3" disabled={!!draft.sourceHash}>
             <div className="flex flex-wrap items-center gap-2.5">
               <select
                 aria-label="Entry type"
                 value={draft.kind}
-                className={`${FIELD_INPUT_CLASS} w-44`}
+                className={`${FIELD_INPUT_CLASS} w-44 max-w-full`}
                 onChange={(e) => setDraft({ ...INITIAL_AUTOMATION, kind: e.target.value })}
               >
                 <option value="skill">Skill</option>
@@ -797,7 +797,7 @@ function AutomationCard({ projectId }: { projectId: string }) {
               <input
                 aria-label="Name"
                 value={draft.name}
-                className={`${FIELD_INPUT_CLASS} min-w-44 flex-1`}
+                className={`${FIELD_INPUT_CLASS} min-w-0 basis-44 flex-1`}
                 placeholder={draft.kind === 'mcp' ? 'Exact tool name' : 'Name'}
                 onChange={(e) => update({ name: e.target.value })}
               />
@@ -813,7 +813,7 @@ function AutomationCard({ projectId }: { projectId: string }) {
               <div className="flex flex-wrap gap-2.5">
                 <select
                   aria-label="Workflow step"
-                  className={`${FIELD_INPUT_CLASS} w-44`}
+                  className={`${FIELD_INPUT_CLASS} w-44 max-w-full`}
                   value={draft.step}
                   onChange={(e) => update({ step: e.target.value })}
                 >
@@ -825,7 +825,7 @@ function AutomationCard({ projectId }: { projectId: string }) {
                 {draft.kind === 'skill' && (
                   <select
                     aria-label="Provider"
-                    className={`${FIELD_INPUT_CLASS} w-44`}
+                    className={`${FIELD_INPUT_CLASS} w-44 max-w-full`}
                     value={draft.provider}
                     onChange={(e) => update({ provider: e.target.value })}
                   >
@@ -886,11 +886,12 @@ function AutomationCard({ projectId }: { projectId: string }) {
             )}
 
             {draft.kind === 'skill' && (
-              <label className="inline-flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+              <label className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
                 <span>Import SKILL.md</span>
                 <input
                   type="file"
                   accept=".md"
+                  className="max-w-full text-[13px]"
                   onChange={async (e) => {
                     const file = e.target.files?.[0]
 
@@ -909,7 +910,7 @@ function AutomationCard({ projectId }: { projectId: string }) {
             )}
 
             <textarea
-              className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-subtle-foreground"
+              className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground"
               rows={draft.kind === 'skill' ? 6 : 2}
               aria-label="Definition"
               placeholder={draft.kind === 'skill' ? 'Skill Markdown' : draft.kind === 'hook' ? 'git status --short' : 'https://…/mcp'}

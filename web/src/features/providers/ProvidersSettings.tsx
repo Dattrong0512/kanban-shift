@@ -269,7 +269,7 @@ function ProviderCard({
         ) : (
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
             <dt className="text-muted-foreground">Executable</dt>
-            <dd className="truncate" title={p.executablePath ?? ''}>
+            <dd className="min-w-0 truncate" title={p.executablePath ?? ''}>
               {p.executablePath}
             </dd>
             <dt className="text-muted-foreground">Version</dt>
@@ -324,7 +324,7 @@ function ProviderCard({
         )}
 
         <form onSubmit={savePath} aria-label={`${p.displayName} executable`} className="flex flex-wrap items-end gap-2">
-          <label className="flex min-w-64 flex-1 flex-col gap-1 text-[12px] text-muted-foreground">
+          <label className="flex min-w-0 basis-56 flex-1 flex-col gap-1 text-[12px] text-muted-foreground">
             Executable override (leave empty to auto-detect)
             <input className={input} value={path} placeholder="C:\path\to\tool.exe" onChange={(e) => setPath(e.target.value)} />
           </label>

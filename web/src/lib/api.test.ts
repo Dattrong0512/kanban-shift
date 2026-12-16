@@ -73,4 +73,26 @@ describe('Realtime', () => {
     expect(rt.status).toBe('unauthorized')
     expect(seen).toEqual(['connecting', 'unauthorized'])
   })
+
+  it('reference-counts subscribeProject so unmounting one listener keeps the project subscribed', async () => {
+    const { Realtime } = await import('./realtime')
+    const rt = new Realtime('http://127.0.0.1/hubs/app')
+    const invoke = vi.fn(() => Promise.resolve())
+    Object.defineProperty(rt, 'connection', {
+      value: { state: 'Connected', invoke },
+      configurable: true,
+    })
+
+    const leaveA = rt.subscribeProject('p1')
+    const leaveB = rt.subscribeProject('p1')
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(invoke).toHaveBeenLastCalledWith('SubscribeProject', 'p1')
+
+    leaveA()
+    expect(invoke).toHaveBeenCalledTimes(1)
+
+    leaveB()
+    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(invoke).toHaveBeenLastCalledWith('UnsubscribeProject', 'p1')
+  })
 })
