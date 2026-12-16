@@ -4,6 +4,7 @@ using KanbanShift.Infrastructure;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.IssueTrackingTests;
 
@@ -325,18 +326,35 @@ public sealed class HeadlessProvidersTest
         var detail = await WaitAsync(env, quotaId, d => Status(d) == "idle" && Assistant(d).Any(), "quota reply");
         Assert.Equal(JsonValueKind.Object, detail.GetProperty("session").GetProperty("usage").ValueKind);
 
-        // [rate-limited] stops with rate_limited and does not retry.
+        // [rate-limited] stops with rate_limited, emits a single error payload (no duplicate error event), and omits API key profiles.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{quotaId}/messages", new
         {
             text = "Keep going [rate-limited]",
         });
         detail = await WaitAsync(env, quotaId, d => Status(d) == "failed", "rate limit failure");
         Assert.Equal("rate_limited", detail.GetProperty("session").GetProperty("statusCode").GetString());
+        var rateDetail = detail.GetProperty("session").GetProperty("statusDetail").GetString()!;
+        Assert.Contains("does not retry", rateDetail, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Settings → Providers", rateDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain("API key", rateDetail, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(Events(detail, "error"));
+        var rateTurn = Assert.Single(Events(detail, "turnCompleted"), e => e.GetProperty("data").GetProperty("status").GetString() == "failed");
+        Assert.False(string.IsNullOrWhiteSpace(rateTurn.GetProperty("data").GetProperty("message").GetString()));
 
-        // [auth-expired] stops with auth_expired.
+        // [auth-expired] stops with auth_expired, directs terminal re-auth inside the isolated home, and emits a single error payload.
         var authId = (await StartAsync(env, provider, "Check auth [auth-expired]", ticket: 1)).GetProperty("id").GetString()!;
         detail = await WaitAsync(env, authId, d => Status(d) == "failed", "auth failure");
         Assert.Equal("auth_expired", detail.GetProperty("session").GetProperty("statusCode").GetString());
+        var authDetail = detail.GetProperty("session").GetProperty("statusDetail").GetString()!;
+        Assert.Contains("terminal", authDetail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("isolated provider home", authDetail, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Settings → Providers", authDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain("API key", authDetail, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(Events(detail, "error"));
+        var authTurn = Assert.Single(Events(detail, "turnCompleted"));
+        Assert.Equal("failed", authTurn.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal("auth_expired", authTurn.GetProperty("data").GetProperty("code").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(authTurn.GetProperty("data").GetProperty("message").GetString()));
 
         // D5: at most 1 concurrent subscription session per provider.
         var first = (await StartAsync(env, provider, "[slow] hold slot", ticket: 0)).GetProperty("id").GetString()!;
@@ -348,5 +366,62 @@ public sealed class HeadlessProvidersTest
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{first}/stop");
         await WaitAsync(env, first, d => Status(d) == "cancelled", "first stopped");
         await WaitAsync(env, second.GetProperty("id").GetString()!, d => Status(d) == "idle" && Assistant(d).Any(), "second ran");
+    }
+
+    [Fact]
+    public async Task Additional_cli_path_and_check_publish_provider_changed_events()
+    {
+        await using var env = await SetupAsync(tickets: 1, registerPaths: false);
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(env.Ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = env.Ctx.Cookie;
+                o.Headers["Origin"] = env.Ctx.F.Origin;
+            })
+            .Build();
+        var kinds = new List<string>();
+        var openCodeSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checking = false;
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            lock (kinds)
+            {
+                foreach (var e in batch.Where(e => e.GetProperty("type").GetString() == ProviderEvents.Changed))
+                {
+                    var kind = e.GetProperty("payload").GetProperty("kind").GetString();
+                    if (kind is null)
+                    {
+                        continue;
+                    }
+
+                    kinds.Add(kind);
+                    if (kind == "openCode")
+                    {
+                        openCodeSeen.TrySetResult();
+                    }
+
+                    if (checking && kinds.Contains("geminiCli") && kinds.Count(k => k == "openCode") >= 2)
+                    {
+                        checkSeen.TrySetResult();
+                    }
+                }
+            }
+        });
+        await hub.StartAsync(TestContext.Current.CancellationToken);
+
+        await env.Ctx.JsonAsync(HttpMethod.Put, "/api/providers/additional/openCode/path", new
+        {
+            path = env.OpenCode.Exe,
+        });
+        await openCodeSeen.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
+
+        lock (kinds)
+        {
+            checking = true;
+        }
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
+        await checkSeen.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
     }
 }

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Providers.Agents;
@@ -42,7 +43,12 @@ internal sealed record CliReadiness(
 /// A CLI stays blocked until its version and safety flags are verified by probing; write mode always stays blocked
 /// while headless stdio lacks host approval requests.
 /// </summary>
-internal sealed partial class AdditionalCli(ProcessLauncher launcher, SecretRedactor redactor, ILoggerFactory logs) : IDisposable
+internal sealed partial class AdditionalCli(
+    ProcessLauncher launcher,
+    SecretRedactor redactor,
+    EventStore events,
+    TimeProvider time,
+    ILoggerFactory logs) : IDisposable
 {
     public const string UncheckedReason = "Run Check additional CLIs in Settings → Providers to verify flags.";
 
@@ -150,10 +156,12 @@ internal sealed partial class AdditionalCli(ProcessLauncher launcher, SecretReda
             return [gemini, openCode];
         }
 
-        return await CheckAsync(ct).ConfigureAwait(false);
+        return await CheckInternalAsync(publish: false, ct).ConfigureAwait(false);
     }
 
-    public async Task<CliReadiness[]> CheckAsync(CancellationToken ct = default)
+    public Task<CliReadiness[]> CheckAsync(CancellationToken ct = default) => CheckInternalAsync(publish: true, ct);
+
+    private async Task<CliReadiness[]> CheckInternalAsync(bool publish, CancellationToken ct)
     {
         await _probeLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -164,6 +172,14 @@ internal sealed partial class AdditionalCli(ProcessLauncher launcher, SecretReda
             foreach (var item in results)
             {
                 _state[item.Kind] = item;
+            }
+
+            if (publish)
+            {
+                foreach (var item in results)
+                {
+                    await PublishChangedAsync(item.Kind, ct).ConfigureAwait(false);
+                }
             }
 
             return results;
@@ -214,6 +230,7 @@ internal sealed partial class AdditionalCli(ProcessLauncher launcher, SecretReda
         {
             var checkedState = await CheckOneAsync(kind, ct).ConfigureAwait(false);
             _state[kind] = checkedState;
+            await PublishChangedAsync(kind, ct).ConfigureAwait(false);
             return checkedState;
         }
         finally
@@ -301,6 +318,14 @@ internal sealed partial class AdditionalCli(ProcessLauncher launcher, SecretReda
     }
 
     public void Dispose() => _probeLock.Dispose();
+
+    private Task PublishChangedAsync(ProviderKind kind, CancellationToken ct) =>
+        events.PublishAsync(EventEnvelope.Create(ProviderEvents.Changed, new
+        {
+            kind = WireKind(kind),
+        }, at: time.GetUtcNow()), ct);
+
+    private static string WireKind(ProviderKind kind) => kind == ProviderKind.GeminiCli ? "geminiCli" : "openCode";
 
     private static string CommandOf(ProviderKind kind) => kind == ProviderKind.GeminiCli ? "gemini" : "opencode";
 

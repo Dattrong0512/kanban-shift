@@ -153,11 +153,46 @@ public sealed class AdditionalCliTest
                 },
             },
         });
-        Assert.Contains(err, e => e.Kind == AgentEventKind.Error && e.Code == expectedCode);
+        Assert.DoesNotContain(err, e => e.Kind == AgentEventKind.Error);
 
         var done = parser.Complete(disposed: false, interrupted: false, exitCode: 1, stderr: string.Empty);
-        Assert.Equal("failed", Assert.Single(done).Status);
-        Assert.Equal(expectedCode, Assert.Single(done).Code);
+        var completed = Assert.Single(done);
+        Assert.Equal(AgentEventKind.TurnCompleted, completed.Kind);
+        Assert.Equal("failed", completed.Status);
+        Assert.True(completed.IsError);
+        Assert.Equal(expectedCode, completed.Code);
+        Assert.Equal(message, completed.Text);
+    }
+
+    [Theory]
+    [InlineData(ProviderKind.GeminiCli, "gemini", "GEMINI_CLI_HOME")]
+    [InlineData(ProviderKind.OpenCode, "opencode", "XDG_CONFIG_HOME")]
+    public void M11_stop_details_direct_terminal_reauth_and_omit_in_app_signin_or_api_key_profiles(
+        ProviderKind kind,
+        string cliName,
+        string homeEnv)
+    {
+        var auth = SessionManager.StopDetailFor(kind, "auth_expired");
+        Assert.Contains(cliName, auth, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("terminal", auth, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("isolated provider home", auth, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(homeEnv, auth, StringComparison.Ordinal);
+        Assert.DoesNotContain("Settings", auth, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("API key", auth, StringComparison.OrdinalIgnoreCase);
+
+        var rateLimited = SessionManager.StopDetailFor(kind, "rate_limited");
+        Assert.Contains("does not retry", rateLimited, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Settings", rateLimited, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("API key", rateLimited, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("profile", rateLimited, StringComparison.OrdinalIgnoreCase);
+
+        var policy = SessionManager.StopDetailFor(kind, "provider_policy");
+        Assert.DoesNotContain("Settings", policy, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("API key", policy, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("profile", policy, StringComparison.OrdinalIgnoreCase);
+
+        var primaryAuth = SessionManager.StopDetailFor(ProviderKind.ClaudeCode, "auth_expired");
+        Assert.Contains("Settings → Providers", primaryAuth, StringComparison.Ordinal);
     }
 
     [Fact]

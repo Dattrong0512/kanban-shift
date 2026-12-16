@@ -68,6 +68,7 @@ const SESSION_MODE: Record<AgentMode, string> = { ask: 'Ask (read-only)', write:
 type ChatMode = 'ask' | 'changeCode' | 'changeScope'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
+const PROVIDER_EVENTS = ['ProviderChanged'] as const
 
 /** Scroll position per session, kept while the user switches tickets or tabs (the panel remounts). */
 const scrollMemory = new Map<string, { top: number; pinned: boolean }>()
@@ -124,25 +125,48 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [error, setError] = useState<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const providerLoadSeq = useRef(0)
 
-  useEffect(() => {
+  const loadProviders = useCallback(() => {
+    const seq = ++providerLoadSeq.current
     Promise.all([
       listProviders().catch(() => [] as ProviderStatus[]),
       listAdditionalProviders().catch(() => [] as AdditionalCliReadiness[]),
     ])
       .then(([list, extra]) => {
+        if (seq !== providerLoadSeq.current) {
+          return
+        }
+
         const primary = Array.isArray(list) ? list : []
         const extraList = Array.isArray(extra) ? extra.filter((a) => typeof a?.kind === 'string') : []
         setProviders(primary)
         setAdditional(extraList)
+        const readyKinds = new Set<ProviderKind>([
+          ...primary.filter(usable).map((p) => p.kind),
+          ...extraList.filter((a) => a.readyForAsk).map((a) => a.kind),
+        ])
         const firstReady = primary.find(usable)?.kind ?? extraList.find((a) => a.readyForAsk)?.kind ?? ''
-        setProvider((current) => current || firstReady)
+        setProvider((current) => (current && readyKinds.has(current) ? current : firstReady))
       })
       .catch(() => {
+        if (seq !== providerLoadSeq.current) {
+          return
+        }
+
         setProviders([])
         setAdditional([])
       })
   }, [])
+
+  useEffect(() => {
+    loadProviders()
+    return () => {
+      providerLoadSeq.current += 1
+    }
+  }, [loadProviders])
+
+  useRealtimeEvents(realtime, PROVIDER_EVENTS, null, loadProviders)
 
   const loadWorkflow = useCallback(() => {
     getWorkflow(ticketId)

@@ -492,7 +492,7 @@ internal sealed class OpenCodeAgent : IAgentSession
                     HandleStepFinish(part, events);
                     break;
                 case "error":
-                    HandleError(msg, events);
+                    HandleError(msg);
                     break;
                 default:
                     break;
@@ -607,7 +607,7 @@ internal sealed class OpenCodeAgent : IAgentSession
             });
         }
 
-        private void HandleError(JsonObject msg, List<AgentEvent> events)
+        private void HandleError(JsonObject msg)
         {
             var err = msg["error"] as JsonObject;
             var data = err?["data"] as JsonObject;
@@ -619,11 +619,6 @@ internal sealed class OpenCodeAgent : IAgentSession
             var rawCode = statusCode ?? errorName;
             _lastErrorMessage = message;
             _lastErrorCode = rawCode;
-            events.Add(new AgentEvent(AgentEventKind.Error)
-            {
-                Code = ProviderSignals.Classify(message, rawCode),
-                Text = message,
-            });
         }
 
         private void FlushMessage(List<AgentEvent> events)
