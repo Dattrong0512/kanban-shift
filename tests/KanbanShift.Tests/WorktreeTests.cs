@@ -8,8 +8,8 @@ public class WorktreeTests
 {
     private static WorktreeService Service() => new(new GitService(new SecretRedactor()));
 
-    private static WorkspaceRequest Ticket(WorkspaceMode mode = WorkspaceMode.Worktree, bool reuse = false) =>
-        new("PROJ-102", "Sửa lỗi đăng nhập", mode, null, reuse);
+    private static WorkspaceRequest Ticket(WorkspaceMode mode = WorkspaceMode.Worktree, bool reuse = false, string title = "Fix login bug") =>
+        new("PROJ-102", title, mode, null, reuse);
 
     [Theory]
     [InlineData(WorkspaceMode.Worktree)]
@@ -34,12 +34,12 @@ public class WorktreeTests
         using var repo = await GitTestRepo.CreateAsync();
         var root = Path.Combine(repo.Root, "wt");
 
-        var preview = await Service().PreviewAsync(repo.Path, root, "abc123", Ticket());
+        var preview = await Service().PreviewAsync(repo.Path, root, "abc123", Ticket(title: VietnameseSamples.FixLoginBug));
 
-        Assert.Equal("PROJ-102-sua-loi-dang-nhap", preview.Branch);
+        Assert.Equal(VietnameseSamples.FixLoginBugBranch, preview.Branch);
         Assert.Equal(Path.Combine(root, "abc123", "PROJ-102"), preview.Path);
         Assert.Empty(preview.Problems);
-        Assert.Contains("git worktree add -b PROJ-102-sua-loi-dang-nhap", preview.Commands[0], StringComparison.Ordinal);
+        Assert.Contains($"git worktree add -b {VietnameseSamples.FixLoginBugBranch}", preview.Commands[0], StringComparison.Ordinal);
         Assert.False(Directory.Exists(preview.Path));
         Assert.DoesNotContain("PROJ-102", await repo.GitAsync("branch"), StringComparison.Ordinal);
     }

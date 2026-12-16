@@ -43,9 +43,9 @@ public sealed class VectorTest
         }
 
         var model = new PotionModel(folder);
-        Assert.Equal([24897, 11818], model.Tokenize("Đăng nhập"));
-        Assert.Equal([260517, 651, 29858], model.Tokenize("dang nhap"));
-        Assert.Equal([35731, 5828, 15421, 11818, 548, 1006, 8454, 4, 3], model.Tokenize("Đồng bộ đăng nhập của người dùng."));
+        Assert.Equal([24897, 11818], model.Tokenize(VietnameseSamples.SignIn));
+        Assert.Equal([260517, 651, 29858], model.Tokenize(VietnameseSamples.SignInFolded));
+        Assert.Equal([35731, 5828, 15421, 11818, 548, 1006, 8454, 4, 3], model.Tokenize(VietnameseSamples.SyncUserSignInSentence));
         Assert.Equal([250241, 246, 73653, 4, 3, 61634], model.Tokenize("src/login.ts"));
         Assert.InRange(model.Embed("Login").Sum(x => x * x), 0.999, 1.001);
         await using var host = await HostFixture.StartAsync();
@@ -60,7 +60,7 @@ public sealed class VectorTest
         var vectors = services.GetRequiredService<MemoryVectors>();
         await vectors.ConfigureAsync("p", new VectorRequest("local", null, null, null), default);
         var memory = services.GetRequiredService<MemoryStore>();
-        await memory.ChangeAsync("p", new MemoryChange("add", null, 0, "Đăng nhập bằng email", null), default);
+        await memory.ChangeAsync("p", new MemoryChange("add", null, 0, VietnameseSamples.SignInWithEmail, null), default);
         var item = Assert.Single(await memory.ListAsync("p", null, false, default));
         await memory.ChangeAsync("p", new MemoryChange("verify", item.Id, 1, null, null), default);
         Assert.Single(await vectors.FindAsync("p", "Sign in with email", default));
