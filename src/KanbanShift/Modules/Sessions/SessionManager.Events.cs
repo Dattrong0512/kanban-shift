@@ -336,7 +336,14 @@ internal sealed partial class SessionManager
             return;
         }
 
-        await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false);
+        if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
+        {
+            await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                "Could not apply the requested approval mode; queued turns were held back.", default).ConfigureAwait(false);
+            ArmIdleTimer(live);
+            return;
+        }
+
         await DispatchNextAsync(live, default).ConfigureAwait(false);
     }
 
@@ -367,6 +374,15 @@ internal sealed partial class SessionManager
     {
         if (live.TurnActive || live.Agent is not { } agent || live.StopStatus is not null || live.Finished)
         {
+            return;
+        }
+
+        if (live.PendingApprovalMode is not null
+            && !await ApplyPendingApprovalModeAsync(live, ct).ConfigureAwait(false))
+        {
+            await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                "Could not apply the requested approval mode; queued turns were held back.", ct).ConfigureAwait(false);
+            ArmIdleTimer(live);
             return;
         }
 

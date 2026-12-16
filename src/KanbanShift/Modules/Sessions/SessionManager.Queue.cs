@@ -166,7 +166,14 @@ internal sealed partial class SessionManager
             }
 
             await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, CancellationToken.None).ConfigureAwait(false);
-            await ApplyPendingApprovalModeAsync(live, CancellationToken.None).ConfigureAwait(false);
+            if (!await ApplyPendingApprovalModeAsync(live, CancellationToken.None).ConfigureAwait(false))
+            {
+                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                    "Could not apply the requested approval mode; queued turns were held back.", CancellationToken.None).ConfigureAwait(false);
+                ArmIdleTimer(live);
+                return;
+            }
+
             await DispatchNextAsync(live, CancellationToken.None).ConfigureAwait(false);
         }
         finally
