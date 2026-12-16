@@ -161,6 +161,31 @@ public sealed class CodexReview2JiraGitTests
         }
     }
 
+    [Fact]
+    public async Task R2_16_Worktree_removal_fails_closed_when_unpushed_commit_check_fails()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        using var worktreeRoot = new TempDir();
+        var git = new GitService(new SecretRedactor());
+        var worktrees = new WorktreeService(git);
+
+        var created = await worktrees.CreateAsync(
+            repo.Path,
+            worktreeRoot.Path,
+            "proj1",
+            new WorkspaceRequest("PROJ-16", "Guard removal", WorkspaceMode.Worktree, "main", ReuseExisting: false));
+        Assert.True(Directory.Exists(created.Path));
+
+        // Corrupt an unrelated remote-tracking ref so `git status` still reports clean while `rev-list --count HEAD --not --remotes` fails.
+        var brokenRef = Path.Combine(repo.Path, ".git", "refs", "remotes", "origin", "broken");
+        Directory.CreateDirectory(Path.GetDirectoryName(brokenRef)!);
+        await File.WriteAllTextAsync(brokenRef, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n", new UTF8Encoding(false));
+
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => worktrees.RemoveAsync(repo.Path, created.Path));
+        Assert.Equal("unpushed_check_failed", ex.Code);
+        Assert.True(Directory.Exists(created.Path));
+    }
+
     private static async Task CreateJunctionAsync(string linkPath, string targetPath)
     {
         var psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe")
