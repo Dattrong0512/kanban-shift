@@ -179,7 +179,7 @@ internal sealed class GitService(SecretRedactor redactor)
         var count = await GitRunner.RunAsync(repo, ["rev-list", "--count", .. rangeArgs], readOnly: true, ct: ct).ConfigureAwait(false);
         _ = int.TryParse(count.Stdout.Trim(), out var commitsToPush);
 
-        var warnings = await ScanOutgoingForSecretsAsync(repo, rangeArgs, ct).ConfigureAwait(false);
+        var (warnings, secretScanFailed) = await ScanOutgoingForSecretsAsync(repo, rangeArgs, ct).ConfigureAwait(false);
 
         string command;
         string[] pushArgs;
@@ -199,7 +199,10 @@ internal sealed class GitService(SecretRedactor redactor)
             pushArgs = ["push", remote, status.Branch];
         }
 
-        var preview = new PublishPreview(status.Branch, remote, useUpstream, exists.Ok, commitsToPush, command, warnings);
+        var preview = new PublishPreview(status.Branch, remote, useUpstream, exists.Ok, commitsToPush, command, warnings)
+        {
+            SecretScanFailed = secretScanFailed,
+        };
         return new PublishPlan(preview, pushArgs);
     }
 
@@ -212,6 +215,14 @@ internal sealed class GitService(SecretRedactor redactor)
     {
         var plan = await BuildPublishPlanAsync(repo, remoteOverride, ct).ConfigureAwait(false);
         var preview = plan.Preview;
+
+        if (preview.SecretScanFailed && !acknowledgeSecrets)
+        {
+            throw new GitOperationException(
+                "secret_scan_failed",
+                "Could not scan outgoing commits for secrets. Review your commits before pushing.",
+                string.Join('\n', preview.SecretWarnings));
+        }
 
         if (preview.SecretWarnings.Count > 0 && !acknowledgeSecrets)
         {
@@ -381,7 +392,7 @@ internal sealed class GitService(SecretRedactor redactor)
     }
 
     /// <summary>Quick scan of added lines in outgoing commits with the app's secret patterns (plan §13).</summary>
-    private async Task<IReadOnlyList<string>> ScanOutgoingForSecretsAsync(string repo, string[] rangeArgs, CancellationToken ct)
+    private async Task<(IReadOnlyList<string> Warnings, bool Failed)> ScanOutgoingForSecretsAsync(string repo, string[] rangeArgs, CancellationToken ct)
     {
         string[] args = ["log", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", .. rangeArgs];
 
@@ -389,7 +400,8 @@ internal sealed class GitService(SecretRedactor redactor)
 
         if (!result.Ok)
         {
-            return [];
+            var detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Message : result.Stderr.Trim();
+            return ([$"Could not scan outgoing commits for secrets: {redactor.Redact(detail)}"], true);
         }
 
         var warnings = new List<string>();
@@ -419,7 +431,7 @@ internal sealed class GitService(SecretRedactor redactor)
             }
         }
 
-        return warnings;
+        return (warnings, false);
     }
 
     private static async Task<long?> GetLastFetchTimeAsync(string repo, CancellationToken ct)
