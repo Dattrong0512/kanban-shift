@@ -1,7 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChangesPanel } from './ChangesPanel'
-import { DiffView } from './DiffView'
+import { DiffView, parsePatch } from './DiffView'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
 import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from '../../lib/git'
 
@@ -79,6 +79,48 @@ describe('DiffView', () => {
     expect(screen.getByText(/Binary file/)).toBeInTheDocument()
     rerender(<DiffView diff={{ path: 'x', oldPath: null, binary: false, tooLarge: true, untracked: false, lines: 0, patch: '' }} />)
     expect(screen.getByText(/too large/)).toBeInTheDocument()
+  })
+
+  it('preserves added ++counter and deleted --counter lines inside hunks with accurate line numbers (R2-17)', () => {
+    const patch = [
+      'diff --git a/counter.ts b/counter.ts',
+      'index 1111111..2222222 100644',
+      '--- a/counter.ts',
+      '+++ b/counter.ts',
+      '@@ -1,3 +1,3 @@',
+      ' let counter = 0',
+      '---counter',
+      '+++counter',
+      ' return counter',
+      '',
+    ].join('\n')
+
+    expect(parsePatch(patch)).toEqual([
+      { kind: 'hunk', text: '@@ -1,3 +1,3 @@', oldNo: null, newNo: null },
+      { kind: 'ctx', text: 'let counter = 0', oldNo: 1, newNo: 1 },
+      { kind: 'del', text: '--counter', oldNo: 2, newNo: null },
+      { kind: 'add', text: '++counter', oldNo: null, newNo: 2 },
+      { kind: 'ctx', text: 'return counter', oldNo: 3, newNo: 3 },
+    ])
+
+    render(
+      <DiffView
+        diff={{
+          path: 'counter.ts',
+          oldPath: null,
+          binary: false,
+          tooLarge: false,
+          untracked: false,
+          lines: 4,
+          patch,
+        }}
+      />,
+    )
+
+    expect(screen.getByText('--counter')).toBeInTheDocument()
+    expect(screen.getByText('++counter')).toBeInTheDocument()
+    expect(screen.queryByText(/--- a\/counter\.ts/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/\+\+\+ b\/counter\.ts/)).not.toBeInTheDocument()
   })
 })
 
