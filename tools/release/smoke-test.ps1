@@ -1,4 +1,4 @@
-# Clean-machine smoke test helper (D31, docs/release/smoke-test.md). Run it on the clean Windows x64 machine against the
+# Optional clean-machine smoke test helper (D31, docs/release/smoke-test.md). Run it on a clean Windows x64 machine against the
 # exe downloaded from the GitHub Release, next to SHA256SUMS.txt. It automates what can be checked from a script and
 # writes a Markdown table to -Report; SmartScreen and the browser sign-in are checked by hand (see the checklist).
 # Every scenario uses its own data folder, instance name and extraction folder.

@@ -6,8 +6,7 @@
 
 A local-first, agentic Kanban workspace for Windows. KanbanShift pulls tickets from Jira, drives them through
 **Explain → Plan → Review → Implement → Test → Code Review → Done** with the AI coding agent you already have installed
-(Claude Code or Codex), and keeps a human in control of workspace permissions, review questions, verification commands,
-and Git delivery.
+(Claude Code or Codex), and keeps a human in control of every gate.
 
 [![CI](https://github.com/Dattrong0512/kanban-shift/actions/workflows/ci.yml/badge.svg)](https://github.com/Dattrong0512/kanban-shift/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
@@ -48,14 +47,13 @@ and makes it hard to know what was actually verified. KanbanShift puts a workflo
 
 - **One ticket, one workspace.** Each ticket gets its own branch or Git worktree, created by a pre-start hook with a
   predictable slug (`PROJ-102-sua-loi-dang-nhap`, Vietnamese-aware).
-- **Plans before code.** The agent explains the ticket and writes a plan that a read-only reviewer checks against your
-  acceptance criteria before any file is touched — pausing for you whenever AC needs confirmation, a reviewer asks a
-  question, or Auto Update proposes a new plan.
+- **Plans before code.** The agent explains the ticket and writes a plan; you (and a second reviewer agent) approve it
+  before any file is touched.
 - **Done means verified.** A ticket can only reach *Done* when tests pass, the final review approves and the workspace
   fingerprint still matches what was reviewed.
 - **Your tools, your accounts.** KanbanShift launches the Claude Code / Codex CLIs you have already installed and signed
   into — subscription or API key. No proxying of your credentials, no cloud backend.
-- **Local-first and light.** One `kanban-shift.exe`, SQLite on disk, ~75 MB RAM idle ([performance budget](docs/release/performance.md)), UI in your browser on `127.0.0.1`.
+- **Local-first and light.** One `kanban-shift.exe`, SQLite on disk, ~70 MB RAM idle, UI in your browser on `127.0.0.1`.
 
 ## How it works
 
@@ -64,12 +62,12 @@ flowchart LR
     J[Jira ticket<br/>via Atlassian MCP] --> B[Backlog]
     B -->|BeforeTicketStart:<br/>branch / worktree| E[Explain]
     E --> P[Plan]
-    P --> PR{Plan Review<br/>read-only reviewer}
+    P --> PR{Plan Review<br/>agent + you}
     PR -->|changes requested| P
     PR -->|approved| I[Implement]
     I --> T{Testing<br/>your commands}
     T -->|failed| I
-    T -->|passed| CR{Code Review<br/>read-only reviewer}
+    T -->|passed| CR{Code Review<br/>agent + you}
     CR -->|findings| I
     CR -->|approved| D[Done<br/>commit / push from the app]
 ```
@@ -107,7 +105,7 @@ Legend: ✅ done
 | | Windows Credential Manager storage, secret redaction in logs | ✅ |
 | | App shell: dark/light themes, resizable panels, keyboard shortcuts | ✅ |
 | **Onboarding & CLI** | Environment check, `kanban-shift .` repository detection, `doctor` / `status` / `stop` / `update` | ✅ |
-| | Portable executable, `npx` launcher (SHA-256 verified, tested end-to-end) and WinGet packaging scripts (pending publication) | ✅ |
+| | Portable executable, npm launcher and WinGet packaging scripts | ✅ |
 | **Projects & Git** | Add / switch / remove projects (Git detection, OneDrive/Dropbox warning) | ✅ |
 | | Branch menu: ahead/behind, on-demand fetch, switch, check out remote branches, publish (never forced) | ✅ |
 | | Changes panel: staged/unstaged/untracked, diff vs. HEAD and vs. merge-base, commit selected files (hooks run), push with secret scan | ✅ |
@@ -148,16 +146,7 @@ The authoritative scope lives in [`SPEC.md`](SPEC.md) §0 (locked decisions D1�
 
 ### Installation status
 
-Use the [source build](#build-from-source) during pre-release. The portable ZIP, WinGet manifest templates, and `npx kanban-shift@latest` launcher are prepared in the release pipeline and pending initial publication.
-
-When installing a published binary from GitHub Releases (see the full [installation guide](docs/release/INSTALL.md)):
-
-1. **Verify the SHA-256 checksum** against `SHA256SUMS.txt` before running anything:
-   ```powershell
-   Get-FileHash .\kanban-shift-<version>-win-x64.zip -Algorithm SHA256
-   ```
-2. **SmartScreen / Mark-of-the-Web:** pre-release builds are not code-signed by default, so Windows may show *"Windows protected your PC"* on a browser-downloaded file. Only after the SHA-256 matches, choose **More info → Run anyway** or run `Unblock-File .\kanban-shift.exe` once.
-3. **Check your environment** with `kanban-shift doctor` (verifies Windows x64, SQLite + FTS5, `sqlite-vec`, Win32 long paths, Git, Claude Code, and Codex, with fix hints).
+Use the [source build](#build-from-source) during pre-release. The portable ZIP, WinGet manifest and npm launcher are prepared in the release pipeline. Before using a published binary, check its SHA-256 against the release checksums and read the [installation guide](docs/release/INSTALL.md).
 
 ### Open your repository directly
 
@@ -184,7 +173,7 @@ dashboard. If KanbanShift is already running, the command just opens a new tab w
 |---|---|
 | `kanban-shift` | Start (or reuse) the local server and open the dashboard |
 | `kanban-shift .` / `kanban-shift <path>` | Open the dashboard and offer to add that Git repository |
-| `kanban-shift doctor` | Check Windows x64, SQLite + FTS5, `sqlite-vec`, long-path support, Git, Claude Code and Codex, with fix hints |
+| `kanban-shift doctor` | Check Windows x64, long-path support, Git, Claude Code and Codex, with fix hints |
 | `kanban-shift status` | Show whether the background server is running (URL, PID, memory, data folder) |
 | `kanban-shift stop` | Stop the server safely — agent processes are cleaned up with it |
 | `kanban-shift update` | Check GitHub Releases and print the right update command for npx / WinGet / portable |
@@ -243,23 +232,22 @@ Install the secret-scanning hook with `pip install pre-commit && pre-commit inst
 ### Releasing
 
 Follow [`docs/release/checklist.md`](docs/release/checklist.md). Push a tag `vX.Y.Z` (or `vX.Y.Z-rc.1` for a
-pre-release). The `release` workflow runs gitleaks, formatting, web and .NET tests (with opt-in live/model tests
-skipped), npm and NuGet license checks, optional Authenticode code signing (disabled by default; enabled only when
-`WINDOWS_SIGNING_CERT_BASE64` and `WINDOWS_SIGNING_CERT_PASSWORD` secrets are set), builds the exe and zip with
-`tools/release/package.ps1`, verifies the `packaging/npm` launcher end-to-end against the packaged exe, checks the
-[performance budget](docs/release/performance.md), and publishes the exe, zip, `SHA256SUMS.txt`, `winget-manifests.zip`
-and `perf.json` to GitHub Releases. It publishes the npm launcher when `NPM_TOKEN` is set and opens a WinGet pull
-request on stable tags when `WINGET_TOKEN` is set (see [`packaging/winget/README.md`](packaging/winget/README.md)).
-Every release also requires the [clean-machine smoke test](docs/release/smoke-test.md).
+pre-release). The `release` workflow runs gitleaks, the npm and NuGet license checks and all tests, builds the exe and
+zip with `tools/release/package.ps1`, checks the [performance budget](docs/release/performance.md), and publishes the
+exe, zip, `SHA256SUMS.txt` and WinGet manifests to GitHub Releases. It publishes the npm launcher when the `NPM_TOKEN`
+secret is set and opens the WinGet pull request when `WINGET_TOKEN` is set
+(see [`packaging/winget/README.md`](packaging/winget/README.md)). Every release also needs the
+[clean-machine smoke test](docs/release/smoke-test.md).
 
 ## Architecture
 
 ```text
 Browser (React 19 + Vite + Tailwind)  ──HTTP/SignalR──▶  kanban-shift.exe  (ASP.NET Core, 127.0.0.1 only)
-                                                          ├─ Modules/        Projects · Git · Tickets · IssueTracking · Providers
-                                                          │                  Sessions · Workflow · McpProxy · Memory · Automation · Onboarding
-                                                          └─ Infrastructure/ Sqlite · Migrations · Events · Jobs · Processes · Credentials
-                                                                             Realtime · Security · Redaction · Diagnostics · Hosting · Text · Windows
+                                                          ├─ Modules/        Projects · Git · Tickets · IssueTracking · Workflows
+                                                          │                  Verification · Review · Providers · Sessions · Chat
+                                                          │                  Mcp · Context · Hooks · Settings
+                                                          └─ Infrastructure/ Sqlite · Events · Jobs · Processes · Credentials
+                                                                             Realtime · Security · Redaction · Text · Windows
                                                                 │                         │
                                                        SQLite (WAL, FTS5)     agent CLIs (Claude Code, Codex) in Job Objects
 ```
@@ -314,14 +302,14 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 | **M2 Projects & Git** | Projects, branches, diff, commit/push, fingerprint, worktrees | ✅ |
 | **M3 Jira MCP** | MCP client, Jira connection, import/refresh, AC parser, board + ticket panel, agent MCP proxy | ✅ |
 | **M4 Providers & Chat** | Claude Code / Codex adapters, sessions, streaming chat, approvals | ✅ |
-| **M5 Workflow** | State machine, plans, review gates, verification, manual-change detection, chat modes, resume delta (D24), quota pre-check (D5), waiting reasons (D17), external Git ref watch (D26) | ✅ |
+| **M5 Workflow** | State machine, plans, review gates, verification, manual-change detection, chat modes | ✅ |
 | **M6 UI** | Board drag-and-drop, Markdown, diff/ANSI output, findings, accessibility | ✅ |
-| **M7 Release 0.1** | Hardening, release pipeline, performance budget, PowerShell 5.1 smoke script, optional code signing | 🚧 clean-VM smoke test pending |
-| **M8 Memory** | Project memory, Vietnamese FTS5 (`VietFold`), `sqlite-vec` hybrid search, optional local/API embeddings | 🚧 implemented; E5 & larger retrieval benchmarks pending |
-| **M9 Watcher & Versions** | Ticket Watcher (opt-in Notify Only / Auto Update), requirement/plan/code version comparisons | ✅ |
-| **M10 Automation** | Project skills, trusted hooks and scoped read-only project MCP tools ([command restrictions](docs/automation.md)) | ✅ |
-| **M11 More providers** | Gemini CLI and OpenCode | 🚧 detection only; session adapters pending |
-| **M12 Distribution & README** | Screenshots/GIF, `npx` launcher + E2E tests, WinGet templates, `0.1 rc → 1.0` checklist | 🚧 npm publish, WinGet submission, code-signing decision and clean-VM smoke test pending |
+| M7 Release 0.1 | Hardening, release pipeline, performance budget, clean-machine smoke test | 🚧 smoke test pending |
+| M8 | Memory and hybrid search | Available, larger retrieval benchmarks pending |
+| M9 | Watcher, automatic planning and version comparisons | Available |
+| M10 | Skills, hooks and project MCP | Available with [command restrictions](docs/automation.md) |
+| M11 | Gemini CLI and OpenCode | Detection only |
+| M12 | Distribution and demo media | Screenshots and GIF done; npm name, WinGet submission and the clean-machine smoke test pending |
 
 ## Contributing
 

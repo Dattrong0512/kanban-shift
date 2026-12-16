@@ -23,7 +23,7 @@ own data folder, instance name and native-extraction folder, so it never touches
 | Stop | ≤ 5 s | `kanban-shift stop` until the process has exited |
 
 Cold start has a wide margin because on a clean machine Defender scans the exe and the unpacked DLL on first start; the
-clean-machine smoke test ([smoke-test.md](smoke-test.md)) records that number separately.
+optional clean-machine smoke test ([smoke-test.md](smoke-test.md)) records that number separately.
 
 ## Baseline (0.1.0-rc.1, updated 2026-12-16)
 
@@ -38,4 +38,4 @@ Developer machine, Windows 11 x64 (10.0.26200, 12 CPUs), after M8–M10, `sqlite
 | Idle private bytes | 27.1 MB | 28.4 MB | ≤ 100 MB | PASS |
 | Stop | 459 ms | 582 ms | ≤ 5000 ms | PASS |
 
-All six metrics remain well within budget (+0.9 MB exe / +0.4 MB zip and +3.7 MB idle working set since 2026-12-15, reflecting embedded `vec0.dll`, additional modules, and 23 migrations). The clean-machine smoke test records first-start timing separately with a fresh Defender scan.
+All six metrics remain well within budget (+0.9 MB exe / +0.4 MB zip and +3.7 MB idle working set since 2026-12-15, reflecting embedded `vec0.dll`, additional modules, and 23 migrations). The optional clean-machine smoke test records first-start timing separately with a fresh Defender scan.

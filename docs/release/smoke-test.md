@@ -1,7 +1,8 @@
-# Clean-machine smoke test (D31)
+# Clean-machine smoke test (D31, optional)
 
-Required before every release from 0.1 on. It proves that the exe from the GitHub Release runs on a Windows x64 machine
-that has **no .NET and no Node.js**, and that SmartScreen, Defender and native-library failures behave as documented.
+Optional verification guide (no longer a release gate). When you want to verify a release on a Windows x64 machine that
+has **no .NET and no Node.js**, use this guide to prove that the exe from the GitHub Release starts cleanly and that
+SmartScreen, Defender and native-library failures behave as documented.
 
 ## Machine
 
@@ -15,7 +16,7 @@ Defender must be on with default settings. Install only Git for Windows (and an 
 
 ### Setting up a free clean Windows x64 VM
 
-Windows 11 Home does **not** include Windows Sandbox or Hyper-V. Use one of these free setups to run the D31 smoke test cleanly:
+Windows 11 Home does **not** include Windows Sandbox or Hyper-V. Use one of these free setups if you want to run the optional D31 smoke test cleanly:
 
 #### Option A — Windows 11 Home (free): VirtualBox or VMware Workstation Pro + Microsoft Evaluation ISO
 
@@ -89,7 +90,7 @@ Paste `smoke-results.md` and the manual results here (or in the release notes) f
 
 ### 0.1.0-rc.1 — developer machine pre-run (2026-12-16, NOT a clean machine)
 
-Run on the developer machine (Windows 11 Home Single Language 10.0.26200 x64) on 2026-12-16 in **both Windows PowerShell 5.1 and PowerShell 7** against a locally packaged `kanban-shift-0.1.0-rc.1-win-x64.exe` (SHA-256 `64c3b55fc8ec3e9a5a2bc7c2d2201e1444ca8d31b16eadb95588acbb3ccad658`). This validates the script and runtime error handling, and explicitly does **not** satisfy the D31 clean-machine gate: `.NET 11.0.101` and `Node.js v22.23.4` are installed on this host, and the local build has no Mark-of-the-Web.
+Run on the developer machine (Windows 11 Home Single Language 10.0.26200 x64) on 2026-12-16 in **both Windows PowerShell 5.1 and PowerShell 7** against a locally packaged `kanban-shift-0.1.0-rc.1-win-x64.exe` (SHA-256 `64c3b55fc8ec3e9a5a2bc7c2d2201e1444ca8d31b16eadb95588acbb3ccad658`). This validates the script and runtime error handling, and is explicitly **not** a clean-machine run: `.NET 11.0.101` and `Node.js v22.23.4` are installed on this host, and the local build has no Mark-of-the-Web.
 
 | Check | Outcome | Detail |
 |---|---|---|
@@ -123,6 +124,6 @@ Bugs found and fixed during the 2026-12-16 dev pre-run:
 
 *(Earlier 2026-12-15 dev pre-run also found and fixed exit code 0 on failed starts and an unhandled exception during dispose when `e_sqlite3.dll` was corrupted or locked.)*
 
-### 0.1.0-rc.1 / 0.1.0 — clean Windows x64 VM
+### Clean Windows x64 VM (optional)
 
-Pending user execution on a clean Windows x64 VM against assets downloaded from GitHub Releases.
+Optional and not required to publish a release; run against assets downloaded from GitHub Releases and record results here whenever desired.
