@@ -82,31 +82,46 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
                 " WHERE next_check<=@now ORDER BY next_check LIMIT 50", new { now }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
         }
 
+        if (due.Count == 0)
+        {
+            return;
+        }
+
+        var connection = await tracker.GetConnectionAsync(ct).ConfigureAwait(false);
+        var activeSiteAvailable = connection.Status is JiraConnectionStatus.Connected or JiraConnectionStatus.Error
+            && !string.IsNullOrEmpty(connection.CloudId);
+
         var batch = new Dictionary<string, TicketDetailDto>(StringComparer.Ordinal);
+        var pollBatch = new Dictionary<string, TicketDetailDto>(StringComparer.Ordinal);
+        var mismatched = new HashSet<string>(StringComparer.Ordinal);
         foreach (var watch in due)
         {
             if (await tickets.GetAsync(watch.TicketId, ct).ConfigureAwait(false) is { } ticket &&
                 ticket.IssueKey.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
             {
                 batch.Add(watch.TicketId, ticket);
+                if (activeSiteAvailable && !JiraSiteIdentity.Matches(ticket.JiraCloudId, ticket.JiraUrl, connection.CloudId, connection.SiteUrl))
+                {
+                    mismatched.Add(watch.TicketId);
+                }
+                else
+                {
+                    pollBatch.Add(watch.TicketId, ticket);
+                }
             }
-        }
-
-        if (due.Count == 0)
-        {
-            return;
         }
 
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? failure = null;
-        if (batch.Count > 0)
+        if (pollBatch.Count > 0)
         {
-            var keys = batch.Values.Select(t => t.IssueKey).Distinct(StringComparer.OrdinalIgnoreCase);
+            var pollWatches = due.Where(w => pollBatch.ContainsKey(w.TicketId)).ToList();
+            var keys = pollBatch.Values.Select(t => t.IssueKey).Distinct(StringComparer.OrdinalIgnoreCase);
             var jql = "key in (" + string.Join(", ", keys) + ")";
             // A relative time avoids assuming that Jira and Windows share a time zone. Overlap the last minute.
-            if (due.All(w => w.LastCheck is not null))
+            if (pollWatches.All(w => w.LastCheck is not null))
             {
-                var oldest = due.Min(w => w.LastCheck!.Value);
+                var oldest = pollWatches.Min(w => w.LastCheck!.Value);
                 var minutes = (long)Math.Ceiling((now - oldest) / 60000.0) + 1;
                 if (minutes is > 0 and <= 10080)
                 {
@@ -152,7 +167,11 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
                     || (await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false)).Any(s =>
                         s.Status is SessionStatus.Running or SessionStatus.Queued or SessionStatus.Starting or SessionStatus.AwaitingApproval or SessionStatus.Idle)
                     || row?.Workspace_Path is { } path && await leases.HolderAsync(path, ct).ConfigureAwait(false) is not null;
-                if (failure is not null)
+                if (mismatched.Contains(ticketId))
+                {
+                    outcome = "site_mismatch";
+                }
+                else if (failure is not null)
                 {
                     outcome = failure;
                 }

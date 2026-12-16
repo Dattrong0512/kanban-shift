@@ -109,6 +109,9 @@ public sealed record JiraIssueContent(
     public IReadOnlyList<JiraLinkDto> Links { get; init; } = [];
 
     public int CommentCount { get; init; }
+
+    /// <summary>The Atlassian cloud id of the site this issue was fetched from (D13).</summary>
+    public string? CloudId { get; init; }
 }
 
 /// <summary>A related issue. Relation is the Jira wording ("blocks", "is blocked by", "parent", "subtask").</summary>
@@ -121,4 +124,44 @@ public sealed record JiraCommentPage(IReadOnlyList<JiraCommentDto> Comments, int
 public static class IssueTrackingEvents
 {
     public const string ConnectionChanged = "JiraConnectionChanged";
+}
+
+/// <summary>Compares a ticket's recorded Jira site (cloud id, or canonical origin of its browse URL) against an active site.</summary>
+public static class JiraSiteIdentity
+{
+    public static string? ExtractSiteOrigin(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+    }
+
+    public static bool Matches(string? recordedCloudId, string? recordedUrl, string? activeCloudId, string? activeUrl)
+    {
+        if (!string.IsNullOrEmpty(recordedCloudId))
+        {
+            return !string.IsNullOrEmpty(activeCloudId)
+                && string.Equals(recordedCloudId, activeCloudId, StringComparison.Ordinal);
+        }
+
+        var recordedOrigin = ExtractSiteOrigin(recordedUrl);
+        var activeOrigin = ExtractSiteOrigin(activeUrl);
+        if (recordedOrigin is not null && activeOrigin is not null)
+        {
+            return string.Equals(recordedOrigin, activeOrigin, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return true;
+    }
+
+    public static JiraException Mismatch(string issueKey, string? recordedUrl, string? recordedCloudId)
+    {
+        var target = ExtractSiteOrigin(recordedUrl) ?? recordedCloudId ?? "another Jira site";
+        return new JiraException(
+            "site_mismatch",
+            $"Ticket {issueKey} belongs to Jira site {target}, not the currently selected site. Switch back to that site before refreshing.");
+    }
 }

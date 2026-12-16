@@ -1,0 +1,141 @@
+using System.Net;
+using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.IssueTracking.Contracts;
+using KanbanShift.Modules.Workflow;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace KanbanShift.Tests;
+
+public sealed class CodexReviewJiraGitTests
+{
+    [Fact]
+    public async Task F09_Switching_jira_sites_rejects_refresh_reimport_comments_and_watcher_with_site_mismatch()
+    {
+        await using var ctx = await IssueTrackingTests.SetupAsync();
+        using var repo = await GitTestRepo.CreateAsync();
+
+        ctx.Fake.Sites.Add(new
+        {
+            id = "cloud-2",
+            name = "beta",
+            url = "https://beta.atlassian.net",
+            scopes = new[] { "read:jira-work" },
+        });
+        await ctx.ConnectAsync();
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-1",
+        });
+
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new
+        {
+            path = repo.Path,
+        }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+
+        ctx.Fake.AddIssue("PROJ-1", "Site A Login", "## Acceptance Criteria\n- From site A");
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "PROJ-1" },
+        });
+        Assert.Equal("imported", imported[0].GetProperty("outcome").GetString());
+        var ticketId = imported[0].GetProperty("ticketId").GetString()!;
+
+        var initialDetail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        Assert.Equal("cloud-1", initialDetail.GetProperty("jiraCloudId").GetString());
+        Assert.Equal("Site A Login", initialDetail.GetProperty("title").GetString());
+
+        await ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{ticketId}/workflow/watch", new
+        {
+            mode = "notify",
+            minutes = 5,
+            dailyLimit = 3,
+        });
+
+        // Switch active Jira site to site B, which happens to have an unrelated issue with the same key PROJ-1.
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-2",
+        });
+        ctx.Fake.AddIssue("PROJ-1", "Site B Billing", "## Acceptance Criteria\n- Unrelated site B requirement");
+        ctx.Fake.Comments["PROJ-1"] = [new { id = "99", author = new { displayName = "Site B User" }, body = "Wrong site comment" }];
+        ctx.Fake.Calls.Clear();
+
+        var refreshError = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh", expected: HttpStatusCode.Conflict);
+        Assert.Equal("site_mismatch", refreshError.GetProperty("code").GetString());
+
+        var reimport = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "PROJ-1" },
+        });
+        Assert.Equal("failed", reimport[0].GetProperty("outcome").GetString());
+        Assert.Equal("site_mismatch", reimport[0].GetProperty("errorCode").GetString());
+
+        var commentsError = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/comments", expected: HttpStatusCode.Conflict);
+        Assert.Equal("site_mismatch", commentsError.GetProperty("code").GetString());
+
+        var watcher = ctx.F.App.Services.GetRequiredService<TicketWatcher>();
+        await watcher.CheckDueAsync(CancellationToken.None);
+        var watch = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/watch");
+        Assert.Equal("site_mismatch", watch.GetProperty("outcome").GetString());
+        Assert.Equal(JsonValueKind.Null, watch.GetProperty("lastCheck").ValueKind);
+
+        // None of those blocked cross-site checks contacted Jira for PROJ-1 on cloud-2.
+        Assert.Empty(ctx.Fake.Calls);
+
+        // Ticket A remains intact on version 1 with site A's requirement.
+        var preserved = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        Assert.Equal(1, preserved.GetProperty("version").GetInt32());
+        Assert.Equal("Site A Login", preserved.GetProperty("title").GetString());
+        Assert.Equal("cloud-1", preserved.GetProperty("jiraCloudId").GetString());
+
+        // Switching back to site A allows normal refresh.
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-1",
+        });
+        ctx.Fake.AddIssue("PROJ-1", "Site A Login v2", "## Acceptance Criteria\n- Updated on site A");
+        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh");
+        Assert.Equal("updated", refreshed.GetProperty("outcome").GetString());
+        Assert.Equal(2, refreshed.GetProperty("version").GetInt32());
+    }
+
+    [Fact]
+    public async Task F09_Migration_0027_upgrades_existing_db_and_protects_legacy_tickets_by_site_origin()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        var through26 = all.Where(m => m.Version <= 26).ToList();
+
+        Assert.Equal(26, (await runner.MigrateAsync(through26)).Count);
+
+        await t.Db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(
+                """
+                INSERT INTO tickets(id, project_id, issue_key, title, jira_url, board_column, current_ticket_version, ac_found, last_activity_at, created_at)
+                VALUES ('t-legacy', 'p1', 'PROJ-1', 'Legacy ticket', 'https://acme.atlassian.net/browse/PROJ-1', 'backlog', 1, 0, 100, 100);
+                """, transaction: tx);
+        });
+
+        var upgraded = await runner.MigrateAsync(all);
+        Assert.Contains(27, upgraded);
+        Assert.Empty(await runner.MigrateAsync(all));
+
+        await using var r = await t.Db.OpenReadAsync();
+        var cols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('tickets')")).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("jira_cloud_id", cols);
+
+        var legacyCloudId = await r.ExecuteScalarAsync<string?>("SELECT jira_cloud_id FROM tickets WHERE id = 't-legacy'");
+        var legacyUrl = await r.ExecuteScalarAsync<string?>("SELECT jira_url FROM tickets WHERE id = 't-legacy'");
+        Assert.Null(legacyCloudId);
+        Assert.Equal("https://acme.atlassian.net/browse/PROJ-1", legacyUrl);
+
+        // Legacy rows without jira_cloud_id still reject a different Jira site origin and accept the original site.
+        Assert.True(JiraSiteIdentity.Matches(legacyCloudId, legacyUrl, "cloud-1", "https://acme.atlassian.net"));
+        Assert.False(JiraSiteIdentity.Matches(legacyCloudId, legacyUrl, "cloud-2", "https://beta.atlassian.net"));
+    }
+}
