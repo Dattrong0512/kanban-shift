@@ -10,8 +10,10 @@ using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.IssueTracking.Contracts;
+using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Tickets;
 using KanbanShift.Modules.Tickets.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
 
@@ -382,11 +384,82 @@ public sealed class CodexReview2JiraGitTests
         public Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>
             throw new NotImplementedException();
 
-        public Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default) =>
+        public Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, string? expectedCloudId = null,
+            CancellationToken ct = default) =>
             throw new NotImplementedException();
 
         public Task<JiraCacheScope> GetActiveCacheScopeAsync(CancellationToken ct = default) =>
-            Task.FromResult(new JiraCacheScope("conn-1", "cloud-1", 1));
+            Task.FromResult(new JiraCacheScope("conn-1", "cloud-1", 1, "https://acme.atlassian.net"));
+    }
+
+    [Fact]
+    public async Task R2_29_Ticket_bound_mcp_grant_rejects_jira_reads_after_global_site_switch_with_site_mismatch()
+    {
+        await using var ctx = await IssueTrackingTests.SetupAsync();
+        using var repo = await GitTestRepo.CreateAsync();
+
+        ctx.Fake.Sites.Add(new
+        {
+            id = "cloud-2",
+            name = "beta",
+            url = "https://beta.atlassian.net",
+            scopes = new[] { "read:jira-work" },
+        });
+        await ctx.ConnectAsync();
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-1",
+        });
+
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new
+        {
+            path = repo.Path,
+        }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+
+        ctx.Fake.AddIssue("PROJ-29", "Site A Secret Spec", "## Acceptance Criteria\n- Stay on site A");
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "PROJ-29" },
+        });
+        var ticketId = imported[0].GetProperty("ticketId").GetString()!;
+
+        var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
+        await using var client = await McpProxyTests.ConnectAgentAsync(proxy.Grant("s-r2-29", projectId, ticketId));
+
+        var args = new Dictionary<string, object?>
+        {
+            ["issueIdOrKey"] = "PROJ-29",
+        };
+        var siteAResult = await client.CallToolAsync("getJiraIssue", args);
+        Assert.NotEqual(true, siteAResult.IsError);
+        Assert.Contains("Site A Secret Spec", McpProxyTests.Text(siteAResult), StringComparison.Ordinal);
+
+        // Switch active global Jira site to Site B with a colliding issue key.
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-2",
+        });
+        ctx.Fake.AddIssue("PROJ-29", "Site B Confidential Billing", "Confidential site B body");
+        ctx.Fake.Calls.Clear();
+
+        var switchedResult = await client.CallToolAsync("getJiraIssue", args);
+        Assert.True(switchedResult.IsError);
+        var switchedText = McpProxyTests.Text(switchedResult);
+        Assert.Contains("site_mismatch", switchedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Site B Confidential Billing", switchedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Site A Secret Spec", switchedText, StringComparison.Ordinal);
+        Assert.Empty(ctx.Fake.Calls);
+
+        // Switching back to Site A restores access for the bound ticket's grant.
+        await ctx.JsonAsync(HttpMethod.Put, "/api/jira/connection/site", new
+        {
+            cloudId = "cloud-1",
+        });
+        ctx.Fake.AddIssue("PROJ-29", "Site A Restored", "Back on site A");
+        var restored = await client.CallToolAsync("getJiraIssue", args);
+        Assert.NotEqual(true, restored.IsError);
+        Assert.Contains("Site A Restored", McpProxyTests.Text(restored), StringComparison.Ordinal);
     }
 
     private static async Task CreateJunctionAsync(string linkPath, string targetPath)

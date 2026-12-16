@@ -159,6 +159,33 @@ internal sealed class AgentMcpHandlers(
             }
 
             var scope = await tracker.GetActiveCacheScopeAsync(ct).ConfigureAwait(false);
+            var siteBound = grant.TicketId is not null
+                            || !string.IsNullOrEmpty(grant.JiraCloudId)
+                            || !string.IsNullOrEmpty(grant.JiraSiteUrl);
+            if (grant.TicketId is not null)
+            {
+                var boundTicket = await tickets.GetAsync(grant.TicketId, ct).ConfigureAwait(false);
+                if (boundTicket is null || boundTicket.ProjectId != grant.ProjectId)
+                {
+                    outcome = "ticket_unavailable";
+                    return Error("The ticket of this session no longer exists.");
+                }
+
+                if (!JiraSiteIdentity.Matches(boundTicket.JiraCloudId, boundTicket.JiraUrl, scope.CloudId, scope.SiteUrl))
+                {
+                    var mismatch = JiraSiteIdentity.Mismatch(boundTicket.IssueKey, boundTicket.JiraUrl, boundTicket.JiraCloudId);
+                    outcome = mismatch.Code;
+                    return Error($"{mismatch.Code}: {mismatch.Message}");
+                }
+            }
+
+            if ((!string.IsNullOrEmpty(grant.JiraCloudId) || !string.IsNullOrEmpty(grant.JiraSiteUrl))
+                && !JiraSiteIdentity.Matches(grant.JiraCloudId, grant.JiraSiteUrl, scope.CloudId, scope.SiteUrl))
+            {
+                outcome = "site_mismatch";
+                return Error("site_mismatch: This session is bound to a different Jira site than the one currently selected.");
+            }
+
             var cacheKey = $"{scope.ConnectionId}\n{scope.CloudId}\n{scope.Generation}\n{grant.ProjectId}\n{name}\n"
                 + JsonSerializer.Serialize(args.OrderBy(a => a.Key, StringComparer.Ordinal).ToDictionary());
             if (_cache.TryGetValue(cacheKey, out var hit) && time.GetUtcNow() - hit.At < CacheTtl)
@@ -167,7 +194,14 @@ internal sealed class AgentMcpHandlers(
                 return Ok(hit.Text);
             }
 
-            var result = await tracker.CallReadToolAsync(name, args, ct).ConfigureAwait(false);
+            var result = await tracker.CallReadToolAsync(name, args, expectedCloudId: siteBound ? scope.CloudId : null, ct: ct).ConfigureAwait(false);
+            var sameScope = await IsSameCacheScopeAsync(scope, ct).ConfigureAwait(false);
+            if (siteBound && !sameScope)
+            {
+                outcome = "site_mismatch";
+                return Error("site_mismatch: The active Jira site changed while this request was in flight.");
+            }
+
             var text = Wrap(name, Reference(args), result.Text);
             if (result.IsError)
             {
@@ -175,7 +209,7 @@ internal sealed class AgentMcpHandlers(
                 return Error(text);
             }
 
-            if (await IsSameCacheScopeAsync(scope, ct).ConfigureAwait(false))
+            if (sameScope)
             {
                 if (_cache.Count > MaxCacheEntries)
                 {
@@ -190,7 +224,8 @@ internal sealed class AgentMcpHandlers(
         catch (JiraException ex)
         {
             outcome = ex.Code;
-            return Error(redactor.Redact(ex.Message));
+            var message = redactor.Redact(ex.Message);
+            return Error(ex.Code == "site_mismatch" ? $"{ex.Code}: {message}" : message);
         }
         finally
         {
