@@ -37,7 +37,7 @@ public sealed record AcSourceDto(string Kind, string? FieldId = null, string? Fi
     public const string Field = "field";
     public const string None = "none";
 
-    public static readonly IReadOnlyList<string> DefaultHeadings = ["Acceptance Criteria", "Acceptance criteria", "AC", "Tiêu chí chấp nhận"];
+    public static readonly IReadOnlyList<string> DefaultHeadings = ["Acceptance Criteria", "Acceptance criteria", "AC"];
 
     public static AcSourceDto Default { get; } = new(Heading, Headings: DefaultHeadings);
 }

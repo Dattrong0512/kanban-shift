@@ -6,21 +6,21 @@ namespace KanbanShift.Tests;
 public class TextTests
 {
     [Theory]
-    [InlineData("Đăng nhập", "dang nhap")]
-    [InlineData("ĐĂNG NHẬP", "dang nhap")]
-    [InlineData("Đồng bộ trạng thái Jira", "dong bo trang thai jira")]
-    [InlineData("Sửa lỗi SSO callback", "sua loi sso callback")]
-    [InlineData("dang nhap", "dang nhap")]
+    [InlineData(VietnameseSamples.SignIn, VietnameseSamples.SignInFolded)]
+    [InlineData(VietnameseSamples.SignInUpper, VietnameseSamples.SignInFolded)]
+    [InlineData(VietnameseSamples.SyncJiraStatus, VietnameseSamples.SyncJiraStatusFolded)]
+    [InlineData(VietnameseSamples.FixSsoCallbackBug, VietnameseSamples.FixSsoCallbackBugFolded)]
+    [InlineData(VietnameseSamples.SignInFolded, VietnameseSamples.SignInFolded)]
     [InlineData("", "")]
     public void VietFold_folds_diacritics_and_d_stroke(string input, string expected) =>
         Assert.Equal(expected, VietFold.Fold(input));
 
     [Fact]
     public void VietFold_makes_accented_and_plain_queries_equal() =>
-        Assert.Equal(VietFold.Fold("đăng nhập"), VietFold.Fold("dang nhap"));
+        Assert.Equal(VietFold.Fold(VietnameseSamples.SignInLower), VietFold.Fold(VietnameseSamples.SignInFolded));
 
     [Theory]
-    [InlineData("PROJ-102", "Sửa lỗi đăng nhập", "PROJ-102-sua-loi-dang-nhap")]
+    [InlineData("PROJ-102", VietnameseSamples.FixLoginBug, VietnameseSamples.FixLoginBugBranch)]
     [InlineData("PROJ-7", "  Fix: login / SSO!!  ", "PROJ-7-fix-login-sso")]
     [InlineData("PROJ-8", "🚀🚀", "PROJ-8")]
     public void BranchSlug_formats_ticket_branch(string key, string title, string expected) =>
@@ -29,10 +29,10 @@ public class TextTests
     [Fact]
     public void BranchSlug_cuts_at_word_boundary_within_50_chars()
     {
-        var slug = BranchSlug.Slugify("Thêm trang cài đặt dự án cho người dùng quản trị hệ thống nội bộ công ty");
+        var slug = BranchSlug.Slugify(VietnameseSamples.LongProjectSettingsTitle);
         Assert.True(slug.Length <= 50);
         Assert.False(slug.EndsWith('-'));
-        Assert.StartsWith("them-trang-cai-dat-du-an", slug, StringComparison.Ordinal);
+        Assert.StartsWith(VietnameseSamples.LongProjectSettingsSlugPrefix, slug, StringComparison.Ordinal);
     }
 
     [Fact]
