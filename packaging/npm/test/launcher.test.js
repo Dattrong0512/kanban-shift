@@ -354,6 +354,52 @@ test('rejects malformed redirect Location headers cleanly without uncaught excep
   }
 })
 
+test('closes destination stream and removes temp file cleanly when server aborts mid-download (R2-22)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-abort-'))
+  const file = 'kanban-shift-0.1.0-rc.1-win-x64.exe'
+  const sha256 = 'a'.repeat(64)
+
+  const aborter = await startFakeReleaseServer((req, res) => {
+    if (req.url === `/v0.1.0-rc.1/${file}`) {
+      res.writeHead(200, { 'Content-Length': '65536' })
+      res.write(Buffer.alloc(4096, 0x41), () => {
+        setTimeout(() => {
+          req.socket.destroy()
+        }, 10)
+      })
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+
+  try {
+    await assert.rejects(
+      ensureBinary({
+        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        env: { LOCALAPPDATA: root },
+        log: () => {},
+        platform: 'win32',
+        arch: 'x64',
+        releaseBaseUrl: aborter.baseUrl,
+      }),
+      (err) => {
+        assert.ok(err instanceof Error)
+        assert.notEqual(err.code, 'EBUSY')
+        assert.notEqual(err.code, 'EPERM')
+        return true
+      },
+    )
+
+    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root })
+    const leftovers = fs.existsSync(dir) ? fs.readdirSync(dir) : []
+    assert.deepEqual(leftovers, [])
+  } finally {
+    await aborter.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('classifies server launches versus one-shot subcommands', () => {
   assert.equal(isServerCommand([]), true)
   assert.equal(isServerCommand(['.']), true)
