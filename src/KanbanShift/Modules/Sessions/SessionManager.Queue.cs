@@ -263,6 +263,7 @@ internal sealed partial class SessionManager
     {
         var gate = Gate(live.Id);
         await gate.WaitAsync().ConfigureAwait(false);
+        var shouldCleanup = false;
         try
         {
             if (live.Finished)
@@ -271,6 +272,7 @@ internal sealed partial class SessionManager
             }
 
             live.Finished = true;
+            shouldCleanup = true;
             live.IdleTimer?.Dispose();
             await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
             await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
@@ -281,17 +283,20 @@ internal sealed partial class SessionManager
                     now = Now(),
                 }, tx))).ConfigureAwait(false);
             await SetLiveStatusAsync(live, status, code, detail is null ? null : redactor.Redact(detail), default, ended: true).ConfigureAwait(false);
-            mcp.Revoke(live.Id);
-            _live.TryRemove(live.Id, out _);
-            await live.Life.CancelAsync().ConfigureAwait(false);
         }
         catch (SqliteException ex)
         {
             log.LogError(ex, "Session {Session}: could not record the end of the session.", live.Id);
-            _live.TryRemove(live.Id, out _);
         }
         finally
         {
+            if (shouldCleanup)
+            {
+                mcp.Revoke(live.Id);
+                _live.TryRemove(live.Id, out _);
+                await live.Life.CancelAsync().ConfigureAwait(false);
+            }
+
             live.Done.TrySetResult();
             gate.Release();
         }
