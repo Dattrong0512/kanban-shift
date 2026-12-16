@@ -3,7 +3,7 @@
 | CLI | Recorded version | Replay coverage | Live & offline verification |
 | --- | --- | --- | --- |
 | Claude Code | 2.1.346 | stream-json init, text deltas, assistant, result, usage, plus redacted auth-error (`401`/`authentication_error`), rate-limit (`rate_limit_event` + `429`), and policy-error (`403`/`oauth_org_not_allowed`) fixtures | Fake Claude exercises control, permissions, interruption, resume and structured output. Live verified: D15 two-layer Git block (`--disallowedTools` Layer 1 denied `git commit`, `git push`, `git reset --hard` directly before host prompt) and full M5 `Backlog -> Done` workflow |
-| Codex | 0.175.0 | app-server turn notifications, text deltas, message completion, token usage, turn completion, plus redacted auth-error (`unauthorized`), rate-limit (`account/rateLimits/updated` + `usageLimitExceeded`), and policy-error (`misalignmentPolicyViolation` + `misalignment`) fixtures | Fake Codex exercises initialize, sandbox readiness, command and `fileChange` approvals, steer and resume. Live verified: `PoC.Codex isolated-e2e` in KanbanShift's dedicated `CODEX_HOME` (`unelevated` sandbox) and full M5 `Backlog -> Done` workflow |
+| Codex | 0.175.0 | app-server turn notifications, text deltas, message completion, token usage, turn completion, plus redacted auth-error (`unauthorized`), rate-limit (`account/rateLimits/updated` + `usageLimitExceeded`), and policy-error (`misalignmentPolicyViolation` + `misalignment`) fixtures | Fake Codex exercises initialize, sandbox readiness, command and `fileChange` approvals, steer and resume. Live verified via [`LiveProviderTest.cs`](../tests/KanbanShift.Tests/LiveProviderTest.cs) in KanbanShift's dedicated `CODEX_HOME` (`unelevated` sandbox): isolated smoke and full M5 `Backlog -> Done` workflow (historical Phase 0 isolated `CODEX_HOME` checks recorded in [`docs/poc/codex.md`](poc/codex.md)) |
 | Gemini CLI | 0.73.0 | Version and `--help` probe recorded on Windows x64; no live stream transcript recorded yet | Fake Gemini exercises stream-json, plan read-only refusal, policy denials, cancel, resume and exclusive MCP settings |
 
 OpenCode support was dropped.
@@ -42,12 +42,16 @@ KanbanShift exposes only approval levels that each CLI can genuinely enforce. Re
 
 ## Opt-in live verification
 
-All live tests are skipped automatically when `CI=true` or when `KANBANSHIFT_LIVE` is unset. Set `$env:KANBANSHIFT_LIVE = 'claudeCode'`, `'codex'`, `'gemini'`, or `'all'` in PowerShell, run the desired test, and clear the variable afterwards. Codex and Gemini CLI each run in their own isolated KanbanShift provider home (`%LOCALAPPDATA%\KanbanShift\providers\<provider>`) and require signing in there first.
+Live re-verification runs through the opt-in tests in [`tests/KanbanShift.Tests/LiveProviderTest.cs`](../tests/KanbanShift.Tests/LiveProviderTest.cs) (replacing the removed Phase 0 PoC harnesses). All live tests are skipped automatically when `CI=true` or when `KANBANSHIFT_LIVE` is unset. Set `$env:KANBANSHIFT_LIVE = 'claudeCode'`, `'codex'`, `'gemini'`, or `'all'` in PowerShell, run the desired test, and clear the variable afterwards (`Remove-Item Env:KANBANSHIFT_LIVE`). Codex and Gemini CLI each run in their own isolated KanbanShift provider home (`%LOCALAPPDATA%\KanbanShift\providers\<provider>`) and require signing in there first.
 
-- Minimal smoke (1 turn): `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_provider*"`
-- Ask every time approval prompt & Deny leaves file untouched (1 turn per provider): `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_ask_every_time*"`
-- Claude Code D15 two-layer Git block (1 turn): `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_claude_d15*"`
-- M5 happy path `Backlog -> Done` (~5 turns per CLI, fake Jira, temp repo, simple verification command, asserts zero agent commits/pushes): `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_workflow_runs_tiny_ticket*"`
+- Minimal smoke (`Live_provider_answers_in_an_isolated_temporary_repository`, 1 Ask turn in a temporary Git repo; supports `claudeCode`, `codex`, `gemini`, `all`):
+  `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_provider_answers_in_an_isolated_temporary_repository*"`
+- Ask every time approval prompt & Deny leaves file untouched (`Live_ask_every_time_prompts_and_deny_leaves_file_untouched`, 1 turn per provider; supports `claudeCode`, `codex`, `gemini`, `all`):
+  `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_ask_every_time_prompts_and_deny_leaves_file_untouched*"`
+- Claude Code D15 two-layer Git block (`Live_claude_d15_two_layer_blocks_forbidden_git_commands`, 1 turn; `KANBANSHIFT_LIVE=claudeCode` or `all`):
+  `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_claude_d15_two_layer_blocks_forbidden_git_commands*"`
+- M5 happy path `Backlog -> Done` (`Live_workflow_runs_tiny_ticket_from_backlog_to_done`, ~5 turns per CLI for `claudeCode` and `codex`, fake Jira, temp worktree, simple verification command, asserts Codex `sandboxStatus = ready` and zero agent commits/pushes):
+  `dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_workflow_runs_tiny_ticket_from_backlog_to_done*"`
 
 ## Gemini CLI (0.73.0)
 

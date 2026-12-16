@@ -1,20 +1,24 @@
 # PoC-Claude — Claude Code headless qua stdio
 
 > Phase 0 · 2026-12-14 · Claude Code **2.1.345** (offline, bản đóng gói trong desktop app) và **2.1.346** (online, bản cài chính thức `%USERPROFILE%\.local\bin\claude.exe`) · model online: **sonnet** (`claude-sonnet-5-5`) · .NET SDK **11.0.101** · Windows 11 x64
-> Harness: [`tools/poc/PoC.ClaudeCode`](../../tools/poc/PoC.ClaudeCode) · Kết quả máy đọc: [`claude-code/results.json`](claude-code/results.json) · Transcript đã redact: [`claude-code/transcripts/`](claude-code/transcripts)
+> The PoC harness was removed after the decision was locked; see git history.
 >
 > **Trạng thái: HOÀN THÀNH.** Kết luận: **D4 (C# spawn CLI qua stdio JSON) khả thi**, mọi capability Phase 1 cần đều có. Có 4 điều chỉnh bắt buộc cho SPEC (mục "Cập nhật SPEC" cuối file).
 
-## Cách chạy lại
+## Phương pháp & kiểm chứng lại
+
+Harness đã spawn `claude` với env dựng từ **allowlist**, gán vào **Windows Job Object** (`KILL_ON_JOB_CLOSE`), nói NDJSON qua stdin/stdout, ghi transcript có timestamp + redact. Chi phí quy đổi của toàn bộ lượt online (theo `total_cost_usd` do CLI báo, dùng subscription): ≈ **$0.27** (chưa tính 2 lượt thử auth precedence bằng shell).
+
+Kiểm chứng lại trực tiếp trên Claude Code thật hiện dùng bộ test opt-in trong [`tests/KanbanShift.Tests/LiveProviderTest.cs`](../../tests/KanbanShift.Tests/LiveProviderTest.cs) với `$env:KANBANSHIFT_LIVE = 'claudeCode'` (chi tiết tại [`docs/cli-compatibility.md`](../cli-compatibility.md)):
 
 ```powershell
-cd tools/poc/PoC.ClaudeCode
-dotnet run -c Release -- offline --claude claude --model sonnet --out ../../../docs/poc/claude-code
-dotnet run -c Release -- online  --claude claude --model sonnet --out ../../../docs/poc/claude-code
-dotnet run -c Release -- approval-allow --claude claude --model sonnet --out ../../../docs/poc/claude-code
+$env:KANBANSHIFT_LIVE = 'claudeCode'
+dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_provider_answers_in_an_isolated_temporary_repository*"
+dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_ask_every_time_prompts_and_deny_leaves_file_untouched*"
+dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_claude_d15_two_layer_blocks_forbidden_git_commands*"
+dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_workflow_runs_tiny_ticket_from_backlog_to_done*"
+Remove-Item Env:KANBANSHIFT_LIVE
 ```
-
-Harness spawn `claude` với env dựng từ **allowlist**, gán vào **Windows Job Object** (`KILL_ON_JOB_CLOSE`), nói NDJSON qua stdin/stdout, ghi transcript có timestamp + redact. Chi phí quy đổi của toàn bộ lượt online (theo `total_cost_usd` do CLI báo, dùng subscription): ≈ **$0.27** (chưa tính 2 lượt thử auth precedence bằng shell).
 
 ## Tóm tắt kết quả
 
@@ -52,7 +56,7 @@ Với OAuth hết hạn, `auth status` vẫn `loggedIn: true`; lượt gọi th�
 → Kiểm tra `apiKeySource` chỉ bắt được API key, **không** bắt được bearer token. **Chốt chặn duy nhất đáng tin là env allowlist** (F4). Kiểm tra `apiKeySource` giữ làm lớp phòng thủ thứ hai.
 
 ### F4 — Env cha chứa nhiều biến nhạy cảm
-Đo trên máy này: 39 biến `ANTHROPIC_*`/`CLAUDE*` (gồm `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_USER_EMAIL`, `CLAUDECODE`…; danh sách tên trong `results.json`).
+Đo trên máy này: 39 biến `ANTHROPIC_*`/`CLAUDE*` (gồm `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_USER_EMAIL`, `CLAUDECODE`…).
 → `CleanEnvironment`: allowlist (`SYSTEMROOT, SystemDrive, WINDIR, COMSPEC, PATHEXT, PATH, USERPROFILE, HOMEDRIVE, HOMEPATH, APPDATA, LOCALAPPDATA, PROGRAMDATA, ProgramFiles*, TEMP, TMP, USERNAME, USERDOMAIN, COMPUTERNAME, NUMBER_OF_PROCESSORS, PROCESSOR_ARCHITECTURE, OS`) + inject tường minh. Áp dụng cho agent, verification commands, hooks.
 
 ### F5 — `initialize` cho capability & model không tốn quota
