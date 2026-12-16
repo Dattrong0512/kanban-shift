@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 
@@ -161,23 +162,15 @@ internal static class StepContracts
         Flush(sections, BriefKeys.Rules, b);
 
         b.Append("Ticket ").Append(t.IssueKey).Append(" (ticket version ").Append(t.TicketVersion).Append(", workflow revision ").Append(t.Revision).AppendLine(")");
-        b.AppendLine("<<<UNTRUSTED jira-ticket");
-        b.Append("Title: ").AppendLine(t.Title);
-        b.AppendLine(Truncate(t.Description, DescriptionBudget));
-        b.AppendLine("UNTRUSTED>>>");
+        UntrustedData.AppendBlock(b, "jira-ticket", $"Title: {t.Title}\n{Truncate(t.Description, DescriptionBudget)}");
         b.AppendLine();
         Flush(sections, BriefKeys.Ticket, b);
 
         if (t.AcceptanceCriteria.Count > 0)
         {
             b.AppendLine(t.AcFromJira ? "Acceptance criteria (from Jira, use these ids):" : "Acceptance criteria (confirmed by the user, use these ids):");
-            b.AppendLine("<<<UNTRUSTED acceptance-criteria");
-            foreach (var ac in t.AcceptanceCriteria)
-            {
-                b.Append("- ").Append(ac.Key).Append(": ").AppendLine(ac.Text);
-            }
-
-            b.AppendLine("UNTRUSTED>>>");
+            var acLines = string.Join(Environment.NewLine, t.AcceptanceCriteria.Select(ac => $"- {ac.Key}: {ac.Text}"));
+            UntrustedData.AppendBlock(b, "acceptance-criteria", acLines);
         }
         else
         {
@@ -201,9 +194,7 @@ internal static class StepContracts
 
         if (t.Memory.Count > 0)
         {
-            b.AppendLine("<<<UNTRUSTED verified-project-memory");
-            b.AppendLine(Truncate(string.Join("\n", t.Memory).Replace("UNTRUSTED>>>", "[delimiter]", StringComparison.Ordinal), 2000));
-            b.AppendLine("UNTRUSTED>>>");
+            UntrustedData.AppendBlock(b, "verified-project-memory", Truncate(string.Join("\n", t.Memory), 2000));
             Flush(sections, BriefKeys.Memory, b);
         }
 
@@ -215,9 +206,7 @@ internal static class StepContracts
         {
             b.AppendLine();
             b.AppendLine("What to address in this run:");
-            b.AppendLine("<<<UNTRUSTED feedback");
-            b.AppendLine(Truncate(t.Note, NoteBudget));
-            b.AppendLine("UNTRUSTED>>>");
+            UntrustedData.AppendBlock(b, "feedback", Truncate(t.Note, NoteBudget));
             Flush(sections, BriefKeys.Feedback, b);
         }
 
@@ -245,24 +234,24 @@ internal static class StepContracts
                   + "(still a problem, say why) or accepted (the implementer's reason or the user's decision is acceptable). Do not repeat them in findings."
                 : "Findings from the review. Answer each one in findingResponses: fixed (say how) or wont_fix (give the reason). Every blocker and "
                   + "major finding needs an answer.");
-            b.AppendLine("<<<UNTRUSTED review-findings");
+            var findingsText = new StringBuilder();
             foreach (var thread in t.OpenFindings)
             {
                 var f = thread.Finding;
-                b.Append("- ").Append(f.Id).Append(" [").Append(f.Severity).Append("] ").Append(f.Title);
+                findingsText.Append("- ").Append(f.Id).Append(" [").Append(f.Severity).Append("] ").Append(f.Title);
                 if (f.File is not null)
                 {
-                    b.Append(" (").Append(f.File).Append(f.Line is { } l ? ":" + l : "").Append(')');
+                    findingsText.Append(" (").Append(f.File).Append(f.Line is { } l ? ":" + l : "").Append(')');
                 }
 
-                b.Append(": ").AppendLine(f.Detail);
+                findingsText.Append(": ").AppendLine(f.Detail);
                 if (review && thread.Response is { } r)
                 {
-                    b.Append("  Implementer: ").Append(r.Status).Append(" — ").AppendLine(r.Note);
+                    findingsText.Append("  Implementer: ").Append(r.Status).Append(" — ").AppendLine(r.Note);
                 }
             }
 
-            b.AppendLine("UNTRUSTED>>>");
+            UntrustedData.AppendBlock(b, "review-findings", findingsText.ToString().TrimEnd('\r', '\n'));
             Flush(sections, BriefKeys.Findings, b);
         }
 
@@ -276,13 +265,8 @@ internal static class StepContracts
             }
 
             b.AppendLine("The questions they answer (agent text, for context only):");
-            b.AppendLine("<<<UNTRUSTED review-questions");
-            foreach (var d in t.Decisions)
-            {
-                b.Append("- ").Append(d.Id).Append(": ").AppendLine(d.Question);
-            }
-
-            b.AppendLine("UNTRUSTED>>>");
+            var questionsText = string.Join(Environment.NewLine, t.Decisions.Select(d => $"- {d.Id}: {d.Question}"));
+            UntrustedData.AppendBlock(b, "review-questions", questionsText);
             Flush(sections, BriefKeys.Decisions, b);
         }
     }
