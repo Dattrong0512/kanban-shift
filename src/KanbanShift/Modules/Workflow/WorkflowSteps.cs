@@ -178,6 +178,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var review = step is Column.PlanReview or Column.CodeReview;
         var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
         var profile = review && row.Review_Provider is not null ? row.Review_Profile_Id : row.Code_Profile_Id;
+        if (await QuotaLimitAsync(provider, profile).ConfigureAwait(false) is { } limit)
+        {
+            await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited, limit)).ConfigureAwait(false);
+            return;
+        }
+
         var resume = await ResumableAsync(ticketId, step, revision, provider, profile, spec, sections).ConfigureAwait(false);
 
         string? fingerprint = null;
@@ -271,6 +277,39 @@ internal sealed partial class WorkflowEngine : IEventHandler
             id = runId,
             session = session.Id,
         }, tx))).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// D5: a subscription profile whose last reported quota is used up until a known reset time does not start another step.
+    /// The CLI is not spawned; the user retries after the reset. API key profiles and unknown reset times are not held back.
+    /// </summary>
+    private async Task<string?> QuotaLimitAsync(ProviderKind provider, string? profileId)
+    {
+        IReadOnlyList<ProviderStatusDto> all;
+        try
+        {
+            all = await providerRegistry.ListAsync().ConfigureAwait(false);
+        }
+        catch (ProviderException)
+        {
+            return null;
+        }
+
+        var status = all.FirstOrDefault(p => p.Kind == provider);
+        if (status?.Quota is not { Limited: true, ResetsAt: { } resetsAt } || resetsAt <= time.GetUtcNow().ToUnixTimeMilliseconds())
+        {
+            return null;
+        }
+
+        var profile = profileId is null ? status.Profiles.FirstOrDefault(p => p.IsDefault) : status.Profiles.FirstOrDefault(p => p.Id == profileId);
+        if (profile is null || profile.AuthMode != ProfileAuthMode.Subscription)
+        {
+            return null;
+        }
+
+        var at = DateTimeOffset.FromUnixTimeMilliseconds(resetsAt).ToLocalTime();
+        return $"The {status.DisplayName} usage limit is reached until {at:yyyy-MM-dd HH:mm}. The step did not start; retry it after the limit resets "
+               + "(it is not retried automatically).";
     }
 
     private sealed record ResumePlan(string SessionId, string Delta);

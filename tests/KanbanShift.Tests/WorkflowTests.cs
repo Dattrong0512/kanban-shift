@@ -536,6 +536,14 @@ public sealed class WorkflowTests
         Assert.Contains("retry", w.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
         await Task.Delay(1000);
         Assert.Equal("explain/blocked", State(await GetAsync(env)));
+
+        // The provider reported the limit with a reset time: Retry before it does not spawn the CLI again.
+        var spawns = env.Claude.Log().Count;
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        w = await WaitAsync(env, "explain/blocked");
+        Assert.Equal("rateLimited", w.GetProperty("reason").GetString());
+        Assert.Contains("did not start", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(spawns, env.Claude.Log().Count);
     }
 
     [Fact]

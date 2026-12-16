@@ -43,6 +43,7 @@ internal sealed partial class WorkflowEngine(
     KanbanShift.Modules.Automation.Contracts.IAutomation automation,
     KanbanShift.Modules.Memory.Contracts.IMemory memory,
     ISessions sessions,
+    IProviderRegistry providerRegistry,
     IWorkspaceLeases leases,
     VerificationCommands verification,
     ProcessLauncher launcher,
