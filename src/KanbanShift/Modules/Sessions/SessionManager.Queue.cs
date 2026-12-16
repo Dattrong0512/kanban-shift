@@ -1,0 +1,330 @@
+using System.Text.Json;
+using Dapper;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+
+namespace KanbanShift.Modules.Sessions;
+
+internal sealed partial class SessionManager
+{
+    // ================================================================ queue & launch
+
+    private async Task PumpQueueAsync()
+    {
+        if (_stopping)
+        {
+            return;
+        }
+
+        await _slotLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            while (!_stopping)
+            {
+                if (_live.Count >= options.MaxConcurrent)
+                {
+                    await MarkAllQueuedAsync(SessionQueueCodes.ConcurrencyLimit).ConfigureAwait(false);
+                    return;
+                }
+
+                List<SessionRow> queued;
+                await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
+                {
+                    queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
+                        $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' ORDER BY queued_at, id LIMIT 50")).ConfigureAwait(false)];
+                }
+
+                if (queued.Count == 0)
+                {
+                    return;
+                }
+
+                // FIFO, except that a session whose subscription provider is already at its limit waits without blocking the others.
+                var statuses = await providers.ListAsync().ConfigureAwait(false);
+                SessionRow? next = null;
+                var subscription = false;
+                foreach (var candidate in queued)
+                {
+                    var kind = KindOf(candidate.Provider_Kind);
+                    var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
+                    if (isSubscription && _live.Values.Count(l => !l.Finished && l.Kind == kind && l.Subscription) >= options.MaxPerSubscriptionProvider)
+                    {
+                        await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    // D17: a session that may write needs its workspace's writer lease; while another writer
+                    // (session or verification run) holds it, this one waits without blocking the others.
+                    if (candidate.Mode == "write"
+                        && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
+                    {
+                        await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    next = candidate;
+                    subscription = isSubscription;
+                    break;
+                }
+
+                if (next is null)
+                {
+                    return;
+                }
+
+                var gate = Gate(next.Id);
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    var row = await ReadRowAsync(next.Id, default).ConfigureAwait(false);
+                    if (row is null || row.Status != "queued")
+                    {
+                        await leases.ReleaseAsync(next.Id).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    var mode = ModeOf(row.Mode);
+                    var approvalMode = mode == AgentMode.Write ? ApprovalPreferences.ModeOf(row.Approval_Mode) : ApprovalMode.ReadOnly;
+                    var live = new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity)
+                    {
+                        Seq = row.Last_Seq,
+                        BaseSeq = row.Last_Seq,
+                        Subscription = subscription,
+                        Workspace = row.Workspace_Path,
+                        Mode = mode,
+                        ApprovalMode = approvalMode,
+                    };
+                    _live[row.Id] = live;
+                    await SetLiveStatusAsync(live, SessionStatus.Starting, null, null, default).ConfigureAwait(false);
+                    _ = Task.Run(() => LaunchAsync(live, row));
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidOperationException)
+        {
+            log.LogError(ex, "Could not start queued sessions.");
+        }
+        finally
+        {
+            _slotLock.Release();
+        }
+    }
+
+    private async Task LaunchAsync(Live live, SessionRow row)
+    {
+        var ct = live.Life.Token;
+        IAgentSession? agent = null;
+        try
+        {
+            var profile = await providers.ResolveAsync(live.Kind, row.Profile_Id, ct).ConfigureAwait(false);
+            var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId);
+            var mode = ModeOf(row.Mode);
+            var effectiveApproval = mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
+            var spec = new AgentSessionSpec(live.Id, row.Workspace_Path, mode, profile, row.Model ?? profile.Model, row.System_Prompt,
+                row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval);
+            agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is AgentStartException or ProviderException or OperationCanceledException or IOException
+                                       or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            var (code, message) = ex switch
+            {
+                AgentStartException a => (a.Code, a.Message),
+                ProviderException p => (p.Code, p.Message),
+                OperationCanceledException => (live.StopCode ?? "cancelled", "The session was stopped before it started."),
+                _ => ("start_failed", "The agent could not start: " + redactor.Redact(ex.Message)),
+            };
+            var status = ex is OperationCanceledException ? live.StopStatus ?? SessionStatus.Cancelled : SessionStatus.Failed;
+            await FinishAsync(live, status, code, message).ConfigureAwait(false);
+            return;
+        }
+
+        var gate = Gate(live.Id);
+        await gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            live.Agent = agent;
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                "UPDATE agent_sessions SET cli_session_id = COALESCE(@cli, cli_session_id), started_at = @now, ended_at = NULL WHERE id = @id", new
+                {
+                    id = live.Id,
+                    cli = agent.CliSessionId,
+                    now = Now(),
+                }, tx)), CancellationToken.None).ConfigureAwait(false);
+            _ = Task.Run(() => PumpEventsAsync(live, agent));
+            _ = Task.Run(() => FlushLoopAsync(live));
+            if (live.StopStatus is not null)
+            {
+                _ = Task.Run(() => DisposeAgentAsync(live));
+                return;
+            }
+
+            await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, CancellationToken.None).ConfigureAwait(false);
+            await ApplyPendingApprovalModeAsync(live, CancellationToken.None).ConfigureAwait(false);
+            await DispatchNextAsync(live, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task PumpEventsAsync(Live live, IAgentSession agent)
+    {
+        int? exitCode = null;
+        try
+        {
+            await foreach (var e in agent.Events.ReadAllAsync().ConfigureAwait(false))
+            {
+                if (e.Kind == AgentEventKind.Exited)
+                {
+                    exitCode = e.ExitCode;
+                    continue;
+                }
+
+                var gate = Gate(live.Id);
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    await HandleEventAsync(live, e).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is SqliteException or AgentStartException or JsonException or InvalidOperationException)
+                {
+                    log.LogError(ex, "Session {Session}: failed to process a {Kind} event.", live.Id, e.Kind);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+        }
+        finally
+        {
+            SessionStatus status;
+            string? code;
+            string? detail;
+            if (live.StopStatus is { } stop)
+            {
+                (status, code, detail) = (stop, live.StopCode, live.StopDetail);
+            }
+            else if (live.TurnActive || live.Status == SessionStatus.AwaitingApproval)
+            {
+                (status, code, detail) = (SessionStatus.Failed, "process_exited", $"The agent process exited unexpectedly (exit code {exitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}).");
+            }
+            else
+            {
+                (status, code, detail) = (SessionStatus.Completed, null, null);
+            }
+
+            await FinishAsync(live, status, code, detail).ConfigureAwait(false);
+            await agent.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task FlushLoopAsync(Live live)
+    {
+        using var timer = new PeriodicTimer(options.FlushInterval, time);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(live.Life.Token).ConfigureAwait(false))
+            {
+                var gate = Gate(live.Id);
+                await gate.WaitAsync(live.Life.Token).ConfigureAwait(false);
+                try
+                {
+                    await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Session finished.
+        }
+    }
+
+    private async Task FinishAsync(Live live, SessionStatus status, string? code, string? detail)
+    {
+        var gate = Gate(live.Id);
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (live.Finished)
+            {
+                return;
+            }
+
+            live.Finished = true;
+            live.IdleTimer?.Dispose();
+            await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                "UPDATE approval_requests SET status = 'expired', resolved_at = @now WHERE session_id = @id AND status = 'pending'", new
+                {
+                    id = live.Id,
+                    now = Now(),
+                }, tx))).ConfigureAwait(false);
+            await SetLiveStatusAsync(live, status, code, detail is null ? null : redactor.Redact(detail), default, ended: true).ConfigureAwait(false);
+            mcp.Revoke(live.Id);
+            _live.TryRemove(live.Id, out _);
+            await live.Life.CancelAsync().ConfigureAwait(false);
+        }
+        catch (SqliteException ex)
+        {
+            log.LogError(ex, "Session {Session}: could not record the end of the session.", live.Id);
+            _live.TryRemove(live.Id, out _);
+        }
+        finally
+        {
+            live.Done.TrySetResult();
+            gate.Release();
+        }
+
+        try
+        {
+            await leases.ReleaseAsync(live.Id).ConfigureAwait(false);
+        }
+        catch (SqliteException ex)
+        {
+            log.LogError(ex, "Session {Session}: could not release its workspace lease.", live.Id);
+        }
+
+        await PumpQueueAsync().ConfigureAwait(false);
+    }
+
+    private async Task DisposeAgentAsync(Live live)
+    {
+        await live.Life.CancelAsync().ConfigureAwait(false);
+        if (live.Agent is { } agent)
+        {
+            try
+            {
+                await agent.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+            {
+                log.LogDebug("Session {Session}: agent dispose: {Type}", live.Id, ex.GetType().Name);
+            }
+        }
+    }
+
+    private static async Task WaitFinishedAsync(Live live, CancellationToken ct)
+    {
+        try
+        {
+            await live.Done.Task.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // The caller reports the session as it is; the restart recovery marks it interrupted later.
+        }
+    }
+}
