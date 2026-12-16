@@ -78,6 +78,12 @@ public interface ITickets
     Task<bool> RemoveAsync(string ticketId, CancellationToken ct = default);
 }
 
+/// <summary>D21: modules that own active execution or watchers for a ticket retire them when the ticket is removed.</summary>
+public interface ITicketRemovalHook
+{
+    Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default);
+}
+
 public static class TicketEvents
 {
     public const string Imported = "TicketImported";

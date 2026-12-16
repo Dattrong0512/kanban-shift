@@ -479,6 +479,90 @@ public sealed class CodexReviewWorkflowTests
         Assert.Equal("done/idle", State(await GetAsync(env, ticket: 1)));
     }
 
+    [Fact]
+    public async Task F07_Removing_local_branch_ticket_stops_execution_and_releases_repository_lock()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 2, description: WithAc);
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                delayMs = 30_000,
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            });
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        });
+
+        // Wait until the step run is linked to an active session.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        string? sessionId = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            var wf = await GetAsync(env, ticket: 0);
+            var steps = wf.GetProperty("steps").EnumerateArray().ToList();
+            if (steps.Count > 0 && steps[0].GetProperty("sessionId").ValueKind == JsonValueKind.String)
+            {
+                sessionId = steps[0].GetProperty("sessionId").GetString();
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.NotNull(sessionId);
+
+        // Ticket 1 cannot use Local Branch while ticket 0 is active.
+        var busy = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("local_branch_busy", busy.GetProperty("code").GetString());
+
+        // Remove ticket 0: active session and step must stop, and the Local Branch lock must be released immediately.
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/tickets/{env.Tickets[0]}", expected: HttpStatusCode.NoContent);
+
+        var sessionDetail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{sessionId}");
+        Assert.Equal("cancelled", sessionDetail.GetProperty("session").GetProperty("status").GetString());
+
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await using (var c = await db.OpenReadAsync())
+        {
+            var runningSteps = await c.ExecuteScalarAsync<long>(
+                "SELECT COUNT(*) FROM step_runs WHERE ticket_id = @ticketId AND status = 'running'", new
+                {
+                    ticketId = env.Tickets[0],
+                });
+            Assert.Equal(0, runningSteps);
+        }
+
+        var watcher = env.Ctx.F.App.Services.GetRequiredService<ManualChangeWatcher>();
+        Assert.False(watcher.IsWatching(env.Tickets[0]));
+
+        // Ticket 1 can now start in Local Branch mode cleanly without local_branch_busy.
+        var started1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        });
+        Assert.Equal("explain/running", State(started1));
+        Assert.Equal("localBranch", started1.GetProperty("workspaceMode").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/cancel");
+    }
+
     private static async Task WaitForDeliveryStatusAsync(SessionsTests.Env env, string ticketId, string expected)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);

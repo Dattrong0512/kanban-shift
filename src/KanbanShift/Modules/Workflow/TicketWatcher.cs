@@ -28,7 +28,7 @@ internal sealed class WatchStatus
 }
 
 internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, ITickets tickets, IProjectsFacade projects, WorkflowEngine engine,
-    ISessions sessions, IWorkspaceLeases leases, TimeProvider clock, ILogger<TicketWatcher> logger) : BackgroundService, IEventHandler
+    ISessions sessions, IWorkspaceLeases leases, TimeProvider clock, ILogger<TicketWatcher> logger) : BackgroundService, IEventHandler, ITicketRemovalHook
 {
     private const string ReconnectRequiredOutcome = "Reconnect required";
 
@@ -205,10 +205,23 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
         }
     }
 
-    public bool CanHandle(string eventType) => eventType == IssueTrackingEvents.ConnectionChanged;
+    public bool CanHandle(string eventType) => eventType is IssueTrackingEvents.ConnectionChanged or TicketEvents.Removed;
+
+    public Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default) =>
+        SaveAsync(ticketId, new WatchRequest("disabled", 5, 3), ct);
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
+        if (envelope.Type == TicketEvents.Removed)
+        {
+            if (envelope.TicketId is { } ticketId)
+            {
+                await OnTicketRemovedAsync(ticketId, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
         if (envelope.Payload.ValueKind != JsonValueKind.Object
             || !envelope.Payload.TryGetProperty("status", out var status)
             || status.ValueKind != JsonValueKind.String

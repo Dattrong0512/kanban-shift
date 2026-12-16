@@ -31,6 +31,11 @@ internal sealed partial class WorkflowEngine
     public async Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default)
     {
         var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        if (row?.Reason == "ticketRemoved")
+        {
+            return null;
+        }
+
         if (row is null)
         {
             var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
@@ -160,7 +165,7 @@ internal sealed partial class WorkflowEngine
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
                 w.updated_at, w.delivery, w.waiting, w.waiting_detail
-            FROM ticket_workflow w WHERE w.project_id = @projectId
+            FROM ticket_workflow w WHERE w.project_id = @projectId AND COALESCE(w.reason, '') <> 'ticketRemoved'
             """, new
             {
                 projectId,

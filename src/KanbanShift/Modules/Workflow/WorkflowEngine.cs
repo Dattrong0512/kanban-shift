@@ -52,7 +52,7 @@ internal sealed partial class WorkflowEngine(
     SecretRedactor redactor,
     WorkflowOptions options,
     TimeProvider time,
-    ILogger<WorkflowEngine> log) : IWorkflow, IHostedService, IDisposable
+    ILogger<WorkflowEngine> log) : IWorkflow, ITicketRemovalHook, IHostedService, IDisposable
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
     private readonly ConcurrentBag<Task> _background = [];
@@ -200,7 +200,8 @@ internal sealed partial class WorkflowEngine(
         WorkspaceResult workspace;
         try
         {
-            if (request.WorkspaceMode == WorkspaceMode.LocalBranch && await LocalBranchHolderAsync(project.Id, ticketId, ct).ConfigureAwait(false) is { } holder)
+            if (request.WorkspaceMode == WorkspaceMode.LocalBranch
+                && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: true, ct).ConfigureAwait(false) is { } holder)
             {
                 var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
                 throw new WorkflowException("local_branch_busy",
@@ -284,7 +285,8 @@ internal sealed partial class WorkflowEngine(
             problems.Add("This ticket already has a worktree. Tick \"Reuse\" to continue in it.");
         }
 
-        if (request.WorkspaceMode == WorkspaceMode.LocalBranch && await LocalBranchHolderAsync(project.Id, ticketId, ct).ConfigureAwait(false) is { } holder)
+        if (request.WorkspaceMode == WorkspaceMode.LocalBranch
+            && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: false, ct).ConfigureAwait(false) is { } holder)
         {
             var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
             problems.Add($"{key} is already working on a Local Branch in this repository. Use a worktree, or finish that ticket first.");
@@ -297,19 +299,112 @@ internal sealed partial class WorkflowEngine(
     }
 
     /// <summary>The ticket that holds the repository's Local Branch (started, not yet Done or back in Backlog), if any.</summary>
-    private async Task<string?> LocalBranchHolderAsync(string projectId, string ticketId, CancellationToken ct)
+    private async Task<string?> LocalBranchHolderAsync(string projectId, string ticketId, bool repoLockHeld, CancellationToken ct)
     {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        return await c.QueryFirstOrDefaultAsync<string?>(new CommandDefinition(
-            """
-            SELECT ticket_id FROM ticket_workflow
-            WHERE project_id = @projectId AND ticket_id != @ticketId AND workspace_mode = 'localBranch' AND col NOT IN ('backlog', 'done')
-            ORDER BY started_at LIMIT 1
-            """, new
+        List<string> candidates;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            candidates = [.. await c.QueryAsync<string>(new CommandDefinition(
+                """
+                SELECT ticket_id FROM ticket_workflow
+                WHERE project_id = @projectId AND ticket_id != @ticketId AND workspace_mode = 'localBranch' AND col NOT IN ('backlog', 'done')
+                ORDER BY started_at
+                """, new
+                {
+                    projectId,
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (await tickets.GetAsync(candidate, ct).ConfigureAwait(false) is not null)
             {
-                projectId,
-                ticketId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
+                return candidate;
+            }
+
+            await RetireTicketAsync(candidate, repoLockHeld, ct).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    public Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default) =>
+        RetireTicketAsync(ticketId, repoLockHeld: false, ct);
+
+    /// <summary>Stops any active execution for a removed ticket and retires its workflow row so locks are released.</summary>
+    internal async Task RetireTicketAsync(string ticketId, bool repoLockHeld = false, CancellationToken ct = default)
+    {
+        var initial = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        var repoLock = !repoLockHeld && initial?.Workspace_Mode == "localBranch"
+            ? _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1))
+            : null;
+        if (repoLock is not null)
+        {
+            await repoLock.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        try
+        {
+            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                CancelVerification(ticketId);
+                var now = Now();
+                await db.WriteAsync(async (c, tx) =>
+                {
+                    var row = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition(
+                        $"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId", new
+                        {
+                            ticketId,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    if (row is null)
+                    {
+                        return;
+                    }
+
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE step_runs SET status = 'cancelled', outcome_code = 'ticketRemoved', ended_at = @now
+                        WHERE ticket_id = @ticketId AND status = 'running'
+                        """, new
+                        {
+                            ticketId,
+                            now,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE test_results SET status = 'aborted', detail = 'The ticket was removed.', ended_at = @now
+                        WHERE ticket_id = @ticketId AND status = 'running'
+                        """, new
+                        {
+                            ticketId,
+                            now,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE ticket_workflow SET col = 'backlog', substate = 'idle', reason = 'ticketRemoved', detail = NULL,
+                            pending_ticket_version = NULL, auto_version = NULL, waiting = NULL, waiting_detail = NULL, delivery = NULL,
+                            updated_at = @now
+                        WHERE ticket_id = @ticketId
+                        """, new
+                        {
+                            ticketId,
+                            now,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
+                await EndStepSessionsAsync(ticketId, endNonStepSessions: true).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        finally
+        {
+            repoLock?.Release();
+        }
     }
 
     public async Task<WorkflowDto> ConfirmAcAsync(string ticketId, IReadOnlyList<string> items, CancellationToken ct = default)

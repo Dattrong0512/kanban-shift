@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Dapper;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -15,7 +16,7 @@ namespace KanbanShift.Modules.Workflow;
 /// belong to the running step.
 /// </summary>
 internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engine, ILogger<ManualChangeWatcher> log)
-    : IHostedService, IEventHandler, IDisposable
+    : IHostedService, IEventHandler, ITicketRemovalHook, IDisposable
 {
     internal static TimeSpan Debounce { get; set; } = TimeSpan.FromSeconds(1.5);
 
@@ -130,12 +131,28 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         }
     }
 
-    public bool CanHandle(string eventType) => eventType == WorkflowEvents.Changed;
+    public bool CanHandle(string eventType) => eventType is WorkflowEvents.Changed or TicketEvents.Removed;
+
+    internal bool IsWatching(string ticketId) => _watches.ContainsKey(ticketId) || _refWatches.ContainsKey(ticketId);
+
+    public Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default)
+    {
+        Stop(ticketId);
+        StopRefs(ticketId);
+        return Task.CompletedTask;
+    }
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
         if (envelope.TicketId is not { } ticketId)
         {
+            return;
+        }
+
+        if (envelope.Type == TicketEvents.Removed)
+        {
+            Stop(ticketId);
+            StopRefs(ticketId);
             return;
         }
 
