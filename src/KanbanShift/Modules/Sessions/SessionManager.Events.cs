@@ -348,7 +348,7 @@ internal sealed partial class SessionManager
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
             live.StopDetail = StopDetailFor(live.Kind, "auth_expired");
-            _ = Task.Run(() => DisposeAgentAsync(live));
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
             return;
         }
 
@@ -359,7 +359,7 @@ internal sealed partial class SessionManager
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = e.Code;
             live.StopDetail = StopDetailFor(live.Kind, e.Code);
-            _ = Task.Run(() => DisposeAgentAsync(live));
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
             return;
         }
 
@@ -434,6 +434,28 @@ internal sealed partial class SessionManager
         }
 
         live.IdleTimer?.Dispose();
+        live.TurnActive = true;
+        await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
+        try
+        {
+            await agent.SendAsync(next.Content, ct).ConfigureAwait(false);
+        }
+        catch (AgentStartException ex)
+        {
+            live.TurnActive = false;
+            var detail = redactor.Redact(ex.Message);
+            await EmitAsync(live, "error", new
+            {
+                code = ex.Code,
+                message = detail,
+            }, persist: true, ct).ConfigureAwait(false);
+            live.StopStatus = SessionStatus.Failed;
+            live.StopCode = ex.Code;
+            live.StopDetail = detail;
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
+            return;
+        }
+
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "UPDATE session_messages SET status = 'complete', completed_at = @now WHERE id = @id", new
             {
@@ -444,21 +466,6 @@ internal sealed partial class SessionManager
         {
             messageId = next.Id,
         }, persist: false, ct).ConfigureAwait(false);
-        live.TurnActive = true;
-        await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
-        try
-        {
-            await agent.SendAsync(next.Content, ct).ConfigureAwait(false);
-        }
-        catch (AgentStartException ex)
-        {
-            live.TurnActive = false;
-            await EmitAsync(live, "error", new
-            {
-                code = ex.Code,
-                message = ex.Message,
-            }, persist: true, ct).ConfigureAwait(false);
-        }
     }
 
     private void ArmIdleTimer(Live live)
@@ -497,6 +504,15 @@ internal sealed partial class SessionManager
         if (running && delivery == MessageDelivery.Steer && agent!.Capabilities.LiveSteering == SteeringMode.Inject
             && live.Status == SessionStatus.Running)
         {
+            try
+            {
+                await agent.SteerAsync(text, ct).ConfigureAwait(false);
+            }
+            catch (AgentStartException ex)
+            {
+                throw new SessionException(ex.Code, ex.Message);
+            }
+
             var id = Ulid.NewUlid(time.GetUtcNow());
             await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, id, live.Id, live.Seq + 1, "user", text, "complete", Now(), ct), ct)
                 .ConfigureAwait(false);
@@ -507,15 +523,6 @@ internal sealed partial class SessionManager
                 status = "complete",
                 steered = true,
             }, persist: false, ct).ConfigureAwait(false);
-            try
-            {
-                await agent.SteerAsync(text, ct).ConfigureAwait(false);
-            }
-            catch (AgentStartException ex)
-            {
-                throw new SessionException(ex.Code, ex.Message);
-            }
-
             return;
         }
 
