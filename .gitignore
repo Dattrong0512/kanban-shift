@@ -59,6 +59,7 @@ id_ecdsa*
 
 # --- build output / generated binaries (D31: never commit) ---
 **/bin/
+!packaging/npm/bin/
 **/obj/
 **/node_modules/
 /dist/

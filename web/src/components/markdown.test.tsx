@@ -35,4 +35,27 @@ describe('Markdown', () => {
     expect(screen.getByRole('table')).toHaveTextContent('AC-1')
     expect(screen.getByRole('checkbox')).toBeChecked()
   })
+
+  it('strips ANSI CSI and OSC escape sequences while keeping XSS sanitization intact', () => {
+    const { container } = render(
+      <Markdown
+        text={[
+          '\u001b[31mRED_ALERT\u001b[0m and \u001b[1;32mGREEN_OK\u001b[0m',
+          '\u001b]8;;https://example.com\u0007OSC_LABEL\u001b]8;;\u0007',
+          '```txt\n\u001b[33mWARN\u001b[0m\n```',
+          '<scr\u001b[31mipt>alert(1)</script>',
+          '[xss](java\u001b[31mscript:alert(1))',
+        ].join('\n\n')}
+      />,
+    )
+
+    expect(container.textContent).toContain('RED_ALERT and GREEN_OK')
+    expect(container.textContent).toContain('OSC_LABEL')
+    expect(container.textContent).toContain('WARN')
+    expect(container.textContent).not.toContain('\u001b')
+    expect(container.textContent).not.toContain('[31m')
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.innerHTML).not.toContain('javascript:')
+    expect(screen.getByText('xss').closest('a')?.getAttribute('href') ?? '').toBe('')
+  })
 })

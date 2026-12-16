@@ -70,7 +70,11 @@ Trên site thử nghiệm không có field "Acceptance Criteria". View `evidence
 - DCR cho phép KanbanShift **không cần client_id đăng ký sẵn**. Mỗi máy tự đăng ký client (`client_name = "KanbanShift"`). Cần lưu kết quả DCR (client_id) cùng token trong Credential Manager để tránh đăng ký lại mỗi lần.
 - Redirect loopback `http://127.0.0.1:<port ngẫu nhiên>/oauth/callback` chạy được. Trang callback phải đóng listener ngay sau khi nhận `code` và kiểm tra `state`/`iss`.
 - Scope chi tiết theo product (`read:jira:agent-interface`, `search:jira:agent-interface`, …). Phase 1 xin bộ read tối thiểu như PoC. Write scope xin bổ sung khi bật Jira write.
-- **Chưa kiểm chứng**: refresh token khi access token hết hạn (đã xin `offline_access`; SDK có xử lý refresh) và luồng API token (Basic). Cả hai được ghi thành việc theo dõi ở M-Jira.
+- **Làm mới token & lỗi xác thực (đã hoàn thiện ở `feature/jira-mcp-hardening`):**
+  - `ModelContextProtocol.Core` (`ClientOAuthProvider`) thực hiện refresh tự động qua `refresh_token` (khi token hết hạn cục bộ hoặc gặp HTTP `401` kèm `WWW-Authenticate`), lưu bộ token mới (kèm DCR `client_id`) vào Windows Credential Manager qua `CredentialTokenCache` (đăng ký mọi token vào `SecretRedactor`), rồi thử lại request lỗi **đúng 1 lần**.
+  - Callback tương tác của `JiraGateway.ConnectAsync` được giới hạn trong thời gian sign-in ban đầu để lỗi refresh về sau không bao giờ mở lại trình duyệt hay đụng `LoopbackAuthorization` đã đóng.
+  - Khi refresh thất bại (`400 invalid_grant`, `401`, thu hồi token) hoặc API token (Basic) hết hiệu lực (`401`/`403`): trạng thái kết nối chuyển sang `ReconnectRequired` (lưu bền vững, phát `JiraConnectionChanged`, hiện icon + chữ **"Reconnect required"** trong UI và Watcher), các lệnh tiếp theo fail-fast (không lặp vô hạn, không log token) cho tới khi người dùng kết nối lại hoặc bấm **Test connection**. Lỗi tạm thời `429`/`5xx` ở token endpoint không đánh dấu `ReconnectRequired`.
+  - Đã kiểm chứng tự động bằng `JiraAuthHardeningTest` trên `FakeAtlassianMcp` (import, refresh, Ticket Watcher, cold start, refresh failure, Basic 401/403).
 
 ### F7 — Prompt injection
 Nội dung description/comment là văn bản do người dùng Jira viết và được trả nguyên trạng (markdown). Điều này khớp với ràng buộc "Không coi Jira ticket, MCP output … là trusted instructions": khi đưa vào prompt, phải bọc trong khối dữ liệu có nhãn và không cho phép nó kích hoạt tool ghi.
@@ -88,4 +92,40 @@ Nội dung description/comment là văn bản do người dùng Jira viết và 
 
 ## Rủi ro mới
 
-- **R15 — Bề mặt tool Atlassian thay đổi phía server.** Danh sách tool và catalog operation do Atlassian kiểm soát (protocol `2026-07-28`, tool đang có nhãn "Beta"). Giảm thiểu: contract test so sánh `tools/list` + input schema với snapshot `tools.json`. Tool mới **mặc định bị chặn** ở Proxy.
+- **R15 — Bề mặt tool Atlassian thay đổi phía server.** Danh sách tool và catalog operation do Atlassian kiểm soát (protocol `2026-07-28`, tool đang có nhãn "Beta"). Giảm thiểu: contract test `AtlassianContractTest` so sánh allowlist của Proxy (`AgentToolPolicy`) và `JiraGateway` với snapshot `tools.json` (offline trong CI) và so `tools/list` + input schema thực tế khi bật `KANBANSHIFT_LIVE_JIRA=1` (opt-in ngoài CI). Tool mới hoặc chưa duyệt **mặc định bị chặn** ở cả Proxy lẫn Gateway; `executeWrite` và `executeDestructive` không bao giờ lộ ra.
+
+## Làm mới snapshot `tools.json` an toàn (R15)
+
+Chỉ lưu **tên tool, annotation (`readOnlyHint`/`destructiveHint`) và `inputSchema`** vào `docs/poc/atlassian-mcp/tools.json`. **Tuyệt đối không** đưa dữ liệu tenant (URL site, `cloudId`, key/nội dung issue, email, token, `Mcp-Session-Id`) vào repo.
+
+1. **Kiểm tra drift bằng live contract test (opt-in, luôn skip trong CI):**
+   ```powershell
+   # Cách 1: dùng phiên OAuth đã đăng nhập sẵn trong KanbanShift (Windows Credential Manager)
+   $env:KANBANSHIFT_LIVE_JIRA = "1"
+   dotnet test --solution kanban-shift.slnx -c Release -- --filter-class "KanbanShift.Tests.AtlassianContractTest"
+
+   # Cách 2: dùng API token của một Jira Cloud demo site (không dùng dữ liệu thật)
+   $env:KANBANSHIFT_LIVE_JIRA = "1"
+   $env:KANBANSHIFT_LIVE_JIRA_EMAIL = "demo@example.com"
+   $env:KANBANSHIFT_LIVE_JIRA_API_TOKEN = "<api-token>"
+   dotnet test --solution kanban-shift.slnx -c Release -- --filter-class "KanbanShift.Tests.AtlassianContractTest"
+   ```
+   Nếu có thay đổi về danh sách tool, cờ `readOnlyHint`/`destructiveHint` hoặc `inputSchema` của các tool KanbanShift đang dùng, test sẽ in diff rõ ràng theo đường dẫn trường.
+
+2. **Cập nhật snapshot `tools.json` khi thay đổi là hợp lệ:**
+   ```powershell
+   Push-Location tools/poc/PoC.AtlassianMcp
+   dotnet run -c Release -- login                              # đăng nhập tài khoản demo, token lưu DPAPI ngoài repo
+   dotnet run -c Release -- tools --out ../../../docs/poc/atlassian-mcp
+   dotnet run -c Release -- logout                             # xóa token cache PoC ngay sau khi xong
+   Pop-Location
+   ```
+   Chỉ chạy lệnh `tools` (chỉ gọi `tools/list`), **không** chạy `call` vào thư mục `docs/`.
+
+3. **Kiểm tra vệ sinh dữ liệu & contract trước khi commit:**
+   - Rà `git diff docs/poc/atlassian-mcp/tools.json`: xác nhận chỉ có metadata tool (`name`, `title`, `description`, `readOnlyHint`, `destructiveHint`, `inputSchema`, `server`, `protocol`, `scopes_requested`, `rate_limit_headers_seen`) và **không có** site URL, `cloudId`, email, issue key, token hay `Mcp-Session-Id`.
+   - Nếu tool mới xuất hiện, nó mặc định vẫn bị chặn — chỉ thêm vào `AgentToolPolicy` / `JiraGateway.AllowedTools` sau khi rà soát read-only.
+   - Chạy lại offline contract test:
+     ```powershell
+     dotnet test --solution kanban-shift.slnx -c Release -- --filter-class "KanbanShift.Tests.AtlassianContractTest"
+     ```

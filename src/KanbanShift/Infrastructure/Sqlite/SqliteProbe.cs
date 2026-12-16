@@ -20,7 +20,7 @@ public static class SqliteProbe
             try
             {
                 using var fts = c.CreateCommand();
-                fts.CommandText = "CREATE VIRTUAL TABLE probe USING fts5(body); INSERT INTO probe(body) VALUES ('đăng nhập'); SELECT count(*) FROM probe WHERE probe MATCH 'nhập'";
+                fts.CommandText = "CREATE VIRTUAL TABLE probe USING fts5(body); INSERT INTO probe(body) VALUES ('kanban shift'); SELECT count(*) FROM probe WHERE probe MATCH 'shift'";
                 fts5 = Convert.ToInt64(fts.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 1;
             }
             catch (SqliteException)

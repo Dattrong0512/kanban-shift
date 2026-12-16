@@ -30,6 +30,15 @@ const TONES: Record<number, string> = {
 // eslint-disable-next-line no-control-regex
 const ESCAPES = /\u001b\[([0-9;?]*)([A-Za-z])|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g
 
+// Broad ANSI strip pattern for prose/Markdown: CSI, OSC, charset and 2-byte ESC sequences.
+// eslint-disable-next-line no-control-regex
+const ANSI_STRIP = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\([A-Za-z0-9]|\u001b[@-Z\\-_]/g
+
+/** Strips terminal ANSI escape sequences while preserving surrounding text and Markdown. */
+export function stripAnsi(input: string): string {
+  return input.replace(ANSI_STRIP, '')
+}
+
 /** Test/tool output → styled spans. Only SGR colour/bold is kept; carriage-return progress lines keep their last state. */
 export function parseAnsi(input: string): AnsiSpan[] {
   const text = input

@@ -3,7 +3,7 @@
 > Phase 0 · 2026-12-14 · Codex CLI **0.175.0** (gọi thẳng `codex.exe` native trong gói npm `@openai/codex-win32-x64`) · model online **`gpt-6.2-sol`**, effort `low` · tài khoản ChatGPT · .NET SDK 11.0.101 · Windows 11 x64
 > Harness: [`tools/poc/PoC.Codex`](../../tools/poc/PoC.Codex) (dùng chung JobObject/CleanEnvironment/Redactor với PoC-Claude) · Kết quả: [`codex/results.json`](codex/results.json) · Transcript đã redact: [`codex/transcripts/`](codex/transcripts)
 >
-> **Trạng thái: HOÀN THÀNH (có 1 việc phụ chờ người dùng — xem cuối file).** Kết luận: **D4 khả thi với Codex**, giao thức còn giàu hơn Claude Code (steering thật). Nhưng **bắt buộc chạy Codex trong `CODEX_HOME` riêng của KanbanShift** — home mặc định của người dùng làm rò cấu hình, hooks, skills, MCP và (trên máy này) làm hỏng sandbox.
+> **Trạng thái: HOÀN THÀNH (đã xác nhận end-to-end trong `CODEX_HOME` riêng ngày 2026-12-16).** Kết luận: **D4 khả thi với Codex**, giao thức còn giàu hơn Claude Code (steering thật). Nhưng **bắt buộc chạy Codex trong `CODEX_HOME` riêng của KanbanShift** — home mặc định của người dùng làm rò cấu hình, hooks, skills, MCP và (trên máy này) làm hỏng sandbox.
 
 ## Cách chạy lại
 
@@ -13,6 +13,7 @@ $codex = "<path>\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex
 dotnet run -c Release -- offline      --codex $codex --out ../../../docs/poc/codex
 dotnet run -c Release -- sandbox-exec --codex $codex --out ../../../docs/poc/codex
 dotnet run -c Release -- online       --codex $codex --model gpt-6.2-sol --effort low --out ../../../docs/poc/codex
+dotnet run -c Release -- isolated-e2e --codex $codex --codex-home "$env:LOCALAPPDATA\KanbanShift\providers\codex" --model gpt-6.2-sol --effort low --out "$env:TEMP\ks-poc-codex-isolated"
 ```
 
 Schema giao thức sinh từ chính CLI (nguồn sự thật cho adapter và contract tests): `codex app-server generate-json-schema --out <dir>` (~4.7 MB, 110 client requests, 10 server requests, ~90 notifications).
@@ -106,6 +107,21 @@ Home riêng **chưa** khai báo `[windows] sandbox` → `readiness = notConfigur
 4. **D14:** MCP proxy của Codex khai báo trong `config.toml` của home riêng (không có "strict mode" ở home mặc định).
 5. **D15:** approval qua `item/*/requestApproval`; ánh xạ quyết định như F8.
 
-## Việc phụ chờ người dùng
+## Xác nhận end-to-end trong `CODEX_HOME` riêng (2026-12-16)
 
-Chạy lại `stream/schema/approval-allow` trong `CODEX_HOME` riêng (sandbox `unelevated`) để xác nhận end-to-end: cần đăng nhập Codex cho home đó bằng lệnh chính thức. Không chặn Phase 1.
+Chạy `PoC.Codex isolated-e2e` với Codex CLI **0.175.0**, model `gpt-6.2-sol` (`effort: low`), trong `CODEX_HOME` riêng của KanbanShift (`%LOCALAPPDATA%\KanbanShift\providers\codex`, đã đăng nhập bằng lệnh chính thức `codex login`, `config.toml` có `notify = []` và `[windows] sandbox = "unelevated"`). Không lưu transcript thô vào Git.
+
+| # | Kịch bản | Kết quả trong `CODEX_HOME` riêng | So với home mặc định (F3–F5) |
+|---|---|---|---|
+| 1 | `initialize` | ✅ 626 ms · `account/read` (`chatgpt`), 9 model, `account/rateLimits/read` OK, `windowsSandbox/readiness = ready` | Sạch, không lỗi sandbox |
+| 2 | `stream` | ✅ delta đầu 4.38 s · xong 3.81 s · RAM đỉnh **106 MB** · 21.3k input tokens · **0** user hook (`hook/started = 0`) | Giảm RAM (106 vs 200 MB), giảm ~7k input tokens, không rò hook/MCP cá nhân |
+| 3 | `interrupt` | ✅ `turn/interrupt` → `interrupted` sau **58 ms** · lượt kế tiếp trả `AFTER` (`usable_after: true`) | Nhanh hơn (58 vs 119 ms) |
+| 4 | `readonly` | ✅ `sandbox: read-only` + `approvalPolicy: never` → `files_created: []`, `workspace_unchanged: true` | Sandbox OS chặn ghi |
+| 5 | `schema` | ✅ `outputSchema` → JSON hợp lệ, `verdict: "changes_requested"`, finding `major` tại `AuthService.cs:6`, `AC-001: not_met` | **Khắc phục hoàn toàn F5** (trước đây sandbox lỗi khiến `AC-001 = unclear`) |
+| 6 | `approval` (decline) | ✅ `item/commandExecution/requestApproval` → `decline` → `file_created: false` | Khớp D15 |
+| 7 | `approval-allow` (accept) | ✅ `item/commandExecution/requestApproval` → `accept` → `file_created: true`, trả `DONE` | **Khắc phục hoàn toàn F5** (trước đây sandbox lỗi `helper_sandbox_lock_failed`) |
+
+### Phát hiện bổ sung từ kiểm chứng workflow live (Backlog → Done)
+
+1. **`outputSchema` chặt của OpenAI Responses API:** khi `additionalProperties: false`, API từ chối (HTTP 400 `invalid_json_schema`) nếu bất kỳ khóa nào trong `properties` không có mặt trong `required`. Đã sửa `StepContracts.cs` để đưa `learnings` vào `required` và đổi `file`/`line` của `ReviewSchema.findings` thành nullable có mặt trong `required`, kèm unit test khóa chặt mọi schema step.
+2. **`item/fileChange/requestApproval` không chứa `changes`:** theo schema `FileChangeRequestApprovalParams` sinh từ Codex 0.175.0, request chỉ mang `itemId` còn danh sách file nằm trong thông báo `item/started` (`type: "fileChange"`) liền trước. Đã cập nhật `CodexAgent.cs` lưu `changes` theo `itemId` để `PermissionPolicy` tự động duyệt ghi trong workspace và từ chối ghi ngoài workspace/vào `.git`.
