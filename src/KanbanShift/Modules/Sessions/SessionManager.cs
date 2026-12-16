@@ -515,13 +515,6 @@ internal sealed partial class SessionManager(
                 }
             }
 
-            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-                "UPDATE agent_sessions SET approval_mode = @mode WHERE id = @id", new
-                {
-                    id = sessionId,
-                    mode = ApprovalPreferences.ModeDb(mode),
-                }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
-
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
                 if (live.Agent is { } agent && !live.TurnActive && live.Status == SessionStatus.Idle)
@@ -537,6 +530,7 @@ internal sealed partial class SessionManager(
                             throw new SessionException(ex.Code, ex.Message);
                         }
 
+                        await PersistApprovalModeAsync(sessionId, mode, ct).ConfigureAwait(false);
                         live.ApprovalMode = mode;
                         live.PendingApprovalMode = null;
                         await EmitAsync(live, "approvalModeChanged", new
@@ -557,6 +551,10 @@ internal sealed partial class SessionManager(
                         pending = live.PendingApprovalMode is not null,
                     }, persist: true, ct).ConfigureAwait(false);
                 }
+            }
+            else
+            {
+                await PersistApprovalModeAsync(sessionId, mode, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -605,30 +603,41 @@ internal sealed partial class SessionManager(
         return caps.SupportedApprovalModes.Contains(projectDefault) ? projectDefault : ApprovalMode.Ask;
     }
 
-    private async Task ApplyPendingApprovalModeAsync(Live live, CancellationToken ct)
+    private Task<int> PersistApprovalModeAsync(string sessionId, ApprovalMode mode, CancellationToken ct) =>
+        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE agent_sessions SET approval_mode = @mode WHERE id = @id", new
+            {
+                id = sessionId,
+                mode = ApprovalPreferences.ModeDb(mode),
+            }, tx, cancellationToken: ct)), ct);
+
+    private async Task<bool> ApplyPendingApprovalModeAsync(Live live, CancellationToken ct)
     {
         if (live.Mode != AgentMode.Write || live.PendingApprovalMode is not { } pending || live.Agent is not { } agent
             || live.Finished || live.StopStatus is not null)
         {
-            return;
+            return true;
         }
 
-        live.PendingApprovalMode = null;
         if (live.ApprovalMode == pending)
         {
-            return;
+            live.PendingApprovalMode = null;
+            return true;
         }
 
         try
         {
             await agent.SetApprovalModeAsync(pending, ct).ConfigureAwait(false);
+            await PersistApprovalModeAsync(live.Id, pending, ct).ConfigureAwait(false);
             live.ApprovalMode = pending;
+            live.PendingApprovalMode = null;
             await EmitAsync(live, "approvalModeChanged", new
             {
                 approvalMode = ApprovalPreferences.ModeDb(pending),
                 pendingApprovalMode = (string?)null,
                 pending = false,
             }, persist: true, ct).ConfigureAwait(false);
+            return true;
         }
         catch (AgentStartException ex)
         {
@@ -638,6 +647,7 @@ internal sealed partial class SessionManager(
                 code = ex.Code,
                 message = redactor.Redact(ex.Message),
             }, persist: true, ct).ConfigureAwait(false);
+            return false;
         }
     }
 

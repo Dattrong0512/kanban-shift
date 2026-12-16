@@ -178,7 +178,7 @@ internal static class FakeClaude
                     ["mode"] = requested,
                     ["allowBypass"] = _allowBypass,
                 });
-                if (requested == "bypassPermissions" && !_allowBypass)
+                if (FakeIo.Flag("rejectPermissionMode", false) || (requested == "bypassPermissions" && !_allowBypass))
                 {
                     FakeIo.Send(new JsonObject
                     {
@@ -187,7 +187,7 @@ internal static class FakeClaude
                         {
                             ["subtype"] = "error",
                             ["request_id"] = id,
-                            ["error"] = "bypass_not_launched",
+                            ["error"] = FakeIo.Flag("rejectPermissionMode", false) ? "permission_mode_rejected" : "bypass_not_launched",
                         },
                     });
                     return;
