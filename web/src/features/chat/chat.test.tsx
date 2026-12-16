@@ -404,4 +404,65 @@ describe('ChatPanel', () => {
     fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'hi' } })
     expect(screen.getByRole('button', { name: /Continue|Send|Ask/ })).toBeDisabled()
   })
+
+  it('lists ready headless CLIs as Ask only and displays Blocked reasons without letting blocked CLIs be selected', async () => {
+    const geminiReady = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      installed: true,
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeBlocked = {
+      ...geminiReady,
+      kind: 'openCode',
+      name: 'OpenCode',
+      readyForAsk: false,
+      allowedModes: [],
+      blockedReason: 'Cannot enforce read-only tool permissions.',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiReady, openCodeBlocked]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('geminiCli'))
+    expect(screen.getByRole('option', { name: 'Gemini CLI (Ask only)' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /OpenCode/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/Write mode — Blocked: The CLI cannot request host approval/)).toBeInTheDocument()
+    expect(screen.getByText(/OpenCode — Blocked: Cannot enforce read-only tool permissions\./)).toBeInTheDocument()
+  })
 })
