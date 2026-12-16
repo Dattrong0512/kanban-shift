@@ -65,6 +65,7 @@ public sealed partial class EnglishOnlyCodeTest
     [
         "AGENTS.md",
         "CONTRIBUTING.md",
+        "README.md",
         "SECURITY.md",
         "THIRD_PARTY_NOTICES.md",
         "docs/automation.md",
