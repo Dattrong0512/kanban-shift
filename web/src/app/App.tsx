@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AppShell, type View } from './AppShell'
 import { SignInRequired } from './SignInRequired'
 import { Onboarding } from '../features/onboarding/Onboarding'
+import type { SettingsSection } from '../features/settings/SettingsView'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
 import { getOnboarding, listProjects, markProjectOpened, removeProject } from '../lib/projects'
 import { Realtime, useConnectionStatus, useSystemStatus } from '../lib/realtime'
@@ -23,13 +24,24 @@ export function App() {
   const [initial, setInitial] = useState<OnboardingState | null>(null)
   const [screen, setScreen] = useState<'onboarding' | 'workspace'>('workspace')
   const [initialView, setInitialView] = useState<View>('board')
+  const [initialSettingsSection, setInitialSettingsSection] = useState<SettingsSection>('general')
   const [currentId, setCurrentId] = useState<string | null>(readCurrent)
 
   useEffect(() => {
     let cancelled = false
+
     bootstrapAuth()
-      .then((s) => !cancelled && setAuth(s))
-      .catch(() => !cancelled && setAuth('error'))
+      .then((s) => {
+        if (!cancelled) {
+          setAuth(s)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuth('error')
+        }
+      })
+
     return () => {
       cancelled = true
     }
@@ -37,18 +49,34 @@ export function App() {
 
   // After sign-in: projects + onboarding state decide the first screen.
   useEffect(() => {
-    if (auth !== 'authenticated') return undefined
+    if (auth !== 'authenticated') {
+      return undefined
+    }
+
     let cancelled = false
+
     Promise.all([listProjects(), getOnboarding()])
       .then(([list, onboarding]) => {
-        if (cancelled) return
+        if (cancelled) {
+          return
+        }
+
         setProjects(list)
         setInitial(onboarding)
         const suggestion = onboarding.pendingProject
-        if (suggestion?.alreadyAdded && suggestion.existingProjectId) setCurrentId(suggestion.existingProjectId)
+
+        if (suggestion?.alreadyAdded && suggestion.existingProjectId) {
+          setCurrentId(suggestion.existingProjectId)
+        }
+
         setScreen(list.length === 0 || (suggestion?.repoRoot && !suggestion.alreadyAdded) ? 'onboarding' : 'workspace')
       })
-      .catch(() => !cancelled && setAuth('error'))
+      .catch(() => {
+        if (!cancelled) {
+          setAuth('error')
+        }
+      })
+
     return () => {
       cancelled = true
     }
@@ -56,18 +84,27 @@ export function App() {
 
   useEffect(() => {
     try {
-      if (currentId) localStorage.setItem(CURRENT_KEY, currentId)
+      if (currentId) {
+        localStorage.setItem(CURRENT_KEY, currentId)
+      }
     } catch {
       /* storage disabled */
     }
   }, [currentId])
 
   const rt = useMemo(() => (auth === 'authenticated' ? new Realtime() : null), [auth])
+
   useEffect(() => {
-    if (!rt) return undefined
+    if (!rt) {
+      return undefined
+    }
+
     void rt.start()
-    return () => void rt.stop()
+    return () => {
+      void rt.stop()
+    }
   }, [rt])
+
   const connection = useConnectionStatus(rt)
   const system = useSystemStatus(rt)
 
@@ -80,10 +117,17 @@ export function App() {
     void markProjectOpened(id).catch(() => undefined)
   }
 
-  if (auth === 'loading' || (auth === 'authenticated' && projects === null))
+  if (auth === 'loading' || (auth === 'authenticated' && projects === null)) {
     return <div className="flex h-full items-center justify-center text-muted-foreground">Loading…</div>
-  if (auth === 'error') return <div className="flex h-full items-center justify-center text-danger">Cannot reach the KanbanShift server.</div>
-  if (auth === 'unauthenticated' || connection === 'unauthorized') return <SignInRequired />
+  }
+
+  if (auth === 'error') {
+    return <div className="flex h-full items-center justify-center text-danger">Cannot reach the KanbanShift server.</div>
+  }
+
+  if (auth === 'unauthenticated' || connection === 'unauthorized') {
+    return <SignInRequired />
+  }
 
   if (screen === 'onboarding') {
     return (
@@ -96,10 +140,12 @@ export function App() {
         }}
         onLaunch={() => {
           setInitialView('board')
+          setInitialSettingsSection('general')
           setScreen('workspace')
         }}
         onOpenProviders={() => {
           setInitialView('settings')
+          setInitialSettingsSection('providers')
           setScreen('workspace')
         }}
       />
@@ -111,6 +157,7 @@ export function App() {
       connection={connection}
       system={system}
       initialView={initialView}
+      initialSettingsSection={initialSettingsSection}
       projects={projects ?? []}
       currentProject={current}
       onSelectProject={selectProject}
@@ -121,7 +168,10 @@ export function App() {
       onRemoveProject={async (id) => {
         await removeProject(id)
         setProjects((list) => (list ?? []).filter((p) => p.id !== id))
-        if (currentId === id) setCurrentId(null)
+
+        if (currentId === id) {
+          setCurrentId(null)
+        }
       }}
       onLogout={() => void logout().finally(() => setAuth('unauthenticated'))}
       realtime={rt}

@@ -30,7 +30,7 @@ try {
     }
   }
   await page.goto(origin)
-  await button('Jira tickets').click()
+  await button('Jira').click()
   await page.getByLabel('JQL', { exact: true }).fill('key = PROJ-2')
   await button('Search').click()
   await page.getByRole('checkbox', { name: 'Select PROJ-2' }).check()
@@ -71,6 +71,7 @@ try {
   await page.getByText(/Jira watcher · disabled/).waitFor()
   await page.reload()
   await button(/^PROJ-2 .*Done/).waitFor()
+  await button('Settings').click()
   await button('Memory').click()
   await page.getByLabel('Memory text').fill(vietnameseSamples.signInWithEmail)
   await button('Add candidate').click()

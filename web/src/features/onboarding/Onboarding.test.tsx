@@ -18,29 +18,31 @@ const state: OnboardingState = {
 
 const project: Project = { id: 'p1', name: 'repo', repoPath: 'C:\\src\\repo', currentBranch: 'main', inSyncedFolder: true, createdAt: 1, lastOpenedAt: 1 }
 
-const makeProvider = (over: Partial<ProviderStatus> = {}): ProviderStatus => ({
-  kind: 'claudeCode',
-  displayName: 'Claude Code',
-  installed: true,
-  executablePath: 'C:\\tools\\claude.exe',
-  pathOverridden: false,
-  version: '2.1.0',
-  verifiedVersion: '2.1.0',
-  versionVerified: true,
-  auth: { state: 'loggedIn', method: 'oauth', plan: 'pro', account: null, detail: null, checkedAt: 1 },
-  models: [],
-  profiles: [],
-  loginCommand: 'claude auth login',
-  installHint: 'npm install -g @anthropic-ai/claude-code',
-  sandboxStatus: null,
-  detectedAt: 1,
-  ...over,
-})
+function makeProvider(over: Partial<ProviderStatus> = {}): ProviderStatus {
+  return {
+    kind: 'claudeCode',
+    displayName: 'Claude Code',
+    installed: true,
+    executablePath: 'C:\\bin\\claude.exe',
+    pathOverridden: false,
+    version: '2.1.346',
+    verifiedVersion: '2.1.346',
+    versionVerified: true,
+    auth: { state: 'loggedIn', method: 'oauth', plan: 'pro', account: 'dev@example.com', detail: null, checkedAt: 1 },
+    models: [],
+    profiles: [{ id: 'pr1', provider: 'claudeCode', name: 'Subscription', authMode: 'subscription', hasKey: false, defaultModel: null, isDefault: true }],
+    loginCommand: 'claude auth login',
+    installHint: 'npm install -g @anthropic-ai/claude-code',
+    sandboxStatus: null,
+    detectedAt: 1,
+    ...over,
+  }
+}
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Onboarding', () => {
-  it('shows every check with text, and the install hint for missing tools', async () => {
+  it('renders a 24px serif heading and hides doctor checks behind Show details Disclosure until expanded', async () => {
     render(
       <Onboarding
         projects={[]}
@@ -50,13 +52,24 @@ describe('Onboarding', () => {
         onLaunch={() => {}}
       />,
     )
-    expect(await screen.findByText('Not installed')).toBeInTheDocument()
+
+    const heading = screen.getByRole('heading', { name: 'Welcome to KanbanShift' })
+    expect(heading).toHaveClass('font-serif', 'text-[24px]', 'font-medium')
+    expect(await screen.findByText('Ready: Claude Code')).toBeInTheDocument()
+
+    const detailsToggle = screen.getByRole('button', { name: /Show details/ })
+    expect(detailsToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Windows x64')).not.toBeInTheDocument()
+
+    fireEvent.click(detailsToggle)
+    expect(detailsToggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('Windows x64')).toBeInTheDocument()
+    expect(screen.getByText('Not installed')).toBeInTheDocument()
     expect(screen.getByText('npm install -g @openai/codex')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Launch Workspace/ })).toBeDisabled()
   })
 
-  it('shows live provider status and opens Settings → Providers instead of a stale M4 placeholder', async () => {
+  it('shows live provider detection status and opens Settings -> Providers', async () => {
     const openProviders = vi.fn()
     const { rerender } = render(
       <Onboarding
@@ -133,28 +146,14 @@ describe('Onboarding', () => {
     const loadNoSuggestion = () => Promise.resolve({ ...state, pendingProject: null })
     const loadProviders = () => Promise.resolve([makeProvider()])
     const { rerender } = render(
-      <Onboarding
-        projects={[]}
-        load={loadNoSuggestion}
-        loadProviders={loadProviders}
-        onProjectAdded={() => {}}
-        onLaunch={launch}
-      />,
+      <Onboarding projects={[]} load={loadNoSuggestion} loadProviders={loadProviders} onProjectAdded={() => {}} onLaunch={launch} />,
     )
     expect(await screen.findByText('Ready: Claude Code')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Repository folder'), { target: { value: 'C:\\tmp' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('not inside a Git repository')
 
-    rerender(
-      <Onboarding
-        projects={[project]}
-        load={loadNoSuggestion}
-        loadProviders={loadProviders}
-        onProjectAdded={() => {}}
-        onLaunch={launch}
-      />,
-    )
+    rerender(<Onboarding projects={[project]} load={loadNoSuggestion} loadProviders={loadProviders} onProjectAdded={() => {}} onLaunch={launch} />)
     expect(screen.getByText(/Synced folder/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Launch Workspace/ }))
     expect(launch).toHaveBeenCalled()
