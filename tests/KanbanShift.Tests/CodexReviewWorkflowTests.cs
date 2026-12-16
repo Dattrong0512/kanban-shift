@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Workflow;
@@ -561,6 +562,73 @@ public sealed class CodexReviewWorkflowTests
         Assert.Equal("localBranch", started1.GetProperty("workspaceMode").GetString());
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/cancel");
+    }
+
+    [Fact]
+    public void F10_ParseImplement_requires_summary_and_filesChanged()
+    {
+        Assert.Null(StepContracts.ParseImplement(null));
+        Assert.Null(StepContracts.ParseImplement(JsonNode.Parse("{}")));
+        Assert.Null(StepContracts.ParseImplement(JsonNode.Parse("""{"summary":"Done"}""")));
+        Assert.Null(StepContracts.ParseImplement(JsonNode.Parse("""{"summary":"Done","filesChanged":"a.cs"}""")));
+        Assert.Null(StepContracts.ParseImplement(JsonNode.Parse("""{"summary":"Done","filesChanged":[123]}""")));
+        Assert.Null(StepContracts.ParseImplement(JsonNode.Parse("""{"summary":123,"filesChanged":[]}""")));
+
+        var parsed = StepContracts.ParseImplement(JsonNode.Parse("""{"summary":"Implemented login","filesChanged":["Login.cs"]}"""));
+        Assert.NotNull(parsed);
+        Assert.Equal("Implemented login", parsed.Summary);
+        Assert.Equal(["Login.cs"], parsed.FilesChanged);
+    }
+
+    [Fact]
+    public async Task F10_Implement_missing_or_empty_structured_output_retries_and_blocks_while_valid_passes()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        object[] baseSteps =
+        [
+            new
+            {
+                match = "Current step: Explain.",
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            },
+            new
+            {
+                match = "Current step: Plan.",
+                structured = Plan,
+            },
+            new
+            {
+                match = "Current step: PlanReview.",
+                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
+            },
+        ];
+
+        // Empty JSON object triggers invalid-output retry then blocks.
+        Script(env.Claude, [.. baseSteps, new { match = "Current step: Implement.", structured = new { } }]);
+        await StartAsync(env);
+        var blockedEmpty = await WaitAsync(env, "implement/blocked");
+        Assert.Equal("invalidStructuredOutput", blockedEmpty.GetProperty("reason").GetString());
+        Assert.Equal(2, blockedEmpty.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"
+            && s.GetProperty("status").GetString() == "failed"));
+
+        // Null structured output (no structured response) also triggers invalid-output retry then blocks.
+        Script(env.Claude, baseSteps);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var blockedNull = await WaitAsync(env, "implement/blocked");
+        Assert.Equal("invalidStructuredOutput", blockedNull.GetProperty("reason").GetString());
+        Assert.Equal(4, blockedNull.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"
+            && s.GetProperty("status").GetString() == "failed"));
+
+        // Valid { summary, filesChanged } passes and advances to Testing.
+        Script(env.Claude, [.. baseSteps, new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "login.cs" } } }]);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var testing = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("noVerificationCommands", testing.GetProperty("reason").GetString());
     }
 
     private static async Task WaitForDeliveryStatusAsync(SessionsTests.Env env, string ticketId, string expected)

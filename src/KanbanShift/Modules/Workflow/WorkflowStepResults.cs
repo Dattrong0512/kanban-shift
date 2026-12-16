@@ -265,7 +265,20 @@ internal sealed partial class WorkflowEngine
             case Column.CodeReview:
                 return await JudgeReviewAsync(run, step, output).ConfigureAwait(false);
             case Column.Implement:
-                return await CheckResponsesAsync(run, output) ?? new StepOutcome(OutcomeKind.Passed);
+                {
+                    var implement = StepContracts.ParseImplement(output);
+                    if (implement is null)
+                    {
+                        return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The Implement answer did not match the schema.");
+                    }
+
+                    if (await CheckResponsesAsync(run, output).ConfigureAwait(false) is { } invalid)
+                    {
+                        return invalid;
+                    }
+
+                    return new StepOutcome(OutcomeKind.Passed, null, implement.Summary);
+                }
             default:
                 return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed, "Unexpected step.");
         }
