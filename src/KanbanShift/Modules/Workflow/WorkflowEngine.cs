@@ -452,7 +452,12 @@ internal sealed partial class WorkflowEngine(
 
                     var hasAc = await HasConfirmedAcAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
                     var hasApprovedPlan = await HasApprovedPlanAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
-                    var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits, hasApprovedPlan));
+                    var activeRunId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                        "SELECT id FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' LIMIT 1", new
+                        {
+                            ticketId,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId));
                     if (d.Error is not null)
                     {
                         throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);

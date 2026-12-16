@@ -228,4 +228,89 @@ public sealed class CodexReviewWorkflowTests
         Assert.Equal(0, blocked.GetProperty("budget").GetProperty("implementationUsed").GetInt32());
         Assert.Equal(1, blocked.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"));
     }
+
+    [Fact]
+    public void F04_Decider_ignores_completion_for_mismatched_run_id()
+    {
+        var running = WorkflowState.New with
+        {
+            Column = Column.Implement,
+            Substate = Substate.Running,
+            Revision = 1,
+        };
+        var activeRunContext = new DecideContext(true, new RetryLimits(), true, ActiveRunId: "run-2");
+
+        var stale = WorkflowDecider.Decide(running, new StepCompletedCommand(Column.Implement, 1, new StepOutcome(OutcomeKind.Passed), "run-1"), activeRunContext);
+        Assert.False(stale.Changed);
+        Assert.Empty(stale.Effects);
+        Assert.Same(running, stale.State);
+
+        var current = WorkflowDecider.Decide(running, new StepCompletedCommand(Column.Implement, 1, new StepOutcome(OutcomeKind.Passed), "run-2"), activeRunContext);
+        Assert.True(current.Changed);
+        Assert.Equal(Column.Testing, current.State.Column);
+    }
+
+    [Fact]
+    public async Task F04_Late_completion_of_cancelled_run_does_not_affect_retry_run_in_same_revision()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                delayMs = 30_000,
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            });
+
+        await StartAsync(env);
+        var run1 = await WaitForRunningStepIdAsync(env, "explain");
+        var cancelled = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+        Assert.Equal("explain/interrupted", State(cancelled));
+        Assert.Equal(1, cancelled.GetProperty("revision").GetInt32());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var run2 = await WaitForRunningStepIdAsync(env, "explain", excludingId: run1);
+        Assert.NotEqual(run1, run2);
+
+        // Fire late completions for the cancelled run ID on the same revision and column.
+        var engine = env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>();
+        await engine.CompleteAsync(env.Tickets[0], Column.Explain, 1, run1, new StepOutcome(OutcomeKind.Passed, null, "Stale success."));
+        await engine.CompleteAsync(env.Tickets[0], Column.Explain, 1, run1, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed, "Stale failure."));
+
+        var after = await GetAsync(env);
+        Assert.Equal("explain/running", State(after));
+        Assert.Equal(1, after.GetProperty("revision").GetInt32());
+        var steps = after.GetProperty("steps").EnumerateArray().ToList();
+        Assert.Equal("running", steps.Single(s => s.GetProperty("id").GetString() == run2).GetProperty("status").GetString());
+        Assert.Equal("cancelled", steps.Single(s => s.GetProperty("id").GetString() == run1).GetProperty("status").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+    }
+
+    private static async Task<string> WaitForRunningStepIdAsync(SessionsTests.Env env, string step, string? excludingId = null, int ticket = 0)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        JsonElement w = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            w = await GetAsync(env, ticket);
+            foreach (var s in w.GetProperty("steps").EnumerateArray())
+            {
+                var id = s.GetProperty("id").GetString();
+                if (s.GetProperty("step").GetString() == step && s.GetProperty("status").GetString() == "running" && id is not null && id != excludingId)
+                {
+                    return id;
+                }
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"No running {step} step appeared. Last: {w.GetRawText()}");
+    }
 }
