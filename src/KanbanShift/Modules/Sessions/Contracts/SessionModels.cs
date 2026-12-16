@@ -73,6 +73,7 @@ public sealed record StartSessionRequest(
     /// <summary>Workflow steps (M5) run in their own workspace and pass their own brief and output schema.</summary>
     public string? SessionId { get; init; }
     public string? WorkspacePath { get; init; }
+    public string? ExpectedBranch { get; init; }
     public string? SystemPrompt { get; init; }
     public string? OutputJsonSchema { get; init; }
     public ApprovalMode? ApprovalMode { get; init; }

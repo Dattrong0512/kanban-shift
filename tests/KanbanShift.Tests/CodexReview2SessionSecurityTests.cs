@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -144,6 +146,69 @@ public sealed class CodexReview2SessionSecurityTests
 
         var readOnly = PermissionPolicy.EvaluateCommand(command, new PolicyContext(Workspace, [], [], ApprovalMode.ReadOnly));
         Assert.Equal(PolicyVerdict.Deny, readOnly.Verdict);
+    }
+
+    [Fact]
+    public async Task R2_05_Queued_write_session_fails_with_branch_changed_without_spawning_when_branch_switches_before_launch()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var defaultBranch = (await env.Repo.GitAsync("rev-parse", "--abbrev-ref", "HEAD")).Trim();
+        await env.Repo.GitAsync("checkout", "-b", "feat-a");
+
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+        var sessions = env.Ctx.F.App.Services.GetRequiredService<ISessions>();
+
+        var spawnsBefore = env.Claude.Log().Count;
+
+        // Hold the workspace writer lease so the write session stays queued until we switch branches.
+        Assert.Null(await leases.TryAcquireAsync(env.Repo.Path, "verification", "lease-holder-1", null));
+        try
+        {
+            var queued = await sessions.StartAsync(new StartSessionRequest(env.Tickets[0], ProviderKind.ClaudeCode, AgentMode.Write, "Edit app")
+            {
+                WorkspacePath = env.Repo.Path,
+                ExpectedBranch = "feat-a",
+            });
+            Assert.Equal(SessionStatus.Queued, queued.Status);
+
+            // Switch the checkout to another branch while the write session is queued.
+            await env.Repo.GitAsync("checkout", defaultBranch);
+            await leases.ReleaseAsync("lease-holder-1");
+
+            var failed = await WaitSessionAsync(env, queued.Id, d => SessionStatusOf(d) == "failed", "failed with branch_changed");
+            Assert.Equal("branch_changed", failed.GetProperty("session").GetProperty("statusCode").GetString());
+            Assert.Equal(spawnsBefore, env.Claude.Log().Count);
+            Assert.Null(await leases.HolderAsync(env.Repo.Path));
+        }
+        finally
+        {
+            await leases.ReleaseAsync("lease-holder-1");
+        }
+    }
+
+    [Fact]
+    public async Task R2_05_Migration_0028_adds_expected_branch_and_preserves_existing_sessions()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        var before28 = all.Where(m => m.Version < 28).ToList();
+
+        Assert.Equal(27, (await runner.MigrateAsync(before28)).Count);
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, mode, approval_mode, workspace_path, status, last_seq, created_at, queued_at)
+            VALUES ('s-existing', 'p1', 't1', 'claudeCode', 'write', 'ask', 'C:\repo', 'completed', 1, 100, 100)
+            """, transaction: tx));
+
+        var upgraded = await runner.MigrateAsync(all);
+        Assert.Contains(28, upgraded);
+        Assert.Empty(await runner.MigrateAsync(all));
+
+        await using var r = await t.Db.OpenReadAsync();
+        var cols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('agent_sessions')")).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("expected_branch", cols);
+        Assert.Null(await r.ExecuteScalarAsync<string?>("SELECT expected_branch FROM agent_sessions WHERE id = 's-existing'"));
     }
 
     [Theory]
