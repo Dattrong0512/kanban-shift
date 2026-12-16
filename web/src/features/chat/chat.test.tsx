@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ProviderStatus } from '../../lib/providers'
+import type { AdditionalCliReadiness, ProviderStatus } from '../../lib/providers'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Session, SessionDetail, SessionEvent } from '../../lib/sessions'
 import { ChatPanel } from './ChatPanel'
@@ -576,5 +576,188 @@ describe('ChatPanel', () => {
 
     await waitFor(() => expect(posts).toContain('/api/providers/claudeCode/login'))
     expect(await screen.findByText(/official login command/)).toBeInTheDocument()
+  })
+
+  it('lists ready headless CLIs as Ask only and displays Blocked reasons without letting blocked CLIs be selected', async () => {
+    const geminiReady = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      installed: true,
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeBlocked = {
+      ...geminiReady,
+      kind: 'openCode',
+      name: 'OpenCode',
+      readyForAsk: false,
+      allowedModes: [],
+      blockedReason: 'Cannot enforce read-only tool permissions.',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiReady, openCodeBlocked]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('geminiCli'))
+    expect(screen.getByRole('option', { name: 'Gemini CLI (Ask only)' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /OpenCode/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/Write mode — Blocked: The CLI cannot request host approval/)).toBeInTheDocument()
+    expect(screen.getByText(/OpenCode — Blocked: Cannot enforce read-only tool permissions\./)).toBeInTheDocument()
+  })
+
+  it('refreshes the Agent selector and Blocked warnings live when ProviderChanged arrives', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const fakeRealtime = {
+      subscribe: (listener: (batch: EventEnvelope[]) => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      subscribeProject: () => () => undefined,
+      subscribeTicket: () => () => undefined,
+      onStatus: () => () => undefined,
+    } as unknown as Realtime
+    const emit = (batch: EventEnvelope[]) => {
+      act(() => {
+        for (const listener of listeners) {
+          listener(batch)
+        }
+      })
+    }
+
+    const geminiReady: AdditionalCliReadiness = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      installed: true,
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeBlocked: AdditionalCliReadiness = {
+      ...geminiReady,
+      kind: 'openCode',
+      name: 'OpenCode',
+      version: '1.19.6',
+      verifiedVersion: '1.19.6',
+      planMode: false,
+      readyForAsk: false,
+      allowedModes: [],
+      blockedReason: 'Cannot enforce read-only tool permissions.',
+      capabilities: {
+        streaming: false,
+        resume: false,
+        liveSteering: 'none',
+        interrupt: false,
+        readOnly: false,
+        approvalRequests: false,
+        strictMcp: false,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeReady: AdditionalCliReadiness = {
+      ...geminiReady,
+      kind: 'openCode',
+      name: 'OpenCode',
+      version: '1.19.6',
+      verifiedVersion: '1.19.6',
+    }
+
+    let currentAdditional: AdditionalCliReadiness[] = [geminiReady, openCodeBlocked]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json(currentAdditional))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={fakeRealtime} />)
+
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+    expect(screen.getByRole('option', { name: 'Gemini CLI (Ask only)' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /OpenCode/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/OpenCode — Blocked: Cannot enforce read-only tool permissions\./)).toBeInTheDocument()
+
+    // Settings saves a valid OpenCode path and publishes a global ProviderChanged event (no projectId).
+    currentAdditional = [geminiReady, openCodeReady]
+    emit([{ id: 'evt-1', type: 'ProviderChanged', at: 100, payload: { kind: 'openCode' } }])
+
+    expect(await screen.findByRole('option', { name: 'OpenCode (Ask only)' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(/OpenCode — Blocked:/)).not.toBeInTheDocument())
+
+    fireEvent.change(agent, { target: { value: 'openCode' } })
+    expect(agent).toHaveValue('openCode')
+    expect(screen.getByText(/Write mode — Blocked: The CLI cannot request host approval/)).toBeInTheDocument()
+
+    // If the currently selected CLI becomes Blocked again, ChatPanel updates the warning and falls back cleanly.
+    currentAdditional = [geminiReady, openCodeBlocked]
+    emit([{ id: 'evt-2', type: 'ProviderChanged', at: 200, payload: { kind: 'openCode' } }])
+
+    await waitFor(() => expect(screen.queryByRole('option', { name: /OpenCode/ })).not.toBeInTheDocument())
+    expect(await screen.findByText(/OpenCode — Blocked: Cannot enforce read-only tool permissions\./)).toBeInTheDocument()
+    expect(agent).toHaveValue('claudeCode')
   })
 })

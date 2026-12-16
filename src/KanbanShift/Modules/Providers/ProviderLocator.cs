@@ -21,7 +21,12 @@ internal static class ProviderCatalog
     public static string InstallHint(ProviderKind kind) =>
         kind == ProviderKind.ClaudeCode ? "npm install -g @anthropic-ai/claude-code" : "npm install -g @openai/codex";
 
-    public static string Db(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "claudeCode" : "codex";
+    public static string Db(ProviderKind kind) => kind switch
+    {
+        ProviderKind.ClaudeCode => "claudeCode",
+        ProviderKind.Codex => "codex",
+        _ => throw new ProviderException("provider_blocked", "This CLI has no configurable profile."),
+    };
 
     public static ProviderKind FromDb(string value) => value == "codex" ? ProviderKind.Codex : ProviderKind.ClaudeCode;
 
@@ -33,7 +38,7 @@ internal static class ProviderCatalog
             ? "claude auth login"
             : $"$env:CODEX_HOME=\"{CodexHome(paths)}\"; codex login";
 
-    public static bool TryParse(string value, out ProviderKind kind) => Enum.TryParse(value, ignoreCase: true, out kind) && Enum.IsDefined(kind);
+    public static bool TryParse(string value, out ProviderKind kind) => Enum.TryParse(value, ignoreCase: true, out kind) && All.Contains(kind);
 }
 
 /// <summary>Finds the user's own installed CLI (PoC-Claude F1, PoC-Codex F1): override → PATH → well-known locations.</summary>

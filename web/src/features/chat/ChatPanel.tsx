@@ -17,7 +17,15 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { ApiError } from '../../lib/api'
-import { listProviders, openProviderLogin, type ProviderKind, type ProviderQuota, type ProviderStatus } from '../../lib/providers'
+import {
+  listAdditionalProviders,
+  listProviders,
+  openProviderLogin,
+  type AdditionalCliReadiness,
+  type ProviderKind,
+  type ProviderQuota,
+  type ProviderStatus,
+} from '../../lib/providers'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { columnLabel, getWorkflow, workflowAction, type Workflow } from '../../lib/workflow'
@@ -49,7 +57,12 @@ const STATUS: Record<SessionStatus, { icon: LucideIcon; label: string; tone: str
   interrupted: { icon: PauseCircle, label: 'Interrupted', tone: 'text-warning' },
 }
 
-const PROVIDER_NAME: Record<ProviderKind, string> = { claudeCode: 'Claude Code', codex: 'Codex' }
+const PROVIDER_NAME: Record<ProviderKind, string> = {
+  claudeCode: 'Claude Code',
+  codex: 'Codex',
+  geminiCli: 'Gemini CLI',
+  openCode: 'OpenCode',
+}
 
 const SESSION_MODE: Record<AgentMode, string> = { ask: 'Ask (read-only)', write: 'Workflow step (writes code)', review: 'Review (read-only)' }
 
@@ -113,6 +126,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
   const [mode, setMode] = useState<ChatMode>('ask')
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
+  const [additional, setAdditional] = useState<AdditionalCliReadiness[]>([])
   const [provider, setProvider] = useState<ProviderKind | ''>('')
   const [text, setText] = useState('')
   const [proposal, setProposal] = useState<string | null>(null)
@@ -121,18 +135,45 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [loginNotice, setLoginNotice] = useState<{ sessionId: string; text: string } | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const providerLoadSeq = useRef(0)
 
   const loadProviders = useCallback(() => {
-    listProviders()
-      .then((list) => {
-        setProviders(list)
-        setProvider((current) => (current && list.some((p) => p.kind === current && usable(p)) ? current : (list.find(usable)?.kind ?? '')))
+    const seq = ++providerLoadSeq.current
+    Promise.all([
+      listProviders().catch(() => [] as ProviderStatus[]),
+      listAdditionalProviders().catch(() => [] as AdditionalCliReadiness[]),
+    ])
+      .then(([list, extra]) => {
+        if (seq !== providerLoadSeq.current) {
+          return
+        }
+
+        const primary = Array.isArray(list) ? list : []
+        const extraList = Array.isArray(extra) ? extra.filter((a) => typeof a?.kind === 'string') : []
+        setProviders(primary)
+        setAdditional(extraList)
+        const readyKinds = new Set<ProviderKind>([
+          ...primary.filter(usable).map((p) => p.kind),
+          ...extraList.filter((a) => a.readyForAsk).map((a) => a.kind),
+        ])
+        const firstReady = primary.find(usable)?.kind ?? extraList.find((a) => a.readyForAsk)?.kind ?? ''
+        setProvider((current) => (current && readyKinds.has(current) ? current : firstReady))
       })
-      .catch(() => setProviders((prev) => prev ?? []))
+      .catch(() => {
+        if (seq !== providerLoadSeq.current) {
+          return
+        }
+
+        setProviders([])
+        setAdditional([])
+      })
   }, [])
 
   useEffect(() => {
     loadProviders()
+    return () => {
+      providerLoadSeq.current += 1
+    }
   }, [loadProviders])
 
   useRealtimeEvents(realtime, PROVIDER_EVENTS, null, loadProviders)
@@ -291,6 +332,13 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }
 
   const usableProviders = (providers ?? []).filter(usable)
+  const readyAdditional = additional.filter((a) => a.readyForAsk)
+  const blockedAdditional = additional.filter((a) => !a.readyForAsk && a.installed && a.blockedReason)
+  const selectedAdditional = readyAdditional.find((a) => a.kind === provider) ?? null
+  const selectableAskAgents: Array<{ kind: ProviderKind; label: string }> = [
+    ...usableProviders.map((p) => ({ kind: p.kind, label: p.displayName })),
+    ...readyAdditional.map((a) => ({ kind: a.kind, label: `${a.name} (Ask only)` })),
+  ]
   // D5: use whichever quota report is fresher — the latest streamed event or the provider record updated via ProviderChanged.
   const liveQuota = chat?.detail.events.findLast((e) => e.type === 'quota')?.data.quota as ProviderQuota | undefined
   const savedQuota = session ? (providers?.find((p) => p.kind === session.provider)?.quota ?? null) : null
@@ -496,15 +544,29 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
                 onChange={(e) => setProvider(e.target.value as ProviderKind)}
                 className="h-7 rounded-card border border-border bg-background px-1.5 text-[12px] text-foreground"
               >
-                {usableProviders.length === 0 && <option value="">No agent ready</option>}
-                {usableProviders.map((p) => (
-                  <option key={p.kind} value={p.kind}>
-                    {p.displayName}
+                {selectableAskAgents.length === 0 && <option value="">No agent ready</option>}
+                {selectableAskAgents.map((a) => (
+                  <option key={a.kind} value={a.kind}>
+                    {a.label}
                   </option>
                 ))}
               </select>
             </label>
           )}
+          {!active && !rework && selectedAdditional && (
+            <span className="inline-flex items-center gap-1 text-[12px] text-warning">
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Write mode — Blocked: {selectedAdditional.writeBlockedReason ?? 'The CLI cannot request host approval before executing tools.'}</span>
+            </span>
+          )}
+          {!active && !rework && blockedAdditional.map((a) => (
+            <span key={a.kind} className="inline-flex items-center gap-1 text-[12px] text-warning">
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>
+                {a.name} — Blocked: {a.blockedReason}
+              </span>
+            </span>
+          ))}
           <span className="text-[12px] text-muted-foreground">{primaryHint ?? (inWorkflow ? 'Ctrl+Enter to send · Alt+M mode' : 'Ctrl+Enter to send')}</span>
           <div className="ml-auto flex gap-2">
             {running && !rework && session?.steering !== 'inject' && (
