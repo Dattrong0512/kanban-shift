@@ -138,6 +138,18 @@ public sealed class VerificationTests
         });
         Assert.Equal("uncommitted", delivery);
 
+        // A commit made in a terminal outside the app changes no workspace file, only Git refs: the card still follows.
+        var worktree = w.GetProperty("workspacePath").GetString()!;
+        await GitTestRepo.RunAsync(worktree, "add", "login.txt");
+        await GitTestRepo.RunAsync(worktree, "commit", "-m", "PROJ-1: sign-in form");
+        delivery = await PollAsync(async () =>
+        {
+            var list = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+            var d = list[0].GetProperty("delivery");
+            return d.ValueKind == JsonValueKind.String && d.GetString() != "uncommitted" ? d.GetString() : null;
+        });
+        Assert.Equal("committed", delivery);
+
         // KanbanShift, not the agent, ran the commands: no agent spawn has them.
         Assert.DoesNotContain(env.Claude.Log(), e => e.ToJsonString().Contains("exit /b 3", StringComparison.Ordinal));
     }

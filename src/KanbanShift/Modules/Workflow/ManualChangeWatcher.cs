@@ -23,6 +23,9 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
 
     private readonly ConcurrentDictionary<string, Watch> _watches = new(StringComparer.Ordinal);
 
+    /// <summary>D26: Done tickets also watch their repository's refs, so a commit or push made outside the app updates the badge.</summary>
+    private readonly ConcurrentDictionary<string, Watch> _refWatches = new(StringComparer.Ordinal);
+
     private sealed record Watched(string Ticket_Id, string Workspace_Path);
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -35,6 +38,14 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         {
             Start(row.Ticket_Id, row.Workspace_Path);
         }
+
+        var done = await c.QueryAsync<Watched>(new CommandDefinition(
+            "SELECT ticket_id, workspace_path FROM ticket_workflow WHERE col = 'done' AND workspace_path IS NOT NULL",
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
+        foreach (var row in done)
+        {
+            StartRefs(row.Ticket_Id, row.Workspace_Path);
+        }
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
@@ -42,6 +53,11 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         foreach (var id in _watches.Keys)
         {
             Stop(id);
+        }
+
+        foreach (var id in _refWatches.Keys)
+        {
+            StopRefs(id);
         }
 
         return Task.CompletedTask;
@@ -52,6 +68,11 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         foreach (var id in _watches.Keys)
         {
             Stop(id);
+        }
+
+        foreach (var id in _refWatches.Keys)
+        {
+            StopRefs(id);
         }
     }
 
@@ -70,12 +91,18 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
             Start(ticketId, path);
             if (row.Col == "done")
             {
+                StartRefs(ticketId, path);
                 await RefreshDeliveryAsync(ticketId).ConfigureAwait(false);
+            }
+            else
+            {
+                StopRefs(ticketId);
             }
         }
         else
         {
             Stop(ticketId);
+            StopRefs(ticketId);
         }
     }
 
@@ -127,6 +154,118 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         if (_watches.TryRemove(ticketId, out var watch))
         {
             watch.Dispose();
+        }
+    }
+
+    private void StartRefs(string ticketId, string workspace)
+    {
+        if (GitCommonDir(workspace) is not { } gitDir)
+        {
+            return;
+        }
+
+        if (_refWatches.TryGetValue(ticketId, out var existing))
+        {
+            if (string.Equals(existing.Path, gitDir, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            StopRefs(ticketId);
+        }
+
+        try
+        {
+            var watcher = new FileSystemWatcher(gitDir)
+            {
+                IncludeSubdirectories = true,
+                InternalBufferSize = 16 * 1024,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
+            };
+            var watch = new Watch(gitDir, watcher, () => _ = RefreshDeliveryAsync(ticketId));
+            watcher.Changed += (_, e) => OnRefChange(watch, gitDir, e.FullPath);
+            watcher.Created += (_, e) => OnRefChange(watch, gitDir, e.FullPath);
+            watcher.Deleted += (_, e) => OnRefChange(watch, gitDir, e.FullPath);
+            watcher.Renamed += (_, e) => OnRefChange(watch, gitDir, e.FullPath);
+            watcher.Error += (_, _) => watch.Trigger();
+            watcher.EnableRaisingEvents = true;
+            if (!_refWatches.TryAdd(ticketId, watch))
+            {
+                watch.Dispose();
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning("Cannot watch the Git refs of ticket {Ticket}: {Type}", ticketId, ex.GetType().Name);
+        }
+    }
+
+    private void StopRefs(string ticketId)
+    {
+        if (_refWatches.TryRemove(ticketId, out var watch))
+        {
+            watch.Dispose();
+        }
+    }
+
+    /// <summary>Only ref updates matter (commit, push, fetch, branch switch); objects and lock files do not.</summary>
+    internal static bool IsRefChange(string gitDir, string fullPath)
+    {
+        var relative = System.IO.Path.GetRelativePath(gitDir, fullPath).Replace('/', '\\');
+        if (relative.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return relative.StartsWith(@"refs\", StringComparison.OrdinalIgnoreCase)
+               || relative.Equals("packed-refs", StringComparison.OrdinalIgnoreCase)
+               || relative.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
+               || (relative.StartsWith(@"worktrees\", StringComparison.OrdinalIgnoreCase) && relative.EndsWith(@"\HEAD", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void OnRefChange(Watch watch, string gitDir, string fullPath)
+    {
+        if (IsRefChange(gitDir, fullPath))
+        {
+            watch.Trigger();
+        }
+    }
+
+    /// <summary>
+    /// The repository's common Git directory: <c>.git</c> itself, or for a linked worktree (a <c>.git</c> file with
+    /// <c>gitdir:</c>) the main repository's <c>.git</c>, where branch and remote refs live.
+    /// </summary>
+    internal static string? GitCommonDir(string workspace)
+    {
+        try
+        {
+            var dotGit = System.IO.Path.Combine(workspace, ".git");
+            if (Directory.Exists(dotGit))
+            {
+                return System.IO.Path.GetFullPath(dotGit);
+            }
+
+            if (!File.Exists(dotGit))
+            {
+                return null;
+            }
+
+            var line = File.ReadLines(dotGit).FirstOrDefault(l => l.StartsWith("gitdir:", StringComparison.Ordinal));
+            if (line is null)
+            {
+                return null;
+            }
+
+            var gitDir = System.IO.Path.GetFullPath(System.IO.Path.Combine(workspace, line["gitdir:".Length..].Trim()));
+            var commonFile = System.IO.Path.Combine(gitDir, "commondir");
+            var common = File.Exists(commonFile)
+                ? System.IO.Path.GetFullPath(System.IO.Path.Combine(gitDir, File.ReadAllText(commonFile).Trim()))
+                : gitDir;
+            return Directory.Exists(common) ? common : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
         }
     }
 
