@@ -309,4 +309,16 @@ describe('FullAccessConfirmDialog', () => {
     fireEvent.keyDown(document, { key: 'Tab' })
     expect(document.activeElement).toBe(dialog)
   })
+
+  it('lists git merge and distinguishes direct CLI rules from host-approved modes (R2-45)', () => {
+    render(<FullAccessConfirmDialog open={true} projectName="Demo" onCancel={() => undefined} onConfirm={() => undefined} />)
+
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent(/git commit/)
+    expect(dialog).toHaveTextContent(/git push/)
+    expect(dialog).toHaveTextContent(/git merge/)
+    expect(dialog).toHaveTextContent(/git reset --hard/)
+    expect(dialog).toHaveTextContent(/Direct CLI deny rules/)
+    expect(dialog).toHaveTextContent(/Ask every time or Auto-approve edits/)
+  })
 })
