@@ -139,7 +139,13 @@ function download(url, dest, onProgress, options = {}) {
           finish(new Error('Too many redirects'))
           return
         }
-        const nextUrl = new URL(res.headers.location, u).toString()
+        let nextUrl
+        try {
+          nextUrl = new URL(res.headers.location, u).toString()
+        } catch (err) {
+          finish(err)
+          return
+        }
         download(nextUrl, dest, onProgress, {
           redirects: redirects + 1,
           allowLoopbackHttp,

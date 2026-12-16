@@ -322,6 +322,38 @@ test('rejects untrusted hosts and redirects to untrusted hosts', async () => {
   }
 })
 
+test('rejects malformed redirect Location headers cleanly without uncaught exceptions (F-26)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-bad-redir-'))
+  const file = 'kanban-shift-0.1.0-rc.1-win-x64.exe'
+  const sha256 = 'a'.repeat(64)
+
+  const redirector = await startFakeReleaseServer((req, res) => {
+    res.writeHead(302, { Location: 'http://[invalid' })
+    res.end()
+  })
+
+  try {
+    await assert.rejects(
+      ensureBinary({
+        manifest: { version: '0.1.0-rc.1', file, sha256 },
+        env: { LOCALAPPDATA: root },
+        log: () => {},
+        platform: 'win32',
+        arch: 'x64',
+        releaseBaseUrl: redirector.baseUrl,
+      }),
+      /Invalid URL/,
+    )
+
+    const dir = cacheDir('0.1.0-rc.1', { LOCALAPPDATA: root })
+    const leftovers = fs.existsSync(dir) ? fs.readdirSync(dir) : []
+    assert.deepEqual(leftovers, [])
+  } finally {
+    await redirector.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('classifies server launches versus one-shot subcommands', () => {
   assert.equal(isServerCommand([]), true)
   assert.equal(isServerCommand(['.']), true)
