@@ -45,7 +45,7 @@ internal sealed class GitDiffService
         var fullPath = Path.Combine(repo, relative.Replace('/', Path.DirectorySeparatorChar));
 
         var untracked = await GitRunner
-            .RunAsync(repo, ["ls-files", "--others", "--exclude-standard", "--", relative], readOnly: true, ct: ct)
+            .RunAsync(repo, ["ls-files", "--others", "--exclude-standard", "--", relative], readOnly: true, literalPathspecs: true, ct: ct)
             .ConfigureAwait(false);
 
         if (untracked.Ok && untracked.Stdout.Trim().Length > 0)
@@ -69,7 +69,8 @@ internal sealed class GitDiffService
         string[] pathspec = oldPath is null ? [relative] : [oldPath, relative];
 
         var patch = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--find-renames", "--no-ext-diff", baseRevision, "--", .. pathspec], "diff_failed", readOnly: true, ct: ct)
+            .RunCheckedAsync(repo, ["diff", "--find-renames", "--no-ext-diff", baseRevision, "--", .. pathspec], "diff_failed", readOnly: true,
+                literalPathspecs: true, ct: ct)
             .ConfigureAwait(false);
 
         var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal) || patch.StartsWith("Binary files ", StringComparison.Ordinal);

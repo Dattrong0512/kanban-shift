@@ -1,6 +1,7 @@
 using System.Text;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Git;
+using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Tests;
 
@@ -37,5 +38,39 @@ public sealed class CodexReview2JiraGitTests
             Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", prevAnthropic);
             Environment.SetEnvironmentVariable("KS_R232_SECRET", prevCustom);
         }
+    }
+
+    [Fact]
+    public async Task R2_15_Bracketed_filenames_are_treated_as_literal_pathspecs_for_commit_and_diff()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        repo.Write("routes/[id].ts", "export const route = 'bracketed';\n");
+        repo.Write("routes/i.ts", "export const sibling = 'i';\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "add route files");
+
+        repo.Write("routes/[id].ts", "export const route = 'bracketed-v2';\n");
+        repo.Write("routes/i.ts", "export const sibling = 'i-v2';\n");
+        repo.Write("routes/d.ts", "export const untrackedSibling = 'd';\n");
+
+        var diff = new GitDiffService();
+        var fileDiff = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "routes/[id].ts");
+        Assert.False(fileDiff.Untracked);
+        Assert.Contains("bracketed-v2", fileDiff.Patch, StringComparison.Ordinal);
+        Assert.DoesNotContain("routes/i.ts", fileDiff.Patch, StringComparison.Ordinal);
+        Assert.DoesNotContain("i-v2", fileDiff.Patch, StringComparison.Ordinal);
+
+        var git = new GitService(new SecretRedactor());
+        await git.CommitAsync(repo.Path, "PROJ-1: update bracketed route", ["routes/[id].ts"]);
+
+        var committed = await repo.GitAsync("show", "--name-status", "--format=", "HEAD");
+        Assert.Contains("M\troutes/[id].ts", committed, StringComparison.Ordinal);
+        Assert.DoesNotContain("routes/i.ts", committed, StringComparison.Ordinal);
+        Assert.DoesNotContain("routes/d.ts", committed, StringComparison.Ordinal);
+
+        var status = await git.GetStatusAsync(repo.Path);
+        Assert.DoesNotContain(status.Files, f => f.Path == "routes/[id].ts");
+        Assert.Contains(status.Files, f => f.Path == "routes/i.ts" && f.Kind == FileChangeKind.Unstaged);
+        Assert.Contains(status.Files, f => f.Path == "routes/d.ts" && f.Kind == FileChangeKind.Untracked);
     }
 }
