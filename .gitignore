@@ -65,8 +65,6 @@ id_ecdsa*
 /dist/
 /publish/
 src/KanbanShift/wwwroot/
-tools/poc/**/out/
-tools/poc/**/vendor/
 *.exe
 *.dll
 !tests/fixtures/**/*.dll

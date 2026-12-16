@@ -285,7 +285,6 @@ src/KanbanShift/        ASP.NET Core host → kanban-shift.exe (Modules/, Infras
 web/                    React + TypeScript UI, built into src/KanbanShift/wwwroot and embedded on publish
 tests/KanbanShift.Tests unit, integration, architecture and security tests (xUnit v3)
 packaging/npm           `npx kanban-shift` launcher (downloads + verifies the exe)
-tools/poc/              Phase 0 proof-of-concept apps (not shipped); results in docs/poc/
 docs/                   implementation plan, PoC reports, screenshots
 SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task checklist
 ```

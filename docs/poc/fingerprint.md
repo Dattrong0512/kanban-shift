@@ -1,18 +1,9 @@
 # PoC-Fingerprint — Git tree hash qua index tạm
 
 > Phase 0 · 2026-12-14 · Git **2.50.1.windows.1** · Windows 11 x64 · repo tổng hợp tạo trong `%LOCALAPPDATA%\Temp` (ngoài OneDrive; Defender real-time bật)
-> Harness: [`tools/poc/PoC.Fingerprint`](../../tools/poc/PoC.Fingerprint) (Python, chỉ để đo; production gọi cùng lệnh git từ C#) · Kết quả: [`fingerprint/results.json`](fingerprint/results.json) (độ chính xác + 2k file), [`fingerprint/results-20k.json`](fingerprint/results-20k.json), [`fingerprint/results-fsmonitor-20k.json`](fingerprint/results-fsmonitor-20k.json)
+> The PoC harness was removed after the decision was locked; see git history.
 >
 > **Trạng thái: HOÀN THÀNH.** Kết luận: **D6 đúng về độ chính xác, nhưng phải đổi bước khởi tạo index tạm.** `read-tree HEAD` tạo index không có stat cache, nên `git add -A` phải hash lại **mọi** file: 7,2s cho 20k file. **Copy index thật làm index tạm** rồi `add -A` cho **cùng tree hash** với chi phí ngang `git status`: 1,6s / 20k file. Kết quả fsmonitor xem F3.
-
-## Cách chạy lại
-
-```powershell
-cd tools/poc/PoC.Fingerprint
-python -I fingerprint.py "$env:LOCALAPPDATA\Temp\ks-fp" ..\..\..\docs\poc\fingerprint\results.json --sizes 2000
-python -I fingerprint.py "$env:LOCALAPPDATA\Temp\ks-fp" ..\..\..\docs\poc\fingerprint\results-20k.json --sizes 20000
-python -I fsmonitor_bench.py "$env:LOCALAPPDATA\Temp\ks-fp" ..\..\..\docs\poc\fingerprint\results-fsmonitor-20k.json 20000
-```
 
 ## Độ chính xác (repo nhỏ, 11 trường hợp + 4 kiểm tra)
 

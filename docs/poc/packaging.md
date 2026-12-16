@@ -1,24 +1,9 @@
 # PoC-Packaging — single-file win-x64 + SPA embedded + SQLite/FTS5 + sqlite-vec + SignalR
 
 > Phase 0 · 2026-12-14 · .NET SDK 11.0.101 / runtime **11.0.1** · Microsoft.Data.Sqlite **11.0.1** (SQLite **3.53.4**, `e_sqlite3`) · sqlite-vec **0.1.9** (gói npm chính thức `sqlite-vec-windows-x64`, MIT OR Apache-2.0) · Vite 8 + React 19 + `@microsoft/signalr` 11 · Windows 11 x64
-> Harness: [`tools/poc/PoC.Packaging`](../../tools/poc/PoC.Packaging) · Số liệu: [`packaging/startup.json`](packaging/startup.json), [`packaging/smoke.json`](packaging/smoke.json)
+> The PoC harness was removed after the decision was locked; see git history.
 >
 > **Trạng thái: HOÀN THÀNH.** Kết luận: **D2 và P-8 khả thi.** Một file `exe` self-contained duy nhất phục vụ được SPA embedded, REST, SignalR (WebSockets), SQLite WAL + FTS5, và nạp được sqlite-vec từ đĩa. Khởi động ~0.43s, RAM idle ~60 MB working set. **Chọn: không nén, không ReadyToRun.** Có **một phát hiện ảnh hưởng thiết kế Memory (D22)**: FTS5 và ICU đều **không gập `đ` → `d`**, nên tìm kiếm tiếng Việt không dấu cần một cột chuẩn hóa riêng.
-
-## Cách chạy lại
-
-```powershell
-cd tools/poc/PoC.Packaging
-# sqlite-vec (một lần): tải gói npm chính thức, giải nén vào vendor/
-cd vendor/sqlite-vec; npm pack sqlite-vec-windows-x64@0.1.9; tar -xzf sqlite-vec-windows-x64-0.1.9.tgz; cd ../..
-cd server
-dotnet publish -c Release -o ../out/plain                                      # chạy luôn npm ci + vite build
-dotnet publish -c Release -o ../out/compress -p:SkipWeb=true -p:Compress=true
-dotnet publish -c Release -o ../out/r2r -p:SkipWeb=true -p:R2R=true
-cd ..
-python scripts/measure.py out ../../../docs/poc/packaging/startup.json 5
-python scripts/smoke.py <abs-path>/out/plain/kanban-shift-poc.exe ../../../docs/poc/packaging/smoke.json
-```
 
 ## Cấu hình publish đã xác minh
 
@@ -38,7 +23,7 @@ python scripts/smoke.py <abs-path>/out/plain/kanban-shift-poc.exe ../../../docs/
 
 ## Kích thước và khởi động
 
-Đo bằng [`scripts/measure.py`](../../tools/poc/PoC.Packaging/scripts/measure.py). Cold = thư mục giải nén native mới và data dir mới (lần chạy đầu trên máy). Warm = trung vị của 5 lần chạy. Thời gian tính từ lúc spawn đến khi `GET /api/info` trả 200 đầu tiên.
+Cold = thư mục giải nén native mới và data dir mới (lần chạy đầu trên máy). Warm = trung vị của 5 lần chạy. Thời gian tính từ lúc spawn đến khi `GET /api/info` trả 200 đầu tiên.
 
 | Biến thể | `.exe` | gzip (tải về) | Cold | Warm (trung vị) | Idle 10s: working set / private |
 |---|---|---|---|---|---|
