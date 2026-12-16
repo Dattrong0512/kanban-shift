@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
-import { AlertTriangle, ArrowUp, Check, GitCommitHorizontal, Loader2, Upload, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowUp, CheckCircle2, GitCommitHorizontal, Loader2, RefreshCw, RotateCw, Upload } from 'lucide-react'
+import { Button } from '../../components/Button'
+import { Chip } from '../../components/Chip'
 import { ApiError } from '../../lib/api'
 import {
   changedPaths,
@@ -14,8 +16,9 @@ import {
   type FileDiff,
   type PublishPreview,
 } from '../../lib/git'
-import { DiffView } from './DiffView'
 import { commitDelivery, pushDelivery } from '../../lib/workflow'
+import { CalmError } from '../chat/CalmError'
+import { DiffView } from './DiffView'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
 
 interface Props {
@@ -28,6 +31,7 @@ interface Props {
 interface Failure {
   message: string
   detail?: string | null
+  retry?: () => void
 }
 
 const KIND_LABEL: Record<FileChange['kind'], string> = {
@@ -37,12 +41,28 @@ const KIND_LABEL: Record<FileChange['kind'], string> = {
   untracked: 'Untracked',
 }
 
-function toFailure(e: unknown, fallback: string): Failure {
-  if (e instanceof ApiError) {
-    return { message: e.message, detail: e.detail }
+function statusLetterTone(kind: FileChange['kind'], letter: string): string {
+  if (kind === 'conflicted' || letter === 'D') {
+    return 'text-danger'
   }
 
-  return { message: fallback }
+  if (kind === 'untracked' || letter === 'A') {
+    return 'text-success'
+  }
+
+  if (letter === 'M' || letter === 'R') {
+    return 'text-warning'
+  }
+
+  return 'text-muted-foreground'
+}
+
+function toFailure(e: unknown, fallback: string, retry?: () => void): Failure {
+  if (e instanceof ApiError) {
+    return { message: e.message, detail: e.detail, retry }
+  }
+
+  return { message: fallback, retry }
 }
 
 /** Changes tab (plan §13, D26): working-tree files with commit selection, diff in two modes, commit and push. */
@@ -51,10 +71,25 @@ export function TicketChanges({ projectId, ticketId, branch, running }: { projec
 
   return (
     <>
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-[12px]">
-        <span className="min-w-0 flex-1 truncate font-mono" title={branch}>{branch}</span>
-        {running && <span className="text-warning">Step running</span>}
-        <button type="button" onClick={git.refresh} className="rounded-card border border-border px-2 py-1">Refresh changes</button>
+      <div className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2 text-[12px]">
+        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground" title={branch}>
+          {branch}
+        </span>
+        {running && (
+          <Chip tone="warning" icon={Loader2} spin className="text-[12px]">
+            Step running
+          </Chip>
+        )}
+        <button
+          type="button"
+          onClick={git.refresh}
+          aria-label="Refresh changes"
+          title="Refresh changes"
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-[12px] font-medium text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
+        >
+          <RefreshCw aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          <span>Refresh</span>
+        </button>
       </div>
       <ChangesPanel projectId={projectId} ticketId={ticketId} git={git} running={running} />
     </>
@@ -75,6 +110,7 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
   const [notice, setNotice] = useState<string | null>(null)
   const [preview, setPreview] = useState<PublishPreview | null>(null)
   const [secretsReviewed, setSecretsReviewed] = useState(false)
+  const [retryTick, setRetryTick] = useState(0)
 
   const paths = useMemo(() => (status ? changedPaths(status) : []), [status])
   const selected = paths.filter((p) => !excluded.has(p))
@@ -100,14 +136,14 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
       .catch((e: unknown) => {
         if (!cancelled) {
           setSummary(null)
-          setFailure(toFailure(e, 'Could not compute the diff.'))
+          setFailure(toFailure(e, 'Could not compute the diff.', () => setRetryTick((t) => t + 1)))
         }
       })
 
     return () => {
       cancelled = true
     }
-  }, [projectId, ticketId, mode, baseRef, version])
+  }, [projectId, ticketId, mode, baseRef, version, retryTick])
 
   // Diff of the selected file; reloads when the working tree changes.
   useEffect(() => {
@@ -125,7 +161,7 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setFailure(toFailure(e, 'Could not read the file diff.'))
+          setFailure(toFailure(e, 'Could not read the file diff.', () => setRetryTick((t) => t + 1)))
           setFileDiff(null)
         }
       })
@@ -133,7 +169,7 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
     return () => {
       cancelled = true
     }
-  }, [projectId, ticketId, mode, baseRef, selectedFile, version])
+  }, [projectId, ticketId, mode, baseRef, selectedFile, version, retryTick])
 
   const toggle = (path: string) => {
     setExcluded((prev) => {
@@ -165,7 +201,7 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
       setNotice(`Committed ${result.sha?.slice(0, 7)} — ${message.trim().split('\n')[0]}`)
       refresh()
     } catch (e) {
-      setFailure(toFailure(e, 'The commit failed.'))
+      setFailure(toFailure(e, 'The commit failed.', () => void commit()))
     } finally {
       setBusy(null)
     }
@@ -180,7 +216,7 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
     try {
       setPreview(await gitPublishPreview(projectId, ticketId))
     } catch (e) {
-      setFailure(toFailure(e, 'Could not prepare the push.'))
+      setFailure(toFailure(e, 'Could not prepare the push.', () => void startPush()))
     } finally {
       setBusy(null)
     }
@@ -196,16 +232,18 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
 
     try {
       const acknowledged = preview.secretWarnings.length > 0 && secretsReviewed
+
       if (ticketId) {
         await pushDelivery(ticketId, acknowledged)
       } else {
         await gitPush(projectId, acknowledged)
       }
+
       setPreview(null)
       setNotice(`Pushed ${preview.branch} to ${preview.remote}.`)
       refresh()
     } catch (e) {
-      setFailure(toFailure(e, 'The push failed.'))
+      setFailure(toFailure(e, 'The push failed.', () => void confirmPush()))
     } finally {
       setBusy(null)
     }
@@ -219,23 +257,29 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
   }
 
   if (statusError) {
-    return <p className="p-3 text-danger">{statusError}</p>
+    return (
+      <div className="p-3">
+        <CalmError message={statusError} actionLabel="Retry" actionIcon={RotateCw} onAction={refresh} />
+      </div>
+    )
   }
 
   if (!status) {
     return (
-      <p className="flex items-center gap-2 p-3 text-muted-foreground">
-        <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Reading Git status…
+      <p className="flex items-center gap-2 p-4 text-[13px] text-muted-foreground">
+        <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> Reading Git status…
       </p>
     )
   }
 
   const canPush = !running && status.branch !== null && status.hasCommits && (status.upstream === null || status.ahead > 0)
+  const hasFiles = paths.length > 0
+  const showFooter = Boolean(failure || notice || preview || hasFiles || canPush)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <div role="radiogroup" aria-label="Diff mode" className="inline-flex rounded-card border border-border p-0.5">
+    <div className="flex min-h-0 flex-1 flex-col bg-surface">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2">
+        <div role="radiogroup" aria-label="Diff mode" className="inline-flex items-center rounded-pill border border-border bg-muted p-0.5">
           {(['current', 'base'] as const).map((m) => (
             <button
               key={m}
@@ -243,7 +287,11 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
               role="radio"
               aria-checked={mode === m}
               onClick={() => setMode(m)}
-              className={`h-6 rounded-[4px] px-2 text-[12px] ${mode === m ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground'}`}
+              className={`h-7 cursor-pointer rounded-pill border px-2.5 text-[12px] transition-colors duration-150 ease-out ${
+                mode === m
+                  ? 'border-primary bg-card font-semibold text-foreground shadow-card'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
             >
               {m === 'current' ? 'Working tree' : 'Branch vs base'}
             </button>
@@ -260,18 +308,20 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
               onChange={(e) => setBaseRef(e.target.value)}
               placeholder={summary?.baseRef ?? 'main'}
               spellCheck={false}
-              className="h-7 w-32 rounded-card border border-border bg-background px-2 font-mono text-[12px]"
+              className="h-8 w-36 rounded-input border border-input bg-card px-2.5 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground"
             />
           </>
         )}
       </div>
 
-      <div className="max-h-[45%] min-h-[96px] overflow-y-auto border-b border-border">
+      <div className="max-h-[38%] min-h-[84px] overflow-y-auto border-b border-border bg-surface">
         {mode === 'current' ? (
           <WorkingTreeList
             files={status.files}
             excluded={excluded}
             selectedFile={selectedFile}
+            selectedCount={selected.length}
+            totalCount={paths.length}
             onToggle={toggle}
             onOpen={setSelectedFile}
             onToggleAll={(all) => setExcluded(all ? new Set() : new Set(paths))}
@@ -282,82 +332,107 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto bg-surface">
         {openFile && fileDiff && fileDiff.path === openFile ? (
           <DiffView diff={fileDiff} />
         ) : (
-          <p className="p-3 text-muted-foreground">{openFile ? 'Loading diff…' : 'Select a file to see its diff.'}</p>
+          <p className="p-4 text-[13px] text-muted-foreground">{openFile ? 'Loading diff…' : 'Select a file to see its diff.'}</p>
         )}
       </div>
 
-      <div className="flex flex-col gap-2 border-t border-border p-3">
-        {failure && (
-          <div role="alert" className="rounded-card border border-danger/50 bg-danger/10 p-2 text-danger">
-            <p className="flex items-center gap-1">
-              <XCircle aria-hidden="true" className="size-4 shrink-0" /> {failure.message}
-            </p>
-            {failure.detail && (
-              <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[12px] text-foreground">{failure.detail}</pre>
-            )}
-          </div>
-        )}
-        {notice && (
-          <p role="status" className="flex items-center gap-1 text-success">
-            <Check aria-hidden="true" className="size-4" /> {notice}
-          </p>
-        )}
-
-        {preview ? (
-          <PushConfirm
-            preview={preview}
-            reviewed={secretsReviewed}
-            onReviewed={setSecretsReviewed}
-            busy={Boolean(running) || busy === 'push'}
-            onCancel={() => setPreview(null)}
-            onConfirm={() => void confirmPush()}
-          />
-        ) : (
-          <>
-            <label htmlFor="commit-message" className="sr-only">
-              Commit message
-            </label>
-            <textarea
-              id="commit-message"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={onMessageKey}
-              rows={2}
-              placeholder="Commit message (Ctrl+Enter to commit)"
-              className="resize-y rounded-card border border-border bg-background px-2 py-1"
+      {showFooter && (
+        <div className="sticky bottom-0 z-10 flex shrink-0 flex-col gap-2 border-t border-border bg-surface p-3">
+          {failure && (
+            <CalmError
+              message={failure.message}
+              detail={failure.detail}
+              actionLabel={failure.retry ? 'Retry' : undefined}
+              actionIcon={RotateCw}
+              actionDisabled={busy !== null}
+              onAction={failure.retry}
             />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => void commit()}
-                disabled={running || busy !== null || !message.trim() || selected.length === 0}
-                className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-card bg-primary font-semibold text-primary-foreground disabled:opacity-50"
-              >
-                {busy === 'commit' ? (
-                  <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-                ) : (
-                  <GitCommitHorizontal aria-hidden="true" className="size-4" />
-                )}
-                Commit {selected.length} file{selected.length === 1 ? '' : 's'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void startPush()}
-                disabled={busy !== null || !canPush}
-                title={status.upstream ? `Push to ${status.upstream}` : 'Publish branch'}
-                className="inline-flex h-8 items-center gap-1.5 rounded-card border border-border px-3 font-semibold disabled:opacity-50"
-              >
-                {busy === 'preview' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Upload aria-hidden="true" className="size-4" />}
-                {status.upstream ? `Push${status.ahead > 0 ? ` (${status.ahead})` : ''}` : 'Publish'}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
+          )}
+
+          {notice && (
+            <p role="status" className="flex items-center gap-1.5 text-[13px] text-success">
+              <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
+              <span>{notice}</span>
+            </p>
+          )}
+
+          {preview ? (
+            <PushConfirm
+              preview={preview}
+              reviewed={secretsReviewed}
+              onReviewed={setSecretsReviewed}
+              busy={Boolean(running) || busy === 'push'}
+              onCancel={() => setPreview(null)}
+              onConfirm={() => void confirmPush()}
+            />
+          ) : (
+            <>
+              {hasFiles && (
+                <>
+                  <label htmlFor="commit-message" className="sr-only">
+                    Commit message
+                  </label>
+                  <textarea
+                    id="commit-message"
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    onKeyDown={onMessageKey}
+                    rows={2}
+                    placeholder="Commit message (Ctrl+Enter to commit)"
+                    className="resize-y rounded-input border border-input bg-card px-3 py-2 text-[13px] text-foreground placeholder:text-muted-foreground"
+                  />
+                </>
+              )}
+
+              {(selected.length > 0 || canPush) && (
+                <div className="flex items-center gap-2">
+                  {selected.length > 0 && (
+                    <Button
+                      variant="primary"
+                      onClick={() => void commit()}
+                      disabled={running || busy !== null || !message.trim()}
+                      className="flex-1"
+                    >
+                      {busy === 'commit' ? (
+                        <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                      ) : (
+                        <GitCommitHorizontal aria-hidden="true" className="size-4" />
+                      )}
+                      <span>
+                        Commit {selected.length} file{selected.length === 1 ? '' : 's'}
+                      </span>
+                    </Button>
+                  )}
+                  {(canPush || selected.length > 0) && (
+                    <Button
+                      variant={selected.length === 0 ? 'primary' : 'secondary'}
+                      onClick={() => void startPush()}
+                      disabled={busy !== null || !canPush}
+                      title={status.upstream ? `Push to ${status.upstream}` : 'Publish branch'}
+                      className={selected.length === 0 ? 'flex-1' : undefined}
+                    >
+                      {busy === 'preview' ? (
+                        <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                      ) : (
+                        <Upload aria-hidden="true" className="size-4" />
+                      )}
+                      <span>{status.upstream ? `Push${status.ahead > 0 ? ` (${status.ahead})` : ''}` : 'Publish'}</span>
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              {hasFiles && selected.length === 0 && !canPush && (
+                <p className="text-[12px] text-muted-foreground">Select at least one file to commit.</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -366,17 +441,20 @@ function WorkingTreeList(props: {
   files: FileChange[]
   excluded: Set<string>
   selectedFile: string | null
+  selectedCount: number
+  totalCount: number
   allSelected: boolean
   onToggle: (path: string) => void
   onToggleAll: (all: boolean) => void
   onOpen: (path: string) => void
 }) {
-  const { files, excluded, selectedFile, allSelected, onToggle, onToggleAll, onOpen } = props
+  const { files, excluded, selectedFile, selectedCount, totalCount, allSelected, onToggle, onToggleAll, onOpen } = props
 
   if (files.length === 0) {
     return (
-      <p className="flex items-center gap-1 p-3 text-muted-foreground">
-        <Check aria-hidden="true" className="size-4 text-success" /> Working tree is clean.
+      <p className="flex items-center gap-2 p-3 text-[13px] text-muted-foreground">
+        <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
+        <span>Working tree is clean.</span>
       </p>
     )
   }
@@ -386,33 +464,47 @@ function WorkingTreeList(props: {
     .filter((g) => g.items.length > 0)
 
   return (
-    <div>
-      <label className="flex items-center gap-2 px-3 py-1.5 text-[12px] text-muted-foreground">
+    <div className="py-1">
+      <label className="flex cursor-pointer items-center gap-2 px-3 py-1 text-[12px] text-muted-foreground">
         <input type="checkbox" checked={allSelected} onChange={(e) => onToggleAll(e.target.checked)} />
-        Select all for commit
+        <span>
+          Select all for commit ({selectedCount}/{totalCount})
+        </span>
       </label>
       {groups.map((g) => (
-        <section key={g.kind} aria-label={KIND_LABEL[g.kind]}>
-          <h3 className="px-3 pt-1 text-[13px] font-semibold text-muted-foreground">
-            {KIND_LABEL[g.kind]} ({g.items.length})
+        <section key={g.kind} aria-label={KIND_LABEL[g.kind]} className="pt-1">
+          <h3 className="px-3 pb-0.5 text-[13px] font-semibold text-muted-foreground">
+            {KIND_LABEL[g.kind]} · {g.items.length}
           </h3>
           <ul>
             {g.items.map((f) => {
               const letter = g.kind === 'staged' ? f.indexStatus : g.kind === 'untracked' ? 'U' : f.worktreeStatus
+              const isSelected = selectedFile === f.path
 
               return (
-                <li key={`${g.kind}:${f.path}`} className={`flex items-center gap-2 px-3 ${selectedFile === f.path ? 'bg-muted' : ''}`}>
+                <li
+                  key={`${g.kind}:${f.path}`}
+                  className={`flex items-center gap-2 px-3 transition-colors duration-150 ease-out hover:bg-muted/60 ${
+                    isSelected ? 'bg-muted text-foreground' : 'text-foreground'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     aria-label={`Include ${f.path} in commit`}
                     checked={!excluded.has(f.path)}
                     onChange={() => onToggle(f.path)}
                   />
-                  <button type="button" onClick={() => onOpen(f.path)} className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left">
-                    <span className={`w-4 shrink-0 font-mono text-[12px] ${g.kind === 'conflicted' ? 'text-danger' : 'text-muted-foreground'}`}>
-                      {letter}
-                    </span>
-                    <span className="truncate font-mono text-[12px]" title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(f.path)}
+                    aria-current={isSelected ? 'true' : undefined}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
+                  >
+                    <span className={`w-4 shrink-0 font-mono text-[12.5px] font-medium ${statusLetterTone(g.kind, letter)}`}>{letter}</span>
+                    <span
+                      className={`truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
+                      title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}
+                    >
                       {f.path}
                     </span>
                   </button>
@@ -428,44 +520,64 @@ function WorkingTreeList(props: {
 
 function BaseList({ summary, selectedFile, onOpen }: { summary: DiffSummary | null; selectedFile: string | null; onOpen: (p: string) => void }) {
   if (!summary) {
-    return <p className="p-3 text-muted-foreground">Computing diff…</p>
+    return <p className="p-3 text-[13px] text-muted-foreground">Computing diff…</p>
   }
 
   if (summary.files.length === 0 && summary.untracked.length === 0) {
-    return <p className="p-3 text-muted-foreground">No differences from {summary.baseRef}.</p>
+    return <p className="p-3 text-[13px] text-muted-foreground">No differences from {summary.baseRef}.</p>
   }
 
   return (
-    <div>
-      <p className="px-3 py-1.5 text-[12px] text-muted-foreground">
-        vs <code className="font-mono">{summary.baseRef}</code>
-        {summary.mergeBase && <span className="font-mono"> (merge-base {summary.mergeBase.slice(0, 7)})</span>}
+    <div className="py-1">
+      <p className="px-3 py-1 text-[12px] text-muted-foreground">
+        vs <code className="font-mono text-[12.5px] text-foreground">{summary.baseRef}</code>
+        {summary.mergeBase && <span className="font-mono text-[12.5px]"> ({summary.mergeBase.slice(0, 7)})</span>}
       </p>
       <ul>
-        {summary.files.map((f) => (
-          <li key={f.path} className={selectedFile === f.path ? 'bg-muted' : ''}>
-            <button type="button" onClick={() => onOpen(f.path)} className="flex w-full items-center gap-2 px-3 py-1 text-left">
-              <span className="w-4 shrink-0 font-mono text-[12px] text-muted-foreground">{f.status}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{f.path}</span>
-              {f.binary ? (
-                <span className="text-[12px] text-muted-foreground">binary</span>
-              ) : (
-                <span className="font-mono text-[12px]">
-                  <span className="text-success">+{f.additions}</span> <span className="text-danger">−{f.deletions}</span>
+        {summary.files.map((f) => {
+          const isSelected = selectedFile === f.path
+          return (
+            <li key={f.path} className={`transition-colors duration-150 ease-out hover:bg-muted/60 ${isSelected ? 'bg-muted' : ''}`}>
+              <button
+                type="button"
+                onClick={() => onOpen(f.path)}
+                aria-current={isSelected ? 'true' : undefined}
+                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left"
+              >
+                <span className={`w-4 shrink-0 font-mono text-[12.5px] font-medium ${statusLetterTone('unstaged', f.status)}`}>{f.status}</span>
+                <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}>
+                  {f.path}
                 </span>
-              )}
-            </button>
-          </li>
-        ))}
-        {summary.untracked.map((p) => (
-          <li key={`u:${p}`} className={selectedFile === p ? 'bg-muted' : ''}>
-            <button type="button" onClick={() => onOpen(p)} className="flex w-full items-center gap-2 px-3 py-1 text-left">
-              <span className="w-4 shrink-0 font-mono text-[12px] text-muted-foreground">U</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{p}</span>
-              <span className="text-[12px] text-muted-foreground">untracked</span>
-            </button>
-          </li>
-        ))}
+                {f.binary ? (
+                  <span className="text-[12px] text-muted-foreground">binary</span>
+                ) : (
+                  <span className="shrink-0 font-mono text-[12.5px] tabular-nums">
+                    <span className="text-success">+{f.additions}</span> <span className="text-danger">−{f.deletions}</span>
+                  </span>
+                )}
+              </button>
+            </li>
+          )
+        })}
+        {summary.untracked.map((p) => {
+          const isSelected = selectedFile === p
+          return (
+            <li key={`u:${p}`} className={`transition-colors duration-150 ease-out hover:bg-muted/60 ${isSelected ? 'bg-muted' : ''}`}>
+              <button
+                type="button"
+                onClick={() => onOpen(p)}
+                aria-current={isSelected ? 'true' : undefined}
+                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left"
+              >
+                <span className="w-4 shrink-0 font-mono text-[12.5px] font-medium text-success">U</span>
+                <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}>
+                  {p}
+                </span>
+                <span className="text-[12px] text-muted-foreground">untracked</span>
+              </button>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
@@ -483,42 +595,40 @@ function PushConfirm(props: {
   const blocked = preview.secretWarnings.length > 0 && !reviewed
 
   return (
-    <div role="alertdialog" aria-labelledby="push-title" className="flex flex-col gap-2 rounded-card border border-border bg-background p-3">
-      <h3 id="push-title" className="flex items-center gap-1 font-semibold">
-        <ArrowUp aria-hidden="true" className="size-4" />
-        {preview.hasUpstream ? 'Push' : 'Publish branch'} — {preview.commitsToPush} commit{preview.commitsToPush === 1 ? '' : 's'}
+    <div role="alertdialog" aria-labelledby="push-title" className="flex flex-col gap-2.5 rounded-[16px] border border-border bg-card p-3.5 shadow-card">
+      <h3 id="push-title" className="flex items-center gap-2 text-[14px] font-semibold text-foreground">
+        <ArrowUp aria-hidden="true" className="size-4 text-primary" />
+        <span>
+          {preview.hasUpstream ? 'Push' : 'Publish branch'} — {preview.commitsToPush} commit{preview.commitsToPush === 1 ? '' : 's'}
+        </span>
       </h3>
-      <code className="rounded-input bg-muted px-2 py-1 font-mono text-[12.5px]">{preview.command}</code>
+      <code className="rounded-input bg-muted px-2.5 py-1.5 font-mono text-[12.5px] text-foreground">{preview.command}</code>
       <p className="text-[12px] text-muted-foreground">Never forced. If the remote has new commits, the push is rejected.</p>
       {preview.secretWarnings.length > 0 && (
-        <div className="rounded-card border border-warning/50 bg-warning/10 p-2 text-warning">
-          <p className="flex items-center gap-1 font-semibold">
-            <AlertTriangle aria-hidden="true" className="size-4" /> Possible secrets in outgoing commits
+        <div className="flex flex-col gap-1.5 rounded-card border border-warning/40 bg-warning/10 p-2.5 text-[13px] text-foreground">
+          <p className="flex items-center gap-1.5 font-semibold text-foreground">
+            <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
+            <span>Possible secrets in outgoing commits</span>
           </p>
-          <ul className="mt-1 list-disc pl-5 font-mono text-[12px] text-foreground">
+          <ul className="list-disc pl-5 font-mono text-[12.5px] text-foreground">
             {preview.secretWarnings.map((w) => (
               <li key={w}>{w}</li>
             ))}
           </ul>
-          <label className="mt-1 flex items-center gap-2 text-foreground">
+          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
             <input type="checkbox" checked={reviewed} onChange={(e) => onReviewed(e.target.checked)} />
-            I reviewed these and they are not real secrets
+            <span>I reviewed these and they are not real secrets</span>
           </label>
         </div>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="h-8 rounded-card border border-border px-3">
+        <Button variant="secondary" onClick={onCancel}>
           Cancel
-        </button>
-        <button
-          type="button"
-          onClick={onConfirm}
-          disabled={busy || blocked}
-          className="inline-flex h-8 items-center gap-1.5 rounded-card bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
-        >
-          {busy && <Loader2 aria-hidden="true" className="size-4 animate-spin" />}
-          {preview.hasUpstream ? 'Push' : 'Publish'}
-        </button>
+        </Button>
+        <Button variant="primary" onClick={onConfirm} disabled={busy || blocked}>
+          {busy && <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />}
+          <span>{preview.hasUpstream ? 'Push' : 'Publish'}</span>
+        </Button>
       </div>
     </div>
   )
