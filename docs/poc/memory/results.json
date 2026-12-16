@@ -1,0 +1,1003 @@
+{
+  "timestampUtc": "2026-12-16T05:03:31.4105246\u002B00:00",
+  "machineOs": "Microsoft Windows 10.0.26200",
+  "dotNetVersion": ".NET 11.0.1",
+  "processorCount": 12,
+  "corpusCount": 210,
+  "queryCount": 72,
+  "corpusByLanguage": {
+    "en": 70,
+    "mixed": 70,
+    "vi": 70
+  },
+  "queriesByCategory": {
+    "cross_lang": 12,
+    "en": 12,
+    "mixed_vi_en": 12,
+    "paraphrase": 12,
+    "vi_accented": 12,
+    "vi_unaccented": 12
+  },
+  "sqliteVecVersion": "v0.1.9",
+  "ftsOnly": {
+    "label": "FTS5 \u002B VietFold",
+    "overall": {
+      "recallAt3": 0.7083333333333334,
+      "recallAt5": 0.7222222222222222,
+      "mrr": 0.6983261587611005,
+      "queryCount": 72
+    },
+    "byCategory": {
+      "cross_lang": {
+        "recallAt3": 0.08333333333333333,
+        "recallAt5": 0.08333333333333333,
+        "mrr": 0.047839506172839504,
+        "queryCount": 12
+      },
+      "en": {
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "mrr": 0.9583333333333334,
+        "queryCount": 12
+      },
+      "mixed_vi_en": {
+        "recallAt3": 0.9583333333333334,
+        "recallAt5": 1,
+        "mrr": 1,
+        "queryCount": 12
+      },
+      "paraphrase": {
+        "recallAt3": 0.25,
+        "recallAt5": 0.25,
+        "mrr": 0.2254507797270955,
+        "queryCount": 12
+      },
+      "vi_accented": {
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "queryCount": 12
+      },
+      "vi_unaccented": {
+        "recallAt3": 0.9583333333333334,
+        "recallAt5": 1,
+        "mrr": 0.9583333333333334,
+        "queryCount": 12
+      }
+    }
+  },
+  "models": [
+    {
+      "id": "potion-f32",
+      "displayName": "Model2Vec potion-multilingual-128M (F32, production)",
+      "modelRepo": "minishlab/potion-multilingual-128M",
+      "modelRevision": "73908c3438cf03b6a01bcb9611d62b23d0726f08",
+      "modelLicense": "MIT",
+      "runtimeDescription": "Pure C# on-demand row lookup (no native ML runtime)",
+      "dimensions": 256,
+      "diskSizeBytes": 530977691,
+      "modelLoadMs": 2714.9941,
+      "documentEmbedLatency": {
+        "totalMs": 1315.6137,
+        "meanMs": 6.252791904761906,
+        "p50Ms": 5.5806,
+        "p95Ms": 11.1565,
+        "maxMs": 22.7889
+      },
+      "queryEmbedLatency": {
+        "totalMs": 61.9959,
+        "meanMs": 0.8543180555555556,
+        "p50Ms": 0.7703,
+        "p95Ms": 1.6668,
+        "maxMs": 2.739
+      },
+      "memory": {
+        "baselinePrivateBytes": 11022336,
+        "baselineWorkingSetBytes": 35831808,
+        "afterLoadPrivateBytes": 109625344,
+        "afterLoadWorkingSetBytes": 125214720,
+        "peakPrivateBytes": 113635328,
+        "peakWorkingSetBytes": 130076672,
+        "processPeakWorkingSetBytes": 130875392,
+        "afterUnloadPrivateBytes": 70819840,
+        "afterUnloadWorkingSetBytes": 89939968
+      },
+      "distances": {
+        "relevantMedian": 0.4834548830986023,
+        "relevantP90": 0.7914621233940125,
+        "relevantMax": 0.9364333748817444,
+        "topIrrelevantMedian": 0.5041301846504211,
+        "relevantPassingProdThresholdRate": 0.8076923076923077
+      },
+      "vectorProdThreshold": {
+        "label": "potion-f32 (vector \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.6458333333333334,
+          "recallAt5": 0.6736111111111112,
+          "mrr": 0.6355777959331883,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.5,
+            "mrr": 0.3299019607843137,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 0.9583333333333334,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.31689814814814815,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.25,
+            "recallAt5": 0.25,
+            "mrr": 0.25,
+            "queryCount": 12
+          }
+        }
+      },
+      "vectorUnthresholded": {
+        "label": "potion-f32 (vector top-20)",
+        "overall": {
+          "recallAt3": 0.6875,
+          "recallAt5": 0.7222222222222222,
+          "mrr": 0.6694856183214027,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.5,
+            "mrr": 0.3299019607843137,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 0.9583333333333334,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.31689814814814815,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.5,
+            "recallAt5": 0.5416666666666666,
+            "mrr": 0.4534469343292873,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridProdThreshold": {
+        "label": "potion-f32 (hybrid RRF \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.7361111111111112,
+          "recallAt5": 0.7638888888888888,
+          "mrr": 0.7238168337521993,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.08333333333333333,
+            "recallAt5": 0.16666666666666666,
+            "mrr": 0.100990829353021,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.4166666666666667,
+            "recallAt5": 0.4166666666666667,
+            "mrr": 0.3252435064935065,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridUnthresholded": {
+        "label": "potion-f32 (hybrid RRF top-20)",
+        "overall": {
+          "recallAt3": 0.7152777777777778,
+          "recallAt5": 0.7222222222222222,
+          "mrr": 0.6790885489197477,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.08333333333333333,
+            "recallAt5": 0.08333333333333333,
+            "mrr": 0.09518725792444958,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.4166666666666667,
+            "recallAt5": 0.4166666666666667,
+            "mrr": 0.3252435064935065,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.7916666666666666,
+            "recallAt5": 0.8333333333333334,
+            "mrr": 0.6957671957671958,
+            "queryCount": 12
+          }
+        }
+      },
+      "sqliteVecVersion": "v0.1.9",
+      "tokenizerVerificationNote": null
+    },
+    {
+      "id": "potion-int8",
+      "displayName": "Model2Vec potion-multilingual-128M (per-row INT8)",
+      "modelRepo": "minishlab/potion-multilingual-128M",
+      "modelRevision": "73908c3438cf03b6a01bcb9611d62b23d0726f08",
+      "modelLicense": "MIT",
+      "runtimeDescription": "Pure C# on-demand INT8 row lookup (quantized locally from F32)",
+      "dimensions": 256,
+      "diskSizeBytes": 148707927,
+      "modelLoadMs": 1981.7034,
+      "documentEmbedLatency": {
+        "totalMs": 1452.8379,
+        "meanMs": 6.908609523809521,
+        "p50Ms": 6.1955,
+        "p95Ms": 13.2004,
+        "maxMs": 24.7468
+      },
+      "queryEmbedLatency": {
+        "totalMs": 81.8032,
+        "meanMs": 1.1287152777777778,
+        "p50Ms": 0.8765,
+        "p95Ms": 2.7001,
+        "maxMs": 5.5847
+      },
+      "memory": {
+        "baselinePrivateBytes": 11300864,
+        "baselineWorkingSetBytes": 35975168,
+        "afterLoadPrivateBytes": 111001600,
+        "afterLoadWorkingSetBytes": 126697472,
+        "peakPrivateBytes": 115617792,
+        "peakWorkingSetBytes": 132743168,
+        "processPeakWorkingSetBytes": 132755456,
+        "afterUnloadPrivateBytes": 72966144,
+        "afterUnloadWorkingSetBytes": 92712960
+      },
+      "distances": {
+        "relevantMedian": 0.483449250459671,
+        "relevantP90": 0.7927022576332092,
+        "relevantMax": 0.9370555877685547,
+        "topIrrelevantMedian": 0.5047438144683838,
+        "relevantPassingProdThresholdRate": 0.8076923076923077
+      },
+      "vectorProdThreshold": {
+        "label": "potion-int8 (vector \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.6458333333333334,
+          "recallAt5": 0.6736111111111112,
+          "mrr": 0.6353395061728397,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.5,
+            "mrr": 0.3296296296296296,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 0.9583333333333334,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.3157407407407407,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.25,
+            "recallAt5": 0.25,
+            "mrr": 0.25,
+            "queryCount": 12
+          }
+        }
+      },
+      "vectorUnthresholded": {
+        "label": "potion-int8 (vector top-20)",
+        "overall": {
+          "recallAt3": 0.6875,
+          "recallAt5": 0.7222222222222222,
+          "mrr": 0.6761917730054986,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.5,
+            "mrr": 0.3296296296296296,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 0.9583333333333334,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.3157407407407407,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.5,
+            "recallAt5": 0.5416666666666666,
+            "mrr": 0.495113600995954,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridProdThreshold": {
+        "label": "potion-int8 (hybrid RRF \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.7361111111111112,
+          "recallAt5": 0.7638888888888888,
+          "mrr": 0.7237896804992396,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.08333333333333333,
+            "recallAt5": 0.16666666666666666,
+            "mrr": 0.10082790983526278,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.4166666666666667,
+            "recallAt5": 0.4166666666666667,
+            "mrr": 0.3252435064935065,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.9583333333333334,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridUnthresholded": {
+        "label": "potion-int8 (hybrid RRF top-20)",
+        "overall": {
+          "recallAt3": 0.7152777777777778,
+          "recallAt5": 0.7222222222222222,
+          "mrr": 0.679061395666788,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0.08333333333333333,
+            "recallAt5": 0.08333333333333333,
+            "mrr": 0.09502433840669135,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.4166666666666667,
+            "recallAt5": 0.4166666666666667,
+            "mrr": 0.3252435064935065,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.7916666666666666,
+            "recallAt5": 0.8333333333333334,
+            "mrr": 0.6957671957671958,
+            "queryCount": 12
+          }
+        }
+      },
+      "sqliteVecVersion": "v0.1.9",
+      "tokenizerVerificationNote": null
+    },
+    {
+      "id": "e5-small-int8",
+      "displayName": "Multilingual-E5-small (ONNX INT8)",
+      "modelRepo": "intfloat/multilingual-e5-small",
+      "modelRevision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "modelLicense": "MIT",
+      "runtimeDescription": "Microsoft.ML.OnnxRuntime 1.32.0 (CPU) \u002B Microsoft.ML.Tokenizers 3.0.0",
+      "dimensions": 384,
+      "diskSizeBytes": 123415875,
+      "modelLoadMs": 4313.9116,
+      "documentEmbedLatency": {
+        "totalMs": 6890.5715,
+        "meanMs": 32.8065,
+        "p50Ms": 29.7144,
+        "p95Ms": 69.2531,
+        "maxMs": 108.3307
+      },
+      "queryEmbedLatency": {
+        "totalMs": 2565.6029,
+        "meanMs": 35.62802361111111,
+        "p50Ms": 23.1229,
+        "p95Ms": 100.411,
+        "maxMs": 148.1756
+      },
+      "memory": {
+        "baselinePrivateBytes": 10817536,
+        "baselineWorkingSetBytes": 35733504,
+        "afterLoadPrivateBytes": 230662144,
+        "afterLoadWorkingSetBytes": 269598720,
+        "peakPrivateBytes": 368361472,
+        "peakWorkingSetBytes": 376877056,
+        "processPeakWorkingSetBytes": 378658816,
+        "afterUnloadPrivateBytes": 180289536,
+        "afterUnloadWorkingSetBytes": 196591616
+      },
+      "distances": {
+        "relevantMedian": 0.13105100393295288,
+        "relevantP90": 0.210990309715271,
+        "relevantMax": 0.2604588568210602,
+        "topIrrelevantMedian": 0.1485028862953186,
+        "relevantPassingProdThresholdRate": 1
+      },
+      "vectorProdThreshold": {
+        "label": "e5-small-int8 (vector \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.6180555555555556,
+          "recallAt5": 0.625,
+          "mrr": 0.6059155985626574,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.007575757575757576,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.2777777777777778,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.375,
+            "recallAt5": 0.4166666666666667,
+            "mrr": 0.350140056022409,
+            "queryCount": 12
+          }
+        }
+      },
+      "vectorUnthresholded": {
+        "label": "e5-small-int8 (vector top-20)",
+        "overall": {
+          "recallAt3": 0.6180555555555556,
+          "recallAt5": 0.625,
+          "mrr": 0.6059155985626574,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.007575757575757576,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.2777777777777778,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.375,
+            "recallAt5": 0.4166666666666667,
+            "mrr": 0.350140056022409,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridProdThreshold": {
+        "label": "e5-small-int8 (hybrid RRF \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.6527777777777778,
+          "recallAt5": 0.6527777777777778,
+          "mrr": 0.6348059337709275,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.012646028310989947,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.21020472582972582,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.5833333333333334,
+            "recallAt5": 0.5833333333333334,
+            "mrr": 0.6276515151515151,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridUnthresholded": {
+        "label": "e5-small-int8 (hybrid RRF top-20)",
+        "overall": {
+          "recallAt3": 0.6527777777777778,
+          "recallAt5": 0.6527777777777778,
+          "mrr": 0.6348059337709275,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.012646028310989947,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 0.9583333333333334,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.21020472582972582,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.5833333333333334,
+            "recallAt5": 0.5833333333333334,
+            "mrr": 0.6276515151515151,
+            "queryCount": 12
+          }
+        }
+      },
+      "sqliteVecVersion": "v0.1.9",
+      "tokenizerVerificationNote": "SentencePiece (.model \u002B XLM-R \u002B1 offset) matched tokenizer.json on 4/4 multilingual probes"
+    },
+    {
+      "id": "e5-small-f32",
+      "displayName": "Multilingual-E5-small (ONNX F32)",
+      "modelRepo": "intfloat/multilingual-e5-small",
+      "modelRevision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "modelLicense": "MIT",
+      "runtimeDescription": "Microsoft.ML.OnnxRuntime 1.32.0 (CPU) \u002B Microsoft.ML.Tokenizers 3.0.0",
+      "dimensions": 384,
+      "diskSizeBytes": 475337561,
+      "modelLoadMs": 8540.8569,
+      "documentEmbedLatency": {
+        "totalMs": 22370.6368,
+        "meanMs": 106.52058380952383,
+        "p50Ms": 86.0499,
+        "p95Ms": 246.7873,
+        "maxMs": 529.7284
+      },
+      "queryEmbedLatency": {
+        "totalMs": 1844.0381,
+        "meanMs": 25.57364305555556,
+        "p50Ms": 24.4176,
+        "p95Ms": 54.3509,
+        "maxMs": 84.7435
+      },
+      "memory": {
+        "baselinePrivateBytes": 10813440,
+        "baselineWorkingSetBytes": 35721216,
+        "afterLoadPrivateBytes": 575762432,
+        "afterLoadWorkingSetBytes": 611627008,
+        "peakPrivateBytes": 1145217024,
+        "peakWorkingSetBytes": 954134528,
+        "processPeakWorkingSetBytes": 993132544,
+        "afterUnloadPrivateBytes": 146915328,
+        "afterUnloadWorkingSetBytes": 168255488
+      },
+      "distances": {
+        "relevantMedian": 0.1314551830291748,
+        "relevantP90": 0.20952577888965607,
+        "relevantMax": 0.24503113329410553,
+        "topIrrelevantMedian": 0.1481647789478302,
+        "relevantPassingProdThresholdRate": 1
+      },
+      "vectorProdThreshold": {
+        "label": "e5-small-f32 (vector \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.6041666666666666,
+          "recallAt5": 0.6041666666666666,
+          "mrr": 0.6054315476190477,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.011904761904761904,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.25,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.2916666666666667,
+            "recallAt5": 0.2916666666666667,
+            "mrr": 0.3706845238095238,
+            "queryCount": 12
+          }
+        }
+      },
+      "vectorUnthresholded": {
+        "label": "e5-small-f32 (vector top-20)",
+        "overall": {
+          "recallAt3": 0.6041666666666666,
+          "recallAt5": 0.6041666666666666,
+          "mrr": 0.6054315476190477,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.011904761904761904,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.3333333333333333,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.25,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.2916666666666667,
+            "recallAt5": 0.2916666666666667,
+            "mrr": 0.3706845238095238,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridProdThreshold": {
+        "label": "e5-small-f32 (hybrid RRF \u003C0.68)",
+        "overall": {
+          "recallAt3": 0.6527777777777778,
+          "recallAt5": 0.6666666666666666,
+          "mrr": 0.62619899064483,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.012706486881522752,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.25,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.245021645021645,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.6666666666666666,
+            "recallAt5": 0.6666666666666666,
+            "mrr": 0.49946581196581197,
+            "queryCount": 12
+          }
+        }
+      },
+      "hybridUnthresholded": {
+        "label": "e5-small-f32 (hybrid RRF top-20)",
+        "overall": {
+          "recallAt3": 0.6527777777777778,
+          "recallAt5": 0.6666666666666666,
+          "mrr": 0.62619899064483,
+          "queryCount": 72
+        },
+        "byCategory": {
+          "cross_lang": {
+            "recallAt3": 0,
+            "recallAt5": 0,
+            "mrr": 0.012706486881522752,
+            "queryCount": 12
+          },
+          "en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "mixed_vi_en": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "paraphrase": {
+            "recallAt3": 0.25,
+            "recallAt5": 0.3333333333333333,
+            "mrr": 0.245021645021645,
+            "queryCount": 12
+          },
+          "vi_accented": {
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "mrr": 1,
+            "queryCount": 12
+          },
+          "vi_unaccented": {
+            "recallAt3": 0.6666666666666666,
+            "recallAt5": 0.6666666666666666,
+            "mrr": 0.49946581196581197,
+            "queryCount": 12
+          }
+        }
+      },
+      "sqliteVecVersion": "v0.1.9",
+      "tokenizerVerificationNote": "SentencePiece (.model \u002B XLM-R \u002B1 offset) matched tokenizer.json on 4/4 multilingual probes"
+    }
+  ]
+}

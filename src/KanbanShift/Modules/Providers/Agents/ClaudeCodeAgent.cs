@@ -34,6 +34,10 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Dictionary<string, JsonNode?> _approvalInputs = [];
     private string? _messageId;
+    private string? _turnAssistantError;
+    private string? _turnApiErrorType;
+    private int? _turnApiErrorStatus;
+    private bool _turnRateLimitRejected;
     private bool _interruptRequested;
     private int _controlId;
     private readonly string? _mcpConfigPath;
@@ -174,6 +178,10 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     public Task SendAsync(string text, CancellationToken ct = default)
     {
         _interruptRequested = false;
+        _turnAssistantError = null;
+        _turnApiErrorType = null;
+        _turnApiErrorStatus = null;
+        _turnRateLimitRejected = false;
         return WriteAsync(new JsonObject
         {
             ["type"] = "user",
@@ -327,6 +335,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 HandleStream(msg["event"] as JsonObject);
                 break;
             case "assistant":
+                CaptureAssistantError(msg);
                 HandleAssistant(msg["message"] as JsonObject);
                 break;
             case "user":
@@ -338,6 +347,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             case "rate_limit_event":
                 if (ProviderSignals.FromClaude(msg["rate_limit_info"], DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } quota)
                 {
+                    _turnRateLimitRejected = quota.Limited && !quota.UsingOverage;
                     Emit(new AgentEvent(AgentEventKind.Quota)
                     {
                         Quota = quota,
@@ -390,6 +400,24 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 break;
             default:
                 break;
+        }
+    }
+
+    private void CaptureAssistantError(JsonObject msg)
+    {
+        if (Str(msg["error"]) is { Length: > 0 } err)
+        {
+            _turnAssistantError = err;
+        }
+
+        if (Str(msg["api_error_type"]) is { Length: > 0 } type)
+        {
+            _turnApiErrorType = type;
+        }
+
+        if (msg["api_error_status"] is JsonValue v && v.TryGetValue<int>(out var status))
+        {
+            _turnApiErrorStatus = status;
         }
     }
 
@@ -456,7 +484,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private void HandleResult(JsonObject msg)
     {
         var isError = msg["is_error"] is JsonValue v && v.TryGetValue<bool>(out var e) && e;
-        var text = Str(msg["result"]);
+        var text = ProviderSignals.ExtractClaudeErrorMessage(msg);
         string? code = null;
         string status;
         if (_interruptRequested && Str(msg["subtype"]) != "success")
@@ -466,7 +494,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         else if (isError)
         {
             status = "failed";
-            code = ProviderSignals.Classify(text);
+            code = ProviderSignals.ClassifyClaude(msg, _turnAssistantError, _turnApiErrorType, _turnApiErrorStatus, _turnRateLimitRejected);
         }
         else
         {
@@ -474,6 +502,10 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         }
 
         _interruptRequested = false;
+        _turnAssistantError = null;
+        _turnApiErrorType = null;
+        _turnApiErrorStatus = null;
+        _turnRateLimitRejected = false;
         Emit(new AgentEvent(AgentEventKind.TurnCompleted)
         {
             Status = status,

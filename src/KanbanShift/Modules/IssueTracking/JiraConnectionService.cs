@@ -29,6 +29,7 @@ internal sealed partial class JiraConnectionService(
     TimeProvider time,
     ILogger<JiraConnectionService> log) : IIssueTracker, IDisposable
 {
+    private const string ReconnectDetailPrefix = "reauth_required:";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string[] SearchFields = ["summary", "status", "issuetype", "priority", "updated"];
 
@@ -92,7 +93,13 @@ internal sealed partial class JiraConnectionService(
             return Empty(flowError is null ? JiraConnectionStatus.Disconnected : JiraConnectionStatus.Error, flowError);
         }
 
-        return ToDto(row);
+        var dto = ToDto(row);
+        return flowError is not null && dto.Status is JiraConnectionStatus.ReconnectRequired or JiraConnectionStatus.Error
+            ? dto with
+            {
+                Error = flowError,
+            }
+            : dto;
     }
 
     /// <summary>Starts the browser sign-in (OAuth 2.1 + DCR + PKCE, loopback redirect) in the background.</summary>
@@ -209,7 +216,17 @@ internal sealed partial class JiraConnectionService(
                     id = row.Id,
                     sites = JsonSerializer.Serialize(sites, Json),
                     now,
-                }, ct).ConfigureAwait(false);
+                }, "connected", ct).ConfigureAwait(false);
+        }
+        catch (JiraException ex) when (ex.Code == "reauth_required")
+        {
+            await UpdateGlobalAsync("UPDATE jira_connections SET status = 'error', status_detail = @detail, last_tested_at = @now, updated_at = @now WHERE id = @id",
+                new
+                {
+                    id = row.Id,
+                    detail = ReconnectDetailPrefix + redactor.Redact(ex.Message),
+                    now,
+                }, "reconnectRequired", ct).ConfigureAwait(false);
         }
         catch (JiraException ex) when (ex.Code is not ("timeout" or "unreachable" or "rate_limited"))
         {
@@ -217,9 +234,9 @@ internal sealed partial class JiraConnectionService(
                 new
                 {
                     id = row.Id,
-                    detail = ex.Message,
+                    detail = redactor.Redact(ex.Message),
                     now,
-                }, ct).ConfigureAwait(false);
+                }, "error", ct).ConfigureAwait(false);
         }
 
         return await GetConnectionAsync(ct).ConfigureAwait(false);
@@ -334,7 +351,7 @@ internal sealed partial class JiraConnectionService(
             throw new JiraException("invalid_jql", "Enter a JQL query.");
         }
 
-        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
         var args = new Dictionary<string, object?>
         {
             ["cloudId"] = cloudId,
@@ -347,19 +364,19 @@ internal sealed partial class JiraConnectionService(
             args["nextPageToken"] = nextPageToken;
         }
 
-        var json = await gateway.CallJsonAsync(auth, "searchJiraIssuesUsingJql", args, ct).ConfigureAwait(false);
+        var json = await RunGatewayAsync(row, () => gateway.CallJsonAsync(auth, "searchJiraIssuesUsingJql", args, ct), ct).ConfigureAwait(false);
         return JiraJson.ParseSearchPage(json);
     }
 
     public async Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default)
     {
-        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
-        return await gateway.CallJsonAsync(auth, "getJiraIssue", new Dictionary<string, object?>
+        var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        return await RunGatewayAsync(row, () => gateway.CallJsonAsync(auth, "getJiraIssue", new Dictionary<string, object?>
         {
             ["cloudId"] = cloudId,
             ["issueIdOrKey"] = issueKey,
             ["view"] = "evidence",
-        }, ct).ConfigureAwait(false);
+        }, ct), ct).ConfigureAwait(false);
     }
 
     public async Task<JiraIssueContent> FetchIssueContentAsync(string projectId, string issueKey, CancellationToken ct = default)
@@ -455,19 +472,19 @@ internal sealed partial class JiraConnectionService(
 
     public async Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default)
     {
-        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
-        return await gateway.CallJsonAsync(auth, "listJiraIssueComments", new Dictionary<string, object?>
+        var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        return await RunGatewayAsync(row, () => gateway.CallJsonAsync(auth, "listJiraIssueComments", new Dictionary<string, object?>
         {
             ["cloudId"] = cloudId,
             ["issueIdOrKey"] = issueKey,
             ["startAt"] = Math.Max(0, startAt),
             ["maxResults"] = Math.Clamp(maxResults, 1, 100),
-        }, ct).ConfigureAwait(false);
+        }, ct), ct).ConfigureAwait(false);
     }
 
     public async Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default)
     {
-        var (auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
         var args = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (k, v) in arguments)
         {
@@ -479,7 +496,7 @@ internal sealed partial class JiraConnectionService(
             args["cloudId"] = cloudId;
         }
 
-        return await gateway.CallAsync(auth, tool, args, ct).ConfigureAwait(false);
+        return await RunGatewayAsync(row, () => gateway.CallAsync(auth, tool, args, ct), ct).ConfigureAwait(false);
     }
 
     public void Dispose()
@@ -625,17 +642,53 @@ internal sealed partial class JiraConnectionService(
         outbox.Notify();
     }
 
-    private async Task UpdateGlobalAsync(string sql, object args, CancellationToken ct)
+    private Task UpdateGlobalAsync(string sql, object args, CancellationToken ct) =>
+        UpdateGlobalAsync(sql, args, "updated", ct);
+
+    private async Task UpdateGlobalAsync(string sql, object args, string eventStatus, CancellationToken ct)
     {
         await db.WriteAsync(async (c, tx) =>
         {
             await c.ExecuteAsync(new CommandDefinition(sql, args, tx, cancellationToken: ct)).ConfigureAwait(false);
             await EventStore.AppendAsync(c, tx, EventEnvelope.Create(IssueTrackingEvents.ConnectionChanged, new
             {
-                status = "updated",
+                status = eventStatus,
             }, at: time.GetUtcNow()), ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
+    }
+
+    private async Task<T> RunGatewayAsync<T>(Row row, Func<Task<T>> action, CancellationToken ct)
+    {
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        catch (JiraException ex) when (ex.Code == "reauth_required")
+        {
+            await MarkReconnectRequiredAsync(row, ex.Message, ct).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task MarkReconnectRequiredAsync(Row row, string detail, CancellationToken ct)
+    {
+        var stored = ReconnectDetailPrefix + redactor.Redact(detail);
+        if (row.Status == "error" && string.Equals(row.Status_Detail, stored, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await UpdateGlobalAsync(
+            "UPDATE jira_connections SET status = 'error', status_detail = @detail, updated_at = @now WHERE id = @id",
+            new
+            {
+                id = row.Id,
+                detail = stored,
+                now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+            },
+            "reconnectRequired",
+            ct).ConfigureAwait(false);
     }
 
     private void Publish(string status) =>
@@ -644,15 +697,20 @@ internal sealed partial class JiraConnectionService(
             status,
         }, at: time.GetUtcNow()));
 
-    private async Task<(JiraAuth Auth, string CloudId)> RequireSiteAsync(CancellationToken ct)
+    private async Task<(Row Row, JiraAuth Auth, string CloudId)> RequireSiteAsync(CancellationToken ct)
     {
         var row = await ReadGlobalAsync(ct).ConfigureAwait(false) ?? throw NotConnected();
+        if (IsReconnectRequired(row))
+        {
+            throw new JiraException("reauth_required", CleanDetail(row) ?? "Reconnect Jira to continue.", 401);
+        }
+
         if (string.IsNullOrEmpty(row.Cloud_Id))
         {
             throw new JiraException("no_site", "Choose which Atlassian site to use in Jira settings.");
         }
 
-        return (AuthOf(row), row.Cloud_Id);
+        return (row, AuthOf(row), row.Cloud_Id);
     }
 
     private async Task<Row?> ReadGlobalAsync(CancellationToken ct)
@@ -674,6 +732,23 @@ internal sealed partial class JiraConnectionService(
     private static JiraAuth AuthOf(Row row) =>
         new(row.Id, row.Auth_Kind == "apiToken" ? JiraAuthKind.ApiToken : JiraAuthKind.Oauth, row.Account_Email);
 
+    private static bool IsReconnectRequired(Row row) =>
+        row.Status == "error"
+        && row.Status_Detail is { } detail
+        && detail.StartsWith(ReconnectDetailPrefix, StringComparison.Ordinal);
+
+    private static string? CleanDetail(Row row)
+    {
+        if (row.Status_Detail is not { } detail)
+        {
+            return null;
+        }
+
+        return detail.StartsWith(ReconnectDetailPrefix, StringComparison.Ordinal)
+            ? detail[ReconnectDetailPrefix.Length..].Trim()
+            : detail;
+    }
+
     private static JiraConnectionDto ToDto(Row? row)
     {
         if (row is null)
@@ -681,15 +756,20 @@ internal sealed partial class JiraConnectionService(
             return Empty(JiraConnectionStatus.Disconnected, null);
         }
 
+        var status = row.Status != "error"
+            ? JiraConnectionStatus.Connected
+            : IsReconnectRequired(row)
+                ? JiraConnectionStatus.ReconnectRequired
+                : JiraConnectionStatus.Error;
         return new JiraConnectionDto(
-            row.Status == "error" ? JiraConnectionStatus.Error : JiraConnectionStatus.Connected,
+            status,
             row.Auth_Kind == "apiToken" ? JiraAuthKind.ApiToken : JiraAuthKind.Oauth,
             row.Account_Email,
             row.Cloud_Id,
             row.Site_Url,
             ReadSites(row.Sites_Json),
             null,
-            row.Status_Detail,
+            CleanDetail(row),
             row.Last_Tested_At);
     }
 

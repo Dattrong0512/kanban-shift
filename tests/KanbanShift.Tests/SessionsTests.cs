@@ -145,6 +145,33 @@ public sealed class SessionsTests
     }
 
     [Theory]
+    [InlineData("claudeCode", "claude-code-2.1.346-auth-error.json", "auth_expired", false)]
+    [InlineData("claudeCode", "claude-code-2.1.346-rate-limit.json", "rate_limited", true)]
+    [InlineData("claudeCode", "claude-code-2.1.346-policy-error.json", "provider_policy", false)]
+    [InlineData("codex", "codex-0.175.0-auth-error.json", "auth_expired", false)]
+    [InlineData("codex", "codex-0.175.0-rate-limit.json", "rate_limited", true)]
+    [InlineData("codex", "codex-0.175.0-policy-error.json", "provider_policy", false)]
+    public async Task Recorded_cli_error_fixtures_classify_from_structured_fields(string provider, string file, string expectedCode, bool expectsLimitedQuota)
+    {
+        await using var env = await SetupAsync();
+        var events = JsonElement.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", file)));
+        WorkflowTests.Script(provider == "codex" ? env.Codex : env.Claude, new { events });
+        var started = await StartAsync(env, provider, "Replay error fixture");
+        var id = started.GetProperty("id").GetString()!;
+        var detail = await WaitStatusAsync(env, id, "failed");
+        Assert.Equal(expectedCode, detail.GetProperty("session").GetProperty("statusCode").GetString());
+        var turn = Assert.Single(Events(detail, "turnCompleted")).GetProperty("data");
+        Assert.Equal("failed", turn.GetProperty("status").GetString());
+        Assert.Equal(expectedCode, turn.GetProperty("code").GetString());
+        if (expectsLimitedQuota)
+        {
+            var quota = await ProviderQuotaAsync(env, provider);
+            Assert.True(quota.GetProperty("limited").GetBoolean());
+            Assert.Equal(JsonValueKind.Number, quota.GetProperty("resetsAt").ValueKind);
+        }
+    }
+
+    [Theory]
     [InlineData("claudeCode")]
     [InlineData("codex")]
     public async Task A_session_streams_the_reply_persists_it_and_goes_idle(string provider)
@@ -325,6 +352,23 @@ public sealed class SessionsTests
             expected: HttpStatusCode.NoContent);
         rules = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/permission-rules");
         Assert.Equal("deny", Assert.Single(rules.GetProperty("rules").EnumerateArray()).GetProperty("decision").GetString());
+    }
+
+    [Fact]
+    public async Task Codex_file_change_approval_uses_paths_from_item_started()
+    {
+        await using var env = await SetupAsync();
+        var inside = Path.Combine(env.Repo.Path, "hello.txt");
+        var id = (await StartAsync(env, "codex", $"Create it [file-approval:{inside}]")).GetProperty("id").GetString()!;
+        var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "in-workspace file change allowed");
+        Assert.Contains(Assistant(detail), m => m.Contains("wrote " + inside, StringComparison.Ordinal));
+        Assert.Empty(Events(detail, "approvalRequested"));
+
+        var outside = Path.Combine(Path.GetTempPath(), "outside-codex-test.txt");
+        await SendAsync(env, id, $"Escape [file-approval:{outside}]");
+        detail = await WaitAsync(env, id, d => Assistant(d).Any(m => m.Contains("denied " + outside, StringComparison.Ordinal)), "outside-workspace file change denied");
+        Assert.Empty(Events(detail, "approvalRequested"));
+        Assert.Single(Events(detail, "policyDenied"));
     }
 
     [Theory]
