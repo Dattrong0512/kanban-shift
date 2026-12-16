@@ -754,9 +754,24 @@ internal sealed partial class WorkflowEngine(
         }
 
         var id = Interlocked.Increment(ref _backgroundSeq);
-        _background[id] = task;
-        _ = task.ContinueWith(_ => _background.TryRemove(new KeyValuePair<long, Task>(id, task)), CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        var removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _background[id] = removed.Task;
+        _ = task.ContinueWith(completed =>
+        {
+            if (completed.IsFaulted)
+            {
+                _ = completed.Exception;
+            }
+
+            try
+            {
+                _background.TryRemove(id, out _);
+            }
+            finally
+            {
+                removed.TrySetResult();
+            }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     internal async Task<Row?> ReadRowAsync(string ticketId, CancellationToken ct)
