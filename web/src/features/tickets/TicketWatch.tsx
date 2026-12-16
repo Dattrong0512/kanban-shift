@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, XCircle } from 'lucide-react'
+import { AlertTriangle, Bell, XCircle } from 'lucide-react'
 import { api } from '../../lib/api'
 
 interface Watch {
@@ -74,9 +74,17 @@ export function TicketWatch({ ticketId }: { ticketId: string }) {
             value={value.dailyLimit} onChange={(e) => setDraft({ ...value, dailyLimit: Number(e.target.value) })} /></label>
         </>}
         <button type="button" className="self-start rounded-card border border-border px-2 py-1 disabled:opacity-50" disabled={!draft} onClick={() => void save()}>Save watcher</button>
-        {settings?.lastCheck && <p>Last check {new Date(settings.lastCheck).toLocaleString()} · {settings.outcome}</p>}
+        {settings?.outcome === 'Reconnect required' ? (
+          <p role="alert" className="flex items-center gap-1 text-warning">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" /> Reconnect required
+          </p>
+        ) : settings?.lastCheck ? (
+          <p>Last check {new Date(settings.lastCheck).toLocaleString()} · {settings.outcome}</p>
+        ) : settings?.outcome ? (
+          <p>{settings.outcome}</p>
+        ) : null}
         {settings?.nextCheck && <p>Next check {new Date(settings.nextCheck).toLocaleString()}</p>}
-        {error && <p role="alert" className="text-danger"><XCircle className="inline size-3" /> {error}</p>}
+        {error && <p role="alert" className="text-danger"><XCircle aria-hidden="true" className="inline size-3" /> {error}</p>}
       </fieldset>
     </details>
   )

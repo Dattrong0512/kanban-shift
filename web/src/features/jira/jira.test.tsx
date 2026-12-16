@@ -144,6 +144,90 @@ describe('JiraView', () => {
     expect(await screen.findByText('Imported')).toBeInTheDocument()
     expect(bodies['/api/projects/p1/tickets/import']).toEqual({ issueKeys: ['PROJ-2'] })
   })
+
+  it('shows Reconnect required with icon and text when OAuth sign-in expires', async () => {
+    const calls: string[] = []
+    const reconnectOauth: JiraConnection = {
+      ...connected,
+      status: 'reconnectRequired',
+      authKind: 'oauth',
+      error: 'Your Atlassian sign-in expired. Reconnect Jira to continue.',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+
+        if (url === '/api/jira/connection/oauth') {
+          return Promise.resolve(json({ ...reconnectOauth, status: 'connecting', authorizeUrl: 'https://auth.atlassian.com/authorize?x=2' }))
+        }
+
+        if (url === '/api/jira/connection') {
+          return Promise.resolve(json(reconnectOauth))
+        }
+
+        return Promise.resolve(json({ jiraProjectKey: 'PROJ', acSource: { kind: 'heading', headings: ['AC'] } }))
+      }),
+    )
+
+    render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Reconnect required')
+    expect(alert).toHaveTextContent('Your Atlassian sign-in expired. Reconnect Jira to continue.')
+    expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+    expect(screen.queryByLabelText('JQL')).not.toBeInTheDocument()
+
+    const reconnectButton = screen.getByRole('button', { name: /Reconnect with Atlassian/ })
+    expect(reconnectButton).toHaveAttribute('type', 'button')
+    expect(screen.getByRole('button', { name: /Test connection/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Forget connection/ })).toBeInTheDocument()
+
+    fireEvent.click(reconnectButton)
+    expect(await screen.findByRole('link', { name: /Open sign-in page/ })).toBeInTheDocument()
+    expect(calls).toContain('POST /api/jira/connection/oauth')
+  })
+
+  it('shows Reconnect required with API token form and reloads on search reauth failure', async () => {
+    let currentConnection: JiraConnection = connected
+    const reconnectToken: JiraConnection = {
+      ...connected,
+      status: 'reconnectRequired',
+      authKind: 'apiToken',
+      error: 'Atlassian rejected the API token. Reconnect Jira with a valid API token.',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/jira/connection') {
+          return Promise.resolve(json(currentConnection))
+        }
+
+        if (url === '/api/projects/p1/jira') {
+          return Promise.resolve(json({ jiraProjectKey: 'PROJ', acSource: { kind: 'heading', headings: ['AC'] } }))
+        }
+
+        if (url === '/api/jira/search') {
+          currentConnection = reconnectToken
+          return Promise.resolve(json({ error: reconnectToken.error, code: 'reauth_required' }, 424))
+        }
+
+        return Promise.resolve(json(connected))
+      }),
+    )
+
+    render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
+    await screen.findByLabelText('JQL')
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Reconnect required')
+    expect(alert).toHaveTextContent('Atlassian rejected the API token.')
+    expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Reconnect with API token/ }))
+    expect(screen.getByLabelText('Atlassian email')).toHaveValue('dev@example.com')
+    expect(screen.getByLabelText('Site (optional)')).toHaveValue('https://acme.atlassian.net')
+  })
 })
 
 describe('TicketPanel', () => {
