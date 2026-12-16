@@ -33,8 +33,8 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
     public Task<CommitResult> CommitAsync(string workspacePath, string message, IReadOnlyList<string> paths, CancellationToken ct = default) =>
         Wrap(() => git.CommitAsync(workspacePath, message, paths, ct));
 
-    public Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, CancellationToken ct = default) =>
-        Wrap(() => git.PushAsync(workspacePath, null, acknowledgeSecrets, ct));
+    public Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default) =>
+        Wrap(() => git.PushAsync(workspacePath, null, acknowledgeSecrets, previewToken, ct));
 
     private static async Task<T> Wrap<T>(Func<Task<T>> action)
     {

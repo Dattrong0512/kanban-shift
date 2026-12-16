@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Git.Contracts;
 
@@ -200,7 +203,8 @@ internal sealed class GitService(SecretRedactor redactor)
 
         var (warnings, secretScanFailed) = await ScanOutgoingForSecretsAsync(repo, rangeArgs, ct).ConfigureAwait(false);
 
-        var refspec = $"refs/heads/{status.Branch}:refs/heads/{remoteBranch}";
+        var targetRef = $"refs/heads/{remoteBranch}";
+        var refspec = $"refs/heads/{status.Branch}:{targetRef}";
         string command;
         string[] pushArgs;
         if (useUpstream)
@@ -221,9 +225,11 @@ internal sealed class GitService(SecretRedactor redactor)
             pushArgs = ["push", "--", remote, refspec];
         }
 
+        var previewToken = ComputePreviewToken(status.HeadSha ?? "", remote, targetRef, rangeArgs, commitsToPush, secretScanFailed, warnings);
         var preview = new PublishPreview(status.Branch, remote, useUpstream, remoteBranchExists, commitsToPush, command, warnings)
         {
             SecretScanFailed = secretScanFailed,
+            PreviewToken = previewToken,
         };
         return new PublishPlan(preview, pushArgs);
     }
@@ -231,25 +237,47 @@ internal sealed class GitService(SecretRedactor redactor)
     /// <summary>
     /// <c>git push -u &lt;remote&gt; &lt;branch&gt;</c> the first time, plain <c>git push</c> afterwards, or
     /// <c>git push &lt;remote&gt; &lt;branch&gt;</c> when overriding an existing upstream remote. Never forced (D26).
-    /// Outgoing commits that look like they contain secrets need <paramref name="acknowledgeSecrets"/>.
+    /// Outgoing commits that look like they contain secrets need <paramref name="acknowledgeSecrets"/> bound to <paramref name="previewToken"/>.
     /// </summary>
-    public async Task<PushResult> PushAsync(string repo, string? remoteOverride, bool acknowledgeSecrets, CancellationToken ct = default)
+    public async Task<PushResult> PushAsync(
+        string repo,
+        string? remoteOverride,
+        bool acknowledgeSecrets,
+        string? previewToken = null,
+        CancellationToken ct = default)
     {
         var plan = await BuildPublishPlanAsync(repo, remoteOverride, ct).ConfigureAwait(false);
         var preview = plan.Preview;
 
-        if (preview.SecretScanFailed && !acknowledgeSecrets)
+        var needsAcknowledgement = preview.SecretScanFailed || preview.SecretWarnings.Count > 0;
+        if (needsAcknowledgement && !acknowledgeSecrets)
         {
+            if (preview.SecretScanFailed)
+            {
+                throw new GitOperationException(
+                    "secret_scan_failed",
+                    "Could not scan outgoing commits for secrets. Review your commits before pushing.",
+                    string.Join('\n', preview.SecretWarnings));
+            }
+
             throw new GitOperationException(
-                "secret_scan_failed",
-                "Could not scan outgoing commits for secrets. Review your commits before pushing.",
+                "secrets_detected",
+                "The commits to push look like they contain secrets. Review them first.",
                 string.Join('\n', preview.SecretWarnings));
         }
 
-        if (preview.SecretWarnings.Count > 0 && !acknowledgeSecrets)
+        if (needsAcknowledgement && !string.Equals(previewToken, preview.PreviewToken, StringComparison.Ordinal))
         {
-            throw new GitOperationException("secrets_detected", "The commits to push look like they contain secrets. Review them first.",
-                string.Join('\n', preview.SecretWarnings));
+            throw new GitOperationException(
+                "preview_stale",
+                "Outgoing commits or secret warnings changed since you reviewed them. Refresh the preview and confirm again before pushing.");
+        }
+
+        if (!string.IsNullOrEmpty(previewToken) && !string.Equals(previewToken, preview.PreviewToken, StringComparison.Ordinal))
+        {
+            throw new GitOperationException(
+                "preview_stale",
+                "Outgoing commits or the push target changed since the preview. Refresh and try again.");
         }
 
         var result = await GitRunner.RunAsync(repo, plan.PushArgs, GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
@@ -426,6 +454,28 @@ internal sealed class GitService(SecretRedactor redactor)
         }
 
         return (remoteBranch, trackingRef);
+    }
+
+    private static string ComputePreviewToken(
+        string headSha,
+        string remote,
+        string targetRef,
+        string[] rangeArgs,
+        int commitsToPush,
+        bool secretScanFailed,
+        IReadOnlyList<string> secretWarnings)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            headSha,
+            remote,
+            targetRef,
+            rangeArgs,
+            commitsToPush,
+            secretScanFailed,
+            secretWarnings,
+        });
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
     }
 
     private static string? FindUpstreamRemote(string? upstream, IReadOnlyList<string> remotes)

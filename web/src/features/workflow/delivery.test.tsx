@@ -65,8 +65,15 @@ describe('Git delivery', () => {
   })
 
   it('requires explicit acknowledgement before pushing commits with secret warnings', async () => {
-    const preview = { ...delivery, upstream: 'origin/PROJ-1-sign-in', pushCommand: 'git push', commitsToPush: 1, secretWarnings: ['Review login.ts'] }
-    const posts = setup(preview, { delivery: { ...preview, commitsToPush: 0, secretWarnings: [] }, sha: null, output: '' })
+    const preview = {
+      ...delivery,
+      upstream: 'origin/PROJ-1-sign-in',
+      pushCommand: 'git push',
+      commitsToPush: 1,
+      secretWarnings: ['Review login.ts'],
+      previewToken: 'tok-preview-1',
+    }
+    const posts = setup(preview, { delivery: { ...preview, commitsToPush: 0, secretWarnings: [], previewToken: 'tok-preview-2' }, sha: null, output: '' })
     const push = await screen.findByRole('button', { name: 'Push' })
     expect(push).toBeDisabled()
     expect(screen.getByRole('alert')).toHaveTextContent('Review login.ts')
@@ -75,8 +82,56 @@ describe('Git delivery', () => {
     fireEvent.click(push)
 
     expect(await screen.findByRole('status')).toHaveTextContent('Pushed PROJ-1-sign-in')
-    expect(posts).toEqual([{ url: url + '/push', body: { acknowledgeSecrets: true } }])
+    expect(posts).toEqual([{ url: url + '/push', body: { acknowledgeSecrets: true, previewToken: 'tok-preview-1' } }])
     expect(push).toBeDisabled()
+  })
+
+  it('reloads the preview and clears acknowledgement when push returns preview_stale', async () => {
+    let current: Delivery = {
+      ...delivery,
+      upstream: 'origin/PROJ-1-sign-in',
+      pushCommand: 'git push',
+      commitsToPush: 1,
+      secretWarnings: ['Review commit-a.ts'],
+      previewToken: 'tok-a',
+    }
+    const posts: { url: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posts.push({ url: path, body: JSON.parse(String(init.body)) })
+          current = {
+            ...current,
+            commitsToPush: 2,
+            secretWarnings: ['Review commit-a.ts', 'Review commit-b.ts'],
+            previewToken: 'tok-b',
+          }
+          return Response.json(
+            {
+              code: 'preview_stale',
+              error: 'Outgoing commits or secret warnings changed since you reviewed them.',
+            },
+            { status: 409 },
+          )
+        }
+
+        expect(path).toBe(url)
+        return Response.json(current)
+      }),
+    )
+
+    render(<DeliveryPanel ticketId="t1" refreshKey="1" />)
+    const push = await screen.findByRole('button', { name: 'Push' })
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed/ }))
+    expect(push).toBeEnabled()
+    fireEvent.click(push)
+
+    expect(await screen.findByText('Review commit-b.ts')).toBeInTheDocument()
+    expect(posts).toEqual([{ url: url + '/push', body: { acknowledgeSecrets: true, previewToken: 'tok-a' } }])
+    expect(screen.getByRole('checkbox', { name: /I reviewed/ })).not.toBeChecked()
+    expect(push).toBeDisabled()
+    expect(screen.getByText(/Outgoing commits or secret warnings changed/)).toBeInTheDocument()
   })
 
   it('requires review again after a new commit changes the outgoing warnings', async () => {

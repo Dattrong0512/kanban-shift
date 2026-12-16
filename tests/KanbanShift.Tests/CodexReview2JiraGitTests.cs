@@ -233,6 +233,49 @@ public sealed class CodexReview2JiraGitTests
         Assert.Equal(string.Empty, decoyRefs.Trim());
     }
 
+    [Fact]
+    public async Task R2_34_Secret_acknowledgement_is_bound_to_preview_token_and_rejects_stale_or_missing_tokens()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        const string firstToken = "ghp_111111111111111111111111111111111111";
+        const string secondToken = "ghp_222222222222222222222222222222222222";
+        repo.Write("a.txt", $"token = {firstToken}\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "commit A with secret");
+
+        var git = new GitService(new SecretRedactor());
+        var previewA = await git.PreviewPublishAsync(repo.Path, null);
+        Assert.Single(previewA.SecretWarnings);
+        Assert.False(string.IsNullOrWhiteSpace(previewA.PreviewToken));
+
+        // Missing token cannot acknowledge secrets.
+        var missingTokenEx = await Assert.ThrowsAsync<GitOperationException>(() =>
+            git.PushAsync(repo.Path, null, acknowledgeSecrets: true, previewToken: null));
+        Assert.Equal("preview_stale", missingTokenEx.Code);
+
+        // Add commit B with a second secret after commit A was previewed.
+        repo.Write("b.txt", $"token = {secondToken}\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "commit B with new secret");
+
+        // Reusing commit A's token is rejected as stale and does NOT push.
+        var staleEx = await Assert.ThrowsAsync<GitOperationException>(() =>
+            git.PushAsync(repo.Path, null, acknowledgeSecrets: true, previewToken: previewA.PreviewToken));
+        Assert.Equal("preview_stale", staleEx.Code);
+        var remoteBefore = await GitTestRepo.RunAsync(repo.RemotePath, "log", "--format=%s", "main");
+        Assert.DoesNotContain("commit A", remoteBefore, StringComparison.Ordinal);
+
+        // Reviewing the refreshed preview binds consent to the new token and succeeds.
+        var previewB = await git.PreviewPublishAsync(repo.Path, null);
+        Assert.Equal(2, previewB.SecretWarnings.Count);
+        Assert.NotEqual(previewA.PreviewToken, previewB.PreviewToken);
+
+        var pushed = await git.PushAsync(repo.Path, null, acknowledgeSecrets: true, previewToken: previewB.PreviewToken);
+        Assert.Equal("main", pushed.Branch);
+        var remoteAfter = await GitTestRepo.RunAsync(repo.RemotePath, "log", "--format=%s", "main");
+        Assert.Contains("commit B with new secret", remoteAfter, StringComparison.Ordinal);
+    }
+
     private static async Task CreateJunctionAsync(string linkPath, string targetPath)
     {
         var psi = new ProcessStartInfo(Environment.GetEnvironmentVariable("COMSPEC") ?? "cmd.exe")

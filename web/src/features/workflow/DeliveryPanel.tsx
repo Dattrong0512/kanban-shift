@@ -59,27 +59,32 @@ export function DeliveryPanel({
     [onDeliveryChange],
   )
 
-  const load = useCallback(() => {
-    const request = ++latest.current
-    getDelivery(ticketId)
-      .then((d) => {
-        if (request === latest.current) {
-          publishState(d)
-          setFailure(null)
-        }
-      })
-      .catch((e: unknown) => {
-        if (request === latest.current) {
-          publishState(null)
-          setFailure(toFailure(e, 'Could not read the workspace.'))
-        }
-      })
-      .finally(() => {
-        if (request === latest.current) {
-          setBusy((b) => (b === 'load' ? null : b))
-        }
-      })
-  }, [ticketId, publishState])
+  const load = useCallback(
+    (preserveFailure = false) => {
+      const request = ++latest.current
+      getDelivery(ticketId)
+        .then((d) => {
+          if (request === latest.current) {
+            publishState(d)
+            if (!preserveFailure) {
+              setFailure(null)
+            }
+          }
+        })
+        .catch((e: unknown) => {
+          if (request === latest.current) {
+            publishState(null)
+            setFailure(toFailure(e, 'Could not read the workspace.'))
+          }
+        })
+        .finally(() => {
+          if (request === latest.current) {
+            setBusy((b) => (b === 'load' ? null : b))
+          }
+        })
+    },
+    [ticketId, publishState],
+  )
 
   useEffect(() => {
     load()
@@ -136,7 +141,8 @@ export function DeliveryPanel({
   const text = message ?? delivery.commitMessage
   // Consent applies only to the preview that was reviewed, never to a later refresh or commit.
   const secretsReviewed = reviewed === delivery
-  const needsAck = delivery.secretWarnings.length > 0 && !secretsReviewed
+  const hasSecretAlert = delivery.secretWarnings.length > 0 || Boolean(delivery.secretScanFailed)
+  const needsAck = hasSecretAlert && !secretsReviewed
   const canPush = !delivery.pushProblem && delivery.pushCommand !== null && delivery.commitsToPush > 0 && !delivery.stepRunning
 
   const toggle = (path: string) => {
@@ -183,11 +189,15 @@ export function DeliveryPanel({
     setNotice(null)
 
     try {
-      const r = await pushDelivery(ticketId, secretsReviewed)
+      const r = await pushDelivery(ticketId, secretsReviewed, delivery.previewToken ?? null)
       publishState(r.delivery)
       setNotice(`Pushed ${r.delivery.branch ?? ''}`.trim())
     } catch (e) {
       setFailure(toFailure(e, 'The push did not go through.'))
+      if (e instanceof ApiError && e.code === 'preview_stale') {
+        setReviewed(null)
+        load(true)
+      }
     } finally {
       setBusy(null)
     }
@@ -295,19 +305,21 @@ export function DeliveryPanel({
           )
         )}
 
-        {delivery.secretWarnings.length > 0 && (
+        {hasSecretAlert && (
           <div role="alert" className="flex flex-col gap-1.5 rounded-card border border-warning/40 bg-warning/8 p-2.5 text-[12px] text-warning">
             <p className="flex items-center gap-1.5 font-medium">
               <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>Outgoing commits may contain secrets:</span>
+              <span>{delivery.secretScanFailed ? 'Could not verify outgoing commits for secrets:' : 'Outgoing commits may contain secrets:'}</span>
             </p>
-            <ul className="font-mono text-[12.5px]">
-              {delivery.secretWarnings.map((w) => (
-                <li key={w} className="break-all">
-                  {w}
-                </li>
-              ))}
-            </ul>
+            {delivery.secretWarnings.length > 0 && (
+              <ul className="font-mono text-[12.5px]">
+                {delivery.secretWarnings.map((w) => (
+                  <li key={w} className="break-all">
+                    {w}
+                  </li>
+                ))}
+              </ul>
+            )}
             <label className="flex cursor-pointer items-center gap-2 text-foreground">
               <input type="checkbox" checked={secretsReviewed} onChange={(e) => setReviewed(e.target.checked ? delivery : null)} /> I reviewed these, push anyway
             </label>

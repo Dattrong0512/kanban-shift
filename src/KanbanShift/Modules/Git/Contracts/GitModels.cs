@@ -54,6 +54,9 @@ public sealed record PublishPreview(
 {
     /// <summary>True when outgoing commits could not be inspected for secrets; pushing requires explicit acknowledgement.</summary>
     public bool SecretScanFailed { get; init; }
+
+    /// <summary>Deterministic digest of HEAD, destination ref, outgoing range, and scan outcome; binds acknowledgement to this preview.</summary>
+    public string PreviewToken { get; init; } = "";
 }
 
 public sealed record PushResult(string Branch, string Remote, string Output);

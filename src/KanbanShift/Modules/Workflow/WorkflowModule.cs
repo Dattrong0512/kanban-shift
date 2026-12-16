@@ -87,7 +87,7 @@ public sealed class WorkflowModule : IAppModule
         g.MapPost("/delivery/commit", (string ticketId, DeliveryCommitRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.CommitDeliveryAsync(ticketId, body, ct)));
         g.MapPost("/delivery/push", (string ticketId, DeliveryPushRequest body, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.PushDeliveryAsync(ticketId, body.AcknowledgeSecrets, ct)));
+            Run(() => engine.PushDeliveryAsync(ticketId, body.AcknowledgeSecrets, body.PreviewToken, ct)));
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
         g.MapPost("/answer", (string ticketId, AnswerReviewRequest body, WorkflowEngine engine, CancellationToken ct) =>
