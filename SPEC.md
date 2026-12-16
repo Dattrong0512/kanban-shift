@@ -25,10 +25,12 @@ Phase chỉ xác định thứ tự triển khai, không loại bỏ tính năng
 
 ### D3. UI/UX & Brand
 
-- Dark mode mặc định, hỗ trợ light mode. Nền neutral (zinc/slate). Indigo chỉ là brand accent (primary action, focus ring, selected ticket, active nav, streaming indicator).
-- Màu trạng thái: green = passed/approved; red = failed/error/rejected; amber = blocked/waiting for approval; cyan/blue = running. **Luôn kèm icon hoặc text**, không chỉ dựa vào màu.
+- **D3-a (Theme):** Warm paper light theme mặc định (`:root`), hỗ trợ warm charcoal dark theme (`.dark`) và tùy chọn `System` (lắng nghe `prefers-color-scheme`).
+- **D3-b (Accent):** Indigo dịu hơn (`#4B4FC0` trên light / `#8E92F0` trên dark), **chỉ** dùng cho primary action, focus ring và mục đang chọn (selected item). Không dùng màu accent cam đất/terracotta.
+- **D3-c (Workspace):** Vẫn là developer workspace — chỉ đổi tông thị giác (giấy ấm, chữ mực, khoảng thở vừa phải), **không** chuyển sang bố cục SaaS landing page. Tuân thủ clean-room (D19): không sao chép font, logo, CSS, hình ảnh hay màu thương hiệu từ bên thứ ba.
+- **Màu trạng thái:** green = passed/approved; red = failed/error/rejected; amber = blocked/waiting for approval; teal/cyan = running. **Luôn kèm icon và text** (chip dùng icon mang màu trạng thái, chữ màu ink), không chỉ dựa vào màu.
+- **Typography & điều hướng:** IBM Plex Sans `14px` cho UI, bổ sung **Source Serif 4** (OFL, chỉ nạp weight 400 và 500) **chỉ** cho tiêu đề (headings), JetBrains Mono `12.5px` cho code/ID/branch; mật độ trung bình (medium density). Thanh điều hướng bên trái tinh gọn còn 3 mục chính (**Board**, **Jira**, **Settings**); bỏ bottom status bar (chuyển trạng thái kết nối thành indicator dot ở top bar kèm chữ khi mất kết nối, chuyển RAM/Agents/Queue sang Settings → Diagnostics).
 - Full logo trên top bar, compact icon khi sidebar thu gọn/favicon. Logo PNG hiện có là branding reference; thiếu SVG gốc không phải blocker.
-- Developer workspace giống Kandev, không phong cách SaaS landing page. Bắt buộc dùng skill `ui-ux-pro-max`.
 
 ### D4. Tích hợp AI provider
 

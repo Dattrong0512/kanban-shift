@@ -475,45 +475,59 @@ Event có giá trị audit/recovery (status change, step, review, verification, 
 
 ## 17. UI/UX design system
 
-Nguồn: skill **ui-ux-pro-max** (`--design-system`, density 8, motion 2, variance 3) → pattern **App Shell**, style **Minimalism & Swiss**, typography **IBM Plex Sans + JetBrains Mono**; **điều chỉnh theo D3**: accent là **indigo** (skill gợi ý green — không dùng vì green là màu success), ring = indigo.
+Hướng thiết kế theo **D3** (Warm Paper developer workspace, clean-room theo D19): nền giấy ấm mặc định (light `:root`), nền than ấm cho dark (`.dark`), hỗ trợ chế độ `System` (`prefers-color-scheme`). Accent là **indigo dịu** (`#4B4FC0` light / `#8E92F0` dark), chỉ dùng cho primary action, focus ring và mục đang chọn (selected item). Vẫn là developer workspace — chỉ đổi tông thị giác, không phải bố cục landing page.
 
-### 17.1 Tokens (CSS variables, shadcn naming)
+### 17.1 Tokens (CSS variables)
 
-| Token | Dark (mặc định) | Light |
+| Token | Light — Warm Paper (`:root`, mặc định) | Dark — Warm Charcoal (`.dark`) |
 |---|---|---|
-| `--background` | zinc-950 `#09090B` | `#FFFFFF` |
-| `--surface` / `--card` | zinc-900 `#18181B` | zinc-50 `#FAFAFA` |
-| `--muted` | zinc-800 `#27272A` | zinc-100 `#F4F4F5` |
-| `--border` | zinc-800 `#27272A` | zinc-200 `#E4E4E7` |
-| `--foreground` | zinc-50 `#FAFAFA` | zinc-950 `#09090B` |
-| `--muted-foreground` | zinc-400 `#A1A1AA` | zinc-600 `#52525B` |
-| `--primary` (brand accent) | indigo `#5850EC` (M6: chữ trắng 5.6:1; `#6366F1` chỉ đạt 4.47) | indigo-600 `#4F46E5` |
-| `--link` (chữ indigo) | indigo-400 `#818CF8` | indigo-700 `#4338CA` |
-| `--input` (viền ô nhập, ≥ 3:1) | zinc-500 `#71717A` | `#82828B` |
-| `--ring` | indigo-400 `#818CF8` | indigo-600 `#4F46E5` |
-| `--status-success` | green-500 `#22C55E` | green-700 `#15803D` |
-| `--status-danger` | red-400 `#F87171` (M6: `#EF4444` chỉ 3.96 trên muted) | red-700 `#B91C1C` |
-| `--status-warning` | amber-400 `#FBBF24` | amber-700 `#B45309` |
-| `--status-running` | cyan-400 `#22D3EE` | cyan-700 `#0E7490` |
+| `--background` | `#F7F5EF` | `#1B1A17` |
+| `--surface` | `#FBFAF6` | `#22211D` |
+| `--card` | `#FFFFFF` | `#292823` |
+| `--muted` | `#EFECE3` | `#302E29` |
+| `--border` | `#E4E0D5` | `#3A3832` |
+| `--input` (viền ô nhập, ≥ 3:1) | `#8F8A7E` | `#7D786C` |
+| `--foreground` | `#1C1B18` | `#F2EFE6` |
+| `--muted-foreground` | `#5F5C54` | `#B3AEA2` |
+| `--subtle-foreground` (icon / text phụ ≥ 14px) | `#8A867B` | `#8E897E` |
+| `--primary` (brand accent) | `#4B4FC0` | `#8E92F0` |
+| `--primary-foreground` | `#FFFFFF` | `#16152A` |
+| `--ring` | `#4B4FC0` | `#8E92F0` |
+| `--link` | `#4B4FC0` | `#8E92F0` |
+| `--status-success` | `#2A7044` | `#7BC496` |
+| `--status-danger` | `#B4382F` | `#F08A80` |
+| `--status-warning` | `#8C5810` | `#E3B25C` |
+| `--status-running` | `#1F6F86` | `#6CC3D9` |
 
-Giá trị cuối cùng phải qua kiểm tra contrast ≥ 4.5:1 cho text, ≥ 3:1 cho UI component; màu brand chính xác cập nhật khi có SVG logo.
+Kiểm tra contrast tự động (Vitest, WCAG 2.x) cho cả light và dark: ≥ 4.5:1 cho mọi cặp chữ thường (text on surface/card/background/muted và primary-foreground on primary), ≥ 3.0:1 cho viền control (`--input`), focus ring và icon trạng thái.
 
-### 17.2 Typography & density
-- UI: IBM Plex Sans 13px/1.45 (dense), label 12px tối thiểu cho metadata; heading 14–16px semibold. Code/IDs/branch/tokens: JetBrains Mono 12–13px.
-- Spacing scale dense: 4 / 8 / 12 / 16 / 24 / 32. Radius 6px (card), 4px (badge).
-- Layout: top bar 44px; left sidebar 216px (collapsed 52px, chỉ icon + tooltip); right panel mặc định 440px, resize 320–760px, collapse; status bar 24px; Kanban column 280px, cuộn ngang board.
+### 17.2 Typography, density, radii, shadows & layout
+- **Typography:**
+  - UI body: **IBM Plex Sans** `14px / 1.55`, metadata `13px`, không dùng cỡ chữ `< 12px`.
+  - Headings: **Source Serif 4** (OFL, `@fontsource/source-serif-4`, chỉ nạp weight `400` và `500`), **chỉ** dùng cho tiêu đề (headings).
+  - Code / IDs / branch / tokens: **JetBrains Mono** `12.5px`.
+  - Section labels: bỏ kiểu `UPPERCASE` giãn chữ (`tracking-wide`), dùng sans `13px` weight `600` với `--muted-foreground`.
+- **Density & radii (medium density):**
+  - Cards & sub-panels: `12px`; inputs: `10px`; buttons & chips: pill (`9999px`); dialogs: `16px`.
+- **Shadows:**
+  - Card thường: viền `1px` (`--border`) + `0 1px 2px rgb(28 27 24 / 0.04)`.
+  - Card đang kéo (dragging): `0 8px 24px rgb(28 27 24 / 0.10)`.
+- **Motion:** transitions `150–200ms ease-out`, không animation trang trí, không dùng GSAP, tôn trọng `prefers-reduced-motion`.
+- **Layout & Navigation:**
+  - Top bar `52px`; left sidebar `200px` (collapsed `56px`, chỉ icon + tooltip), đơn giản hóa còn 3 mục chính: **Board**, **Jira**, **Settings**; right panel mặc định `480px`, resize `360–760px`, collapse; Kanban column `296px`, cuộn ngang board.
+  - **Không dùng bottom status bar:** trạng thái kết nối hiển thị dạng indicator dot trên top bar (kèm icon + text khi mất kết nối); telemetry hệ thống (RAM, active agents, queue length, version) đặt trong **Settings → Diagnostics**.
 
 ### 17.3 Components & patterns
-- shadcn/ui: Sidebar (+ SidebarProvider), DropdownMenu, Command (Ctrl+K), Dialog (BeforeTicketStart, Commit, Publish), Sheet (settings phụ), Tabs (Chat / Changes / Plan / Results), Resizable panels, Tooltip, Badge, Toast.
-- **Ticket card:** dòng 1 issue key (mono) + type icon + priority icon; dòng 2 title (2 dòng max); dòng 3 status chip (icon + text, D3), provider/model chip, branch (mono, truncate), version badge (Phase 2); footer: progress mini-steps, review status, error indicator, last activity; viền trái 2px indigo khi được chọn.
-- **Status luôn có icon + text:** Running (`Loader2` animate, cyan), Passed/Approved (`CheckCircle2`, green), Failed/Rejected (`XCircle`, red), Blocked/Awaiting (`AlertTriangle`/`Hand`, amber), Queued (`Clock`), Interrupted (`PauseCircle`).
+- Shared primitives (`web/src/components/`): `Button` (`primary`/`secondary`/`ghost`/`icon`, cao `36px`, pill; `icon` bắt buộc `aria-label` + tooltip), `Chip` (icon mang màu trạng thái + text màu ink, pill), `Field` (label luôn hiển thị + lỗi ngay bên dưới), `Tabs` (tối đa 3 tab, gạch chân `2px` `--primary`), `Card`, `Disclosure` (khối mở rộng / Advanced), cùng Command (`Ctrl+K`), Dialog, Resizable panel.
+- **Ticket card:** dòng 1 issue key (mono) + type icon + priority icon; dòng 2 title (2 dòng max); dòng 3 status chip (icon màu trạng thái + text ink, D3), provider/model chip, branch (mono, truncate), version badge (Phase 2); footer: progress mini-steps, review status, error indicator, last activity; viền chọn `--primary` khi được chọn.
+- **Status luôn có icon + text:** Running (`Loader2` animate), Passed/Approved (`CheckCircle2`), Failed/Rejected (`XCircle`), Blocked/Awaiting (`AlertTriangle`/`Hand`), Queued (`Clock`), Interrupted (`PauseCircle`).
 - Icons: **Lucide** only, không emoji.
 
 ### 17.4 Accessibility & interaction
 - Keyboard: `J/K` di chuyển giữa card, `Enter` mở ticket chat, `[`/`]` thu/mở sidebar, `Ctrl+K` command palette, `Ctrl+Enter` gửi chat, `Alt+M` đổi chat mode trong composer (M6: không dùng `Tab` để Tab vẫn chuyển focus — WCAG 2.1.2), `Esc` đóng dialog.
 - **Drag-and-drop có lựa chọn thay thế** (WCAG 2.5.7): menu "Move to…" trên card + dnd-kit keyboard sensor.
 - Badge realtime dùng một `role="status"` có ngữ cảnh (vd "PROJ-102 waiting for approval"), không biến mọi badge thành live region.
-- Focus ring rõ (indigo), không xóa outline; `prefers-reduced-motion` tắt spinner animation không cần thiết; transitions 150–200ms.
+- Focus ring rõ (`--ring`, indigo), không xóa outline; `prefers-reduced-motion` tắt spinner/transition không cần thiết; transitions `150–200ms ease-out`.
 - Chat streaming hiển thị token-by-token (không spinner dài); nút Stop luôn hiện khi Running.
 
 ---
