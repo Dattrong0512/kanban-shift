@@ -37,7 +37,6 @@ internal static class FakeIo
     {
         var env = Environment.GetEnvironmentVariables().Keys.Cast<string>().Order(StringComparer.OrdinalIgnoreCase).ToArray();
         var geminiSettings = Environment.GetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH");
-        var openCodeConfig = Environment.GetEnvironmentVariable("OPENCODE_CONFIG");
         var entry = new JsonObject
         {
             ["args"] = new JsonArray([.. args.Select(a => (JsonNode)JsonValue.Create(a)!)]),
@@ -46,11 +45,6 @@ internal static class FakeIo
             ["geminiHome"] = Environment.GetEnvironmentVariable("GEMINI_CLI_HOME"),
             ["geminiSettingsPath"] = geminiSettings,
             ["geminiMcpServers"] = ServerNamesFromFile(geminiSettings, "mcpServers"),
-            ["xdgConfigHome"] = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"),
-            ["xdgDataHome"] = Environment.GetEnvironmentVariable("XDG_DATA_HOME"),
-            ["opencodeConfigPath"] = openCodeConfig,
-            ["opencodeDisableProjectConfig"] = Environment.GetEnvironmentVariable("OPENCODE_DISABLE_PROJECT_CONFIG"),
-            ["opencodeMcpServers"] = ServerNamesFromFile(openCodeConfig, "mcp"),
             ["cwd"] = Environment.CurrentDirectory,
             ["mcpServers"] = ServerNamesFromFile(ArgValue(args, "--mcp-config"), "mcpServers"),
         };

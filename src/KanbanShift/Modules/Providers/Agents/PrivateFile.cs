@@ -5,7 +5,7 @@ namespace KanbanShift.Modules.Providers.Agents;
 
 /// <summary>
 /// Short-lived files that carry a secret to a child process (e.g. the MCP proxy bearer token for <c>claude --mcp-config</c>,
-/// <c>GEMINI_CLI_SYSTEM_SETTINGS_PATH</c>, or <c>OPENCODE_CONFIG</c>) so it never appears on a command line.
+/// or <c>GEMINI_CLI_SYSTEM_SETTINGS_PATH</c>) so it never appears on a command line.
 /// Only the current user can read them; they are deleted when the agent stops, and leftovers from a crash are removed
 /// the next time the directory is used.
 /// </summary>
