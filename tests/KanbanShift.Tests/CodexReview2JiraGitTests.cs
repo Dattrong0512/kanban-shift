@@ -14,6 +14,8 @@ using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Tickets;
 using KanbanShift.Modules.Tickets.Contracts;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
@@ -494,6 +496,62 @@ public sealed class CodexReview2JiraGitTests
         // Tab 1 can still submit authenticated POST mutations using its original cookie and CSRF token.
         using var mutation = await client.SendAsync(f.Post("/api/auth/logout", cookie: cookie, csrf: firstCsrf));
         Assert.Equal(HttpStatusCode.NoContent, mutation.StatusCode);
+    }
+
+    [Fact]
+    public async Task R2_38_Logout_aborts_established_signalr_connections_and_rejects_revoked_subscriptions()
+    {
+        await using var f = await HostFixture.StartAsync();
+        var (cookie1, csrf1) = await f.LoginAsync();
+        var (cookie2, _) = await f.LoginAsync();
+
+        HubConnection BuildHub(string cookie) => new HubConnectionBuilder()
+            .WithUrl(f.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = cookie;
+                o.Headers["Origin"] = f.Origin;
+            })
+            .Build();
+
+        // Part 1: Logout immediately aborts session 1's active SignalR hub without affecting session 2.
+        await using var hub1 = BuildHub(cookie1);
+        await using var hub2 = BuildHub(cookie2);
+        var hub1Closed = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hub2Closed = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub1.Closed += ex =>
+        {
+            hub1Closed.TrySetResult(ex);
+            return Task.CompletedTask;
+        };
+        hub2.Closed += ex =>
+        {
+            hub2Closed.TrySetResult(ex);
+            return Task.CompletedTask;
+        };
+
+        await hub1.StartAsync();
+        await hub2.StartAsync();
+        await hub1.InvokeAsync("SubscribeProject", "proj1");
+        await hub2.InvokeAsync("SubscribeProject", "proj1");
+
+        using var client = f.Client();
+        using var logout = await client.SendAsync(f.Post("/api/auth/logout", cookie: cookie1, csrf: csrf1));
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+
+        await hub1Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAnyAsync<Exception>(() => hub1.InvokeAsync("SubscribeProject", "proj2"));
+
+        // Session 2 remains connected and can still subscribe.
+        Assert.False(hub2Closed.Task.IsCompleted);
+        await hub2.InvokeAsync("SubscribeTicket", "ticket2");
+
+        // Part 2: Even before transport abort completes, AppHub methods reject calls whose session was revoked.
+        var sessions = f.App.Services.GetRequiredService<SessionStore>();
+        var rawSession2 = cookie2[(cookie2.IndexOf('=', StringComparison.Ordinal) + 1)..];
+        Assert.NotNull(sessions.Remove(rawSession2));
+
+        var hubEx = await Assert.ThrowsAsync<HubException>(() => hub2.InvokeAsync("SubscribeProject", "proj3"));
+        Assert.Contains("unauthorized", hubEx.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task CreateJunctionAsync(string linkPath, string targetPath)
