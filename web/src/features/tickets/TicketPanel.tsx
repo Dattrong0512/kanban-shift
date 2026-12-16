@@ -1,82 +1,181 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2, CircleDot, ExternalLink, Loader2, MinusCircle, PencilLine, PlusCircle, RefreshCw, Trash2, XCircle, type LucideIcon } from 'lucide-react'
-import { ApiError } from '../../lib/api'
-import { getTicket, getTicketComments, refreshTicket, removeTicket, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { CheckCircle2, Hourglass, Loader2, XCircle } from 'lucide-react'
+import { Button } from '../../components/Button'
+import { Chip } from '../../components/Chip'
+import { Disclosure } from '../../components/Disclosure'
+import { Tabs, type TabItem } from '../../components/Tabs'
+import { api, ApiError } from '../../lib/api'
+import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
-import { TICKET_EVENTS } from './useTickets'
-import { TicketWatch } from './TicketWatch'
+import {
+  answerReview,
+  COLUMNS,
+  columnLabel,
+  confirmAc,
+  dragTicket,
+  editPlan,
+  getDelivery,
+  getWorkflow,
+  markFinding,
+  pushDelivery,
+  startTicket,
+  workflowAction,
+  type Column,
+  type Delivery,
+  type Substate,
+  type Workflow,
+  type WorkflowAction,
+} from '../../lib/workflow'
+import { DeliveryPanel } from '../workflow/DeliveryPanel'
+import { InlineRework, NeedsInputSection } from '../workflow/NeedsInputSection'
+import { PermissionSettings } from '../workflow/PermissionSettings'
+import { focusGitDelivery, resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from '../workflow/primaryAction'
+import { StepProgressBar } from '../workflow/StepProgressBar'
+import { SummaryRows } from '../workflow/SummaryRows'
+import { VerificationSettings } from '../workflow/VerificationSettings'
+import { ticketStatusMeta } from '../workflow/WorkflowBadge'
+import { StepHistoryList } from '../workflow/WorkflowResults'
 import { CompareVersions } from './CompareVersions'
-import { Markdown } from '../../components/Markdown'
+import { isJiraConnectedEvent, RequirementsSection, TicketAlert, type PanelAlert } from './RequirementsSection'
+import { TicketOverflowMenu } from './TicketOverflowMenu'
+import { TicketWatch, type TicketWatchSettings } from './TicketWatch'
+import { TICKET_EVENTS } from './useTickets'
 
-interface PanelAlert {
-  message: string
-  reauthRequired: boolean
-}
+export type TicketPanelTab = 'overview' | 'chat' | 'changes'
 
-function isJiraConnectedEvent(event: EventEnvelope): boolean {
-  if (event.type !== 'JiraConnectionChanged' || !event.payload || typeof event.payload !== 'object') {
+const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
+const JIRA_CONNECTION_EVENTS = ['JiraConnectionChanged'] as const
+
+function isWorkflowPayload(value: unknown): value is Workflow {
+  if (!value || typeof value !== 'object') {
     return false
   }
 
-  return (event.payload as { status?: unknown }).status === 'connected'
+  const candidate = value as Partial<Workflow>
+  return typeof candidate.column === 'string' && Array.isArray(candidate.allowedActions)
 }
 
-function TicketAlert({ alert, className = '' }: { alert: PanelAlert; className?: string }) {
-  const classes = `flex items-center gap-1 text-[12px] ${alert.reauthRequired ? 'text-warning' : 'text-danger'}${className ? ` ${className}` : ''}`
+function isWatchPayload(value: unknown): value is TicketWatchSettings {
+  if (!value || typeof value !== 'object') {
+    return false
+  }
 
-  return (
-    <p role="alert" className={classes}>
-      {alert.reauthRequired ? (
-        <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-      ) : (
-        <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-      )}
-      <span>{alert.reauthRequired ? `Reconnect required — ${alert.message}` : alert.message}</span>
-    </p>
-  )
+  const candidate = value as Partial<TicketWatchSettings>
+  return candidate.mode === 'disabled' || candidate.mode === 'notify' || candidate.mode === 'auto'
 }
 
-const AC_STATE: Record<AcState, { icon: LucideIcon; label: string; tone: string }> = {
-  active: { icon: CircleDot, label: 'Unchanged', tone: 'text-muted-foreground' },
-  added: { icon: PlusCircle, label: 'New', tone: 'text-success' },
-  modified: { icon: PencilLine, label: 'Changed', tone: 'text-warning' },
-  removed: { icon: MinusCircle, label: 'Removed', tone: 'text-danger' },
-}
-
-interface Props {
+export interface TicketPanelProps {
   ticketId: string
   projectId: string
   realtime: Realtime | null
+  activeTab?: TicketPanelTab
+  onTabChange?: (tab: TicketPanelTab) => void
+  initialStartOpen?: boolean
+  startRequestKey?: number
+  changesBadge?: string | number
   onRemoved?: () => void
+  renderChat?: () => ReactNode
+  renderChanges?: () => ReactNode
 }
 
-/** Ticket tab of the right panel: Jira content, AC with stable ids and their change state, version history. */
-export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props) {
-  const [ticket, setTicket] = useState<TicketDetail | null>(null)
-  const [error, setError] = useState<PanelAlert | null>(null)
-  const [busy, setBusy] = useState<'refresh' | 'remove' | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+/** Unified right-side Ticket Panel: sticky header, 1 contextual primary action, 3 tabs (Overview · Chat · Changes), calm Overview + Advanced disclosure. */
+export function TicketPanel({
+  ticketId,
+  projectId,
+  realtime,
+  activeTab,
+  onTabChange,
+  initialStartOpen = false,
+  startRequestKey = 0,
+  changesBadge,
+  onRemoved,
+  renderChat,
+  renderChanges,
+}: TicketPanelProps) {
+  const [uncontrolledTab, setUncontrolledTab] = useState<TicketPanelTab>('overview')
+  const tab = activeTab ?? uncontrolledTab
+  const setTab = useCallback(
+    (next: TicketPanelTab) => {
+      if (activeTab === undefined) {
+        setUncontrolledTab(next)
+      }
 
-  const load = useCallback(() => {
+      onTabChange?.(next)
+    },
+    [activeTab, onTabChange],
+  )
+
+  const [ticket, setTicket] = useState<TicketDetail | null>(null)
+  const [workflow, setWorkflow] = useState<Workflow | null>(null)
+  const [delivery, setDelivery] = useState<Delivery | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [actionAlert, setActionAlert] = useState<PanelAlert | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [startFormOpen, setStartFormOpen] = useState(initialStartOpen || startRequestKey > 0)
+  const [seenStartKey, setSeenStartKey] = useState(startRequestKey)
+  const [exportRequested, setExportRequested] = useState(0)
+  const [watchNeedsReconnect, setWatchNeedsReconnect] = useState(false)
+
+  const lastDeliveryEventId = useRef<string | null>(null)
+  const acFormId = useId()
+  const answerFormId = useId()
+
+  // A new "Start…" request from the board (drag or Move to…) reopens the Start form (derived state, no effect).
+  if (startRequestKey !== seenStartKey) {
+    setSeenStartKey(startRequestKey)
+
+    if (startRequestKey > 0) {
+      setStartFormOpen(true)
+    }
+  }
+
+  const loadTicket = useCallback(() => {
     getTicket(ticketId)
       .then((t) => {
         setTicket(t)
-        setError(null)
+        setLoadError(null)
       })
-      .catch((e: unknown) =>
-        setError({
-          message: e instanceof ApiError ? e.message : 'Could not load the ticket.',
-          reauthRequired: false,
-        }),
-      )
+      .catch((e: unknown) => setLoadError(e instanceof ApiError ? e.message : 'Could not load the ticket.'))
+  }, [ticketId])
+
+  const loadWorkflow = useCallback(() => {
+    getWorkflow(ticketId)
+      .then((w) => {
+        if (isWorkflowPayload(w)) {
+          setWorkflow(w)
+
+          if (w.column !== 'backlog') {
+            setStartFormOpen(false)
+          }
+        }
+      })
+      .catch(() => {
+        // Ticket content remains usable even if workflow data is not yet available.
+      })
+  }, [ticketId])
+
+  const loadWatchStatus = useCallback(() => {
+    api<TicketWatchSettings>(`/api/tickets/${encodeURIComponent(ticketId)}/workflow/watch`)
+      .then((value) => {
+        if (isWatchPayload(value)) {
+          setWatchNeedsReconnect(value.outcome === 'Reconnect required')
+        }
+      })
+      .catch(() => undefined)
   }, [ticketId])
 
   useEffect(() => {
-    load()
-  }, [load])
+    loadTicket()
+    loadWorkflow()
+    loadWatchStatus()
+  }, [loadTicket, loadWorkflow, loadWatchStatus])
 
-  useRealtimeEvents(realtime, TICKET_EVENTS, projectId, load)
+  useRealtimeEvents(realtime, TICKET_EVENTS, projectId, loadTicket)
+  useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
+  useRealtimeEvents(realtime, JIRA_CONNECTION_EVENTS, null, loadWatchStatus)
 
+  // Clear stale Refresh-from-Jira Reconnect required alerts when Jira reconnects (PR #2).
   useEffect(() => {
     if (!realtime) {
       return undefined
@@ -84,269 +183,511 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
 
     return realtime.subscribe((batch) => {
       if (batch.some(isJiraConnectedEvent)) {
-        setError((current) => (current?.reauthRequired ? null : current))
+        setActionAlert((current) => (current?.reauthRequired ? null : current))
       }
     })
   }, [realtime])
 
-  const refresh = async () => {
-    setBusy('refresh')
+  // Keep Done delivery status in sync for the sticky header primary action even while Chat/Changes is active (PR #9).
+  const isDoneWithWorkspace = workflow?.column === 'done' && !!workflow.workspacePath
+  const deliveryRefreshKey = workflow ? `${workflow.revision}:${workflow.column}:${workflow.substate}` : 'none'
+
+  const loadDeliverySummary = useCallback(() => {
+    getDelivery(ticketId)
+      .then((d) => {
+        if (d && Array.isArray(d.files)) {
+          setDelivery(d)
+        }
+      })
+      .catch(() => undefined)
+  }, [ticketId])
+
+  // On Overview the Git delivery card loads and reports the delivery; on Chat/Changes the header keeps its own summary.
+  useEffect(() => {
+    if (isDoneWithWorkspace && tab !== 'overview') {
+      loadDeliverySummary()
+    }
+  }, [isDoneWithWorkspace, tab, loadDeliverySummary, deliveryRefreshKey])
+
+  useEffect(() => {
+    if (!realtime || !isDoneWithWorkspace || tab === 'overview') {
+      return undefined
+    }
+
+    const leave = realtime.subscribeTicket(ticketId)
+    const unsubscribe = realtime.subscribe((batch: EventEnvelope[]) => {
+      let latestMatch: EventEnvelope | null = null
+
+      for (const e of batch) {
+        if (e.type === 'WorkflowDeliveryChanged' && e.ticketId === ticketId) {
+          latestMatch = e
+        }
+      }
+
+      if (latestMatch && latestMatch.id !== lastDeliveryEventId.current) {
+        lastDeliveryEventId.current = latestMatch.id
+        loadDeliverySummary()
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      leave()
+    }
+  }, [realtime, isDoneWithWorkspace, tab, ticketId, loadDeliverySummary])
+
+  const runWorkflow = useCallback(async (action: () => Promise<Workflow>) => {
+    setBusy(true)
+    setActionAlert(null)
     setNotice(null)
-    setError(null)
+
+    try {
+      const next = await action()
+
+      if (isWorkflowPayload(next)) {
+        setWorkflow(next)
+
+        if (next.column !== 'backlog') {
+          setStartFormOpen(false)
+        }
+      }
+
+      return true
+    } catch (e) {
+      setActionAlert({
+        message: e instanceof ApiError ? e.message : 'The action failed.',
+        reauthRequired: false,
+      })
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  const handleRefresh = useCallback(async () => {
+    setBusy(true)
+    setNotice(null)
+    setActionAlert(null)
 
     try {
       const r = await refreshTicket(ticketId)
       setNotice(r.outcome === 'updated' ? `Jira changed: version ${r.version} created.` : 'Already up to date with Jira.')
-      load()
+      loadTicket()
+      loadWorkflow()
     } catch (e) {
-      setError({
+      setActionAlert({
         message: e instanceof ApiError ? e.message : 'Refresh failed.',
         reauthRequired: e instanceof ApiError && e.code === 'reauth_required',
       })
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
-  }
+  }, [ticketId, loadTicket, loadWorkflow])
 
-  const remove = async () => {
+  const handleRemoveTicket = useCallback(async () => {
     if (!window.confirm('Remove this ticket from the board? Jira is not changed.')) {
       return
     }
 
-    setBusy('remove')
+    setBusy(true)
+    setActionAlert(null)
 
     try {
       await removeTicket(ticketId)
       onRemoved?.()
     } catch (e) {
-      setError({
+      setActionAlert({
         message: e instanceof ApiError ? e.message : 'Could not remove the ticket.',
         reauthRequired: false,
       })
-      setBusy(null)
+      setBusy(false)
     }
-  }
+  }, [ticketId, onRemoved])
 
-  if (!ticket) {
-    return error ? (
-      <p role="alert" className="flex items-center gap-1 p-3 text-danger">
-        <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-        <span>{error.message}</span>
-      </p>
-    ) : (
-      <p className="flex items-center gap-2 p-3 text-muted-foreground">
-        <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Loading ticket…
-      </p>
-    )
-  }
+  const handleRemoveWorktree = async () => {
+    const workspacePath = workflow?.workspacePath
 
-  const activeAc = ticket.acceptanceCriteria.filter((a) => a.state !== 'removed').length
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <header className="flex flex-col gap-1 border-b border-border p-3">
-        <p className="flex items-center gap-2 text-[12px] text-muted-foreground">
-          <span className="font-mono">{ticket.issueKey}</span>
-          {ticket.type && <span>{ticket.type}</span>}
-          {ticket.priority && <span>· {ticket.priority}</span>}
-          <span className="ml-auto font-mono">v{ticket.version}</span>
-        </p>
-        <h2 className="text-[15px] font-semibold">{ticket.title}</h2>
-        <div className="flex flex-wrap items-center gap-2 text-[12px]">
-          {ticket.jiraStatus && <span className="rounded-badge border border-border px-1.5">{ticket.jiraStatus}</span>}
-          {ticket.labels.map((l) => (
-            <span key={l} className="rounded-badge bg-muted px-1.5 text-muted-foreground">
-              {l}
-            </span>
-          ))}
-        </div>
-        <div className="mt-1 flex gap-2">
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            disabled={busy !== null}
-            className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 text-[12px] font-semibold disabled:opacity-50"
-          >
-            {busy === 'refresh' ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-3.5" />}
-            Refresh from Jira
-          </button>
-          {ticket.jiraUrl && (
-            <a
-              href={ticket.jiraUrl}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 text-[12px] font-semibold"
-            >
-              <ExternalLink aria-hidden="true" className="size-3.5" /> Open in Jira
-            </a>
-          )}
-          <button
-            type="button"
-            onClick={() => void remove()}
-            disabled={busy !== null}
-            aria-label="Remove ticket from board"
-            title="Remove ticket from board"
-            className="ml-auto inline-flex size-7 items-center justify-center rounded-card text-muted-foreground hover:bg-muted hover:text-danger disabled:opacity-50"
-          >
-            <Trash2 aria-hidden="true" className="size-3.5" />
-          </button>
-        </div>
-        {notice && (
-          <p role="status" className="flex items-center gap-1 text-[12px] text-success">
-            <CheckCircle2 aria-hidden="true" className="size-3.5" /> {notice}
-          </p>
-        )}
-        {error && <TicketAlert alert={error} />}
-      </header>
-
-      <TicketWatch ticketId={ticket.id} realtime={realtime} />
-      <section aria-label="Acceptance criteria" className="border-b border-border p-3">
-        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Acceptance criteria ({activeAc})</h3>
-        {ticket.acceptanceCriteria.length === 0 ? (
-          <p className="text-[13px] text-warning">No acceptance criteria found in Jira. The Explain step will propose them for you to confirm.</p>
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {ticket.acceptanceCriteria.map((a) => {
-              const s = AC_STATE[a.state]
-              return (
-                <li key={a.key} className={`flex gap-2 text-[13px] ${a.state === 'removed' ? 'text-muted-foreground' : ''}`}>
-                  <span className="w-11 shrink-0 font-mono text-[12px] text-muted-foreground">{a.key}</span>
-                  <span className={`min-w-0 flex-1 ${a.state === 'removed' ? 'line-through' : ''}`}>{a.text}</span>
-                  {a.state !== 'active' && (
-                    <span className={`inline-flex shrink-0 items-start gap-1 text-[12px] ${s.tone}`}>
-                      <s.icon aria-hidden="true" className="mt-0.5 size-3.5" /> {s.label}
-                    </span>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section aria-label="Description" className="border-b border-border p-3">
-        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Description</h3>
-        {ticket.description.trim().length > 0 ? (
-          <Markdown text={ticket.description} className="text-[13px]" />
-        ) : (
-          <p className="text-[13px] text-muted-foreground">No description.</p>
-        )}
-      </section>
-
-      {ticket.links.length > 0 && (
-        <section aria-label="Related issues" className="border-b border-border p-3">
-          <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Related issues ({ticket.links.length})</h3>
-          <ul className="flex flex-col gap-1 text-[13px]">
-            {ticket.links.map((l) => (
-              <li key={`${l.relation}:${l.key}`} className="flex items-baseline gap-2">
-                <span className="w-24 shrink-0 text-[12px] text-muted-foreground">{l.relation}</span>
-                {ticket.jiraUrl ? (
-                  <a
-                    href={ticket.jiraUrl.replace(/\/browse\/[^/]+$/, `/browse/${encodeURIComponent(l.key)}`)}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="shrink-0 font-mono text-[12px] text-link underline"
-                  >
-                    {l.key}
-                  </a>
-                ) : (
-                  <span className="shrink-0 font-mono text-[12px]">{l.key}</span>
-                )}
-                <span className="min-w-0 flex-1 truncate" title={l.summary ?? undefined}>
-                  {l.summary}
-                </span>
-                {l.status && <span className="shrink-0 text-[12px] text-muted-foreground">{l.status}</span>}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <Comments ticketId={ticket.id} count={ticket.commentCount} realtime={realtime} />
-
-      <section aria-label="Versions" className="p-3">
-        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Versions</h3>
-        {ticket.versions.length > 1 && <CompareVersions key={ticket.version} ticket={ticket} />}
-        <ol className="flex flex-col gap-1 text-[12px]">
-          {ticket.versions.map((v) => (
-            <li key={v.number} className="flex gap-2">
-              <span className="w-8 shrink-0 font-mono">v{v.number}</span>
-              <span className="min-w-0 flex-1">{v.changeSummary}</span>
-              <time className="shrink-0 text-muted-foreground" dateTime={new Date(v.createdAt).toISOString()}>
-                {new Date(v.createdAt).toLocaleString()}
-              </time>
-            </li>
-          ))}
-        </ol>
-      </section>
-    </div>
-  )
-}
-
-function Comments({ ticketId, count, realtime }: { ticketId: string; count: number; realtime: Realtime | null }) {
-  const [comments, setComments] = useState<JiraComment[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<PanelAlert | null>(null)
-
-  useEffect(() => {
-    if (!realtime) {
-      return undefined
+    if (!workspacePath) {
+      return
     }
 
-    return realtime.subscribe((batch) => {
-      if (batch.some(isJiraConnectedEvent)) {
-        setError((current) => (current?.reauthRequired ? null : current))
-      }
-    })
-  }, [realtime])
+    if (!window.confirm('Remove this ticket worktree from disk? The branch is kept.')) {
+      return
+    }
 
-  if (count === 0) {
-    return null
-  }
-
-  const load = async () => {
     setBusy(true)
-    setError(null)
+    setNotice(null)
+    setActionAlert(null)
 
     try {
-      setComments((await getTicketComments(ticketId)).comments)
+      await api<void>(`/api/projects/${encodeURIComponent(projectId)}/git/worktrees/remove`, {
+        method: 'POST',
+        body: { path: workspacePath },
+      })
+      setNotice('Worktree removed.')
+      loadWorkflow()
     } catch (e) {
-      setError({
-        message: e instanceof ApiError ? e.message : 'Could not load comments.',
-        reauthRequired: e instanceof ApiError && e.code === 'reauth_required',
+      setActionAlert({
+        message: e instanceof ApiError ? e.message : 'Could not remove the worktree.',
+        reauthRequired: false,
       })
     } finally {
       setBusy(false)
     }
   }
 
+  const handleMoveBack = useCallback(
+    (target: Column) => {
+      if (window.confirm(`Move this ticket back to ${columnLabel(target)}? The running step stops and a new revision starts.`)) {
+        void runWorkflow(() => dragTicket(ticketId, target))
+      }
+    },
+    [ticketId, runWorkflow],
+  )
+
+  const handleExportPlan = useCallback(() => {
+    setTab('overview')
+    setExportRequested((n) => n + 1)
+  }, [setTab])
+
+  const focusDeliverySection = () => {
+    setTab('overview')
+    setTimeout(focusGitDelivery, 0)
+  }
+
+  const handleHeaderPush = async (current: Delivery) => {
+    if (current.secretWarnings.length > 0) {
+      focusDeliverySection()
+      return
+    }
+
+    setBusy(true)
+    setActionAlert(null)
+    setNotice(null)
+
+    try {
+      const result = await pushDelivery(ticketId, false)
+      setDelivery(result.delivery)
+      setNotice(`Pushed ${result.delivery.branch ?? ''}`.trim())
+    } catch (e) {
+      setActionAlert({
+        message: e instanceof ApiError ? e.message : 'The push did not go through.',
+        reauthRequired: false,
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const tabItems = useMemo<readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]>(
+    () => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'chat', label: 'Chat' },
+      { id: 'changes', label: 'Changes', badge: changesBadge },
+    ],
+    [changesBadge],
+  )
+
+  if (!ticket) {
+    return loadError ? (
+      <p role="alert" className="flex items-center gap-1.5 p-4 text-[13px] text-danger">
+        <XCircle aria-hidden="true" className="size-4 shrink-0" />
+        <span>{loadError}</span>
+      </p>
+    ) : (
+      <p className="flex items-center gap-2 p-4 text-[13px] text-muted-foreground">
+        <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> Loading ticket…
+      </p>
+    )
+  }
+
+  const column = (workflow?.column ?? ticket.column ?? 'backlog') as Column
+  const substate = (workflow?.substate ?? ticket.substate ?? 'idle') as Substate
+  const status = ticketStatusMeta(column, substate, !!workflow?.waiting)
+  const can = (action: WorkflowAction) => !!workflow?.allowedActions.includes(action)
+  const colIndex = COLUMNS.findIndex((c) => c.id === column)
+  const moveBackTargets = column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []
+
+  // The ONE contextual primary pill Button of the sticky header.
+  const headerDelivery = isDoneWithWorkspace ? delivery : null
+  const primaryAction = resolvePrimaryAction({
+    column,
+    substate,
+    workflow,
+    delivery: headerDelivery,
+    startFormVisible: startFormOpen && tab === 'overview',
+  })
+
+  const runPrimary = (id: PrimaryActionId) => {
+    switch (id) {
+      case 'start':
+        setTab('overview')
+        setStartFormOpen(true)
+        break
+      case 'confirmAc':
+        if (tab !== 'overview') {
+          setTab('overview')
+        } else {
+          submitOverviewForm(acFormId)
+        }
+        break
+      case 'answer':
+        if (tab !== 'overview') {
+          setTab('overview')
+        } else {
+          submitOverviewForm(answerFormId)
+        }
+        break
+      case 'approve':
+        void runWorkflow(() => workflowAction(ticketId, 'approveImplementation'))
+        break
+      case 'continue':
+        void runWorkflow(() => workflowAction(ticketId, 'continue'))
+        break
+      case 'runTests':
+        void runWorkflow(() => workflowAction(ticketId, 'runTests'))
+        break
+      case 'retry':
+        void runWorkflow(() => workflowAction(ticketId, 'retry'))
+        break
+      case 'commit':
+        focusDeliverySection()
+        break
+      case 'push':
+        if (headerDelivery) {
+          void handleHeaderPush(headerDelivery)
+        }
+        break
+    }
+  }
+
+  const reconnectBanner = actionAlert?.reauthRequired
+    ? { message: `Reconnect required — ${actionAlert.message}` }
+    : watchNeedsReconnect
+      ? { message: 'Reconnect required — Jira watcher sign-in expired. Reconnect Jira in Settings.' }
+      : null
+
+  const canRunTestsInOverflow = can('runTests') && primaryAction?.id !== 'runTests'
+  const canRemoveWorktree = !!workflow?.workspacePath && workflow.workspaceMode === 'worktree' && substate !== 'running'
+
   return (
-    <section aria-label="Comments" className="border-b border-border p-3">
-      <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Comments ({count})</h3>
-      {comments === null ? (
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={busy}
-          className="inline-flex h-7 items-center gap-1.5 rounded-card border border-border px-2 text-[12px] font-semibold disabled:opacity-50"
-        >
-          {busy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />}
-          Load comments
-        </button>
-      ) : (
-        <ol className="flex flex-col gap-2">
-          {comments.map((c) => (
-            <li key={c.id} className="rounded-card border border-border p-2">
-              <p className="mb-1 text-[12px] text-muted-foreground">
-                {c.author ?? 'Unknown'}
-                {c.created && <span> · {c.created}</span>}
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Sticky Ticket Panel Header */}
+      <header className="sticky top-0 z-10 flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-4 pt-3">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[12.5px] text-muted-foreground">{ticket.issueKey}</span>
+          <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
+            {status.label}
+          </Chip>
+          <div className="ml-auto flex items-center gap-1.5">
+            {primaryAction && (
+              <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)}>
+                <primaryAction.icon aria-hidden="true" className="size-4" />
+                {primaryAction.label}
+              </Button>
+            )}
+            <TicketOverflowMenu
+              busy={busy}
+              jiraUrl={ticket.jiraUrl}
+              canRefresh
+              canCancel={can('cancel')}
+              canRunTests={canRunTestsInOverflow}
+              canExportPlan={!!workflow?.plan}
+              canRemoveWorktree={canRemoveWorktree}
+              moveBackTargets={moveBackTargets}
+              onRefresh={() => void handleRefresh()}
+              onCancelStep={() => void runWorkflow(() => workflowAction(ticketId, 'cancel'))}
+              onRunTests={() => void runWorkflow(() => workflowAction(ticketId, 'runTests'))}
+              onExportPlan={handleExportPlan}
+              onMoveBack={handleMoveBack}
+              onRemoveWorktree={() => void handleRemoveWorktree()}
+              onRemoveTicket={() => void handleRemoveTicket()}
+            />
+          </div>
+        </div>
+
+        <h2 className="line-clamp-2 font-serif text-[18px] font-medium leading-snug text-foreground" title={ticket.title}>
+          {ticket.title}
+        </h2>
+
+        {notice && (
+          <p role="status" className="flex items-center gap-1.5 text-[12px] text-success">
+            <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>{notice}</span>
+          </p>
+        )}
+
+        {actionAlert && (!actionAlert.reauthRequired || tab !== 'overview') && <TicketAlert alert={actionAlert} />}
+
+        <Tabs label="Panel" idPrefix="ticket-panel" items={tabItems} value={tab} onChange={setTab} className="border-b-0" />
+      </header>
+
+      {/* Active Tab Content */}
+      {tab === 'overview' ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+          {/* 1. Horizontal step progress bar */}
+          <div className="flex flex-col gap-1.5">
+            <StepProgressBar column={column} substate={substate} waiting={!!workflow?.waiting} />
+            {substate === 'running' && workflow?.waitingDetail && (
+              <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                <Hourglass aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>{workflow.waitingDetail}</span>
               </p>
-              <Markdown text={c.body} className="text-[13px]" />
-            </li>
-          ))}
-        </ol>
+            )}
+          </div>
+
+          {/* 2. Needs your input (rendered ONLY when action is required) */}
+          <NeedsInputSection
+            ticketId={ticketId}
+            projectId={projectId}
+            workflow={workflow}
+            busy={busy}
+            startFormOpen={startFormOpen}
+            reconnectBanner={reconnectBanner}
+            acFormId={acFormId}
+            answerFormId={answerFormId}
+            onStart={(body) => runWorkflow(() => startTicket(ticketId, body))}
+            onCancelStart={() => setStartFormOpen(false)}
+            onConfirmAc={(items) => runWorkflow(() => confirmAc(ticketId, items))}
+            onAnswerReview={(answers) => runWorkflow(() => answerReview(ticketId, answers))}
+            onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
+            onOpenChat={() => setTab('chat')}
+          />
+
+          {/* 3. Three expandable summary rows: Plan · Tests · Code review */}
+          <SummaryRows
+            ticketId={ticketId}
+            workflow={workflow}
+            busy={busy}
+            exportRequested={exportRequested}
+            onSavePlan={(markdown) => runWorkflow(() => editPlan(ticketId, markdown))}
+            onMarkFinding={(reviewId, findingId, resolved) => void runWorkflow(() => markFinding(ticketId, reviewId, findingId, resolved))}
+          />
+
+          {/* 4. Jira requirements & AC (collapsed to 4 lines by default) */}
+          <RequirementsSection ticket={ticket} workflowAc={workflow?.acceptanceCriteria ?? null} realtime={realtime} />
+
+          {/* 5. Git delivery (ONLY when ticket is in Done) */}
+          {isDoneWithWorkspace && (
+            <DeliveryPanel
+              ticketId={ticketId}
+              realtime={realtime}
+              refreshKey={deliveryRefreshKey}
+              onDeliveryChange={setDelivery}
+              primaryCommit={false}
+            />
+          )}
+
+          {/* 6. Advanced Disclosure */}
+          <Disclosure title="Advanced">
+            <div className="flex flex-col gap-4">
+              {workflow && workflow.column !== 'backlog' && workflow.reason !== 'retryBudgetExhausted' && (
+                <InlineRework
+                  busy={busy}
+                  onSend={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
+                />
+              )}
+
+              <section aria-label="Workspace details" className="flex flex-col gap-1.5 text-[12px]">
+                <h4 className="text-[13px] font-semibold text-muted-foreground">Technical details</h4>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                  <dt className="text-muted-foreground">Ticket ID</dt>
+                  <dd className="break-all font-mono text-[12.5px]">{ticket.id}</dd>
+                  <dt className="text-muted-foreground">Ticket version</dt>
+                  <dd className="font-mono text-[12.5px]">v{ticket.version}</dd>
+                  {workflow && (
+                    <>
+                      <dt className="text-muted-foreground">Revision</dt>
+                      <dd className="font-mono text-[12.5px]">rev {workflow.revision}</dd>
+                    </>
+                  )}
+                  {workflow?.branch && (
+                    <>
+                      <dt className="text-muted-foreground">Branch</dt>
+                      <dd className="break-all font-mono text-[12.5px]">
+                        {workflow.branch} · {workflow.workspaceMode === 'localBranch' ? 'local branch' : 'worktree'}
+                      </dd>
+                    </>
+                  )}
+                  {workflow?.workspacePath && (
+                    <>
+                      <dt className="text-muted-foreground">Workspace</dt>
+                      <dd className="break-all font-mono text-[12.5px]">{workflow.workspacePath}</dd>
+                    </>
+                  )}
+                  {workflow && workflow.column !== 'backlog' && (
+                    <>
+                      <dt className="text-muted-foreground">Retry budget</dt>
+                      <dd className="font-mono text-[12.5px]">
+                        Plan {workflow.budget.planReviewUsed}/{workflow.budget.limits.planReview} · Tests {workflow.budget.testingUsed}/
+                        {workflow.budget.limits.testing} · Review {workflow.budget.codeReviewUsed}/{workflow.budget.limits.codeReview} · Rework{' '}
+                        {workflow.budget.implementationUsed}/{workflow.budget.limits.implementation}
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              </section>
+
+              <TicketWatch ticketId={ticket.id} realtime={realtime} onReconnectChange={setWatchNeedsReconnect} />
+
+              {workflow && workflow.reason !== 'noVerificationCommands' && (
+                <div className="rounded-card border border-border bg-card">
+                  <VerificationSettings projectId={projectId} open={false} />
+                </div>
+              )}
+
+              <div className="rounded-card border border-border bg-card">
+                <PermissionSettings projectId={projectId} />
+              </div>
+
+              {ticket.versions.length > 0 && (
+                <section aria-label="Versions" className="flex flex-col gap-2">
+                  <h4 className="text-[13px] font-semibold text-muted-foreground">Versions</h4>
+                  {ticket.versions.length > 1 && <CompareVersions key={ticket.version} ticket={ticket} />}
+                  <ol className="flex flex-col gap-1 text-[12px]">
+                    {ticket.versions.map((v) => (
+                      <li key={v.number} className="flex gap-2">
+                        <span className="w-8 shrink-0 font-mono text-[12.5px]">v{v.number}</span>
+                        <span className="min-w-0 flex-1">{v.changeSummary}</span>
+                        <time className="shrink-0 text-muted-foreground" dateTime={new Date(v.createdAt).toISOString()}>
+                          {new Date(v.createdAt).toLocaleString()}
+                        </time>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+
+              {workflow && workflow.steps.length > 0 && (
+                <section aria-label="Step history" className="flex flex-col gap-2">
+                  <h4 className="text-[13px] font-semibold text-muted-foreground">Step history</h4>
+                  <StepHistoryList steps={workflow.steps} />
+                </section>
+              )}
+            </div>
+          </Disclosure>
+        </div>
+      ) : tab === 'chat' ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {renderChat ? (
+            renderChat()
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-6 text-center text-[13px] text-muted-foreground">
+              Open a ticket from the board to chat with an agent.
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {renderChanges ? (
+            renderChanges()
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-6 text-center text-[13px] text-muted-foreground">
+              No workspace changes available.
+            </div>
+          )}
+        </div>
       )}
-      {error && <TicketAlert alert={error} className="mt-1" />}
-    </section>
+    </div>
   )
 }

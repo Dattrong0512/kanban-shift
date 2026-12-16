@@ -30,6 +30,7 @@ import {
 import { Button } from '../components/Button'
 import { CommandPalette, type Command } from '../components/CommandPalette'
 import { ResizeHandle } from '../components/ResizeHandle'
+import { Tabs, type TabItem } from '../components/Tabs'
 import { announcement } from '../features/board/announce'
 import { Board } from '../features/board/Board'
 import { useWorkflowCards } from '../features/board/useWorkflowCards'
@@ -39,9 +40,8 @@ import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
 import { JiraView } from '../features/jira/JiraView'
 import { SettingsView, type SettingsSection } from '../features/settings/SettingsView'
-import { TicketPanel } from '../features/tickets/TicketPanel'
+import { TicketPanel, type TicketPanelTab } from '../features/tickets/TicketPanel'
 import { useTickets } from '../features/tickets/useTickets'
-import { WorkflowPanel } from '../features/workflow/WorkflowPanel'
 import { ApiError } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
@@ -103,7 +103,8 @@ export function AppShell({
   const [panelOpen, setPanelOpen] = useState(true)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
   const [theme, setTheme] = useState<Theme>(loadTheme)
-  const [panelTab, setPanelTab] = useState<'changes' | 'ticket' | 'workflow' | 'chat'>('changes')
+  const [panelTab, setPanelTab] = useState<TicketPanelTab>('changes')
+  const [startRequest, setStartRequest] = useState<{ ticketId: string; nonce: number } | null>(null)
   const git = useGitStatus(currentProject?.id ?? null, realtime)
   const board = useTickets(currentProject?.id ?? null, realtime)
   const workflows = useWorkflowCards(currentProject?.id ?? null, realtime)
@@ -138,7 +139,7 @@ export function AppShell({
   }, [])
 
   const openTicketTab = useCallback(
-    (ticketId: string, tab: 'ticket' | 'workflow' | 'chat') => {
+    (ticketId: string, tab: TicketPanelTab) => {
       if (!projectId) {
         return
       }
@@ -150,7 +151,7 @@ export function AppShell({
     [projectId],
   )
 
-  const openTicket = useCallback((ticketId: string) => openTicketTab(ticketId, 'ticket'), [openTicketTab])
+  const openTicket = useCallback((ticketId: string) => openTicketTab(ticketId, 'overview'), [openTicketTab])
   const openChat = useCallback((ticketId: string) => openTicketTab(ticketId, 'chat'), [openTicketTab])
 
   // Drag-and-drop and "Move to…" both go through the workflow engine; it refuses forward moves (Testing/Code Review are never skipped).
@@ -160,7 +161,8 @@ export function AppShell({
 
       if (from === 'backlog') {
         // Starting needs the workspace and agent choices (BeforeTicketStart).
-        openTicketTab(ticketId, 'workflow')
+        openTicketTab(ticketId, 'overview')
+        setStartRequest((prev) => ({ ticketId, nonce: (prev?.nonce ?? 0) + 1 }))
         return
       }
 
@@ -246,8 +248,8 @@ export function AppShell({
     })
 
     if (selectedTicketId) {
+      list.push({ id: 'overview', label: 'Open overview of selected ticket', icon: WorkflowIcon, run: () => openTicketTab(selectedTicketId, 'overview') })
       list.push({ id: 'chat', label: 'Open chat of selected ticket', icon: MessageSquare, run: () => openTicketTab(selectedTicketId, 'chat') })
-      list.push({ id: 'workflow', label: 'Open workflow of selected ticket', icon: WorkflowIcon, run: () => openTicketTab(selectedTicketId, 'workflow') })
     }
 
     for (const t of board.tickets) {
@@ -462,68 +464,80 @@ export function AppShell({
                 }}
                 className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
               >
-                <div role="tablist" aria-label="Panel" className="flex h-10 shrink-0 items-end gap-2 border-b border-border px-3">
-                  {(['changes', 'ticket', 'workflow', 'chat'] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      role="tab"
-                      aria-selected={panelTab === t}
-                      onClick={() => setPanelTab(t)}
-                      className={`-mb-px h-9 cursor-pointer border-b-2 px-2 text-[13px] transition-colors duration-150 ease-out ${
-                        panelTab === t ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
-                      }`}
-                    >
-                      {t === 'changes'
-                        ? `Changes${!ticketBranch && git.status && git.status.files.length > 0 ? ` (${new Set(git.status.files.map((f) => f.path)).size})` : ''}`
-                        : t === 'ticket'
-                          ? 'Ticket'
-                          : t === 'workflow'
-                            ? 'Workflow'
-                            : 'Chat'}
-                    </button>
-                  ))}
-                </div>
-                {panelTab === 'changes' && currentProject ? (
-                  selectedTicketId && ticketBranch ? (
-                    <TicketChanges
-                      key={selectedTicketId}
-                      projectId={currentProject.id}
-                      ticketId={selectedTicketId}
-                      branch={ticketBranch}
-                      running={selectedWorkflow?.substate === 'running'}
-                    />
-                  ) : (
-                    <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
-                  )
-                ) : panelTab === 'ticket' && currentProject && selectedTicketId ? (
+                {currentProject && selectedTicketId ? (
                   <TicketPanel
                     key={selectedTicketId}
                     ticketId={selectedTicketId}
                     projectId={currentProject.id}
                     realtime={realtime}
+                    activeTab={panelTab}
+                    onTabChange={setPanelTab}
+                    initialStartOpen={startRequest?.ticketId === selectedTicketId}
+                    startRequestKey={startRequest?.ticketId === selectedTicketId ? startRequest.nonce : 0}
+                    changesBadge={
+                      !ticketBranch && git.status && git.status.files.length > 0
+                        ? new Set(git.status.files.map((f) => f.path)).size
+                        : undefined
+                    }
                     onRemoved={() => setSelection(null)}
-                  />
-                ) : panelTab === 'workflow' && currentProject && selectedTicketId ? (
-                  <WorkflowPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
-                ) : panelTab === 'chat' && currentProject && selectedTicketId ? (
-                  <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
-                ) : (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-                    {panelTab === 'changes' ? (
-                      <>
-                        <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
-                        <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
-                        {onAddProject && (
-                          <Button variant="primary" onClick={onAddProject} className="mt-1">
-                            Add project
-                          </Button>
-                        )}
-                      </>
-                    ) : (
-                      <p className="max-w-xs text-[14px]">Select a ticket to view its details, workflow, and chat.</p>
+                    renderChat={() => (
+                      <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
                     )}
-                  </div>
+                    renderChanges={() =>
+                      ticketBranch ? (
+                        <TicketChanges
+                          key={selectedTicketId}
+                          projectId={currentProject.id}
+                          ticketId={selectedTicketId}
+                          branch={ticketBranch}
+                          running={selectedWorkflow?.substate === 'running'}
+                        />
+                      ) : (
+                        <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
+                      )
+                    }
+                  />
+                ) : (
+                  <>
+                    <Tabs
+                      label="Panel"
+                      idPrefix="ticket-panel"
+                      items={
+                        [
+                          { id: 'overview', label: 'Overview' },
+                          { id: 'chat', label: 'Chat' },
+                          {
+                            id: 'changes',
+                            label: 'Changes',
+                            badge:
+                              git.status && git.status.files.length > 0 ? new Set(git.status.files.map((f) => f.path)).size : undefined,
+                          },
+                        ] as readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]
+                      }
+                      value={panelTab}
+                      onChange={setPanelTab}
+                      className="px-4"
+                    />
+                    {panelTab === 'changes' && currentProject ? (
+                      <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
+                    ) : (
+                      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+                        {panelTab === 'changes' ? (
+                          <>
+                            <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
+                            <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
+                            {onAddProject && (
+                              <Button variant="primary" onClick={onAddProject} className="mt-1">
+                                Add project
+                              </Button>
+                            )}
+                          </>
+                        ) : (
+                          <p className="max-w-xs text-[14px]">Select a ticket to see its overview, chat, and changes.</p>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </aside>
             </>

@@ -1,17 +1,18 @@
 import { CircleDot, CloudUpload, GitCommitHorizontal, type LucideIcon } from 'lucide-react'
+import { Chip, type ChipTone } from '../../components/Chip'
 import type { DeliveryStatus } from '../../lib/workflow'
 
-const STATUS: Record<DeliveryStatus, { icon: LucideIcon; tone: string; label: string }> = {
-  uncommitted: { icon: CircleDot, tone: 'text-warning', label: 'Uncommitted' },
-  committed: { icon: GitCommitHorizontal, tone: 'text-muted-foreground', label: 'Committed' },
-  pushed: { icon: CloudUpload, tone: 'text-success', label: 'Pushed' },
+const STATUS: Record<DeliveryStatus, { icon: LucideIcon; tone: ChipTone; label: string }> = {
+  uncommitted: { icon: CircleDot, tone: 'warning', label: 'Uncommitted' },
+  committed: { icon: GitCommitHorizontal, tone: 'neutral', label: 'Committed' },
+  pushed: { icon: CloudUpload, tone: 'success', label: 'Pushed' },
 }
 
 export function DeliveryChip({ status }: { status: DeliveryStatus }) {
-  const { icon: Icon, tone, label } = STATUS[status]
+  const { icon, tone, label } = STATUS[status]
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1 text-[12px] ${tone}`}>
-      <Icon aria-hidden="true" className="size-3.5" /> {label}
-    </span>
+    <Chip tone={tone} icon={icon} className="shrink-0">
+      {label}
+    </Chip>
   )
 }

@@ -54,8 +54,8 @@ try {
   // The ticket panel of the delivered ticket: workflow results, the workspace diff and the review chat.
   const { context, page } = await open({ viewport: { width: 1600, height: 960 } })
   await select(page, 'PROJ-1')
-  await page.getByRole('tab', { name: 'Workflow' }).click()
-  await page.getByRole('complementary', { name: 'Ticket panel' }).getByRole('heading', { name: 'Done', exact: true }).waitFor()
+  await page.getByRole('tab', { name: 'Overview' }).click()
+  await page.getByRole('complementary', { name: 'Ticket panel' }).getByRole('region', { name: 'Git delivery' }).waitFor()
   await shot(page, 'workflow')
   await page.getByRole('tab', { name: 'Chat' }).click()
   // Any step session of the ticket will do: the test host's clock stands still, so which one is "latest" is arbitrary.
@@ -71,11 +71,13 @@ try {
   // A short recording: PROJ-4 starts with Codex and moves through the columns to Done.
   const video = await open({ viewport: { width: 1600, height: 900 }, recordVideo: { dir: output, size: { width: 1600, height: 900 } } })
   await select(video.page, 'PROJ-4')
-  await video.page.getByRole('tab', { name: 'Workflow' }).click()
+  const videoPanel = video.page.getByRole('complementary', { name: 'Ticket panel' })
+  await video.page.getByRole('tab', { name: 'Overview' }).click()
+  await videoPanel.getByRole('button', { name: 'Start', exact: true }).click()
   await video.page.getByRole('combobox', { name: 'Code agent' }).selectOption('codex')
   await video.page.waitForTimeout(800)
-  await video.page.getByRole('button', { name: /Start ticket/ }).click()
-  await video.page.getByRole('complementary', { name: 'Ticket panel' }).getByRole('heading', { name: 'Done', exact: true }).waitFor({ timeout: 120000 })
+  await video.page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start', exact: true }).click()
+  await videoPanel.getByRole('region', { name: 'Git delivery' }).waitFor({ timeout: 120000 })
   await video.page.waitForTimeout(2000)
   await video.context.close()
 } finally {

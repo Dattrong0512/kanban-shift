@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { HelpCircle, Scale, Send } from 'lucide-react'
+import { Button } from '../../components/Button'
 import { Markdown } from '../../components/Markdown'
 import type { ReviewAnswer, ReviewResult } from '../../lib/workflow'
 
 interface Props {
   review: ReviewResult
   busy: boolean
+  formId?: string
+  primarySubmit?: boolean
   onAnswer: (answers: ReviewAnswer[]) => Promise<boolean>
 }
 
@@ -13,12 +16,13 @@ interface Props {
  * D11: questions only the user can answer — a reviewer question, or the implementer and reviewer disagreeing on a finding.
  * Every question needs an answer; the planner/implementer and the next review both receive them as the user's decisions.
  */
-export function ReviewQuestions({ review, busy, onAnswer }: Props) {
+export function ReviewQuestions({ review, busy, formId, primarySubmit = true, onAnswer }: Props) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const missing = review.questions.some((q) => !(answers[q.id] ?? '').trim())
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+
     if (missing) {
       return
     }
@@ -27,21 +31,21 @@ export function ReviewQuestions({ review, busy, onAnswer }: Props) {
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} aria-label="Review questions" className="flex flex-col gap-2 border-b border-border p-3">
-      <h3 className="text-[13px] font-semibold text-muted-foreground">
+    <form id={formId} onSubmit={(e) => void submit(e)} aria-label="Review questions" className="flex flex-col gap-2.5">
+      <p className="text-[13px] font-medium text-foreground">
         {review.kind === 'plan' ? 'Plan review' : 'Code review'} needs your answer
-      </h3>
+      </p>
       {review.questions.map((q) => {
         const Icon = q.kind === 'disagreement' ? Scale : HelpCircle
         const id = `answer-${q.id}`
         return (
-          <div key={q.id} className="flex flex-col gap-1 rounded-card border border-border p-2 text-[12px]">
-            <p className="flex items-center gap-1.5 font-semibold">
-              <Icon aria-hidden="true" className="size-3.5 text-warning" />
-              {q.kind === 'disagreement' ? 'Agents disagree' : 'Question'}
-              <span className="font-mono font-normal text-muted-foreground">{q.id}</span>
+          <div key={q.id} className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3 text-[13px]">
+            <p className="flex items-center gap-1.5 font-medium text-foreground">
+              <Icon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+              <span>{q.kind === 'disagreement' ? 'Agents disagree' : 'Question'}</span>
+              <span className="font-mono text-[12.5px] font-normal text-muted-foreground">{q.id}</span>
             </p>
-            <Markdown text={q.text} />
+            <Markdown text={q.text} className="text-[13px]" />
             <label htmlFor={id} className="sr-only">
               Answer to {q.id}
             </label>
@@ -52,19 +56,15 @@ export function ReviewQuestions({ review, busy, onAnswer }: Props) {
               disabled={busy}
               onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
               placeholder={q.kind === 'disagreement' ? 'Fix it, or accept it as it is (and why)…' : 'Your answer…'}
-              className="w-full resize-y rounded-card border border-input bg-background px-2 py-1.5 text-[13px] placeholder:text-muted-foreground"
+              className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-subtle-foreground"
             />
           </div>
         )
       })}
-      <div>
-        <button
-          type="submit"
-          disabled={busy || missing}
-          className="inline-flex items-center gap-1.5 rounded-badge bg-primary px-2.5 py-1 text-[13px] font-medium text-primary-foreground disabled:opacity-50"
-        >
-          <Send aria-hidden="true" className="size-3.5" /> Send answers
-        </button>
+      <div className="flex justify-end pt-1">
+        <Button variant={primarySubmit ? 'primary' : 'secondary'} type="submit" disabled={busy || missing}>
+          <Send aria-hidden="true" className="size-3.5" /> Answer
+        </Button>
       </div>
     </form>
   )

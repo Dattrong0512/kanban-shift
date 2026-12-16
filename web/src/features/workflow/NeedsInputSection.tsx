@@ -1,0 +1,239 @@
+import { useState } from 'react'
+import { AlertTriangle, Hand, MessageSquare } from 'lucide-react'
+import { Button } from '../../components/Button'
+import { Card } from '../../components/Card'
+import { Disclosure } from '../../components/Disclosure'
+import type { ReviewAnswer, StartTicketBody, Workflow } from '../../lib/workflow'
+import { AcEditor } from './AcEditor'
+import { ReviewQuestions } from './ReviewQuestions'
+import { StartTicketForm } from './StartTicketForm'
+import { VerificationSettings } from './VerificationSettings'
+
+/** Concise one-sentence explanations for workflow attention states (§7 text-reduction rule). */
+export const REASON_TEXT: Record<string, string> = {
+  confirmAc: 'Confirm the acceptance criteria to continue to planning.',
+  manualChanges: 'Files changed outside an agent step; run tests when ready or ask the agent to change code.',
+  invalidStructuredOutput: 'The agent returned invalid structured output twice.',
+  retryBudgetExhausted: 'The retry limit for this revision was reached; request a code or scope change to start a new revision.',
+  stepFailed: 'The step failed.',
+  providerUnavailable: 'The agent is unavailable; check Settings → Providers.',
+  rateLimited: 'The provider usage limit was reached; retry after the limit resets.',
+  providerPolicy: 'The provider refused this account; check its policy or select an API key profile in Settings → Providers.',
+  ticketBusy: 'Another agent session is active on this ticket; end it in Chat, then retry.',
+  noVerificationCommands: 'No approved verification commands; approve or add one below, then retry.',
+  verificationError: 'A verification command failed to start or timed out.',
+  verificationStale: 'Files changed while tests ran; run them again.',
+  testsFailed: 'Required verification commands failed.',
+  testEvidenceStale: 'Test results are out of date for this workspace; run tests again.',
+  reviewInvalid: 'Files changed while the review ran; retry the review.',
+  reviewQuestion: 'The review raised a question only you can answer.',
+  ticketChanged: 'The Jira requirement changed; review the updates, then continue.',
+  cancelled: 'The step was stopped.',
+  appRestarted: 'KanbanShift closed while this step was running.',
+  approveImplementation: 'Review the updated plan before allowing code changes.',
+}
+
+export interface ReconnectBanner {
+  message: string
+}
+
+interface Props {
+  ticketId: string
+  projectId: string
+  workflow: Workflow | null
+  busy: boolean
+  startFormOpen: boolean
+  reconnectBanner: ReconnectBanner | null
+  acFormId: string
+  answerFormId: string
+  onStart: (body: StartTicketBody) => Promise<boolean>
+  onCancelStart: () => void
+  onConfirmAc: (items: string[]) => Promise<boolean>
+  onAnswerReview: (answers: ReviewAnswer[]) => Promise<boolean>
+  onRework: (scope: boolean, text: string) => Promise<boolean>
+  onOpenChat?: () => void
+}
+
+/** Overview section 2: "Needs your input" — rendered ONLY when user action is actually required. */
+export function NeedsInputSection({
+  ticketId,
+  projectId,
+  workflow,
+  busy,
+  startFormOpen,
+  reconnectBanner,
+  acFormId,
+  answerFormId,
+  onStart,
+  onCancelStart,
+  onConfirmAc,
+  onAnswerReview,
+  onRework,
+  onOpenChat,
+}: Props) {
+  const can = (action: string) => !!workflow?.allowedActions.includes(action as never)
+  const pendingQuestions = workflow?.reviews.find((r) => r.questions.length > 0 && !r.answers) ?? null
+
+  const showStart = startFormOpen && (!workflow || workflow.column === 'backlog')
+  const showConfirmAc = can('confirmAc') && !!workflow?.acceptanceCriteria
+  const showQuestions = can('answer') && !!pendingQuestions
+  const showApprove = can('approveImplementation')
+  const showContinue = can('continue')
+  const showManualChanges = workflow?.substate === 'awaitingUser' && workflow.reason === 'manualChanges'
+  const showBlocked = workflow?.substate === 'blocked' || workflow?.substate === 'interrupted'
+  const showReconnect = reconnectBanner !== null
+
+  const hasContent =
+    showStart ||
+    showConfirmAc ||
+    showQuestions ||
+    showApprove ||
+    showContinue ||
+    showManualChanges ||
+    showBlocked ||
+    showReconnect
+
+  if (!hasContent) {
+    return null
+  }
+
+  const reason = workflow?.reason ? (REASON_TEXT[workflow.reason] ?? workflow.reason) : null
+
+  return (
+    <section aria-label="Needs your input" className="flex flex-col gap-2.5">
+      {showReconnect && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning/8 px-3.5 py-2.5 text-[13px] text-warning"
+        >
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>{reconnectBanner.message}</span>
+        </div>
+      )}
+
+      {showStart && (
+        <StartTicketForm
+          projectId={projectId}
+          ticketId={ticketId}
+          busy={busy}
+          onStart={onStart}
+          onCancel={onCancelStart}
+        />
+      )}
+
+      {(showConfirmAc || showQuestions || showApprove || showContinue || showManualChanges || showBlocked) && workflow && (
+        <Card
+          as="div"
+          padding="md"
+          className={workflow.substate === 'blocked' ? 'border-danger/40' : 'border-warning/45'}
+        >
+          <div className="flex flex-col gap-2.5">
+            <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+              {workflow.substate === 'blocked' ? (
+                <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-danger" />
+              ) : (
+                <Hand aria-hidden="true" className="size-4 shrink-0 text-warning" />
+              )}
+              <span>Needs your input</span>
+            </h3>
+
+            {reason && <p className="text-[13px] text-muted-foreground">{reason}</p>}
+
+            {workflow.detail && workflow.detail !== reason && (
+              <Disclosure title="Details">
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[12.5px] text-foreground">
+                  {workflow.detail}
+                </pre>
+              </Disclosure>
+            )}
+
+            {showConfirmAc && workflow.acceptanceCriteria && (
+              <AcEditor
+                key={workflow.acceptanceCriteria.ticketVersion}
+                formId={acFormId}
+                primarySubmit={false}
+                initial={workflow.acceptanceCriteria.items.map((a) => a.text)}
+                busy={busy}
+                onConfirm={onConfirmAc}
+              />
+            )}
+
+            {showQuestions && pendingQuestions && (
+              <ReviewQuestions
+                key={pendingQuestions.id}
+                formId={answerFormId}
+                primarySubmit={false}
+                review={pendingQuestions}
+                busy={busy}
+                onAnswer={onAnswerReview}
+              />
+            )}
+
+            {showManualChanges && onOpenChat && (
+              <div className="flex flex-wrap gap-2 pt-0.5">
+                <Button variant="secondary" onClick={onOpenChat} className="h-8 px-3 text-[13px]">
+                  <MessageSquare aria-hidden="true" className="size-3.5" /> Ask AI to change
+                </Button>
+              </div>
+            )}
+
+            {workflow.reason === 'noVerificationCommands' && (
+              <div className="pt-1">
+                <VerificationSettings projectId={projectId} open />
+              </div>
+            )}
+
+            {workflow.reason === 'retryBudgetExhausted' && <InlineRework busy={busy} onSend={onRework} />}
+          </div>
+        </Card>
+      )}
+    </section>
+  )
+}
+
+export function InlineRework({ busy, onSend }: { busy: boolean; onSend: (scope: boolean, text: string) => Promise<boolean> }) {
+  const [text, setText] = useState('')
+
+  const send = async (scope: boolean) => {
+    if (text.trim() && (await onSend(scope, text.trim()))) {
+      setText('')
+    }
+  }
+
+  return (
+    <section aria-label="Request a change" className="flex flex-col gap-2">
+      <h4 className="text-[13px] font-semibold text-muted-foreground">Request a change</h4>
+      <label htmlFor="rework-text" className="sr-only">
+        What should change
+      </label>
+      <textarea
+        id="rework-text"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={2}
+        placeholder="Describe what should change…"
+        className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-subtle-foreground"
+      />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          disabled={busy || !text.trim()}
+          onClick={() => void send(false)}
+          title="Back to Implement with this request (new revision)"
+          className="h-8 px-3 text-[13px]"
+        >
+          Change code
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={busy || !text.trim()}
+          onClick={() => void send(true)}
+          title="Back to Plan with this request (new revision)"
+          className="h-8 px-3 text-[13px]"
+        >
+          Change scope
+        </Button>
+      </div>
+    </section>
+  )
+}

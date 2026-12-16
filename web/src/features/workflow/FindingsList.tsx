@@ -48,16 +48,16 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
   }
 
   return (
-    <div className="mt-1">
-      <p className="text-muted-foreground">
-        {review.findings.length} findings · {resolvedCount} marked resolved <span className="text-[12px]">(tracking only, does not change the review)</span>
+    <div className="mt-2">
+      <p className="text-[12px] text-muted-foreground">
+        {review.findings.length} {review.findings.length === 1 ? 'finding' : 'findings'} · {resolvedCount} marked resolved (tracking only)
       </p>
-      <ul className="mt-1 flex flex-col gap-1.5">
+      <ul className="mt-1.5 flex flex-col gap-2">
         {review.findings.map((f) => {
           const s = SEVERITY[f.severity] ?? SEVERITY.nit
           const resolved = review.resolved.includes(f.id)
           return (
-            <li key={f.id} className={`rounded-card border border-border p-1.5 ${resolved ? 'opacity-70' : ''}`}>
+            <li key={f.id} className={`rounded-card border border-border bg-surface p-2.5 text-[13px] ${resolved ? 'opacity-70' : ''}`}>
               <div className="flex items-start gap-2">
                 <input
                   type="checkbox"
@@ -65,41 +65,41 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
                   disabled={busy}
                   onChange={(e) => onMark(f.id, e.target.checked)}
                   aria-label={`Mark ${f.id} resolved`}
-                  className="mt-0.5"
+                  className="mt-1"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-x-2">
-                    <span className={`inline-flex items-center gap-1 font-semibold ${s.tone}`}>
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className={`inline-flex items-center gap-1 text-[12px] font-semibold ${s.tone}`}>
                       <s.icon aria-hidden="true" className="size-3.5" /> {f.severity}
                     </span>
-                    <span className={resolved ? 'line-through' : ''}>{f.title}</span>
-                    <span className="font-mono text-muted-foreground">{f.id}</span>
+                    <span className={`font-medium text-foreground ${resolved ? 'line-through' : ''}`}>{f.title}</span>
+                    <span className="font-mono text-[12.5px] text-muted-foreground">{f.id}</span>
                   </p>
                   {f.file && (
                     <button
                       type="button"
                       aria-expanded={open === f.id}
                       onClick={() => toggleFile(f)}
-                      className="mt-0.5 inline-flex items-center gap-1 font-mono text-link underline"
+                      className="mt-1 inline-flex cursor-pointer items-center gap-1 font-mono text-[12.5px] text-link underline"
                     >
                       <FileCode2 aria-hidden="true" className="size-3.5" />
                       {f.file}
                       {f.line ? `:${f.line}` : ''}
                     </button>
                   )}
-                  {f.detail && <Markdown text={f.detail} className="mt-0.5 text-muted-foreground" />}
+                  {f.detail && <Markdown text={f.detail} className="mt-1 text-[13px] text-muted-foreground" />}
                 </div>
               </div>
               {open === f.id && (
-                <div className="mt-1.5 max-h-80 overflow-auto rounded-card border border-border">
+                <div className="mt-2 max-h-80 overflow-auto rounded-card border border-border bg-card">
                   {error ? (
-                    <p role="alert" className="p-2 text-danger">
+                    <p role="alert" className="p-2.5 text-[12px] text-danger">
                       {error}
                     </p>
                   ) : diff ? (
                     <DiffView diff={diff} highlightLine={f.line ?? undefined} />
                   ) : (
-                    <p className="flex items-center gap-1 p-2 text-muted-foreground">
+                    <p className="flex items-center gap-1.5 p-2.5 text-[12px] text-muted-foreground">
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> Loading diff…
                     </p>
                   )}
