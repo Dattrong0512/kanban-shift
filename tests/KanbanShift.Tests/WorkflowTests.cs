@@ -574,7 +574,16 @@ public sealed class WorkflowTests
         });
 
         await StartAsync(env);
-        await WaitAsync(env, "implement/running");
+        var implement = await WaitAsync(env, "implement/running");
+        using (var implementTimeout = new CancellationTokenSource(WaitLimit))
+        {
+            while (!implement.GetProperty("steps").EnumerateArray().Any(s => s.GetProperty("step").GetString() == "implement" && s.GetProperty("status").GetString() == "running"))
+            {
+                await Task.Delay(50, implementTimeout.Token);
+                implement = await GetAsync(env);
+            }
+        }
+
         env.Ctx.Fake.AddIssue("PROJ-1", "Sign in PROJ-1", WithAc.Replace("wrong", "wrong or the account is locked", StringComparison.Ordinal));
         var refreshed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/refresh");
         Assert.Equal("updated", refreshed.GetProperty("outcome").GetString());
