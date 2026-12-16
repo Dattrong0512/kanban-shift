@@ -833,4 +833,92 @@ public sealed class CodexReviewSessionSecurityTests
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{secondId}/stop");
     }
+
+    // ================================================================ F-11
+
+    [Fact]
+    public async Task F11_queued_followup_during_implement_completes_before_workflow_advances_to_testing()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        // Verification requires BOTH step1.txt (from turn 1) and followup.txt (from the queued follow-up turn 2).
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification",
+            new { name = "check", command = "if not exist step1.txt exit /b 1 & if not exist followup.txt exit /b 1", timeoutSeconds = 30, required = true });
+
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            // Specific match for queued turn 2 must appear BEFORE the generic "Current step: Implement." match!
+            new
+            {
+                match = "Also create followup.txt",
+                text = "Created followup.txt as requested.",
+                structured = new { summary = "Added step1 and followup.", filesChanged = new[] { "step1.txt", "followup.txt" } },
+                writeFiles = new Dictionary<string, string> { ["followup.txt"] = "from turn 2" },
+            },
+            new
+            {
+                match = "Current step: Implement.",
+                delayMs = 3000,
+                text = "Created step1.txt.",
+                structured = new { summary = "Added step1.", filesChanged = new[] { "step1.txt" } },
+                writeFiles = new Dictionary<string, string> { ["step1.txt"] = "from turn 1" },
+            },
+            new { match = "Current step: CodeReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
+
+        var wfStarted = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            reviewProvider = "claudeCode",
+        });
+        var worktreePath = wfStarted.GetProperty("workspacePath").GetString()!;
+
+        // Wait until the Implement write session is running, then queue a follow-up message before turn 1 completes.
+        string? implementSessionId = null;
+        var deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            var sessions = (await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions")).EnumerateArray().ToList();
+            var impl = sessions.FirstOrDefault(s => s.GetProperty("mode").GetString() == "write" && s.GetProperty("status").GetString() == "running");
+            if (impl.ValueKind == JsonValueKind.Object)
+            {
+                implementSessionId = impl.GetProperty("id").GetString()!;
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.NotNull(implementSessionId);
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{implementSessionId}/messages", new
+        {
+            text = "Also create followup.txt",
+            delivery = "queue",
+        });
+
+        // Workflow must let turn 2 finish before closing the session and running Testing -> CodeReview -> Done.
+        JsonElement finalWf = default;
+        deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            finalWf = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow");
+            if (finalWf.GetProperty("column").GetString() == "done")
+            {
+                break;
+            }
+
+            await Task.Delay(150);
+        }
+
+        Assert.Equal("done", finalWf.GetProperty("column").GetString());
+        Assert.True(File.Exists(Path.Combine(worktreePath, "step1.txt")));
+        Assert.True(File.Exists(Path.Combine(worktreePath, "followup.txt")));
+
+        var implDetail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{implementSessionId}");
+        Assert.Equal(2, SessionMessages(implDetail, "user").Count(m => m.GetProperty("status").GetString() == "complete"));
+        Assert.Equal(2, SessionMessages(implDetail, "assistant").Count());
+    }
 }
