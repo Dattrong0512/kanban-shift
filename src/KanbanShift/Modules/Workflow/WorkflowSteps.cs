@@ -203,7 +203,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, null).ConfigureAwait(false),
             _ => null,
         };
-        if (step is Column.Implement or Column.CodeReview)
+        if (step is Column.Plan or Column.PlanReview or Column.Implement or Column.CodeReview)
         {
             if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
             {
@@ -211,7 +211,10 @@ internal sealed partial class WorkflowEngine : IEventHandler
                     "Confirmed acceptance criteria for the current ticket version are required.")).ConfigureAwait(false);
                 return;
             }
+        }
 
+        if (step is Column.Implement or Column.CodeReview)
+        {
             if (plan is not { Status: "approved" } || plan.TicketVersion != ticket.Version)
             {
                 await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
