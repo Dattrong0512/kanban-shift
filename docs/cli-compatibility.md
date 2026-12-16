@@ -79,7 +79,7 @@ Settings → Providers probes the installed version and required flags in a temp
 
 | CLI | Ask (read-only chat) | Write mode & workflow steps | Live steering | Native structured output | Host approvals |
 | --- | --- | --- | --- | --- | --- |
-| Gemini CLI 0.73.0 | Ready when required probe flags are detected | **Blocked:** headless mode cannot request host approval before executing tools | None (host queues follow-ups) | Unverified (disabled) | Blocked (not supported in headless stdio) |
+| Gemini CLI 0.73.0 | Ready when required probe flags are detected | **Blocked:** `--acp` is unverified locally on Windows x64 (no live transcript recorded) and native structured output is unavailable; headless mode cannot request host approval | None (host queues follow-ups) | Unverified (disabled) | Blocked (ACP unverified locally; not supported in headless stdio) |
 
 ## Browser workflow
 

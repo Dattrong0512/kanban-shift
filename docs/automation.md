@@ -1,6 +1,6 @@
 # Project automation
 
-Open **Automation** in the selected project. Save an entry, expand it and review the full text before selecting **Trust and enable**. Editing it creates a disabled revision. A project entry masks a global entry of the same kind and name, including when disabled.
+Open **Settings → Project → Automation** for the selected project. Save an entry, expand it and review the full text before selecting **Trust and enable**. Editing it creates a disabled revision. A project entry masks a global entry of the same kind and name, including when disabled.
 
 Skills are snapshots of pasted Markdown or an imported SKILL.md. Choose a workflow step and provider to narrow their use. The combined skill text in a step is limited to 4,000 characters and marked as untrusted input.
 
