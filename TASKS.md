@@ -16,7 +16,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
   - Báo cáo: [docs/poc/packaging.md](docs/poc/packaging.md). Chọn: không nén, không R2R (107 MB exe, ~47 MB gzip, khởi động ~0.43s, idle ~60 MB). Còn: chạy thử trên máy sạch, SmartScreen/code signing (trước M12); cột FTS5 `VietFold` cho tiếng Việt không dấu (M8).
 - [x] **PoC-Process** (D9): Job Object `KILL_ON_JOB_CLOSE` (app-level job từ khởi động + nested job theo session; kiểm tra race spawn/assign) + async stdio + kill process tree + Process Registry (PID + start time) + crash cleanup.
   - Báo cáo: [docs/poc/process.md](docs/poc/process.md). Chốt: app job + session job; `StartSuspended` → assign → `Resume` (.NET 11); `KillOnParentExit`, `InheritedHandles = []`; registry `(pid, creation time)`; CTRL_BREAK cho test/hook. Còn: hành vi khi không có console (M12).
-- [ ] Giữ chỗ tên package `kanban-shift` trên npm (còn trống tại 2026-12-14). — Rà 2026-12-15: vẫn trống, chưa giữ chỗ. Cần tài khoản npm của bạn (publish lần đầu hoặc `npm publish` bản placeholder).
+- [x] Giữ chỗ tên package `kanban-shift` trên npm — xong 2026-12-16: đã publish `0.1.0-alpha.0` (dist-tags `latest` và `next`). Còn thêm secret `NPM_TOKEN` để workflow tự publish các tag `v*`.
 - [x] **PoC-Fingerprint** (D6): tree hash qua index tạm — độ chính xác (rename/delete/untracked/ignored) và hiệu năng trên repo lớn.
   - Báo cáo: [docs/poc/fingerprint.md](docs/poc/fingerprint.md). Chốt: copy index thật làm index tạm (nhanh hơn 4–10 lần `read-tree`), coalesce 1/workspace, không tự bật fsmonitor, cảnh báo untracked lớn. Còn: submodule/symlink/LFS/sparse checkout (M2).
 - [x] Xác minh chính sách subscription Anthropic/OpenAI cho ứng dụng bên thứ ba (D5).
@@ -107,7 +107,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [x] Project Skills — nhập SKILL.md theo bước/provider. Project MCP Servers qua MCP Proxy, chỉ cấp từng tool read-only đã duyệt.
 - [x] Gemini CLI 0.73.0 và OpenCode 1.19.6 — **xong M11 (read-only Ask):** adapter `GeminiCliAgent` (`--output-format stream-json`, `--approval-mode plan`, `--resume`, `--allowed-mcp-server-names`, `GEMINI_CLI_HOME` + `GEMINI_CLI_SYSTEM_SETTINGS_PATH`) và `OpenCodeAgent` (`run --format json --agent kanbanshift-readonly --pure`, `--session`, `XDG_*` riêng + `OPENCODE_DISABLE_PROJECT_CONFIG=true` + `OPENCODE_CONFIG`), migration `0024_headless_sessions.sql`, `FakeGemini`/`FakeOpenCode`, test unit + integration + Vitest + live opt-in `KANBANSHIFT_LIVE=gemini|opencode`. **Giới hạn đã biết (Blocked có chủ đích):** chế độ ghi (`Write`) và workflow steps bị chặn vì CLI headless không có giao thức approval hai chiều qua stdio để host duyệt theo `PermissionPolicy` (D15); không giả lập steering hay structured output; transcript thật chưa được ghi trên máy dev (chỉ mới xác minh probe 0.73.0/1.19.6 và kiểm thử với fake CLI).
 - [x] npm launcher (`npx kanban-shift@latest`) — `packaging/npm`; publish khi có tag + `NPM_TOKEN`.
-- [x] WinGet manifest (`Dattrong0512.KanbanShift`, portable) + release workflow; CLI `doctor`/`status`/`stop`/`update`/`.`; onboarding screen.
+- [x] Release workflow; CLI `doctor`/`status`/`stop`/`update`/`.`; onboarding screen.
 - [x] README + screenshots/GIF thật — xong 2026-12-16: ảnh board, tab Workflow, Changes và GIF một ticket chạy tới Done, chụp bằng test opt-in `Readme_screenshots` (`KANBANSHIFT_SCREENSHOTS=<thư mục>`, Playwright + fake Jira/agent, không có tài khoản hay đường dẫn cá nhân); GIF dựng từ video bằng ffmpeg.
 
 ## Deferred (D2)
