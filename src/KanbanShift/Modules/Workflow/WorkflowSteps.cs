@@ -203,7 +203,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, null).ConfigureAwait(false),
             _ => null,
         };
-        if (step is Column.Implement or Column.CodeReview)
+        if (step is Column.Plan or Column.PlanReview or Column.Implement or Column.CodeReview)
         {
             if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
             {
@@ -211,7 +211,10 @@ internal sealed partial class WorkflowEngine : IEventHandler
                     "Confirmed acceptance criteria for the current ticket version are required.")).ConfigureAwait(false);
                 return;
             }
+        }
 
+        if (step is Column.Implement or Column.CodeReview)
+        {
             if (plan is not { Status: "approved" } || plan.TicketVersion != ticket.Version)
             {
                 await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
@@ -328,11 +331,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
         // F-15: pre-allocate and persist session_id BEFORE StartAsync pumps the queue so immediate launch failures are never dropped.
         var sessionId = Ulid.NewUlid(time.GetUtcNow());
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = @session WHERE id = @id", new
+        var linked = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE step_runs SET session_id = @session WHERE id = @id AND status = 'running'", new
+            {
+                id = runId,
+                session = sessionId,
+            }, tx))).ConfigureAwait(false);
+        if (linked == 0)
         {
-            id = runId,
-            session = sessionId,
-        }, tx))).ConfigureAwait(false);
+            return;
+        }
 
         try
         {
@@ -340,6 +348,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             {
                 SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
+                ExpectedBranch = spec.Mode == AgentMode.Write ? row.Branch : null,
                 SystemPrompt = brief,
                 OutputJsonSchema = spec.Schema,
                 ApprovalMode = approvalMode,

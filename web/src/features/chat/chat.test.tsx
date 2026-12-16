@@ -520,6 +520,89 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: /Continue|Send|Ask/ })).toBeDisabled()
   })
 
+  it('defaults to an older active resumed session and keeps live controls enabled even when selected manually (R2-12)', async () => {
+    const newerCompletedReview = session({ id: 's2-review', status: 'completed', mode: 'review', createdAt: 200 })
+    const olderResumedImplement = session({
+      id: 's1-impl',
+      status: 'running',
+      mode: 'write',
+      approvalMode: 'autoEdits',
+      createdAt: 100,
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([newerCompletedReview, olderResumedImplement]))
+        }
+
+        if (url === '/api/sessions/s1-impl') {
+          return Promise.resolve(
+            json(
+              detail({
+                session: olderResumedImplement,
+                messages: [{ id: 'm-impl', seq: 1, seqLast: 1, role: 'user', content: 'Resumed implement run', status: 'complete', createdAt: 100, completedAt: 100 }],
+              }),
+            ),
+          )
+        }
+
+        if (url === '/api/sessions/s2-review') {
+          return Promise.resolve(
+            json(
+              detail({
+                session: newerCompletedReview,
+                messages: [{ id: 'm-review', seq: 1, seqLast: 1, role: 'user', content: 'Completed review run', status: 'complete', createdAt: 200, completedAt: 200 }],
+              }),
+            ),
+          )
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    // Defaults to the active resumed session, not the newer completed review.
+    expect(await screen.findByText('Resumed implement run')).toBeInTheDocument()
+    expect(screen.getByText('Working')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Interrupt/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /End session/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Approval level' })).toBeEnabled()
+    expect(screen.queryByText(/Viewing an earlier session/)).not.toBeInTheDocument()
+
+    const input = screen.getByLabelText('Message to the agent')
+    fireEvent.change(input, { target: { value: 'Follow-up tweak' } })
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeEnabled()
+
+    // Manually selecting the active resumed session from history keeps controls live.
+    fireEvent.click(screen.getByRole('button', { name: 'Session options' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /#1 · Workflow step/ }))
+    expect(await screen.findByText('Resumed implement run')).toBeInTheDocument()
+    expect(screen.queryByText(/Viewing an earlier session/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Interrupt/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Approval level' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeEnabled()
+
+    // Selecting the completed review session enters read-only view until returning to Latest session.
+    fireEvent.click(screen.getByRole('button', { name: 'Session options' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /#2 · Review/ }))
+    expect(await screen.findByText('Completed review run')).toBeInTheDocument()
+    expect(screen.getAllByText(/Viewing an earlier session/).length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Approval level' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Latest session' }))
+    expect(await screen.findByText('Resumed implement run')).toBeInTheDocument()
+    expect(screen.queryByText(/Viewing an earlier session/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeEnabled()
+  })
+
   it('starts a fresh Ask session instead of resuming an ended review or write workflow session (D8)', async () => {
     for (const endedMode of ['review', 'write'] as const) {
       const posts: { url: string; body: unknown }[] = []
@@ -1228,5 +1311,93 @@ describe('useTicketSession', () => {
     await waitFor(() => expect(result.current.chat?.detail.messages.map((m) => m.content)).toEqual(['Prompt B', 'Answer B']))
     expect(result.current.chat?.detail.session.id).toBe('sB')
     expect(result.current.chat?.lastSeq).toBe(3)
+  })
+
+  it('reloads sessions on SignalR reconnect to pick up offline sessions and reconciles events arriving mid-reload (R2-13)', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const reconnectedListeners = new Set<() => void>()
+    const fakeRealtime = {
+      subscribe(listener: (batch: EventEnvelope[]) => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      subscribeProject: () => () => undefined,
+      subscribeTicket: () => () => undefined,
+      onStatus: () => () => undefined,
+      onReconnected(listener: () => void) {
+        reconnectedListeners.add(listener)
+        return () => {
+          reconnectedListeners.delete(listener)
+        }
+      },
+    } as unknown as Realtime
+
+    const offlineSession = session({ id: 's-offline', status: 'running', lastSeq: 1 })
+    const offlineDetail = detail({
+      session: offlineSession,
+      messages: [{ id: 'm-off', seq: 1, seqLast: 1, role: 'user', content: 'Created while offline', status: 'complete', createdAt: 1, completedAt: 1 }],
+    })
+
+    let currentSessions: Session[] = []
+    let resolveOfflineDetail: ((response: Response) => void) | null = null
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json(currentSessions))
+        }
+
+        if (url === '/api/sessions/s-offline') {
+          return new Promise<Response>((resolve) => {
+            resolveOfflineDetail = resolve
+          })
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    const { result } = renderHook(() => useTicketSession('t1', fakeRealtime))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.chat).toBeNull()
+
+    // A new session starts while disconnected, then SignalR finishes resubscribing and fires onReconnected.
+    currentSessions = [offlineSession]
+    act(() => {
+      for (const listener of reconnectedListeners) {
+        listener()
+      }
+    })
+
+    await waitFor(() => expect(resolveOfflineDetail).not.toBeNull())
+
+    // A final approval event arrives over SignalR while the reconnect snapshot request is still in flight.
+    act(() => {
+      for (const listener of listeners) {
+        listener([
+          {
+            id: 'env-final',
+            type: 'SessionEvent',
+            at: 2,
+            ticketId: 't1',
+            sessionId: 's-offline',
+            payload: ev(2, 'approvalRequested', { requestId: 'req-1', toolName: 'Bash', input: { command: 'npm test' } }),
+          },
+        ])
+      }
+    })
+
+    await act(async () => {
+      resolveOfflineDetail!(json(offlineDetail))
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(result.current.chat?.detail.session.id).toBe('s-offline'))
+    expect(result.current.sessions.map((s) => s.id)).toEqual(['s-offline'])
+    expect(result.current.chat?.lastSeq).toBe(2)
+    expect(result.current.chat?.detail.events.some((e) => e.type === 'approvalRequested' && e.data.requestId === 'req-1')).toBe(true)
   })
 })

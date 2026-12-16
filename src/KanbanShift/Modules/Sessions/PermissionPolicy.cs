@@ -170,7 +170,19 @@ internal static partial class PermissionPolicy
             return new PolicyDecision(PolicyVerdict.Deny, forbidden);
         }
 
-        var segments = ShellCommand.Segments(whole).Select(ShellCommand.Normalize).Where(s => s.Length > 0).ToList();
+        var rawSegments = ShellCommand.Segments(whole);
+        if (ShellCommand.HasUnclosedQuote(whole) || rawSegments.Any(ShellCommand.HasUnclosedQuote))
+        {
+            return context.ApprovalMode == ApprovalMode.ReadOnly
+                ? new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not run commands with unclosed quotes.")
+                : new PolicyDecision(PolicyVerdict.Ask, "The command has unclosed quotes and needs your approval.");
+        }
+
+        var pairs = rawSegments
+            .Select(raw => (Raw: raw, Normalized: ShellCommand.Normalize(raw)))
+            .Where(p => p.Normalized.Length > 0)
+            .ToList();
+        var segments = pairs.Select(p => p.Normalized).ToList();
         foreach (var segment in segments)
         {
             if (MatchRule(segment, PermissionRuleKind.Command, PermissionRuleDecision.Deny, context) is { } rule)
@@ -182,7 +194,7 @@ internal static partial class PermissionPolicy
         if (context.ApprovalMode == ApprovalMode.ReadOnly)
         {
             if (whole.Contains("$(", StringComparison.Ordinal) || whole.Contains('`', StringComparison.Ordinal) || WritesFile(whole)
-                || segments.Count == 0 || segments.Any(s => !IsReadOnly(s)))
+                || pairs.Count == 0 || pairs.Any(p => !IsReadOnly(p.Raw)))
             {
                 return new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may only run read-only commands.");
             }
@@ -211,9 +223,9 @@ internal static partial class PermissionPolicy
         }
 
         var reasons = new List<string>();
-        foreach (var segment in segments)
+        foreach (var (raw, segment) in pairs)
         {
-            if (IsReadOnly(segment))
+            if (IsReadOnly(raw))
             {
                 reasons.Add("read-only");
                 continue;
@@ -257,8 +269,11 @@ internal static partial class PermissionPolicy
             }
 
             return ShellCommand.Segments(command)
-                .Select(ShellCommand.Normalize)
-                .Where(s => s.Length > 0 && !IsAutomatic(s, context) && MatchRule(s, PermissionRuleKind.Command, PermissionRuleDecision.Allow, context) is null)
+                .Select(raw => (Raw: raw, Normalized: ShellCommand.Normalize(raw)))
+                .Where(p => p.Normalized.Length > 0
+                            && !IsAutomatic(p.Raw, p.Normalized, context)
+                            && MatchRule(p.Normalized, PermissionRuleKind.Command, PermissionRuleDecision.Allow, context) is null)
+                .Select(p => p.Normalized)
                 .Distinct()
                 .ToList();
         }
@@ -363,35 +378,39 @@ internal static partial class PermissionPolicy
             return "Downloading and running a script is never allowed for agents.";
         }
 
-        foreach (Match m in Redirect().Matches(whole))
+        var expanded = ShellCommand.Segments(whole);
+        foreach (var candidate in expanded.Prepend(whole))
         {
-            var target = m.Groups["target"].Value.Trim('"', '\'');
-            var lower = target.ToLowerInvariant();
-            if (lower is "/dev/null" or "nul" or "$null" or "&1" or "&2")
+            foreach (Match m in Redirect().Matches(candidate))
             {
-                continue;
-            }
-
-            if (IsCredentialPath(target))
-            {
-                return "Agents may not write to credential folders or files.";
-            }
-
-            if (!string.IsNullOrWhiteSpace(workspace))
-            {
-                if (!IsInside(target, workspace))
+                var target = m.Groups["target"].Value.Trim('"', '\'');
+                var lower = target.ToLowerInvariant();
+                if (lower is "/dev/null" or "nul" or "$null" or "&1" or "&2")
                 {
-                    return $"Writing outside the ticket workspace is not allowed ({target}).";
+                    continue;
                 }
 
-                if (IsInGitDir(target, workspace))
+                if (IsCredentialPath(target))
                 {
-                    return "Agents may not edit the repository's .git folder.";
+                    return "Agents may not write to credential folders or files.";
+                }
+
+                if (!string.IsNullOrWhiteSpace(workspace))
+                {
+                    if (!IsInside(target, workspace))
+                    {
+                        return $"Writing outside the ticket workspace is not allowed ({target}).";
+                    }
+
+                    if (IsInGitDir(target, workspace))
+                    {
+                        return "Agents may not edit the repository's .git folder.";
+                    }
                 }
             }
         }
 
-        foreach (var segment in ShellCommand.Segments(whole))
+        foreach (var segment in expanded)
         {
             if (IsCredentialPath(segment) || CredentialTool().IsMatch(segment))
             {
@@ -432,7 +451,7 @@ internal static partial class PermissionPolicy
     }
 
     /// <summary>`git [-C dir] [-c k=v] sub args…` → sub (null when the segment is not git).</summary>
-    private static string? GitSubcommand(IReadOnlyList<string> tokens, out List<string> args)
+    private static string? GitSubcommand(List<string> tokens, out List<string> args)
     {
         args = [];
         var i = 0;
@@ -463,48 +482,154 @@ internal static partial class PermissionPolicy
         return tokens[i];
     }
 
-    private static bool IsAutomatic(string segment, PolicyContext context) =>
-        IsReadOnly(segment) || IsBuildOrTest(segment) || context.ApprovedCommands.Any(c => Same(c, segment));
+    private static readonly HashSet<string> SafeGitGlobalFlags = new(StringComparer.Ordinal)
+    {
+        "--no-pager", "--no-optional-locks", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs",
+    };
+
+    private static bool IsAutomatic(string rawSegment, string normalizedSegment, PolicyContext context) =>
+        IsReadOnly(rawSegment) || IsBuildOrTest(normalizedSegment) || context.ApprovedCommands.Any(c => Same(c, normalizedSegment));
 
     private static bool IsBuildOrTest(string segment) => BuildAndTest.Any(p => segment == p || segment.StartsWith(p + " ", StringComparison.Ordinal));
 
-    private static bool IsReadOnly(string normalized)
+    private static bool IsReadOnly(string rawSegment)
     {
-        var tokens = ShellCommand.Tokenize(normalized);
+        var tokens = ShellCommand.Tokenize(rawSegment);
         if (tokens.Count == 0)
         {
             return false;
         }
 
-        var program = tokens[0];
-        if (program == "git")
-        {
-            var sub = GitSubcommand(tokens, out var args);
-            if (sub is null)
-            {
-                return false;
-            }
-
-            if (ReadOnlyGit.Contains(sub))
-            {
-                return !args.Any(a => a.StartsWith("--output", StringComparison.Ordinal) || a == "--ext-diff");
-            }
-
-            return sub switch
-            {
-                "branch" => args.All(a => a is "-a" or "-r" or "-v" or "-vv" or "--list" or "--show-current" or "--all" or "--remotes" or "--verbose"),
-                "remote" => args.All(a => a is "-v" or "--verbose"),
-                "stash" => args.FirstOrDefault() is "list" or "show",
-                _ => false,
-            };
-        }
-
-        if (program == "find" && tokens.Any(t => t is "-exec" or "-execdir" or "-delete" or "-ok" or "-okdir" or "-fprint"))
+        var rawExecutable = tokens[0];
+        // Never auto-allow inline environment overrides (e.g. GIT_PAGER=..., LD_PRELOAD=...) or path-qualified binaries (e.g. ./ls, .\git.exe).
+        if ((rawExecutable.Contains('=', StringComparison.Ordinal) && !rawExecutable.StartsWith('-'))
+            || rawExecutable.Contains('/', StringComparison.Ordinal)
+            || rawExecutable.Contains('\\', StringComparison.Ordinal)
+            || rawExecutable.Contains(':', StringComparison.Ordinal)
+            || rawExecutable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        return ReadOnlyPrograms.Contains(program);
+        var program = ShellCommand.ProgramName(rawExecutable);
+        var rawArgs = tokens.Skip(1).ToList();
+        if (program == "git")
+        {
+            return IsReadOnlyGit(rawArgs);
+        }
+
+        if (!ReadOnlyPrograms.Contains(program))
+        {
+            return false;
+        }
+
+        return program switch
+        {
+            "find" => !rawArgs.Any(a => a.ToLowerInvariant() is "-exec" or "-execdir" or "-delete" or "-ok" or "-okdir" or "-fprint" or "-fprintf" or "-fprint0" or "-fls"),
+            "rg" => !rawArgs.Any(a =>
+            {
+                var l = a.ToLowerInvariant();
+                return l is "--pre" or "--pre-glob" || l.StartsWith("--pre=", StringComparison.Ordinal) || l.StartsWith("--pre-glob=", StringComparison.Ordinal);
+            }),
+            "sort" => !rawArgs.Any(a =>
+            {
+                var l = a.ToLowerInvariant();
+                if (l is "--output" or "--compress-program" || l.StartsWith("--output=", StringComparison.Ordinal)
+                    || l.StartsWith("--compress-program=", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                return a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.Length > 1 && a[1..].Contains('o');
+            }),
+            "less" => !rawArgs.Any(a =>
+            {
+                var l = a.ToLowerInvariant();
+                return l is "--log-file" || l.StartsWith("--log-file=", StringComparison.Ordinal)
+                    || a.StartsWith("-o", StringComparison.Ordinal) || a.StartsWith("-O", StringComparison.Ordinal);
+            }),
+            "uniq" => HasAtMostOnePositionalArg(rawArgs, static flag => flag is "-f" or "-s" or "-w" or "--skip-fields" or "--skip-chars" or "--check-chars"),
+            "where-object" or "select-object" or "sort-object" or "format-table" => !rawArgs.Any(a => a.Contains('{', StringComparison.Ordinal) || a.Contains('}', StringComparison.Ordinal)),
+            _ => true,
+        };
+    }
+
+    private static bool IsReadOnlyGit(List<string> rawArgs)
+    {
+        var i = 0;
+        while (i < rawArgs.Count && rawArgs[i].StartsWith('-'))
+        {
+            if (!SafeGitGlobalFlags.Contains(rawArgs[i]))
+            {
+                return false;
+            }
+
+            i++;
+        }
+
+        if (i >= rawArgs.Count)
+        {
+            return false;
+        }
+
+        var sub = rawArgs[i].ToLowerInvariant();
+        var subArgs = rawArgs.Skip(i + 1).ToList();
+        if (ReadOnlyGit.Contains(sub))
+        {
+            return !subArgs.Any(a =>
+            {
+                var l = a.ToLowerInvariant();
+                return l.StartsWith("--output", StringComparison.Ordinal)
+                    || l is "--ext-diff" or "--textconv" or "--paginate" or "--open-files-in-pager" or "--exec"
+                    || l.StartsWith("--open-files-in-pager=", StringComparison.Ordinal)
+                    || l.StartsWith("--exec=", StringComparison.Ordinal)
+                    || a is "-o" or "-p" or "-O"
+                    || a.StartsWith("-O", StringComparison.Ordinal);
+            });
+        }
+
+        var lowerArgs = subArgs.Select(a => a.ToLowerInvariant()).ToList();
+        return sub switch
+        {
+            "branch" => lowerArgs.All(a => a is "-a" or "-r" or "-v" or "-vv" or "--list" or "--show-current" or "--all" or "--remotes" or "--verbose"),
+            "remote" => lowerArgs.All(a => a is "-v" or "--verbose"),
+            "stash" => lowerArgs.FirstOrDefault() is "list" or "show"
+                       && !lowerArgs.Any(a => a.StartsWith("--output", StringComparison.Ordinal) || a is "--ext-diff" or "--textconv"),
+            _ => false,
+        };
+    }
+
+    private static bool HasAtMostOnePositionalArg(List<string> args, Func<string, bool> takesValue)
+    {
+        var positionals = 0;
+        var afterDashDash = false;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (!afterDashDash && arg == "--")
+            {
+                afterDashDash = true;
+                continue;
+            }
+
+            if (!afterDashDash && arg.StartsWith('-') && arg.Length > 1)
+            {
+                if (takesValue(arg))
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            positionals++;
+            if (positionals > 1)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Output redirection to a file (not 2>&amp;1, not the null device).</summary>

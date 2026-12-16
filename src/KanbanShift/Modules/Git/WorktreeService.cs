@@ -229,7 +229,16 @@ internal sealed partial class WorktreeService(GitService git)
                 .RunAsync(target.Path, ["rev-list", "--count", "HEAD", "--not", "--remotes"], readOnly: true, ct: ct)
                 .ConfigureAwait(false);
 
-            if (unpushed.Ok && int.TryParse(unpushed.Stdout.Trim(), out var count) && count > 0)
+            if (!unpushed.Ok || !int.TryParse(unpushed.Stdout.Trim(), out var count))
+            {
+                var detail = string.IsNullOrWhiteSpace(unpushed.Stderr) ? unpushed.Stdout.Trim() : unpushed.Stderr.Trim();
+                throw new GitOperationException(
+                    "unpushed_check_failed",
+                    "Could not verify whether this worktree has unpushed commits. Check the repository before removing it.",
+                    string.IsNullOrWhiteSpace(detail) ? null : detail);
+            }
+
+            if (count > 0)
             {
                 throw new GitOperationException("unpushed", $"The branch has {count} commit(s) that are not on any remote. Push them first.");
             }

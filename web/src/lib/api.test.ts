@@ -60,6 +60,30 @@ describe('bootstrapAuth', () => {
     expect(await bootstrapAuth(window.location)).toBe('unauthenticated')
     expect(fn.mock.calls[1]?.[0]).toBe('/api/auth/session')
   })
+
+  it('deduplicates concurrent bootstrapAuth calls during StrictMode double-mount (R2-21)', async () => {
+    window.history.replaceState(null, '', '/auth#t=strict-token')
+    let resolveExchange: ((res: Response) => void) | null = null
+    const fn = vi.fn<typeof fetch>().mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveExchange = resolve
+        }),
+    )
+    vi.stubGlobal('fetch', fn)
+
+    const first = bootstrapAuth(window.location)
+    const second = bootstrapAuth(window.location)
+
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.hash).toBe('')
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(fn.mock.calls[0]?.[0]).toBe('/api/auth/exchange')
+
+    resolveExchange!(json({ csrfToken: 'csrf-strict' }))
+    expect(await Promise.all([first, second])).toEqual(['authenticated', 'authenticated'])
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('Realtime', () => {

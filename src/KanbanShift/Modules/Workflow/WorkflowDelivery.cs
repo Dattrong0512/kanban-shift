@@ -32,10 +32,14 @@ internal sealed partial class WorkflowEngine
             return (result.Sha, result.HookOutput);
         }, ct);
 
-    public Task<DeliveryResultDto> PushDeliveryAsync(string ticketId, bool acknowledgeSecrets, CancellationToken ct = default) =>
+    public Task<DeliveryResultDto> PushDeliveryAsync(
+        string ticketId,
+        bool acknowledgeSecrets,
+        string? previewToken = null,
+        CancellationToken ct = default) =>
         RunDeliveryAsync(ticketId, "pushing", async path =>
         {
-            var result = await workspaces.PushAsync(path, acknowledgeSecrets, ct).ConfigureAwait(false);
+            var result = await workspaces.PushAsync(path, acknowledgeSecrets, previewToken, ct).ConfigureAwait(false);
             return (null, result.Output);
         }, ct);
 
@@ -84,12 +88,37 @@ internal sealed partial class WorkflowEngine
             return;
         }
 
+        if (!await IsWorkspaceOnTicketBranchAsync(row, path, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
         await RefreshDeliveryStateAsync(row, path, ct).ConfigureAwait(false);
     }
 
     private async Task<(Row Row, string Path)> DeliveryWorkspaceAsync(string ticketId, CancellationToken ct)
     {
-        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_started", "This ticket has not been started.");
+        if (await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) is null)
+        {
+            throw new WorkflowException("not_found", "Ticket not found.");
+        }
+
+        var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            throw new WorkflowException("not_started", "This ticket has not been started.");
+        }
+
+        if (row.Reason == "ticketRemoved")
+        {
+            throw new WorkflowException("not_found", "Ticket not found.");
+        }
+
+        if (row.Col == "backlog")
+        {
+            throw new WorkflowException("not_started", "This ticket has not been started.");
+        }
+
         if (row.Workspace_Path is not { } path || !Directory.Exists(path))
         {
             throw new WorkflowException("no_workspace", "The ticket has no workspace.");
@@ -134,7 +163,11 @@ internal sealed partial class WorkflowEngine
 
         return new DeliveryDto(state.Status, path, state.Tree.Branch, files, state.Tree.Upstream, state.Push?.CommitsToPush ?? 0, state.Push?.Command,
             state.Push?.SecretWarnings ?? [], state.PushProblem, workflow.Substate == Substate.Running, redactor.Redact(CommitMessage(ticket, workflow.Plan)),
-            redactor.Redact(PrDescription(ticket, workflow)));
+            redactor.Redact(PrDescription(ticket, workflow)))
+        {
+            PreviewToken = state.Push?.PreviewToken,
+            SecretScanFailed = state.Push?.SecretScanFailed ?? false,
+        };
     }
 
     private async Task<WorkingTreeStatus> TicketTreeAsync(Row row, string path, CancellationToken ct)
@@ -333,8 +366,18 @@ internal sealed partial class WorkflowEngine
         var review = workflow.Reviews.Where(r => r.Kind == "code").MaxBy(r => r.CreatedAt);
         if (workflow.AcceptanceCriteria is { Items.Count: > 0 } ac)
         {
-            var results = review?.AcceptanceCriteria.ToDictionary(a => a.CriterionId, a => a.Status, StringComparer.Ordinal)
-                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            var results = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (review is not null)
+            {
+                foreach (var item in review.AcceptanceCriteria)
+                {
+                    if (!results.TryGetValue(item.CriterionId, out var existing) || existing == "met")
+                    {
+                        results[item.CriterionId] = item.Status;
+                    }
+                }
+            }
+
             sb.Append("### Acceptance criteria\n\n");
             foreach (var item in ac.Items)
             {

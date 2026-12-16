@@ -74,6 +74,11 @@ internal static class FakeCodex
 
         private async Task HandleAsync(string method, JsonNode id, JsonObject? p)
         {
+            if (string.Equals(FakeIo.Setting("hangMethod"), method, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             switch (method)
             {
                 case "initialize":

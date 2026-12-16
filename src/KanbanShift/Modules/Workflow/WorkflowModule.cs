@@ -59,7 +59,16 @@ public sealed class WorkflowModule : IAppModule
         v.MapPost("", (string projectId, VerificationCommandRequest body, VerificationCommands commands, CancellationToken ct) =>
             Run(() => commands.AddAsync(projectId, body, ct)));
         api.MapPost("/verification-commands/{id}/approve", async (string id, VerificationCommands commands, CancellationToken ct) =>
-            await commands.ApproveAsync(id, ct).ConfigureAwait(false) ? Results.NoContent() : CommandNotFound());
+        {
+            try
+            {
+                return await commands.ApproveAsync(id, ct).ConfigureAwait(false) ? Results.NoContent() : CommandNotFound();
+            }
+            catch (WorkflowException ex)
+            {
+                return ErrorResult(ex);
+            }
+        });
         api.MapDelete("/verification-commands/{id}", async (string id, VerificationCommands commands, CancellationToken ct) =>
             await commands.RemoveAsync(id, ct).ConfigureAwait(false) ? Results.NoContent() : CommandNotFound());
 
@@ -78,7 +87,7 @@ public sealed class WorkflowModule : IAppModule
         g.MapPost("/delivery/commit", (string ticketId, DeliveryCommitRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.CommitDeliveryAsync(ticketId, body, ct)));
         g.MapPost("/delivery/push", (string ticketId, DeliveryPushRequest body, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.PushDeliveryAsync(ticketId, body.AcknowledgeSecrets, ct)));
+            Run(() => engine.PushDeliveryAsync(ticketId, body.AcknowledgeSecrets, body.PreviewToken, ct)));
         g.MapPost("/confirm-ac", (string ticketId, ConfirmAcRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.ConfirmAcAsync(ticketId, body.Items ?? [], ct)));
         g.MapPost("/answer", (string ticketId, AnswerReviewRequest body, WorkflowEngine engine, CancellationToken ct) =>
@@ -134,20 +143,25 @@ public sealed class WorkflowModule : IAppModule
         }
         catch (WorkflowException ex)
         {
-            var status = ex.Code switch
-            {
-                "not_found" => StatusCodes.Status404NotFound,
-                "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
-                    or "nothing_selected" or "invalid_path" or "invalid_ref" => StatusCodes.Status400BadRequest,
-                _ => StatusCodes.Status409Conflict,
-            };
-            return Results.Json(new
-            {
-                error = ex.Message,
-                code = ex.Code,
-                detail = ex.Detail,
-            }, statusCode: status);
+            return ErrorResult(ex);
         }
+    }
+
+    private static IResult ErrorResult(WorkflowException ex)
+    {
+        var status = ex.Code switch
+        {
+            "not_found" => StatusCodes.Status404NotFound,
+            "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
+                or "nothing_selected" or "invalid_path" or "invalid_ref" or "forbidden_command" => StatusCodes.Status400BadRequest,
+            _ => StatusCodes.Status409Conflict,
+        };
+        return Results.Json(new
+        {
+            error = ex.Message,
+            code = ex.Code,
+            detail = ex.Detail,
+        }, statusCode: status);
     }
 
     private static IResult CommandNotFound() => Results.Json(new

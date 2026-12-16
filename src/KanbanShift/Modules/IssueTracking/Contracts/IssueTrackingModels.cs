@@ -79,13 +79,14 @@ public interface IIssueTracker
     Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default);
 
     /// <summary>Raw read-only tool call for the Agent MCP Proxy; the caller enforces the allowlist. cloudId is injected.</summary>
-    Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default);
+    Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, string? expectedCloudId = null,
+        CancellationToken ct = default);
 
     /// <summary>Active usable Jira connection scope for read-cache isolation; throws when disconnected, unconfigured, or requiring reconnect.</summary>
     Task<JiraCacheScope> GetActiveCacheScopeAsync(CancellationToken ct = default);
 }
 
-public sealed record JiraCacheScope(string ConnectionId, string CloudId, long Generation);
+public sealed record JiraCacheScope(string ConnectionId, string CloudId, long Generation, string? SiteUrl = null);
 
 public sealed record JiraToolResult(bool IsError, string Text);
 

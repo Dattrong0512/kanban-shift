@@ -233,12 +233,12 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
     setFailure(null)
 
     try {
-      const acknowledged = preview.secretWarnings.length > 0 && secretsReviewed
+      const acknowledged = (preview.secretWarnings.length > 0 || Boolean(preview.secretScanFailed)) && secretsReviewed
 
       if (ticketId) {
-        await pushDelivery(ticketId, acknowledged)
+        await pushDelivery(ticketId, acknowledged, preview.previewToken)
       } else {
-        await gitPush(projectId, acknowledged)
+        await gitPush(projectId, acknowledged, preview.previewToken)
       }
 
       setPreview(null)
@@ -594,7 +594,8 @@ function PushConfirm(props: {
   onConfirm: () => void
 }) {
   const { preview, reviewed, busy, onReviewed, onCancel, onConfirm } = props
-  const blocked = preview.secretWarnings.length > 0 && !reviewed
+  const hasSecretAlert = preview.secretWarnings.length > 0 || Boolean(preview.secretScanFailed)
+  const blocked = hasSecretAlert && !reviewed
 
   return (
     <div role="alertdialog" aria-labelledby="push-title" className="flex flex-col gap-2.5 rounded-[16px] border border-border bg-card p-3.5 shadow-card">
@@ -606,17 +607,19 @@ function PushConfirm(props: {
       </h3>
       <code className="rounded-input bg-muted px-2.5 py-1.5 font-mono text-[12.5px] text-foreground">{preview.command}</code>
       <p className="text-[12px] text-muted-foreground">Never forced. If the remote has new commits, the push is rejected.</p>
-      {preview.secretWarnings.length > 0 && (
+      {hasSecretAlert && (
         <div className="flex flex-col gap-1.5 rounded-card border border-warning/40 bg-warning/10 p-2.5 text-[13px] text-foreground">
           <p className="flex items-center gap-1.5 font-semibold text-foreground">
             <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
-            <span>Possible secrets in outgoing commits</span>
+            <span>{preview.secretScanFailed ? 'Could not verify outgoing commits for secrets' : 'Possible secrets in outgoing commits'}</span>
           </p>
-          <ul className="list-disc pl-5 font-mono text-[12.5px] text-foreground">
-            {preview.secretWarnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
+          {preview.secretWarnings.length > 0 && (
+            <ul className="list-disc pl-5 font-mono text-[12.5px] text-foreground">
+              {preview.secretWarnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
           <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
             <input type="checkbox" checked={reviewed} onChange={(e) => onReviewed(e.target.checked)} />
             <span>I reviewed these and they are not real secrets</span>

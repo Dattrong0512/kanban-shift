@@ -27,14 +27,14 @@ actually tested. KanbanShift puts a workflow around the agent:
 - **Plan before code.** The agent explains the ticket, writes a plan and passes Plan Review before touching code.
   Missing acceptance criteria, review questions and Jira requirement updates pause for your decision, and edits
   follow your chosen approval level (default: Ask every time).
-- **Done means verified.** A ticket reaches Done only when tests pass, the review approves and the code still matches
-  what was reviewed.
+- **Done means verified.** A ticket reaches Done only when required verification checks pass, the review approves and
+  the code still matches what was reviewed.
 - **Your agent, your account.** KanbanShift runs the Claude Code or Codex CLI you have signed in to. No cloud
   backend, no proxying of your credentials.
 
 ## Quick start
 
-Requirements: Windows 10/11 x64, Git, and Claude Code or Codex signed in.
+Requirements: Windows 10/11 x64, Git, and Claude Code or Codex installed (Codex signs in once for KanbanShift's isolated home in Settings → Providers).
 
 ```powershell
 npx kanban-shift
@@ -56,13 +56,13 @@ The dashboard opens in your browser on `127.0.0.1`. Run `kanban-shift doctor` if
 - Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, advancing through automated review and
   verification gates and pausing when human input is required.
 - Waiting tickets show why they are waiting: verification slot, busy workspace, subscription limit or agent slot.
-- Compatible reruns within the same revision resume the previous agent session and send only what changed.
-- When the subscription quota is used up, the next step stops until you retry after the reset. It never switches to API billing.
+- Compatible reruns within the same revision resume the previous agent session with a delta follow-up of what changed.
+- When a subscription quota limit is hit (or a reset time is known), KanbanShift stops and asks you to retry instead of auto-retrying or switching to API billing.
 
 **Agents**
 - Streaming chat per ticket in three modes: Ask, Change code and Change scope.
 - Three approval levels for Claude Code and Codex: Ask every time, Auto-approve edits, or Full access inside the ticket workspace (Gemini CLI stays Read only).
-- `git commit`, `git push` and `git reset --hard` are blocked for agents at every level.
+- `git commit`, `git push`, `git merge` and `git reset --hard` are blocked for agents via direct CLI deny rules and, in host-approved modes (`Ask every time`, `Auto-approve edits`), host policy checks (see [docs/cli-compatibility.md](docs/cli-compatibility.md#approval-modes-and-d15-two-layer-enforcement) for per-CLI enforcement details).
 
 **Jira**
 - Connect with OAuth or an API token, import with JQL, and track acceptance criteria between versions.

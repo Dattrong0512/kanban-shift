@@ -1,27 +1,150 @@
 using System.Threading.Channels;
 using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Security;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
 
 namespace KanbanShift.Infrastructure.Realtime;
 
-/// <summary>SignalR hub /hubs/app (plan §12.1). Authentication + Origin are enforced by LocalSecurityMiddleware.</summary>
-public sealed class AppHub : Hub
+/// <summary>Tracks active SignalR hub connections per browser session hash so logout can abort them immediately (D12).</summary>
+public sealed class SessionConnections
+{
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, HashSet<HubCallerContext>> _bySession = new(StringComparer.Ordinal);
+
+    public void Register(string sessionHash, HubCallerContext context)
+    {
+        lock (_lock)
+        {
+            if (!_bySession.TryGetValue(sessionHash, out var set))
+            {
+                _bySession[sessionHash] = set = [];
+            }
+
+            set.Add(context);
+        }
+    }
+
+    public void Unregister(string sessionHash, HubCallerContext context)
+    {
+        lock (_lock)
+        {
+            if (_bySession.TryGetValue(sessionHash, out var set))
+            {
+                set.Remove(context);
+                if (set.Count == 0)
+                {
+                    _bySession.Remove(sessionHash);
+                }
+            }
+        }
+    }
+
+    public int AbortSession(string sessionHash)
+    {
+        List<HubCallerContext>? targets = null;
+        lock (_lock)
+        {
+            if (_bySession.Remove(sessionHash, out var set))
+            {
+                targets = [.. set];
+            }
+        }
+
+        if (targets is null)
+        {
+            return 0;
+        }
+
+        foreach (var context in targets)
+        {
+            try
+            {
+                context.Abort();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already closed.
+            }
+        }
+
+        return targets.Count;
+    }
+}
+
+/// <summary>SignalR hub /hubs/app (plan §12.1). Authentication + Origin are enforced by LocalSecurityMiddleware and re-checked per session.</summary>
+public sealed class AppHub(SessionStore sessions, SessionConnections connections) : Hub
 {
     public const string GlobalGroup = "global";
+    private const string SessionHashKey = "ks:sessionHash";
+
     public static string ProjectGroup(string id) => "project:" + id;
     public static string TicketGroup(string id) => "ticket:" + id;
 
     public override async Task OnConnectedAsync()
     {
+        var session = Context.GetHttpContext()?.Items[typeof(BrowserSession)] as BrowserSession;
+        if (session is null || !sessions.ContainsHash(session.Hash))
+        {
+            Context.Abort();
+            return;
+        }
+
+        Context.Items[SessionHashKey] = session.Hash;
+        connections.Register(session.Hash, Context);
+        if (!sessions.ContainsHash(session.Hash))
+        {
+            connections.Unregister(session.Hash, Context);
+            Context.Abort();
+            return;
+        }
+
         await Groups.AddToGroupAsync(Context.ConnectionId, GlobalGroup).ConfigureAwait(false);
         await base.OnConnectedAsync().ConfigureAwait(false);
     }
 
-    public Task SubscribeProject(string projectId) => Groups.AddToGroupAsync(Context.ConnectionId, ProjectGroup(Validate(projectId)));
-    public Task UnsubscribeProject(string projectId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, ProjectGroup(Validate(projectId)));
-    public Task SubscribeTicket(string ticketId) => Groups.AddToGroupAsync(Context.ConnectionId, TicketGroup(Validate(ticketId)));
-    public Task UnsubscribeTicket(string ticketId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, TicketGroup(Validate(ticketId)));
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        if (Context.Items.TryGetValue(SessionHashKey, out var value) && value is string hash)
+        {
+            connections.Unregister(hash, Context);
+        }
+
+        return base.OnDisconnectedAsync(exception);
+    }
+
+    public Task SubscribeProject(string projectId)
+    {
+        RequireActiveSession();
+        return Groups.AddToGroupAsync(Context.ConnectionId, ProjectGroup(Validate(projectId)));
+    }
+
+    public Task UnsubscribeProject(string projectId)
+    {
+        RequireActiveSession();
+        return Groups.RemoveFromGroupAsync(Context.ConnectionId, ProjectGroup(Validate(projectId)));
+    }
+
+    public Task SubscribeTicket(string ticketId)
+    {
+        RequireActiveSession();
+        return Groups.AddToGroupAsync(Context.ConnectionId, TicketGroup(Validate(ticketId)));
+    }
+
+    public Task UnsubscribeTicket(string ticketId)
+    {
+        RequireActiveSession();
+        return Groups.RemoveFromGroupAsync(Context.ConnectionId, TicketGroup(Validate(ticketId)));
+    }
+
+    private void RequireActiveSession()
+    {
+        var hash = Context.Items.TryGetValue(SessionHashKey, out var value) ? value as string : null;
+        if (!sessions.ContainsHash(hash))
+        {
+            throw new HubException("unauthorized");
+        }
+    }
 
     private static string Validate(string id) =>
         !string.IsNullOrEmpty(id) && id.Length <= 64 && id.All(char.IsAsciiLetterOrDigit) ? id : throw new HubException("invalid id");

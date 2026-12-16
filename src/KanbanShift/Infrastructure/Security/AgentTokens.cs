@@ -4,8 +4,14 @@ using System.Text;
 
 namespace KanbanShift.Infrastructure.Security;
 
-/// <summary>What an agent bearer token allows: one agent session, scoped to a project and optionally a ticket.</summary>
-public sealed record AgentGrant(string SessionId, string ProjectId, string? TicketId, DateTimeOffset ExpiresAt);
+/// <summary>What an agent bearer token allows: one agent session, scoped to a project, optionally a ticket and Jira site identity.</summary>
+public sealed record AgentGrant(
+    string SessionId,
+    string ProjectId,
+    string? TicketId,
+    DateTimeOffset ExpiresAt,
+    string? JiraCloudId = null,
+    string? JiraSiteUrl = null);
 
 /// <summary>
 /// Per-session bearer tokens for the Agent MCP Proxy (D14). In memory only (a restart revokes everything); only the
@@ -18,13 +24,25 @@ public sealed class AgentTokens(TimeProvider time)
 
     private readonly ConcurrentDictionary<string, AgentGrant> _grants = new(StringComparer.Ordinal);
 
-    public string Issue(string sessionId, string projectId, string? ticketId, TimeSpan? lifetime = null)
+    public string Issue(
+        string sessionId,
+        string projectId,
+        string? ticketId,
+        TimeSpan? lifetime = null,
+        string? jiraCloudId = null,
+        string? jiraSiteUrl = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
         ArgumentException.ThrowIfNullOrEmpty(projectId);
         Sweep();
         var token = Prefix + Base64Url(RandomNumberGenerator.GetBytes(32));
-        _grants[Hash(token)] = new AgentGrant(sessionId, projectId, ticketId, time.GetUtcNow() + (lifetime ?? DefaultLifetime));
+        _grants[Hash(token)] = new AgentGrant(
+            sessionId,
+            projectId,
+            ticketId,
+            time.GetUtcNow() + (lifetime ?? DefaultLifetime),
+            jiraCloudId,
+            jiraSiteUrl);
         return token;
     }
 

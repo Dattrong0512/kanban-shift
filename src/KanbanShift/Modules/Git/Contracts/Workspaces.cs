@@ -26,7 +26,7 @@ public interface IWorkspaces
     Task<CommitResult> CommitAsync(string workspacePath, string message, IReadOnlyList<string> paths, CancellationToken ct = default);
 
     /// <summary><c>push -u</c> the first time, plain push afterwards; never forced (D26).</summary>
-    Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, CancellationToken ct = default);
+    Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default);
 }
 
 /// <summary>A workspace operation failed; <see cref="Code"/> is stable (e.g. "exists", "preview_problems").</summary>

@@ -9,7 +9,7 @@ namespace KanbanShift.Modules.Git;
 
 public sealed record SwitchRequest(string? Branch, string? FromRemote);
 
-public sealed record PushRequest(string? Remote, bool AcknowledgeSecrets);
+public sealed record PushRequest(string? Remote, bool AcknowledgeSecrets, string? PreviewToken = null);
 
 public sealed record CommitRequest(string? Message, IReadOnlyList<string>? Paths);
 
@@ -44,7 +44,7 @@ internal static class GitEndpoints
 
         g.MapPost("/push", (string projectId, PushRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await git.PushAsync(p.RepoPath, body.Remote, body.AcknowledgeSecrets, ct).ConfigureAwait(false)), ct));
+                Results.Ok(await git.PushAsync(p.RepoPath, body.Remote, body.AcknowledgeSecrets, body.PreviewToken, ct).ConfigureAwait(false)), ct));
 
         g.MapPost("/commit", (string projectId, CommitRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>

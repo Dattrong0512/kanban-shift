@@ -298,6 +298,8 @@ export interface Delivery {
   commitsToPush: number
   pushCommand: string | null
   secretWarnings: string[]
+  secretScanFailed?: boolean
+  previewToken?: string | null
   pushProblem: string | null
   stepRunning: boolean
   commitMessage: string
@@ -315,8 +317,11 @@ export const getDelivery = (ticketId: string) => api<Delivery>(`${base(ticketId)
 export const commitDelivery = (ticketId: string, message: string, paths: string[]) =>
   api<DeliveryResult>(`${base(ticketId)}/delivery/commit`, { method: 'POST', body: { message, paths } })
 
-export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean) =>
-  api<DeliveryResult>(`${base(ticketId)}/delivery/push`, { method: 'POST', body: { acknowledgeSecrets } })
+export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, previewToken?: string | null) =>
+  api<DeliveryResult>(`${base(ticketId)}/delivery/push`, {
+    method: 'POST',
+    body: previewToken !== undefined ? { acknowledgeSecrets, previewToken } : { acknowledgeSecrets },
+  })
 
 export const listWorkflowCards = (projectId: string) => api<WorkflowCard[]>(`/api/projects/${encodeURIComponent(projectId)}/workflows`)
 

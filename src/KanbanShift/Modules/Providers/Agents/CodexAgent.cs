@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers.Codex;
 using KanbanShift.Modules.Providers.Contracts;
@@ -49,17 +50,20 @@ internal sealed class CodexAgent : IAgentSession
 
     public ChannelReader<AgentEvent> Events => _events.Reader;
 
-    public static async Task<CodexAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, string codexHome, ILogger log, CancellationToken ct)
+    public static async Task<CodexAgent> StartAsync(ProcessLauncher launcher, AgentSessionSpec spec, string codexHome, ILogger log, CancellationToken ct,
+        TimeSpan? startupTimeout = null)
     {
         // D15 Layer 1: ensure Starlark forbidden rules exist in $CODEX_HOME\rules\kanbanshift.rules before app-server starts.
         CodexRules.EnsureRulesFile(codexHome);
         var parameters = BuildThreadParams(spec);
+        var initTimeout = startupTimeout ?? TimeSpan.FromSeconds(20);
+        var rpcTimeout = startupTimeout ?? RequestTimeout;
         var rpc = await CodexRpc.StartAsync(launcher, spec.Profile.ExecutablePath, codexHome, spec.WorkspacePath, spec.SessionId, null, ct)
             .ConfigureAwait(false);
         try
         {
-            await rpc.InitializeAsync(ct).ConfigureAwait(false);
-            var readiness = await rpc.RequestAsync("windowsSandbox/readiness", new JsonObject(), RequestTimeout, ct).ConfigureAwait(false);
+            await rpc.InitializeAsync(initTimeout, ct).ConfigureAwait(false);
+            var readiness = await rpc.RequestAsync("windowsSandbox/readiness", new JsonObject(), rpcTimeout, ct).ConfigureAwait(false);
             var sandbox = readiness?["status"]?.GetValue<string>();
             if (sandbox != "ready")
             {
@@ -71,11 +75,11 @@ internal sealed class CodexAgent : IAgentSession
             if (spec.ResumeCliSessionId is not null)
             {
                 parameters["threadId"] = spec.ResumeCliSessionId;
-                started = await rpc.RequestAsync("thread/resume", parameters, RequestTimeout, ct).ConfigureAwait(false);
+                started = await rpc.RequestAsync("thread/resume", parameters, rpcTimeout, ct).ConfigureAwait(false);
             }
             else
             {
-                started = await rpc.RequestAsync("thread/start", parameters, RequestTimeout, ct).ConfigureAwait(false);
+                started = await rpc.RequestAsync("thread/start", parameters, rpcTimeout, ct).ConfigureAwait(false);
             }
 
             var threadId = started?["thread"]?["id"]?.GetValue<string>() ?? throw new AgentStartException("agent_error", "Codex did not return a thread id.");
@@ -91,6 +95,11 @@ internal sealed class CodexAgent : IAgentSession
         {
             await rpc.DisposeAsync().ConfigureAwait(false);
             throw new AgentStartException("agent_error", "Codex could not start the session: " + ex.Message);
+        }
+        catch (TimeoutException)
+        {
+            await rpc.DisposeAsync().ConfigureAwait(false);
+            throw new AgentStartException("start_timeout", "Codex did not respond in time while starting the session.");
         }
         catch
         {
@@ -501,7 +510,7 @@ internal sealed class CodexAgent : IAgentSession
             return;
         }
 
-        var requestId = "codex-" + id.ToJsonString().Trim('"');
+        var requestId = "codex-" + Ulid.NewUlid(DateTimeOffset.UtcNow);
         lock (_approvalIds)
         {
             _approvalIds[requestId] = id.DeepClone();

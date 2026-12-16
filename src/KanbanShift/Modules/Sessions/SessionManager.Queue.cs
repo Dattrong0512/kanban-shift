@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using Microsoft.Data.Sqlite;
@@ -144,22 +145,27 @@ internal sealed partial class SessionManager
         IAgentSession? agent = null;
         try
         {
+            var mode = ModeOf(row.Mode);
+            if (mode == AgentMode.Write && !string.IsNullOrWhiteSpace(row.Expected_Branch))
+            {
+                await VerifyExpectedBranchAsync(row.Workspace_Path, row.Expected_Branch, ct).ConfigureAwait(false);
+            }
+
             var profile = await providers.ResolveAsync(live.Kind, row.Profile_Id, ct).ConfigureAwait(false);
             var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId);
-            var mode = ModeOf(row.Mode);
             var effectiveApproval = mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
             var spec = new AgentSessionSpec(live.Id, row.Workspace_Path, mode, profile, row.Model ?? profile.Model, row.System_Prompt,
                 row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval);
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is AgentStartException or ProviderException or OperationCanceledException or IOException
-                                       or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             var (code, message) = ex switch
             {
                 AgentStartException a => (a.Code, a.Message),
                 ProviderException p => (p.Code, p.Message),
                 OperationCanceledException => (live.StopCode ?? "cancelled", "The session was stopped before it started."),
+                TimeoutException => ("start_timeout", "The agent did not respond in time while starting."),
                 _ => ("start_failed", "The agent could not start: " + redactor.Redact(ex.Message)),
             };
             var status = ex is OperationCanceledException ? live.StopStatus ?? SessionStatus.Cancelled : SessionStatus.Failed;
@@ -201,6 +207,26 @@ internal sealed partial class SessionManager
         finally
         {
             gate.Release();
+        }
+    }
+
+    private async Task VerifyExpectedBranchAsync(string workspacePath, string expectedBranch, CancellationToken ct)
+    {
+        WorkingTreeStatus tree;
+        try
+        {
+            tree = await workspaces.StatusAsync(workspacePath, ct).ConfigureAwait(false);
+        }
+        catch (WorkspaceException ex)
+        {
+            throw new AgentStartException("branch_changed", ex.Message);
+        }
+
+        if (tree.Detached || !string.Equals(tree.Branch, expectedBranch, StringComparison.Ordinal))
+        {
+            var actual = tree.Branch ?? "a detached HEAD";
+            throw new AgentStartException("branch_changed",
+                $"Workspace is on {actual} instead of expected branch {expectedBranch}. Check out {expectedBranch} and retry.");
         }
     }
 

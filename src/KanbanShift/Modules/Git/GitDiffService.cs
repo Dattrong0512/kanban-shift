@@ -1,4 +1,5 @@
 using System.Text;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
@@ -45,12 +46,12 @@ internal sealed class GitDiffService
         var fullPath = Path.Combine(repo, relative.Replace('/', Path.DirectorySeparatorChar));
 
         var untracked = await GitRunner
-            .RunAsync(repo, ["ls-files", "--others", "--exclude-standard", "--", relative], readOnly: true, ct: ct)
+            .RunAsync(repo, ["ls-files", "--others", "--exclude-standard", "--", relative], readOnly: true, literalPathspecs: true, ct: ct)
             .ConfigureAwait(false);
 
         if (untracked.Ok && untracked.Stdout.Trim().Length > 0)
         {
-            return await DiffUntrackedAsync(relative, fullPath, ct).ConfigureAwait(false);
+            return await DiffUntrackedAsync(repo, relative, fullPath, ct).ConfigureAwait(false);
         }
 
         if (File.Exists(fullPath) && new FileInfo(fullPath).Length > MaxFileBytes)
@@ -69,7 +70,8 @@ internal sealed class GitDiffService
         string[] pathspec = oldPath is null ? [relative] : [oldPath, relative];
 
         var patch = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--find-renames", "--no-ext-diff", baseRevision, "--", .. pathspec], "diff_failed", readOnly: true, ct: ct)
+            .RunCheckedAsync(repo, ["diff", "--find-renames", "--no-ext-diff", baseRevision, "--", .. pathspec], "diff_failed", readOnly: true,
+                literalPathspecs: true, ct: ct)
             .ConfigureAwait(false);
 
         var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal) || patch.StartsWith("Binary files ", StringComparison.Ordinal);
@@ -145,9 +147,14 @@ internal sealed class GitDiffService
         return output.Split('\0', StringSplitOptions.RemoveEmptyEntries).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static async Task<FileDiff> DiffUntrackedAsync(string relative, string fullPath, CancellationToken ct)
+    private static async Task<FileDiff> DiffUntrackedAsync(string repo, string relative, string fullPath, CancellationToken ct)
     {
-        var info = new FileInfo(fullPath);
+        if (!PathContainment.TryResolveInsideRoot(repo, fullPath, out var safePath, allowRoot: false))
+        {
+            throw new GitOperationException("invalid_path", "Paths must stay inside the repository.");
+        }
+
+        var info = new FileInfo(safePath);
 
         if (!info.Exists)
         {
@@ -159,7 +166,7 @@ internal sealed class GitDiffService
             return new FileDiff(relative, null, false, true, true, "", 0);
         }
 
-        var bytes = await File.ReadAllBytesAsync(fullPath, ct).ConfigureAwait(false);
+        var bytes = await File.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false);
 
         if (bytes.AsSpan(0, Math.Min(bytes.Length, 8000)).IndexOf((byte)0) >= 0)
         {

@@ -248,6 +248,9 @@ internal sealed partial class SessionManager
         }
 
         await InsertApprovalRequestAsync(live, requestId, e.ToolName, input, "pending", null, policy.Reason, resolved: false).ConfigureAwait(false);
+        var rememberKind = PermissionPolicy.IsShellTool(e.ToolName) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
+        var rememberPatterns = live.TicketId is not null ? PermissionPolicy.RulePatterns(e.ToolName, input, context) : [];
+        var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p));
         await EmitAsync(live, "approvalRequested", new
         {
             requestId,
@@ -256,7 +259,7 @@ internal sealed partial class SessionManager
             input,
             description = e.Description is null ? null : redactor.Redact(e.Description),
             reason = redactor.Redact(policy.Reason),
-            canRemember = live.TicketId is not null && PermissionPolicy.RulePatterns(e.ToolName, input, context).Count > 0,
+            canRemember,
         }, persist: true, default).ConfigureAwait(false);
         await SetLiveStatusAsync(live, SessionStatus.AwaitingApproval, null, null, default).ConfigureAwait(false);
     }
@@ -361,9 +364,15 @@ internal sealed partial class SessionManager
         {
             if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
             {
-                await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
-                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
-                    "Could not apply the requested approval mode; queued turns were held back.", default).ConfigureAwait(false);
+                const string modeDetail = "Could not apply the requested approval mode; queued turns were held back.";
+                await PublishTurnCompletedAsync(live, new AgentEvent(AgentEventKind.TurnCompleted)
+                {
+                    Status = "failed",
+                    IsError = true,
+                    Code = "approval_mode_failed",
+                    Text = modeDetail,
+                }, modeDetail, null).ConfigureAwait(false);
+                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed", modeDetail, default).ConfigureAwait(false);
                 ArmIdleTimer(live);
                 return;
             }
