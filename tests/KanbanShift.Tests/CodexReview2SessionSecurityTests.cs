@@ -462,6 +462,9 @@ public sealed class CodexReview2SessionSecurityTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{s1}/stop");
         await WaitSessionAsync(env, s1, d => SessionStatusOf(d) == "cancelled", "s1 stopped");
 
+        // HostFixture freezes ManualTime; advance the clock so s2 is deterministically newer than s1.
+        env.Ctx.F.Time.Advance(TimeSpan.FromSeconds(5));
+
         var s2 = (await StartSessionAsync(env, "claudeCode", "Newer review", mode: "ask"))
             .GetProperty("id").GetString()!;
         await WaitSessionAsync(env, s2, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "s2 idle");
@@ -471,7 +474,8 @@ public sealed class CodexReview2SessionSecurityTests
         var beforeResume = (await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions")).EnumerateArray().ToList();
         Assert.Equal([s2, s1], beforeResume.Select(s => s.GetProperty("id").GetString()!));
 
-        // Resume older session s1: it becomes active and must appear at index 0.
+        // Resume older session s1: it becomes active with newer activity time and must appear at index 0.
+        env.Ctx.F.Time.Advance(TimeSpan.FromSeconds(5));
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{s1}/messages", new
         {
             text = "Resume s1 after newer session finished",
