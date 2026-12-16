@@ -1,12 +1,77 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Board } from '../board/Board'
 import { TicketPanel } from '../tickets/TicketPanel'
+import { TicketWatch } from '../tickets/TicketWatch'
 import { JiraView } from './JiraView'
 import type { JiraConnection, TicketCard, TicketDetail } from '../../lib/jira'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+function createFakeRealtime() {
+  const listeners = new Set<(events: EventEnvelope[]) => void>()
+  const realtime = {
+    subscribe(listener: (events: EventEnvelope[]) => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    subscribeProject() {
+      return () => undefined
+    },
+  } as unknown as Realtime
+
+  const emit = (...events: EventEnvelope[]) => {
+    act(() => {
+      for (const listener of listeners) {
+        listener(events)
+      }
+    })
+  }
+
+  return { realtime, emit }
+}
+
+const ticketDetail: TicketDetail = {
+  id: 't1',
+  projectId: 'p1',
+  issueKey: 'PROJ-1',
+  title: 'Sign in',
+  type: 'Story',
+  priority: 'High',
+  labels: ['web'],
+  jiraStatus: 'In Progress',
+  jiraUrl: 'https://acme.atlassian.net/browse/PROJ-1',
+  column: 'backlog',
+  substate: null,
+  version: 2,
+  description: 'As a user…',
+  acFound: true,
+  acceptanceCriteria: [
+    { key: 'AC-2', text: 'Show an error', state: 'active' },
+    { key: 'AC-1', text: 'Sign in with SSO', state: 'modified' },
+    { key: 'AC-4', text: 'Export', state: 'added' },
+    { key: 'AC-3', text: 'Remember me', state: 'removed' },
+  ],
+  versions: [
+    { number: 2, changeSummary: 'AC-1 modified, 1 AC added, AC-3 removed.', createdAt: 2 },
+    { number: 1, changeSummary: 'Imported from Jira.', createdAt: 1 },
+  ],
+  lastRefreshedAt: 2,
+  createdAt: 1,
+  links: [{ key: 'PROJ-7', summary: 'Database', status: 'Done', relation: 'is blocked by' }],
+  commentCount: 1,
+}
+
+const jiraEvent = (status: string): EventEnvelope => ({
+  id: 'e1',
+  type: 'JiraConnectionChanged',
+  at: 1,
+  payload: { status },
+})
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -284,5 +349,157 @@ describe('TicketPanel', () => {
     expect(await screen.findByText('Ship it')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Refresh from Jira/ }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Already up to date with Jira.'))
+  })
+
+  it('shows Reconnect required icon and warning styling on comment reauth failure and clears when Jira reconnects', async () => {
+    const { realtime, emit } = createFakeRealtime()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/workflow/watch')) {
+          return Promise.resolve(json({ mode: 'disabled', minutes: 5, dailyLimit: 3, outcome: null, lastCheck: null, nextCheck: null }))
+        }
+
+        if (url.includes('/comments')) {
+          return Promise.resolve(json({ error: 'Your Atlassian sign-in expired. Reconnect Jira to continue.', code: 'reauth_required' }, 424))
+        }
+
+        return Promise.resolve(json(ticketDetail))
+      }),
+    )
+
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={realtime} />)
+    await screen.findByText('Jira watcher · disabled')
+    fireEvent.click(screen.getByRole('button', { name: 'Load comments' }))
+
+    const comments = screen.getByRole('region', { name: 'Comments' })
+    const alert = await within(comments).findByRole('alert')
+    expect(alert).toHaveTextContent('Reconnect required — Your Atlassian sign-in expired. Reconnect Jira to continue.')
+    expect(alert.className).toContain('text-warning')
+    expect(alert.className).not.toContain('text-danger')
+    expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+
+    emit(jiraEvent('reconnectRequired'))
+    await waitFor(() => expect(within(comments).getByRole('alert')).toBeInTheDocument())
+
+    emit(jiraEvent('connected'))
+    await waitFor(() => expect(within(comments).queryByRole('alert')).not.toBeInTheDocument())
+  })
+
+  it('shows an error icon on non-reauth comment failures and keeps the alert on Jira connection updates', async () => {
+    const { realtime, emit } = createFakeRealtime()
+    const fetchMock = vi.fn((url: string) => {
+      if (url.endsWith('/workflow/watch')) {
+        return Promise.resolve(json({ mode: 'disabled', minutes: 5, dailyLimit: 3, outcome: null, lastCheck: null, nextCheck: null }))
+      }
+
+      if (url.includes('/comments')) {
+        return Promise.resolve(json({ error: 'Jira is temporarily unavailable.', code: 'unreachable' }, 502))
+      }
+
+      return Promise.resolve(json(ticketDetail))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={realtime} />)
+    await screen.findByText('Jira watcher · disabled')
+    fireEvent.click(screen.getByRole('button', { name: 'Load comments' }))
+
+    const comments = screen.getByRole('region', { name: 'Comments' })
+    const alert = await within(comments).findByRole('alert')
+    expect(alert).toHaveTextContent('Jira is temporarily unavailable.')
+    expect(alert).not.toHaveTextContent('Reconnect required')
+    expect(alert.className).toContain('text-danger')
+    expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+
+    const callsBefore = fetchMock.mock.calls.length
+    emit(jiraEvent('connected'))
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBefore))
+    expect(within(comments).getByRole('alert')).toHaveTextContent('Jira is temporarily unavailable.')
+  })
+
+  it('clears stale Refresh from Jira Reconnect required banner when JiraConnectionChanged reports connected', async () => {
+    const { realtime, emit } = createFakeRealtime()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/workflow/watch')) {
+          return Promise.resolve(json({ mode: 'disabled', minutes: 5, dailyLimit: 3, outcome: null, lastCheck: null, nextCheck: null }))
+        }
+
+        if (url.endsWith('/refresh')) {
+          return Promise.resolve(json({ error: 'Atlassian rejected the API token. Reconnect Jira with a valid API token.', code: 'reauth_required' }, 424))
+        }
+
+        return Promise.resolve(json(ticketDetail))
+      }),
+    )
+
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={realtime} />)
+    await screen.findByText('Jira watcher · disabled')
+    fireEvent.click(screen.getByRole('button', { name: /Refresh from Jira/ }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Reconnect required — Atlassian rejected the API token. Reconnect Jira with a valid API token.')
+    expect(alert.className).toContain('text-warning')
+    expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+
+    emit(jiraEvent('reconnectRequired'))
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
+
+    emit(jiraEvent('connected'))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+})
+
+describe('TicketWatch', () => {
+  it('surfaces Reconnect required inside collapsed summary and updates live on JiraConnectionChanged', async () => {
+    const { realtime, emit } = createFakeRealtime()
+    let currentWatch: {
+      mode: 'disabled' | 'notify' | 'auto'
+      minutes: number
+      dailyLimit: number
+      outcome: string | null
+      lastCheck: number | null
+      nextCheck: number | null
+    } = {
+      mode: 'notify',
+      minutes: 5,
+      dailyLimit: 3,
+      outcome: 'Checked',
+      lastCheck: 1000,
+      nextCheck: 2000,
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(json(currentWatch))),
+    )
+
+    const { container } = render(<TicketWatch ticketId="t1" realtime={realtime} />)
+    await screen.findByText('Jira watcher · notify')
+
+    const details = container.querySelector('details')
+    const summary = container.querySelector('summary')
+    expect(details).not.toBeNull()
+    expect(summary).not.toBeNull()
+    expect(details).not.toHaveAttribute('open')
+    expect(summary).not.toHaveTextContent('Reconnect required')
+
+    currentWatch = { ...currentWatch, outcome: 'Reconnect required', lastCheck: null }
+    emit(jiraEvent('reconnectRequired'))
+
+    await waitFor(() => expect(summary).toHaveTextContent('Reconnect required'))
+    expect(details).not.toHaveAttribute('open')
+    const badge = within(summary!).getByRole('alert')
+    expect(badge).toHaveTextContent('Reconnect required')
+    expect(badge.className).toContain('text-warning')
+    expect(badge.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+
+    currentWatch = { ...currentWatch, outcome: null, lastCheck: null }
+    emit(jiraEvent('connected'))
+
+    await waitFor(() => expect(summary).not.toHaveTextContent('Reconnect required'))
+    expect(within(summary!).queryByRole('alert')).not.toBeInTheDocument()
   })
 })

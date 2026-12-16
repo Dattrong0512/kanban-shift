@@ -322,14 +322,35 @@ public sealed class JiraAuthHardeningTest
         Assert.Equal("reconnectRequired", tested.GetProperty("status").GetString());
         Assert.Equal(2, ctx.Fake.RefreshAttempts);
 
-        // Reconnecting via OAuth clears ReconnectRequired.
+        // Reconnecting via OAuth clears ReconnectRequired on both connection and watcher status.
         ctx.Fake.FailRefreshStatus = null;
         ctx.Fake.ExpireCurrentAccessToken = false;
         var reconnected = await ConnectOAuthAsync(ctx);
         Assert.Equal("connected", reconnected.GetProperty("status").GetString());
 
+        var clearedWatch = await WaitWatchOutcomeClearedAsync(ctx, ticketId);
+        Assert.Equal(JsonValueKind.Null, clearedWatch.GetProperty("outcome").ValueKind);
+
         var dbText = await DumpJiraDbTextAsync(ctx);
         AssertSecretsNotLeaked(logs, dbText + failed.GetRawText() + conn.GetRawText() + tested.GetRawText(), accessToken, refreshToken);
+    }
+
+    private static async Task<JsonElement> WaitWatchOutcomeClearedAsync(IssueTrackingTests.Ctx ctx, string ticketId)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        JsonElement watch = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            watch = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/watch");
+            if (watch.GetProperty("outcome").ValueKind == JsonValueKind.Null)
+            {
+                return watch;
+            }
+
+            await Task.Delay(25);
+        }
+
+        return watch;
     }
 
     [Fact]
