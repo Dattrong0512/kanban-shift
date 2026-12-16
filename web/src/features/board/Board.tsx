@@ -212,7 +212,7 @@ function DraggableCard(props: CardProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: ticket.id })
   const style = transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined
   return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'relative z-10 opacity-80' : undefined}>
+    <div ref={setNodeRef} style={style} className={isDragging ? 'relative z-10 rounded-card shadow-card-drag' : undefined}>
       <TicketCardView {...props} dragProps={{ ...attributes, ...listeners }} />
     </div>
   )
@@ -242,7 +242,7 @@ function TicketCardView({
 
   return (
     <div
-      className={`relative rounded-card border bg-card text-left transition-colors duration-150 hover:border-primary/60 ${
+      className={`relative rounded-card border bg-card text-left shadow-card transition-[border-color,box-shadow] duration-150 hover:border-primary/60 ${
         selected ? 'border-primary shadow-[inset_2px_0_0_var(--primary)]' : 'border-border'
       }`}
     >
@@ -410,7 +410,7 @@ function MoveMenu({ ticket, column, substate, onMove }: { ticket: TicketCard; co
                   setOpen(false)
                   onMove(ticket.id, c)
                 }}
-                className="w-full rounded-badge px-2 py-1 text-left hover:bg-muted focus-visible:bg-muted"
+                className="w-full rounded-input px-2 py-1 text-left hover:bg-muted focus-visible:bg-muted"
               >
                 {column === 'backlog' ? 'Start…' : c === 'testing' && column !== 'implement' ? 'Testing (run tests)' : columnLabel(c)}
               </button>

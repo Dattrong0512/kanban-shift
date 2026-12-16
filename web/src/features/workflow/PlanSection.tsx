@@ -43,7 +43,7 @@ export function PlanSection({ ticketId, plan, canEdit, busy, onSave }: Props) {
   return (
     <section aria-label="Plan" className="border-b border-border p-3">
       <div className="mb-2 flex items-center gap-2">
-        <h3 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <h3 className="text-[13px] font-semibold text-muted-foreground">
           Plan v{plan.version} · {plan.status === 'approved' ? 'approved' : 'draft'}
           {plan.createdBy === 'user' ? ' · edited by you' : ''}
         </h3>

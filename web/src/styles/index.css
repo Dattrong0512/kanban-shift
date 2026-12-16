@@ -1,52 +1,62 @@
 @import 'tailwindcss';
 
-/* Design tokens — plan §17.1 (shadcn naming). Dark is the default; `.light` on <html> switches. */
-@custom-variant light (&:where(.light, .light *));
+/* Design tokens — SPEC D3 / plan §17.1. Warm paper light is the default (:root); `.dark` on <html> switches to warm charcoal. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #09090b;
-  --surface: #18181b;
-  --card: #18181b;
-  --muted: #27272a;
-  --border: #27272a;
-  --foreground: #fafafa;
-  --muted-foreground: #a1a1aa;
-  --primary: #5850ec;
-  --primary-foreground: #ffffff;
-  --link: #818cf8;
-  --input: #71717a;
-  --ring: #818cf8;
-  --status-success: #22c55e;
-  --status-danger: #f87171;
-  --status-warning: #fbbf24;
-  --status-running: #22d3ee;
+  --background: #F7F5EF;
+  --surface: #FBFAF6;
+  --card: #FFFFFF;
+  --muted: #EFECE3;
+  --border: #E4E0D5;
+  --input: #8F8A7E;
+  --foreground: #1C1B18;
+  --muted-foreground: #5F5C54;
+  /* Icons or non-essential text >= 14px only. */
+  --subtle-foreground: #8A867B;
+  --primary: #4B4FC0;
+  --ring: #4B4FC0;
+  --primary-foreground: #FFFFFF;
+  --link: #4B4FC0;
+  --status-success: #2A7044;
+  --status-danger: #B4382F;
+  --status-warning: #8C5810;
+  --status-running: #1F6F86;
 
-  --layout-topbar: 44px;
-  --layout-sidebar: 216px;
-  --layout-sidebar-collapsed: 52px;
-  --layout-statusbar: 24px;
-  --layout-column: 280px;
-  color-scheme: dark;
+  --shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
+  --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
+
+  --duration-fast: 150ms;
+  --duration-normal: 200ms;
+  --ease-standard: ease-out;
+
+  --layout-topbar: 52px;
+  --layout-sidebar: 200px;
+  --layout-sidebar-collapsed: 56px;
+  --layout-column: 296px;
+  color-scheme: light;
 }
 
-.light {
-  --background: #ffffff;
-  --surface: #fafafa;
-  --card: #fafafa;
-  --muted: #f4f4f5;
-  --border: #e4e4e7;
-  --foreground: #09090b;
-  --muted-foreground: #52525b;
-  --primary: #4f46e5;
-  --primary-foreground: #ffffff;
-  --link: #4338ca;
-  --input: #82828b;
-  --ring: #4f46e5;
-  --status-success: #15803d;
-  --status-danger: #b91c1c;
-  --status-warning: #b45309;
-  --status-running: #0e7490;
-  color-scheme: light;
+.dark {
+  --background: #1B1A17;
+  --surface: #22211D;
+  --card: #292823;
+  --muted: #302E29;
+  --border: #3A3832;
+  --input: #7D786C;
+  --foreground: #F2EFE6;
+  --muted-foreground: #B3AEA2;
+  /* Icons or non-essential text >= 14px only. */
+  --subtle-foreground: #8E897E;
+  --primary: #8E92F0;
+  --ring: #8E92F0;
+  --primary-foreground: #16152A;
+  --link: #8E92F0;
+  --status-success: #7BC496;
+  --status-danger: #F08A80;
+  --status-warning: #E3B25C;
+  --status-running: #6CC3D9;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -57,6 +67,7 @@
   --color-border: var(--border);
   --color-foreground: var(--foreground);
   --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-ring: var(--ring);
@@ -68,9 +79,17 @@
   --color-running: var(--status-running);
 
   --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+  --font-serif: 'Source Serif 4', ui-serif, Georgia, Cambria, serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
-  --radius-card: 6px;
-  --radius-badge: 4px;
+
+  --radius-card: 12px;
+  --radius-input: 10px;
+  --radius-pill: 9999px;
+  --radius-badge: 9999px;
+  --radius-dialog: 16px;
+
+  --shadow-card: var(--shadow-card);
+  --shadow-card-drag: var(--shadow-card-drag);
 }
 
 @layer base {
@@ -79,25 +98,36 @@
   #root {
     height: 100%;
   }
+
   body {
     margin: 0;
     background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: 13px;
-    line-height: 1.45;
+    font-size: 14px;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
   }
+
+  code,
+  kbd,
+  pre {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+
   *,
   ::before,
   ::after {
     border-color: var(--border);
   }
+
   /* §17.4: visible indigo focus ring, never removed. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
