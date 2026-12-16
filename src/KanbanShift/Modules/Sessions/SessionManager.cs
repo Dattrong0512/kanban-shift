@@ -1180,22 +1180,8 @@ internal sealed partial class SessionManager(
                             ? policy.Reason
                             : "Only read-only tools are permitted without host approval.";
                         var requestId = e.CallId ?? Ulid.NewUlid(time.GetUtcNow());
-                        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-                            """
-                            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, decided_by,
-                                                                    policy_reason, created_at, resolved_at)
-                            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, 'denied', 'policy', @reason, @now, @now)
-                            """, new
-                            {
-                                id = Ulid.NewUlid(time.GetUtcNow()),
-                                session = live.Id,
-                                ticket = live.TicketId,
-                                requestId,
-                                tool = e.ToolName,
-                                payload = redactedInput?.ToJsonString() ?? "{}",
-                                reason = policyReason,
-                                now = Now(),
-                            }, tx))).ConfigureAwait(false);
+                        await InsertApprovalRequestAsync(live, requestId, e.ToolName, redactedInput, "denied", "policy", policyReason, resolved: true)
+                            .ConfigureAwait(false);
                         await EmitAsync(live, "policyDenied", new
                         {
                             requestId,
@@ -1366,21 +1352,7 @@ internal sealed partial class SessionManager(
             return;
         }
 
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-            """
-            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, policy_reason, created_at)
-            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, 'pending', @reason, @now)
-            """, new
-            {
-                id = Ulid.NewUlid(time.GetUtcNow()),
-                session = live.Id,
-                ticket = live.TicketId,
-                requestId,
-                tool = e.ToolName,
-                payload = input?.ToJsonString() ?? "{}",
-                reason = policy.Reason,
-                now = Now(),
-            }, tx))).ConfigureAwait(false);
+        await InsertApprovalRequestAsync(live, requestId, e.ToolName, input, "pending", null, policy.Reason, resolved: false).ConfigureAwait(false);
         await EmitAsync(live, "approvalRequested", new
         {
             requestId,
@@ -1398,23 +1370,8 @@ internal sealed partial class SessionManager(
     private async Task DecideByPolicyAsync(Live live, string requestId, AgentEvent e, JsonNode? input, PolicyDecision policy)
     {
         var allow = policy.Verdict == PolicyVerdict.Allow;
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-            """
-            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, decided_by,
-                                                    policy_reason, created_at, resolved_at)
-            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, @status, 'policy', @reason, @now, @now)
-            """, new
-            {
-                id = Ulid.NewUlid(time.GetUtcNow()),
-                session = live.Id,
-                ticket = live.TicketId,
-                requestId,
-                tool = e.ToolName,
-                payload = input?.ToJsonString() ?? "{}",
-                status = allow ? "allowed" : "denied",
-                reason = policy.Reason,
-                now = Now(),
-            }, tx))).ConfigureAwait(false);
+        await InsertApprovalRequestAsync(live, requestId, e.ToolName, input, allow ? "allowed" : "denied", "policy", policy.Reason, resolved: true)
+            .ConfigureAwait(false);
         try
         {
             await live.Agent!.ResolveApprovalAsync(requestId, allow ? ApprovalDecision.Allow : ApprovalDecision.Deny,
@@ -1871,6 +1828,31 @@ internal sealed partial class SessionManager(
             status,
             code,
         }, projectId, ticketId, id, at: time.GetUtcNow()), ct);
+
+    private Task<int> InsertApprovalRequestAsync(Live live, string requestId, string? toolName, JsonNode? redactedInput, string status, string? decidedBy,
+        string policyReason, bool resolved)
+    {
+        var now = Now();
+        return db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, decided_by,
+                                                    policy_reason, created_at, resolved_at)
+            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, @status, @decidedBy, @reason, @now, @resolvedAt)
+            """, new
+            {
+                id = Ulid.NewUlid(time.GetUtcNow()),
+                session = live.Id,
+                ticket = live.TicketId,
+                requestId,
+                tool = toolName,
+                payload = redactedInput?.ToJsonString() ?? "{}",
+                status,
+                decidedBy,
+                reason = policyReason,
+                now,
+                resolvedAt = resolved ? (long?)now : null,
+            }, tx)));
+    }
 
     private static Task<int> InsertMessageAsync(SqliteConnection c, SqliteTransaction tx, string id, string sessionId, long seq, string role, string content,
         string status, long now, CancellationToken ct) =>
