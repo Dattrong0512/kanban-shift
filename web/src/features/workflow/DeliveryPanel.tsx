@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, ClipboardCopy, GitCommitHorizontal, Loader2, RefreshCw, Upload, XCircle } from 'lucide-react'
 import { ApiError } from '../../lib/api'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { commitDelivery, getDelivery, pushDelivery, type Delivery } from '../../lib/workflow'
 import { DeliveryChip } from './DeliveryChip'
 
@@ -8,6 +9,8 @@ interface Props {
   ticketId: string
   /** Changes whenever the workflow moves, so the panel re-reads the workspace. */
   refreshKey: string
+  /** SignalR connection so the open panel refreshes on WorkflowDeliveryChanged for this ticket. */
+  realtime?: Realtime | null
 }
 
 interface Failure {
@@ -24,12 +27,13 @@ function toFailure(e: unknown, fallback: string): Failure {
 }
 
 /** D26 Git delivery of the ticket's own workspace: commit selected files, push (never forced), copy a PR description. */
-export function DeliveryPanel({ ticketId, refreshKey }: Props) {
+export function DeliveryPanel({ ticketId, refreshKey, realtime = null }: Props) {
   const [delivery, setDelivery] = useState<Delivery | null>(null)
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState<string | null>(null)
   const [reviewed, setReviewed] = useState<Delivery | null>(null)
   const latest = useRef(0)
+  const lastDeliveryEventId = useRef<string | null>(null)
   const [busy, setBusy] = useState<'commit' | 'push' | 'load' | null>(null)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -59,6 +63,33 @@ export function DeliveryPanel({ ticketId, refreshKey }: Props) {
   useEffect(() => {
     load()
   }, [load, refreshKey])
+
+  useEffect(() => {
+    if (!realtime) {
+      return undefined
+    }
+
+    const leave = realtime.subscribeTicket(ticketId)
+    const unsubscribe = realtime.subscribe((batch: EventEnvelope[]) => {
+      let latestMatch: EventEnvelope | null = null
+
+      for (const e of batch) {
+        if (e.type === 'WorkflowDeliveryChanged' && e.ticketId === ticketId) {
+          latestMatch = e
+        }
+      }
+
+      if (latestMatch && latestMatch.id !== lastDeliveryEventId.current) {
+        lastDeliveryEventId.current = latestMatch.id
+        load()
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      leave()
+    }
+  }, [realtime, ticketId, load])
 
   const reload = () => {
     setBusy('load')

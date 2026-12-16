@@ -15,12 +15,18 @@ public sealed record AddProfileRequest(string? Name, ProfileAuthMode? AuthMode, 
 
 public sealed record UpdateProfileRequest(string? DefaultModel, bool? IsDefault);
 
+internal sealed class ProviderOptions
+{
+    public string? CodexHomeOverride { get; init; }
+}
+
 public sealed class ProvidersModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<ProvidersFacade>();
         services.AddSingleton<AdditionalCli>();
+        services.TryAddSingleton(new ProviderOptions());
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
@@ -30,7 +36,10 @@ public sealed class ProvidersModule : IAppModule
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
         var g = api.MapGroup("/providers");
+        g.MapGet("/additional", (AdditionalCli probes, CancellationToken ct) => probes.ListAsync(ct));
         g.MapPost("/check-additional", (AdditionalCli probes, CancellationToken ct) => probes.CheckAsync(ct));
+        g.MapPut("/additional/{kind}/path", (string kind, ProviderPathRequest body, AdditionalCli probes, CancellationToken ct) =>
+            WithAdditionalKind(kind, k => probes.SetPathAsync(k, body.Path, ct)));
         g.MapGet("", (ProviderService s, CancellationToken ct) => Run(() => s.ListAsync(ct)));
         g.MapPost("/{kind}/refresh", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, k => s.RefreshAsync(k, ct)));
         g.MapPut("/{kind}/path", (string kind, ProviderPathRequest body, ProviderService s, CancellationToken ct) =>
@@ -74,6 +83,16 @@ public sealed class ProvidersModule : IAppModule
     private static Task<IResult> WithKind<T>(string kind, Func<ProviderKind, Task<T>> action)
     {
         if (!ProviderCatalog.TryParse(kind, out var k))
+        {
+            return Task.FromResult(NotFound());
+        }
+
+        return Run(() => action(k));
+    }
+
+    private static Task<IResult> WithAdditionalKind<T>(string kind, Func<ProviderKind, Task<T>> action)
+    {
+        if (!AdditionalCli.TryParseKind(kind, out var k))
         {
             return Task.FromResult(NotFound());
         }

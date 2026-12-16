@@ -20,10 +20,17 @@ const MAX = 50
 
 /** §17.3/§17.4: Ctrl+K palette. A modal combobox: type to filter, ↑/↓ to choose, Enter to run, Esc to close. */
 export function CommandPalette({ open, commands, onClose }: Props) {
+  if (!open) {
+    return null
+  }
+
+  return <CommandPaletteDialog commands={commands} onClose={onClose} />
+}
+
+function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
-  const returnFocus = useRef<HTMLElement | null>(null)
   const listId = useId()
 
   const matches = useMemo(() => {
@@ -32,18 +39,10 @@ export function CommandPalette({ open, commands, onClose }: Props) {
   }, [commands, query])
 
   useEffect(() => {
-    if (open) {
-      returnFocus.current = document.activeElement as HTMLElement | null
-      input.current?.focus()
-      return () => returnFocus.current?.focus()
-    }
-
-    return undefined
-  }, [open])
-
-  if (!open) {
-    return null
-  }
+    const previous = document.activeElement as HTMLElement | null
+    input.current?.focus()
+    return () => previous?.focus()
+  }, [])
 
   const current = Math.min(active, Math.max(0, matches.length - 1))
 
@@ -99,7 +98,7 @@ export function CommandPalette({ open, commands, onClose }: Props) {
             placeholder="Type a command or ticket key…"
             className="h-10 flex-1 border-0 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
           />
-          <kbd className="rounded-badge border border-border px-1 font-mono text-[11px] text-muted-foreground">Esc</kbd>
+          <kbd className="rounded-badge border border-border px-1 font-mono text-[12px] text-muted-foreground">Esc</kbd>
         </div>
         <ul id={listId} role="listbox" aria-label="Commands" className="max-h-80 overflow-y-auto p-1">
           {matches.length === 0 && <li className="px-2 py-3 text-center text-[12px] text-muted-foreground">No matching command</li>}

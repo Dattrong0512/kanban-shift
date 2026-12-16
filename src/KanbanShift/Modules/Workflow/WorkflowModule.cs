@@ -29,6 +29,7 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<TicketWatcher>();
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddHostedService(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddSingleton<ManualChangeWatcher>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<ManualChangeWatcher>());
