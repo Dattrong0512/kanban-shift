@@ -39,7 +39,7 @@ internal sealed record CliReadiness(
     bool PathOverridden = false);
 
 /// <summary>
-/// Capability-based registry and launcher for Gemini CLI and OpenCode (M11).
+/// Capability-based registry and launcher for Gemini CLI (M11).
 /// A CLI stays blocked until its version and safety flags are verified by probing; write mode always stays blocked
 /// while headless stdio lacks host approval requests.
 /// </summary>
@@ -67,23 +67,19 @@ internal sealed partial class AdditionalCli(
         string? executablePath = null,
         bool pathOverridden = false)
     {
-        var gemini = string.Equals(command, "gemini", StringComparison.OrdinalIgnoreCase);
-        var kind = gemini ? ProviderKind.GeminiCli : ProviderKind.OpenCode;
-        var name = gemini ? "Gemini CLI" : "OpenCode";
-        var verified = gemini ? GeminiCliAgent.VerifiedVersion : OpenCodeAgent.VerifiedVersion;
+        if (!string.Equals(command, "gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentOutOfRangeException(nameof(command), command, "Unsupported additional CLI.");
+        }
+
+        var verified = GeminiCliAgent.VerifiedVersion;
         var parsed = VersionPattern().Match(version ?? string.Empty) is { Success: true } match ? match.Groups[1].Value : null;
         bool Has(string flag) => help.Contains(flag, StringComparison.Ordinal);
 
-        var events = gemini
-            ? Has("--prompt") && Has("--output-format") && Has("stream-json")
-            : Has("--format") && Has("json") && Has("--agent");
-        var plan = gemini
-            ? Has("--approval-mode") && Has("plan")
-            : Has("--agent") && Has("--pure");
-        var resume = gemini ? Has("--resume") : Has("--session");
-        var strictMcp = gemini
-            ? Has("--allowed-mcp-server-names")
-            : Has("--pure") && Has("--agent");
+        var events = Has("--prompt") && Has("--output-format") && Has("stream-json");
+        var plan = Has("--approval-mode") && Has("plan");
+        var resume = Has("--resume");
+        var strictMcp = Has("--allowed-mcp-server-names");
 
         var ready = found && parsed is not null && events && plan && strictMcp;
         string? blockedReason = null;
@@ -112,8 +108,8 @@ internal sealed partial class AdditionalCli(
             NativeStructuredOutput: false);
 
         return new CliReadiness(
-            kind,
-            name,
+            ProviderKind.GeminiCli,
+            "Gemini CLI",
             found,
             parsed,
             verified,
@@ -138,22 +134,15 @@ internal sealed partial class AdditionalCli(
             return true;
         }
 
-        if (string.Equals(value, "opencode", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(value, "openCode", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = ProviderKind.OpenCode;
-            return true;
-        }
-
         kind = default;
         return false;
     }
 
     public async Task<CliReadiness[]> ListAsync(CancellationToken ct = default)
     {
-        if (_state.TryGetValue(ProviderKind.GeminiCli, out var gemini) && _state.TryGetValue(ProviderKind.OpenCode, out var openCode))
+        if (_state.TryGetValue(ProviderKind.GeminiCli, out var gemini))
         {
-            return [gemini, openCode];
+            return [gemini];
         }
 
         return await CheckInternalAsync(publish: false, ct).ConfigureAwait(false);
@@ -166,23 +155,15 @@ internal sealed partial class AdditionalCli(
         await _probeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var results = await Task.WhenAll(
-                CheckOneAsync(ProviderKind.GeminiCli, ct),
-                CheckOneAsync(ProviderKind.OpenCode, ct)).ConfigureAwait(false);
-            foreach (var item in results)
-            {
-                _state[item.Kind] = item;
-            }
+            var result = await CheckOneAsync(ProviderKind.GeminiCli, ct).ConfigureAwait(false);
+            _state[result.Kind] = result;
 
             if (publish)
             {
-                foreach (var item in results)
-                {
-                    await PublishChangedAsync(item.Kind, ct).ConfigureAwait(false);
-                }
+                await PublishChangedAsync(result.Kind, ct).ConfigureAwait(false);
             }
 
-            return results;
+            return [result];
         }
         finally
         {
@@ -192,7 +173,7 @@ internal sealed partial class AdditionalCli(
 
     public async Task<CliReadiness> SetPathAsync(ProviderKind kind, string? path, CancellationToken ct = default)
     {
-        if (kind is not (ProviderKind.GeminiCli or ProviderKind.OpenCode))
+        if (kind != ProviderKind.GeminiCli)
         {
             throw new ProviderException("not_found", "Unsupported additional CLI.");
         }
@@ -241,23 +222,32 @@ internal sealed partial class AdditionalCli(
 
     public AgentCapabilities CapabilitiesOf(ProviderKind kind)
     {
-        if (!_state.TryGetValue(kind, out var readiness))
+        if (kind != ProviderKind.GeminiCli)
         {
-            return kind == ProviderKind.GeminiCli
-                ? GeminiCliAgent.CreateCapabilities(ready: false, resume: false, strictMcp: false, UncheckedReason)
-                : OpenCodeAgent.CreateCapabilities(ready: false, resume: false, strictMcp: false, UncheckedReason);
+            return new AgentCapabilities(
+                Streaming: false,
+                Resume: false,
+                LiveSteering: SteeringMode.None,
+                Interrupt: false,
+                ReadOnly: false,
+                ApprovalRequests: false,
+                StrictMcp: false,
+                NativeStructuredOutput: false,
+                BlockedReason: "This CLI is not supported.");
         }
 
-        return kind == ProviderKind.GeminiCli
-            ? GeminiCliAgent.CreateCapabilities(readiness.ReadyForAsk, readiness.Capabilities.Resume, readiness.Capabilities.StrictMcp,
-                readiness.BlockedReason)
-            : OpenCodeAgent.CreateCapabilities(readiness.ReadyForAsk, readiness.Capabilities.Resume, readiness.Capabilities.StrictMcp,
-                readiness.BlockedReason);
+        if (!_state.TryGetValue(kind, out var readiness))
+        {
+            return GeminiCliAgent.CreateCapabilities(ready: false, resume: false, strictMcp: false, UncheckedReason);
+        }
+
+        return GeminiCliAgent.CreateCapabilities(readiness.ReadyForAsk, readiness.Capabilities.Resume, readiness.Capabilities.StrictMcp,
+            readiness.BlockedReason);
     }
 
     public ResolvedProfile Resolve(ProviderKind kind, string? profileId)
     {
-        if (kind is not (ProviderKind.GeminiCli or ProviderKind.OpenCode))
+        if (kind != ProviderKind.GeminiCli)
         {
             throw new ProviderException("provider_blocked", "This CLI is not supported.");
         }
@@ -304,15 +294,6 @@ internal sealed partial class AdditionalCli(
                 redactor,
                 logs.CreateLogger<GeminiCliAgent>(),
                 ct).ConfigureAwait(false),
-            ProviderKind.OpenCode => await OpenCodeAgent.StartAsync(
-                launcher,
-                spec,
-                caps,
-                home,
-                privateDir,
-                redactor,
-                logs.CreateLogger<OpenCodeAgent>(),
-                ct).ConfigureAwait(false),
             _ => throw new AgentStartException("provider_blocked", "Unsupported provider."),
         };
     }
@@ -325,9 +306,13 @@ internal sealed partial class AdditionalCli(
             kind = WireKind(kind),
         }, at: time.GetUtcNow()), ct);
 
-    private static string WireKind(ProviderKind kind) => kind == ProviderKind.GeminiCli ? "geminiCli" : "openCode";
+    private static string WireKind(ProviderKind kind) => kind == ProviderKind.GeminiCli
+        ? "geminiCli"
+        : throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported additional CLI.");
 
-    private static string CommandOf(ProviderKind kind) => kind == ProviderKind.GeminiCli ? "gemini" : "opencode";
+    private static string CommandOf(ProviderKind kind) => kind == ProviderKind.GeminiCli
+        ? "gemini"
+        : throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported additional CLI.");
 
     private async Task<CliReadiness> CheckOneAsync(ProviderKind kind, CancellationToken ct)
     {
@@ -350,7 +335,7 @@ internal sealed partial class AdditionalCli(
             }
 
             var version = await RunAsync(["--version"]).ConfigureAwait(false);
-            var help = await RunAsync(kind == ProviderKind.GeminiCli ? ["--help"] : ["run", "--help"]).ConfigureAwait(false);
+            var help = await RunAsync(["--help"]).ConfigureAwait(false);
             return Evaluate(command, version, help, found: true, exe, overridden);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)

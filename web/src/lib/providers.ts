@@ -1,7 +1,7 @@
 import { api } from './api'
 
-export type ProviderKind = 'claudeCode' | 'codex' | 'geminiCli' | 'openCode'
-export type AdditionalProviderKind = 'geminiCli' | 'openCode'
+export type ProviderKind = 'claudeCode' | 'codex' | 'geminiCli'
+export type AdditionalProviderKind = 'geminiCli'
 export type AuthState = 'unknown' | 'loggedOut' | 'loggedIn' | 'expired'
 export type ProfileAuthMode = 'subscription' | 'apiKey'
 

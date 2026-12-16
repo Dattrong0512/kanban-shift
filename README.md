@@ -87,9 +87,8 @@ flowchart LR
 | Claude Code | CLI sign-in or an API-key profile | Streaming, approvals, workflow steps and review |
 | Codex | CLI sign-in in a separate KanbanShift home, including CLI key login | App-server sessions, streaming, steering and review with Windows sandbox checks |
 | Gemini CLI | Isolated `GEMINI_CLI_HOME` CLI sign-in (no in-app login) | Read-only Ask chat (streaming, resume, exclusive MCP proxy); **Write and workflow steps blocked** (no host approval protocol in headless stdio) |
-| OpenCode | Isolated XDG provider home CLI sign-in (no in-app login) | Read-only Ask chat (`--pure` + deny-by-default config, streaming, resume, exclusive MCP proxy); **Write and workflow steps blocked** (no host approval protocol in `opencode run`) |
 
-See the [tested versions and replay instructions](docs/cli-compatibility.md). The app never switches from a subscription to API billing automatically.
+OpenCode support was dropped. See the [tested versions and replay instructions](docs/cli-compatibility.md). The app never switches from a subscription to API billing automatically.
 
 ## Features
 
@@ -306,7 +305,7 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 | M8 | Memory and hybrid search | Available, larger retrieval benchmarks pending |
 | M9 | Watcher, automatic planning and version comparisons | Available |
 | M10 | Skills, hooks and project MCP | Available with [command restrictions](docs/automation.md) |
-| M11 | Gemini CLI and OpenCode | Read-only Ask adapters with capability-based gating; write and workflow modes blocked without host approval support |
+| M11 | Gemini CLI | Read-only Ask adapter with capability-based gating; write and workflow modes blocked without host approval support |
 | M12 | Distribution and demo media | Screenshots, GIF and the npm name (`0.1.0-alpha.0`) done |
 
 ## Contributing

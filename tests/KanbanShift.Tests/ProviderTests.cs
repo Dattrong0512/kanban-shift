@@ -29,32 +29,18 @@ public sealed class ProviderTests
         Assert.False(geminiReady.Capabilities.ApprovalRequests);
         Assert.Equal(AgentCapabilities.NoHostApproval, geminiReady.WriteBlockedReason);
 
-        var openCodeNoPure = AdditionalCli.Evaluate("opencode", "1.19.6", "--format json --agent", true);
-        Assert.True(openCodeNoPure.JsonEvents);
-        Assert.False(openCodeNoPure.PlanMode);
-        Assert.False(openCodeNoPure.ReadyForAsk);
-        Assert.Contains("read-only", openCodeNoPure.BlockedReason, StringComparison.Ordinal);
-
-        var openCodeReady = AdditionalCli.Evaluate("opencode", "1.19.6", "--format json --agent --pure --session", true);
-        Assert.True(openCodeReady.ReadyForAsk);
-        Assert.Null(openCodeReady.BlockedReason);
-        Assert.Equal(["ask"], openCodeReady.AllowedModes);
-        Assert.True(openCodeReady.Capabilities.Resume);
-        Assert.False(openCodeReady.Capabilities.ApprovalRequests);
-        Assert.Equal(AgentCapabilities.NoHostApproval, openCodeReady.WriteBlockedReason);
-
         Assert.False(AdditionalCli.Evaluate("gemini", null, "", false).Installed);
-        Assert.False(AdditionalCli.Evaluate("opencode", "1.0.0", "--format text", true).JsonEvents);
+        Assert.False(AdditionalCli.Evaluate("gemini", "0.73.0", "--prompt", true).JsonEvents);
     }
 
     [Fact]
-    public async Task Additional_cli_endpoint_reports_both_tools_without_enabling_login()
+    public async Task Additional_cli_endpoint_reports_gemini_cli_without_enabling_login()
     {
         var (ctx, _) = await SetupAsync();
         await using var owned = ctx;
         var list = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
+        Assert.Equal(1, list.GetArrayLength());
         Assert.Equal("Gemini CLI", list[0].GetProperty("name").GetString());
-        Assert.Equal("OpenCode", list[1].GetProperty("name").GetString());
         if (Environment.GetEnvironmentVariable("KANBANSHIFT_CLI_PROBE") == "1")
         {
             Assert.True(list[0].GetProperty("planMode").GetBoolean());
@@ -67,7 +53,6 @@ public sealed class ProviderTests
         }
 
         await ctx.JsonAsync(HttpMethod.Post, "/api/providers/gemini/login", expected: HttpStatusCode.NotFound);
-        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/opencode/login", expected: HttpStatusCode.NotFound);
     }
 
     internal sealed class CapturingTerminal : ITerminalLauncher

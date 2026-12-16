@@ -19,7 +19,7 @@ KanbanShift là **một tiến trình .NET duy nhất** (`kanban-shift.exe`, sel
 4. Chạy workflow **Explain → Plan → Plan Review → Implement → Testing → Code Review → Done** bằng một state machine duy nhất, với gate xác định dựa trên **4 loại version** (D27) và **Git tree fingerprint** (D6).
 5. Hiển thị mọi thứ realtime trong **ticket chat** (D18) và **Changes panel**, cho phép người dùng can thiệp, sửa tay, commit và push ngay trong app (D26).
 
-Phase 2 bổ sung Semantic Memory (Model2Vec local, D22), Ticket Watcher (D23), Version History, Hooks (D25), Skills, MCP servers theo project, Gemini CLI/OpenCode, npm launcher, README.
+Phase 2 bổ sung Semantic Memory (Model2Vec local, D22), Ticket Watcher (D23), Version History, Hooks (D25), Skills, MCP servers theo project, Gemini CLI, npm launcher, README. OpenCode support was dropped.
 
 ---
 
@@ -634,7 +634,7 @@ Cấu trúc (lấy cảm hứng cách trình bày của các developer tool, **k
 ## 24. MVP scope
 
 - **Core MVP (Phase 1):** như D1 — projects, Jira MCP import + AC, Git (branch, worktree, publish, diff, commit/push), BeforeTicketStart, workflow đầy đủ + chat rework + manual edit, chat streaming/tool calls/approvals, Claude Code + Codex (subscription + API key), MCP Proxy, permission 3 tầng, concurrency/queue, crash recovery, local security, single-file win-x64, `learnings[]` persist.
-- **Complete MVP (Phase 2):** Memory + local embedding, Ticket Watcher + Auto Update guardrails, Version History UI + code/doc diff, Hook Engine, Skills, project MCP servers, Gemini CLI + OpenCode, npm launcher, README hoàn chỉnh.
+- **Complete MVP (Phase 2):** Memory + local embedding, Ticket Watcher + Auto Update guardrails, Version History UI + code/doc diff, Hook Engine, Skills, project MCP servers, Gemini CLI, npm launcher, README hoàn chỉnh.
 
 ---
 
@@ -660,7 +660,7 @@ Cấu trúc (lấy cảm hứng cách trình bày của các developer tool, **k
 | **M8 Memory** | PoC-Embedding → providers → pipeline → hybrid search → Memory UI |
 | **M9 Watcher & Versions** | Scheduler chung, change detection, Auto Update guardrails (D23), Version History UI + code/doc diff + compare |
 | **M10 Hooks & Skills & MCP** | Hook Engine (D25), Skills (global/project, import local/Git, assignment), project MCP servers qua Proxy |
-| **M11 More providers** | Gemini CLI, OpenCode (capability-based, không giả lập) |
+| **M11 More providers** | Gemini CLI (capability-based, không giả lập) |
 | **M12 Distribution & README** | npm launcher, README + screenshots/GIF thật, release 1.0 |
 
 ---
@@ -735,7 +735,7 @@ Song song hóa hợp lý: M2 ∥ M3 sau M1; trong M4, provider adapters ∥ chat
 - M8: Model2Vec local chạy không Python; tìm kiếm tiếng Việt có dấu/không dấu cho cùng kết quả (`VietFold`); sqlite-vec chỉ load khi cần; retrieval Việt/Anh đạt ngưỡng benchmark PoC; tắt model → FTS5 vẫn hoạt động; zero LLM call bổ sung.
 - M9: watcher 5 phút mặc định, countdown tính ở frontend, Auto Update dừng ở AwaitingUser sau Plan Review; không chạy agent khi ticket không đổi.
 - M10: hook đổi hash → Untrusted; env hook không chứa secret.
-- M11: Gemini/OpenCode khai báo capability thật, Blocked khi thiếu read-only.
+- M11: Gemini CLI khai báo capability thật, Blocked khi thiếu read-only.
 - M12: `npx kanban-shift@latest` chạy exe đúng platform; README chỉ chứa claim có bằng chứng.
 
 ---

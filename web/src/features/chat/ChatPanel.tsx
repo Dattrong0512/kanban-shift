@@ -73,7 +73,6 @@ const PROVIDER_NAME: Record<ProviderKind, string> = {
   claudeCode: 'Claude Code',
   codex: 'Codex',
   geminiCli: 'Gemini CLI',
-  openCode: 'OpenCode',
 }
 
 const SESSION_MODE: Record<AgentMode, string> = {
