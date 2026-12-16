@@ -378,6 +378,76 @@ public sealed class CodexReview2SessionSecurityTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
     }
 
+    [Fact]
+    public async Task R2_11_Failed_approval_mode_switch_with_queued_followup_blocks_workflow_instead_of_advancing_to_testing()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        env.Claude.SetState(new
+        {
+            loggedIn = true,
+            rejectPermissionMode = true,
+        });
+
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new
+            {
+                match = "Current step: Implement.",
+                delayMs = 3000,
+                text = "Turn 1 finished.",
+                structured = new { summary = "Turn 1 done.", filesChanged = Array.Empty<string>() },
+            });
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            reviewProvider = "claudeCode",
+        });
+
+        string? implementSessionId = null;
+        var deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            var list = (await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions")).EnumerateArray().ToList();
+            var impl = list.FirstOrDefault(s => s.GetProperty("mode").GetString() == "write" && s.GetProperty("status").GetString() == "running");
+            if (impl.ValueKind == JsonValueKind.Object)
+            {
+                implementSessionId = impl.GetProperty("id").GetString()!;
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.NotNull(implementSessionId);
+
+        // Request an approval mode change (which FakeClaude rejects) and queue a follow-up while Implement is running.
+        await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{implementSessionId}/approval-mode", new
+        {
+            approvalMode = "autoEdits",
+        });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{implementSessionId}/messages", new
+        {
+            text = "Important queued follow-up instruction",
+            delivery = "queue",
+        });
+
+        // Workflow MUST block on Implement instead of publishing turn 1 success and advancing to Testing.
+        var blocked = await WorkflowTests.WaitAsync(env, "implement/blocked");
+        Assert.Equal("implement", blocked.GetProperty("column").GetString());
+        Assert.Equal("blocked", blocked.GetProperty("substate").GetString());
+        Assert.Contains("approval mode", blocked.GetProperty("detail").GetString(), StringComparison.OrdinalIgnoreCase);
+
+        var sessionDetail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{implementSessionId}");
+        var userMsgs = SessionMessages(sessionDetail, "user").ToList();
+        Assert.Equal(2, userMsgs.Count);
+        Assert.Equal("queued", userMsgs[1].GetProperty("status").GetString());
+    }
+
     [Theory]
     [InlineData("git status")]
     [InlineData("git --no-pager diff --stat")]
