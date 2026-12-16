@@ -50,7 +50,7 @@ Settings → Providers probes installed versions and required flags in a tempora
   - `text`: `part.text` → `delta` (accumulated into `message` when the turn ends).
   - `tool_use`: `part.callID`, `part.tool`, `part.state` (`status`, `input`, `output`, `error`) → `toolStarted` (evaluated against `PermissionPolicy`; disallowed tools emit `policyDenied`) and `toolCompleted`.
   - `step_finish`: `part.reason`, `part.tokens`, `part.cost` → `usage`.
-  - `error`: `error.name`, `error.data.message`, `error.data.statusCode` → `error` and `turnCompleted` classified via `ProviderSignals`.
+  - `error`: `error.name`, `error.data.message`, `error.data.statusCode` → captured and emitted on `turnCompleted` (`failed`) classified via `ProviderSignals`.
 - **Resume and cancel:** Follow-up turns and resumed sessions pass `--session <sessionID>`. Because `opencode run` is non-interactive with no stdin control channel, Interrupt terminates the active turn's Job Object process tree and records `interrupted` while keeping `sessionID`; Stop ends the session and removes per-session private files.
 - **Isolation, read-only and exclusive MCP:**
   - `cwd` is the ticket workspace. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_CACHE_HOME` point inside `%LOCALAPPDATA%\KanbanShift\providers\opencode\`, `OPENCODE_DISABLE_PROJECT_CONFIG=true` disables repository `opencode.json` / `.opencode/`, and `--pure` disables external plugins.

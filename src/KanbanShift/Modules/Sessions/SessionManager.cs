@@ -1307,7 +1307,7 @@ internal sealed partial class SessionManager(
             await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
-            live.StopDetail = "The provider sign-in expired. Sign in again from Settings → Providers, then send a message to continue.";
+            live.StopDetail = StopDetailFor(live.Kind, "auth_expired");
             _ = Task.Run(() => DisposeAgentAsync(live));
             return;
         }
@@ -1318,16 +1318,36 @@ internal sealed partial class SessionManager(
             // never switched to API billing behind the user's back; queued messages stay queued.
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = e.Code;
-            live.StopDetail = e.Code == "rate_limited"
-                ? "The provider's usage limit was reached. KanbanShift does not retry on its own: send a message after the limit resets, "
-                  + "or use an API key profile (Settings → Providers) if you prefer."
-                : "The provider refused requests from this account. Check the provider's usage policy. KanbanShift does not switch to "
-                  + "API billing for you; you can choose an API key profile in Settings → Providers.";
+            live.StopDetail = StopDetailFor(live.Kind, e.Code);
             _ = Task.Run(() => DisposeAgentAsync(live));
             return;
         }
 
         await DispatchNextAsync(live, default).ConfigureAwait(false);
+    }
+
+    internal static string StopDetailFor(ProviderKind kind, string code)
+    {
+        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        {
+            return code switch
+            {
+                "auth_expired" => kind == ProviderKind.GeminiCli
+                    ? "Gemini CLI sign-in expired. Re-authenticate using the official gemini CLI in your terminal inside KanbanShift's isolated provider home (GEMINI_CLI_HOME), then send a message to continue."
+                    : "OpenCode sign-in expired. Re-authenticate using the official opencode CLI in your terminal inside KanbanShift's isolated provider home (XDG_CONFIG_HOME / XDG_DATA_HOME), then send a message to continue.",
+                "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: wait for the limit to reset, then send a message to continue.",
+                _ => "The provider refused requests from this account. Check the provider's usage policy; KanbanShift does not switch billing or retry automatically.",
+            };
+        }
+
+        return code switch
+        {
+            "auth_expired" => "The provider sign-in expired. Sign in again from Settings → Providers, then send a message to continue.",
+            "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: send a message after the limit resets, "
+                              + "or use an API key profile (Settings → Providers) if you prefer.",
+            _ => "The provider refused requests from this account. Check the provider's usage policy. KanbanShift does not switch to "
+                 + "API billing for you; you can choose an API key profile in Settings → Providers.",
+        };
     }
 
     /// <summary>Sends the oldest queued user message, or marks the session idle (and arms the idle timeout).</summary>
