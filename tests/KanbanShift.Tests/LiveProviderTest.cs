@@ -51,6 +51,15 @@ public sealed class LiveProviderTest
                 CodexHome = home,
             };
         }
+        else if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        {
+            var home = AdditionalCli.ProviderHome(kind, AppPaths.Default());
+            Assert.True(Directory.Exists(home), $"Sign in to the KanbanShift {kind} home first ({home}).");
+            profile = profile with
+            {
+                ProviderHome = home,
+            };
+        }
 
         var spec = new AgentSessionSpec(Guid.NewGuid().ToString(), repo.Path, AgentMode.Ask, profile, profile.Model, null, null, null, null, null);
         await using var session = await services.GetRequiredService<IAgentLauncher>().StartAsync(spec, ct);

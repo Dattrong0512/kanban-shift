@@ -180,125 +180,137 @@ public sealed class HeadlessProvidersTest
         var isGemini = provider == "geminiCli";
         var fake = isGemini ? env.Gemini : env.OpenCode;
         var paths = env.Ctx.F.App.Services.GetRequiredService<AppPaths>();
-        Environment.SetEnvironmentVariable("GEMINI_API_KEY", "sk-gemini-never-pass");
-        Environment.SetEnvironmentVariable("GOOGLE_API_KEY", "sk-google-never-pass");
-        Environment.SetEnvironmentVariable("OPENAI_API_KEY", "sk-openai-never-pass");
-        Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "sk-anthropic-never-pass");
-
-        // 1. Start -> stream -> tool call.
-        var started = await StartAsync(env, provider, "[tool] Explain the ticket");
-        var id = started.GetProperty("id").GetString()!;
-        Assert.Equal("none", started.GetProperty("steering").GetString());
-        var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "first reply");
-        Assert.Contains(Assistant(detail), m => m.Contains("Echo: [tool] Explain the ticket", StringComparison.Ordinal));
-        var seqs = detail.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("seq").GetInt64()).ToList();
-        Assert.Equal(seqs.Order(), seqs);
-        Assert.Equal(seqs.Count, seqs.Distinct().Count());
-        Assert.Single(Events(detail, "started"));
-        Assert.Single(Events(detail, "toolStarted"));
-        Assert.Single(Events(detail, "toolCompleted"));
-        Assert.Empty(Events(detail, "policyDenied"));
-
-        // Verify workspace isolation, scrubbed env, isolated home, exclusive MCP proxy (and no Bearer token in argv).
-        var spawns = fake.Log().Where(e => e["cwd"]?.GetValue<string>() is { } cwd
-                                           && string.Equals(Path.GetFullPath(cwd).TrimEnd('\\'), Path.GetFullPath(env.Repo.Path).TrimEnd('\\'),
-                                               StringComparison.OrdinalIgnoreCase)).ToList();
-        var firstSpawn = Assert.Single(spawns);
-        var argv = firstSpawn["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
-        Assert.DoesNotContain(argv, a => a.Contains("Bearer", StringComparison.OrdinalIgnoreCase));
-        var envNames = firstSpawn["env"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
-        Assert.DoesNotContain("GEMINI_API_KEY", envNames);
-        Assert.DoesNotContain("GOOGLE_API_KEY", envNames);
-        Assert.DoesNotContain("OPENAI_API_KEY", envNames);
-        Assert.DoesNotContain("ANTHROPIC_API_KEY", envNames);
-
-        string privateConfigPath;
-        if (isGemini)
+        string[] scrubbedKeys = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+        var previousEnv = scrubbedKeys.ToDictionary(k => k, Environment.GetEnvironmentVariable);
+        try
         {
-            Assert.Equal(Path.Combine(paths.Providers, "gemini"), firstSpawn["geminiHome"]!.GetValue<string>());
-            Assert.Equal(["kanbanshift"], firstSpawn["geminiMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
-            Assert.Contains("--approval-mode", argv);
-            Assert.Contains("plan", argv);
-            Assert.Contains("--allowed-mcp-server-names", argv);
-            privateConfigPath = firstSpawn["geminiSettingsPath"]!.GetValue<string>();
-        }
-        else
-        {
-            Assert.Equal(Path.Combine(paths.Providers, "opencode", "config"), firstSpawn["xdgConfigHome"]!.GetValue<string>());
-            Assert.Equal(Path.Combine(paths.Providers, "opencode", "data"), firstSpawn["xdgDataHome"]!.GetValue<string>());
-            Assert.Equal("true", firstSpawn["opencodeDisableProjectConfig"]!.GetValue<string>());
-            Assert.Equal(["kanbanshift"], firstSpawn["opencodeMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
-            Assert.Contains("--pure", argv);
-            privateConfigPath = firstSpawn["opencodeConfigPath"]!.GetValue<string>();
-        }
+            Environment.SetEnvironmentVariable("GEMINI_API_KEY", "sk-gemini-never-pass");
+            Environment.SetEnvironmentVariable("GOOGLE_API_KEY", "sk-google-never-pass");
+            Environment.SetEnvironmentVariable("OPENAI_API_KEY", "sk-openai-never-pass");
+            Environment.SetEnvironmentVariable("ANTHROPIC_API_KEY", "sk-anthropic-never-pass");
 
-        Assert.True(File.Exists(privateConfigPath));
+            // 1. Start -> stream -> tool call.
+            var started = await StartAsync(env, provider, "[tool] Explain the ticket");
+            var id = started.GetProperty("id").GetString()!;
+            Assert.Equal("none", started.GetProperty("steering").GetString());
+            var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "first reply");
+            Assert.Contains(Assistant(detail), m => m.Contains("Echo: [tool] Explain the ticket", StringComparison.Ordinal));
+            var seqs = detail.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("seq").GetInt64()).ToList();
+            Assert.Equal(seqs.Order(), seqs);
+            Assert.Equal(seqs.Count, seqs.Distinct().Count());
+            Assert.Single(Events(detail, "started"));
+            Assert.Single(Events(detail, "toolStarted"));
+            Assert.Single(Events(detail, "toolCompleted"));
+            Assert.Empty(Events(detail, "policyDenied"));
 
-        // 2. Policy-blocked approval: forbidden git command emits policyDenied and never opens a pending approval card.
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
-        {
-            text = "Ship it [approval:git push origin main]",
-        });
-        detail = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2, "policy denial turn");
-        Assert.Empty(Events(detail, "approvalRequested"));
-        var denied = Assert.Single(Events(detail, "policyDenied")).GetProperty("data");
-        Assert.Contains("git push", denied.GetProperty("reason").GetString(), StringComparison.Ordinal);
-        Assert.Contains(Assistant(detail), m => m.Contains("denied git push origin main", StringComparison.Ordinal));
+            // Verify workspace isolation, scrubbed env, isolated home, exclusive MCP proxy (and no Bearer token in argv).
+            var spawns = fake.Log().Where(e => e["cwd"]?.GetValue<string>() is { } cwd
+                                               && string.Equals(Path.GetFullPath(cwd).TrimEnd('\\'), Path.GetFullPath(env.Repo.Path).TrimEnd('\\'),
+                                                   StringComparison.OrdinalIgnoreCase)).ToList();
+            var firstSpawn = Assert.Single(spawns);
+            var argv = firstSpawn["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
+            Assert.DoesNotContain(argv, a => a.Contains("Bearer", StringComparison.OrdinalIgnoreCase));
+            var envNames = firstSpawn["env"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+            Assert.DoesNotContain("GEMINI_API_KEY", envNames);
+            Assert.DoesNotContain("GOOGLE_API_KEY", envNames);
+            Assert.DoesNotContain("OPENAI_API_KEY", envNames);
+            Assert.DoesNotContain("ANTHROPIC_API_KEY", envNames);
 
-        // 3. Read-only refuses file write (even when scripted writeFiles exist in the scenario).
-        fake.SetScenario(new
-        {
-            responses = new[]
+            string privateConfigPath;
+            if (isGemini)
             {
-                new
+                Assert.Equal(Path.Combine(paths.Providers, "gemini"), firstSpawn["geminiHome"]!.GetValue<string>());
+                Assert.Equal(["kanbanshift"], firstSpawn["geminiMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
+                Assert.Contains("--approval-mode", argv);
+                Assert.Contains("plan", argv);
+                Assert.Contains("--allowed-mcp-server-names", argv);
+                privateConfigPath = firstSpawn["geminiSettingsPath"]!.GetValue<string>();
+            }
+            else
+            {
+                Assert.Equal(Path.Combine(paths.Providers, "opencode", "config"), firstSpawn["xdgConfigHome"]!.GetValue<string>());
+                Assert.Equal(Path.Combine(paths.Providers, "opencode", "data"), firstSpawn["xdgDataHome"]!.GetValue<string>());
+                Assert.Equal("true", firstSpawn["opencodeDisableProjectConfig"]!.GetValue<string>());
+                Assert.Equal(["kanbanshift"], firstSpawn["opencodeMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
+                Assert.Contains("--pure", argv);
+                privateConfigPath = firstSpawn["opencodeConfigPath"]!.GetValue<string>();
+            }
+
+            Assert.True(File.Exists(privateConfigPath));
+
+            // 2. Policy-blocked approval: forbidden git command emits policyDenied and never opens a pending approval card.
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+            {
+                text = "Ship it [approval:git push origin main]",
+            });
+            detail = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2, "policy denial turn");
+            Assert.Empty(Events(detail, "approvalRequested"));
+            var denied = Assert.Single(Events(detail, "policyDenied")).GetProperty("data");
+            Assert.Contains("git push", denied.GetProperty("reason").GetString(), StringComparison.Ordinal);
+            Assert.Contains(Assistant(detail), m => m.Contains("denied git push origin main", StringComparison.Ordinal));
+
+            // 3. Read-only refuses file write (even when scripted writeFiles exist in the scenario).
+            fake.SetScenario(new
+            {
+                responses = new[]
                 {
-                    match = "Write file test",
-                    text = "Attempted write",
-                    writeFiles = new Dictionary<string, string>
+                    new
                     {
-                        ["should-not-exist.txt"] = "hacked",
+                        match = "Write file test",
+                        text = "Attempted write",
+                        writeFiles = new Dictionary<string, string>
+                        {
+                            ["should-not-exist.txt"] = "hacked",
+                        },
                     },
                 },
-            },
-        });
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
-        {
-            text = "Write file test [write:should-not-exist.txt]",
-        });
-        detail = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 3, "read-only write refusal");
-        Assert.False(File.Exists(Path.Combine(env.Repo.Path, "should-not-exist.txt")));
-        Assert.Empty(await env.Repo.GitAsync("status", "--porcelain"));
-        Assert.Equal(2, Events(detail, "policyDenied").Count());
+            });
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+            {
+                text = "Write file test [write:should-not-exist.txt]",
+            });
+            detail = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 3, "read-only write refusal");
+            Assert.False(File.Exists(Path.Combine(env.Repo.Path, "should-not-exist.txt")));
+            Assert.Empty(await env.Repo.GitAsync("status", "--porcelain"));
+            Assert.Equal(2, Events(detail, "policyDenied").Count());
 
-        // 4. Cancel / interrupt a slow streaming turn, then stop (cleans up private config) and resume.
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
-        {
-            text = "[slow] stream long reply",
-        });
-        await WaitAsync(env, id, d => Status(d) == "running" && d.GetProperty("messages").EnumerateArray().Any(m => m.GetProperty("status").GetString() == "partial"),
-            "slow turn streaming");
-        using (var interruptRes = await env.Ctx.SendAsync(HttpMethod.Post, $"/api/sessions/{id}/interrupt"))
-        {
-            Assert.Equal(HttpStatusCode.NoContent, interruptRes.StatusCode);
+            // 4. Cancel / interrupt a slow streaming turn, then stop (cleans up private config) and resume.
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+            {
+                text = "[slow] stream long reply",
+            });
+            await WaitAsync(env, id, d => Status(d) == "running" && d.GetProperty("messages").EnumerateArray().Any(m => m.GetProperty("status").GetString() == "partial"),
+                "slow turn streaming");
+            using (var interruptRes = await env.Ctx.SendAsync(HttpMethod.Post, $"/api/sessions/{id}/interrupt"))
+            {
+                Assert.Equal(HttpStatusCode.NoContent, interruptRes.StatusCode);
+            }
+
+            detail = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 4, "interrupted turn");
+            var lastTurn = Events(detail, "turnCompleted").Last().GetProperty("data");
+            Assert.Equal("interrupted", lastTurn.GetProperty("status").GetString());
+
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
+            await WaitAsync(env, id, d => Status(d) == "cancelled", "stopped session");
+            Assert.False(File.Exists(privateConfigPath), "private MCP config must be deleted when session ends");
+
+            // 5. Resume the stopped session with the captured CLI session id.
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+            {
+                text = "Resume check",
+            });
+            detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(m => m.Contains("Echo: Resume check", StringComparison.Ordinal)),
+                "resumed turn");
+            var resumeArgs = fake.Log()[^1]["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
+            Assert.Contains(isGemini ? "--resume" : "--session", resumeArgs);
         }
-
-        detail = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 4, "interrupted turn");
-        var lastTurn = Events(detail, "turnCompleted").Last().GetProperty("data");
-        Assert.Equal("interrupted", lastTurn.GetProperty("status").GetString());
-
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
-        await WaitAsync(env, id, d => Status(d) == "cancelled", "stopped session");
-        Assert.False(File.Exists(privateConfigPath), "private MCP config must be deleted when session ends");
-
-        // 5. Resume the stopped session with the captured CLI session id.
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
+        finally
         {
-            text = "Resume check",
-        });
-        detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(m => m.Contains("Echo: Resume check", StringComparison.Ordinal)),
-            "resumed turn");
-        var resumeArgs = fake.Log()[^1]["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
-        Assert.Contains(isGemini ? "--resume" : "--session", resumeArgs);
+            foreach (var (key, value) in previousEnv)
+            {
+                Environment.SetEnvironmentVariable(key, value);
+            }
+        }
     }
 
     [Theory]
