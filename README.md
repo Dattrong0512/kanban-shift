@@ -16,13 +16,13 @@ A local-first, agentic Kanban workspace for Windows. KanbanShift pulls tickets f
 
 </div>
 
-![KanbanShift app shell (dark theme)](docs/screenshots/m1-shell-dark.jpg)
+![KanbanShift board: a delivered ticket, one implementing, one waiting for the subscription session, and the backlog](docs/screenshots/board.png)
 
 > [!WARNING]
-> **Pre-release (0.1).** The full ticket workflow runs today: Jira import, Explain → Plan → Plan Review → Implement →
-> Testing → Code Review → Done with Claude Code or Codex, chat, approvals, diffs and review findings. Memory, the Ticket
-> Watcher, hooks and skills come later. Expect rough edges, and do not point it at repositories you cannot afford to
-> have an agent edit.
+> **Pre-release.** [Build from source](#build-from-source) on Windows x64. The npm and WinGet packages are pending publication.
+> Jira access is read-only. The agent can change files in your workspace. Review permissions, verification commands and repository hooks before running a ticket.
+
+[Features](#features) · [Build](#build-from-source) · [Workflow](#how-it-works) · [Agent support](#agent-support) · [Security](#security-model) · [Contributing](#contributing)
 
 ---
 
@@ -72,16 +72,27 @@ flowchart LR
     CR -->|approved| D[Done<br/>commit / push from the app]
 ```
 
-1. **Connect** a local Git repository and a Jira project (Atlassian Remote MCP, OAuth or API token).
-2. **Import** tickets; acceptance criteria are extracted with stable IDs (`AC-1`, `AC-2`, …).
-3. **Start** a ticket: KanbanShift prepares a branch or worktree and spawns the selected agent CLI in it.
-4. **Watch and steer** in the ticket chat: streamed messages, tool calls, terminal output, diffs and approval requests.
-5. **Gate** each step: plan review, verification commands, final code review — retries are bounded.
-6. **Deliver** with the commit/push dialog. Nothing is ever committed, pushed or merged without your click.
+1. **Connect** a Git repository and Jira Cloud through Atlassian Remote MCP. Import tickets with JQL and check the numbered acceptance criteria.
+2. **Choose a base.** In Start, fetch to update remote references, then choose a local branch or a remote base such as `origin/develop`. A worktree gives the ticket its own folder. Local branch mode uses the project folder.
+3. **Review the plan.** Use Ask for questions. Select **Apply as code change** to edit a proposed instruction and confirm it before the agent changes files.
+4. **Verify the result.** The app runs approved verification commands. Code review checks the tested workspace. Changing its content invalidates the evidence.
+5. **Deliver deliberately.** Select a ticket and open Changes to see that workspace. Choose files, edit the commit message and commit. Push is a separate action. Done means verification passed.
+
+![A ticket started with Codex runs Explain, Plan, Plan Review, Implement, Testing and Code Review, then stops at Done](docs/screenshots/workflow.gif)
+
+### Agent support
+
+| CLI | Authentication | Ticket capabilities |
+| --- | --- | --- |
+| Claude Code | CLI sign-in or an API-key profile | Streaming, approvals, workflow steps and review |
+| Codex | CLI sign-in in a separate KanbanShift home, including CLI key login | App-server sessions, streaming, steering and review with Windows sandbox checks |
+| Gemini CLI and OpenCode | Version and help checks only | Blocked pending permission and isolation verification |
+
+See the [tested versions and replay instructions](docs/cli-compatibility.md). The app never switches from a subscription to API billing automatically.
 
 ## Features
 
-Legend: ✅ done · 🚧 in progress · 🗓️ planned
+Legend: ✅ done
 
 | Area | Feature | Status |
 |---|---|---|
@@ -94,21 +105,32 @@ Legend: ✅ done · 🚧 in progress · 🗓️ planned
 | | Windows Credential Manager storage, secret redaction in logs | ✅ |
 | | App shell: dark/light themes, resizable panels, keyboard shortcuts | ✅ |
 | **Onboarding & CLI** | Environment check, `kanban-shift .` repository detection, `doctor` / `status` / `stop` / `update` | ✅ |
-| | Install via npx launcher, WinGet manifest or portable EXE (release pipeline) | ✅ |
+| | Portable executable, npm launcher and WinGet packaging scripts | ✅ |
 | **Projects & Git** | Add / switch / remove projects (Git detection, OneDrive/Dropbox warning) | ✅ |
 | | Branch menu: ahead/behind, on-demand fetch, switch, check out remote branches, publish (never forced) | ✅ |
 | | Changes panel: staged/unstaged/untracked, diff vs. HEAD and vs. merge-base, commit selected files (hooks run), push with secret scan | ✅ |
 | | Live refresh from a debounced file watcher; workspace fingerprint (D6) | ✅ |
-| | Worktree or local-branch per ticket, Vietnamese-aware branch slugs (API; dialog arrives with tickets) | 🚧 M2/M5 |
+| | Local or remote base, worktree and local branch modes, ticket-specific diffs and delivery | ✅ |
 | **Jira** | Atlassian Remote MCP client: OAuth 2.1 (DCR + PKCE, loopback) or API token, tokens in Credential Manager, rate-limit aware | ✅ |
 | | JQL search with paging, import to Backlog, refresh: new ticket version only when title/description/AC change | ✅ |
 | | AC from a custom field or a description heading (Vietnamese-aware), stable `AC-n` ids with added/changed/removed state | ✅ |
 | | Read-only MCP proxy for agents at `/mcp/agent`: per-session bearer token, allowlist by tool and `executeRead` operation, forced compact/evidence views, redacted and size-limited output labelled as untrusted | ✅ |
-| **Agents** | Claude Code and Codex adapters, subscription and API-key profiles | 🗓️ M4 |
-| | Streaming chat, steering, cancel/resume, replay after reload | 🗓️ M4 |
-| | Three-level permission policy with in-app approval requests | 🗓️ M4 |
-| **Workflow** | Full state machine, plan/code review gates, verification, rework via chat | 🗓️ M5+ |
-| **Phase 2** | Semantic memory (FTS5 + sqlite-vec), ticket watcher, version history, more CLIs | 🗓️ |
+| **Agents** | Claude Code and Codex, chat history, streaming, permission requests and rework | ✅ |
+| **Workflow** | Plan and code review, testing, approval gates and manual-change detection | ✅ |
+| | A rerun step continues its agent session and receives only the changed brief sections (new findings, test output, plan) | ✅ |
+| | Waiting tickets say why: verification slot, workspace writer, subscription session or agent slot | ✅ |
+| | A used-up subscription quota holds the next step until it resets; no automatic switch to API billing | ✅ |
+| | Done cards show Uncommitted / Committed / Pushed, also after a commit or push from your own terminal | ✅ |
+| **Memory** | Verified project knowledge, Vietnamese keyword search, [optional local or API embeddings](docs/poc/memory.md), suggested merges | ✅ |
+| **Watcher** | Opt-in notifications or automatic planning. Implementation waits for explicit approval | ✅ |
+| **Versions** | Compare requirements, acceptance criteria, plans and reviewed code or docs while Git snapshots exist | ✅ |
+| **Automation** | [Project skills, trusted hooks and scoped read-only MCP tools](docs/automation.md) | ✅ |
+
+### Watch a ticket
+
+Open **Ticket → Jira watcher** and select Notify Only or Auto Update. The default is disabled. Polling defaults to five minutes. The watcher waits for an available workspace, debounces requirement changes for 15 minutes and respects a daily planning limit. It stops at Plan Review for **Approve & Implement**.
+
+A comment starting with `[REQ]` or written by an account listed in the project's Jira settings contributes to the requirement text. Other comments stay in the discussion. The app parses acceptance criteria separately. It never posts comments, transitions tickets or changes fields in Jira.
 
 The authoritative scope lives in [`SPEC.md`](SPEC.md) §0 (locked decisions D1–D31),
 [`docs/IMPLEMENTATION-PLAN.md`](docs/IMPLEMENTATION-PLAN.md) and [`TASKS.md`](TASKS.md).
@@ -119,41 +141,19 @@ The authoritative scope lives in [`SPEC.md`](SPEC.md) §0 (locked decisions D1�
 
 - Windows 10/11 **x64** (the only supported platform for now) and a modern browser.
 - [Git for Windows](https://git-scm.com/download/win), plus Claude Code and/or Codex CLI installed and signed in
-  (needed from M4 on — `kanban-shift doctor` tells you what is missing).
+  in KanbanShift. Run `kanban-shift doctor` to check local prerequisites.
+- Jira Cloud access for importing tickets. Keep demo data and credentials separate from production.
 
-### Install — pick one
+### Installation status
 
-> [!NOTE]
-> The first public release is not published yet. Until then, use [Build from source](#build-from-source); the commands
-> below work as soon as a `v*` tag is released.
-
-**1. npx — recommended for developers** (no clone, no build, no .NET):
-
-```powershell
-npx kanban-shift@latest
-```
-
-The npm package is a tiny launcher: it downloads the matching `kanban-shift.exe` once into
-`%LOCALAPPDATA%\KanbanShift\bin\<version>\` and verifies its SHA-256 against the checksum shipped in the npm package.
-
-**2. WinGet** (no Node.js; updates through Windows Package Manager):
-
-```powershell
-winget install Dattrong0512.KanbanShift
-kanban-shift
-```
-
-**3. Portable** — download `kanban-shift-<version>-win-x64.zip` (or the bare `.exe`) from
-[GitHub Releases](https://github.com/Dattrong0512/kanban-shift/releases), check it against `SHA256SUMS.txt`, extract it,
-then double-click `kanban-shift.exe` or run `.\kanban-shift.exe`. The exe is not code-signed yet, so SmartScreen may ask
-you to confirm. [`docs/release/INSTALL.md`](docs/release/INSTALL.md) (also inside the zip) covers checksums,
-SmartScreen, data and log locations, troubleshooting and uninstalling.
+Use the [source build](#build-from-source) during pre-release. The portable ZIP, WinGet manifest and npm launcher are prepared in the release pipeline. Before using a published binary, check its SHA-256 against the release checksums and read the [installation guide](docs/release/INSTALL.md).
 
 ### Open your repository directly
 
 ```powershell
+# With the built executable on PATH
 cd my-project
-npx kanban-shift@latest .
+kanban-shift .
 ```
 
 KanbanShift detects the Git repository you are in (even from a subfolder), offers to add it as a project and opens the
@@ -161,7 +161,9 @@ dashboard. If KanbanShift is already running, the command just opens a new tab w
 
 ![Onboarding: environment check, connections and project detection](docs/screenshots/onboarding.jpg)
 
-![Changes panel: branch menu, working-tree files, live diff, commit and publish](docs/screenshots/changes-panel.jpg)
+![Workflow tab of a Done ticket: approved plan, acceptance criteria, test results and reviews](docs/screenshots/workflow.png)
+
+![Changes tab of a ticket worktree: the branch compared with its base and the diff of the agent's file](docs/screenshots/ticket-changes.png)
 
 ![Board with imported Jira tickets and the Ticket panel showing AC changes between versions](docs/screenshots/board-ticket.jpg)
 
@@ -196,10 +198,23 @@ dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o publish   # also
 ## Development
 
 ```powershell
-dotnet build kanban-shift.slnx
-dotnet test --solution kanban-shift.slnx          # xUnit v3 on Microsoft.Testing.Platform
-cd web; npm ci; npm run lint; npm test -- --run; npm run build
+dotnet restore kanban-shift.slnx --locked-mode
+Push-Location web
+npm ci
+npm run lint
+npx vitest run
+npx playwright install --only-shell chromium
+npm run build
+Pop-Location
+dotnet build kanban-shift.slnx -c Release --no-restore
+$env:KANBANSHIFT_E2E = '1'
+dotnet test --solution kanban-shift.slnx -c Release --no-build
+Remove-Item Env:KANBANSHIFT_E2E
 ```
+
+The browser test runs against a temporary Git repository, fake Jira and fake agent processes. To refresh the README
+screenshots and GIF, set `KANBANSHIFT_SCREENSHOTS` to an output folder and run the `Readme_screenshots` test; it uses the
+same fake data, so no account or personal path appears in the images. [Live CLI checks](docs/cli-compatibility.md) and [local embedding checks](docs/poc/memory.md) require separate opt-in.
 
 UI development with hot reload:
 
@@ -290,7 +305,11 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 | **M5 Workflow** | State machine, plans, review gates, verification, manual-change detection, chat modes | ✅ |
 | **M6 UI** | Board drag-and-drop, Markdown, diff/ANSI output, findings, accessibility | ✅ |
 | M7 Release 0.1 | Hardening, release pipeline, performance budget, clean-machine smoke test | 🚧 smoke test pending |
-| Phase 2 | Memory, ticket watcher, versions, hooks/skills, more providers | 🗓️ |
+| M8 | Memory and hybrid search | Available, larger retrieval benchmarks pending |
+| M9 | Watcher, automatic planning and version comparisons | Available |
+| M10 | Skills, hooks and project MCP | Available with [command restrictions](docs/automation.md) |
+| M11 | Gemini CLI and OpenCode | Detection only |
+| M12 | Distribution and demo media | Screenshots and GIF done; npm name, WinGet submission and the clean-machine smoke test pending |
 
 ## Contributing
 

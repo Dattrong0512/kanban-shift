@@ -3,9 +3,17 @@ import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
 
 const { origin, token } = JSON.parse(readFileSync(0, 'utf8'))
+// Optional README capture: KANBANSHIFT_SCREENSHOTS=<folder> saves PNGs at the main steps and a video of the run (dark theme).
+const shots = process.env.KANBANSHIFT_SCREENSHOTS
 const browser = await chromium.launch()
 try {
-  const context = await browser.newContext({ viewport: { width: 1600, height: 960 } })
+  const options = { viewport: { width: 1600, height: 960 } }
+  if (shots) {
+    options.colorScheme = 'dark'
+    options.recordVideo = { dir: shots, size: { width: 1600, height: 960 } }
+  }
+
+  const context = await browser.newContext(options)
   const response = await context.request.post(origin + '/api/auth/exchange', { headers: { Origin: origin }, data: { token } })
   assert.equal(response.status(), 200)
   const page = await context.newPage()
@@ -14,11 +22,18 @@ try {
   page.setDefaultTimeout(15000)
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' })
   const tab = (name) => page.getByRole('tab', { name })
+  const shot = async (name) => {
+    if (shots) {
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: `${shots}/${name}.png` })
+    }
+  }
   await page.goto(origin)
   await button('Jira tickets').click()
   await page.getByLabel('JQL', { exact: true }).fill('key = PROJ-2')
   await button('Search').click()
   await page.getByRole('checkbox', { name: 'Select PROJ-2' }).check()
+  await shot('jira-import')
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
   await button('Board').click()
@@ -27,9 +42,11 @@ try {
   await page.getByRole('combobox', { name: 'Remote base branch' }).selectOption('origin/main')
   await button(/Start ticket/).click()
   await page.getByRole('complementary', { name: 'Ticket panel' }).getByRole('heading', { name: 'Done', exact: true }).waitFor({ timeout: 90000 })
+  await shot('workflow-done')
   await tab(/Changes/).click()
   await button(/login.txt/).click()
   await page.getByText(/validate email/).first().waitFor()
+  await shot('changes-diff')
   await tab('Workflow').click()
   const delivery = page.getByRole('region', { name: 'Git delivery' })
   assert.match(await delivery.getByRole('textbox').inputValue(), /^PROJ-2: Add email validation/)
@@ -38,8 +55,10 @@ try {
   assert.equal((await committed).status(), 200)
   assert.match((await delivery.getByRole('status').innerText()).trim(), /^Committed [a-f0-9]{7}$/)
   await page.getByRole('region', { name: 'Done' }).getByText('Committed', { exact: true }).waitFor()
+  await shot('board-delivery')
   await tab('Chat').click()
   await page.getByLabel('Message to the agent').waitFor()
+  await shot('chat')
   await tab('Ticket').click()
   await page.getByRole('complementary', { name: 'Ticket panel' }).getByText(/PROJ-2/).first().waitFor()
   await page.getByText(/Jira watcher · disabled/).click()
@@ -56,6 +75,7 @@ try {
   await button('Add candidate').click()
   await button('Verify').click()
   await page.getByText(/verified · manual · v2/).waitFor()
+  await shot('memory')
   await page.getByLabel('Search memory').fill('dang nhap')
   await page.getByText('Đăng nhập bằng email', { exact: true }).waitFor()
   await button('Archive').click()
@@ -67,7 +87,13 @@ try {
   await page.getByText(/login-guide · skill · Project · v1 · Disabled/).click()
   await button('Trust and enable').click()
   await page.getByText(/login-guide · skill · Project · v1 · Enabled/).waitFor()
+  await shot('automation')
   assert.deepEqual(errors, [])
 } finally {
+  // Closing the context finishes the video file.
+  for (const context of browser.contexts()) {
+    await context.close()
+  }
+
   await browser.close()
 }

@@ -108,7 +108,7 @@ Mỗi PoC là một console app nhỏ trong `tools/poc/`, kết quả ghi vào `
 - [ ] Gemini CLI 0.73.0 và OpenCode 1.19.6 — đã kiểm tra CLI thật và thêm Settings để đọc capability. Còn adapter phiên và kiểm chứng cách ly, quyền read-only, MCP.
 - [x] npm launcher (`npx kanban-shift@latest`) — `packaging/npm`; publish khi có tag + `NPM_TOKEN`.
 - [x] WinGet manifest (`Dattrong0512.KanbanShift`, portable) + release workflow; CLI `doctor`/`status`/`stop`/`update`/`.`; onboarding screen.
-- [ ] README theo phong cách Kandev + screenshots/GIF thật.
+- [x] README + screenshots/GIF thật — xong 2026-12-16: ảnh board, tab Workflow, Changes và GIF một ticket chạy tới Done, chụp bằng test opt-in `Readme_screenshots` (`KANBANSHIFT_SCREENSHOTS=<thư mục>`, Playwright + fake Jira/agent, không có tài khoản hay đường dẫn cá nhân); GIF dựng từ video bằng ffmpeg.
 
 ## Deferred (D2)
 
