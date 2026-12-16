@@ -156,6 +156,12 @@ internal sealed partial class JiraConnectionService
             ["maxResults"] = Math.Clamp(maxResults, 1, 100),
         }, ct), ct);
 
+    public async Task<JiraCacheScope> GetActiveCacheScopeAsync(CancellationToken ct = default)
+    {
+        var (row, _, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        return new JiraCacheScope(row.Id, cloudId, Volatile.Read(ref _connectionGeneration));
+    }
+
     public async Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default)
     {
         var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);

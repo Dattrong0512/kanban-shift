@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.IssueTracking.Contracts;
@@ -26,7 +27,7 @@ internal sealed class AgentMcpHandlers(
     IHttpContextAccessor http,
     SecretRedactor redactor,
     TimeProvider time,
-    ILogger<AgentMcpHandlers> log)
+    ILogger<AgentMcpHandlers> log) : IEventHandler
 {
     public const int MaxOutputChars = 20_000;
     public const string TicketContextTool = "kanbanshift_get_ticket_context";
@@ -157,7 +158,9 @@ internal sealed class AgentMcpHandlers(
                 return Error(error!);
             }
 
-            var cacheKey = name + "\n" + JsonSerializer.Serialize(args.OrderBy(a => a.Key, StringComparer.Ordinal).ToDictionary());
+            var scope = await tracker.GetActiveCacheScopeAsync(ct).ConfigureAwait(false);
+            var cacheKey = $"{scope.ConnectionId}\n{scope.CloudId}\n{scope.Generation}\n{grant.ProjectId}\n{name}\n"
+                + JsonSerializer.Serialize(args.OrderBy(a => a.Key, StringComparer.Ordinal).ToDictionary());
             if (_cache.TryGetValue(cacheKey, out var hit) && time.GetUtcNow() - hit.At < CacheTtl)
             {
                 outcome = "cached";
@@ -172,12 +175,16 @@ internal sealed class AgentMcpHandlers(
                 return Error(text);
             }
 
-            if (_cache.Count > MaxCacheEntries)
+            if (await IsSameCacheScopeAsync(scope, ct).ConfigureAwait(false))
             {
-                _cache.Clear();
+                if (_cache.Count > MaxCacheEntries)
+                {
+                    _cache.Clear();
+                }
+
+                _cache[cacheKey] = (time.GetUtcNow(), text);
             }
 
-            _cache[cacheKey] = (time.GetUtcNow(), text);
             return Ok(text);
         }
         catch (JiraException ex)
@@ -189,6 +196,26 @@ internal sealed class AgentMcpHandlers(
         {
             log.LogInformation("Agent MCP {Tool} session={Session} outcome={Outcome} in {Ms} ms", name, grant.SessionId, outcome,
                 sw.ElapsedMilliseconds);
+        }
+    }
+
+    public bool CanHandle(string eventType) => eventType == IssueTrackingEvents.ConnectionChanged;
+
+    public Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
+    {
+        _cache.Clear();
+        return Task.CompletedTask;
+    }
+
+    private async Task<bool> IsSameCacheScopeAsync(JiraCacheScope expected, CancellationToken ct)
+    {
+        try
+        {
+            return await tracker.GetActiveCacheScopeAsync(ct).ConfigureAwait(false) == expected;
+        }
+        catch (JiraException)
+        {
+            return false;
         }
     }
 

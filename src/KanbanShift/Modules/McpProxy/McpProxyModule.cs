@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.McpProxy.Contracts;
@@ -14,6 +15,7 @@ public sealed class McpProxyModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<AgentMcpHandlers>();
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<AgentMcpHandlers>());
         services.AddSingleton<IAgentMcpProxy, AgentMcpProxy>();
         services
             .AddMcpServer(o =>
