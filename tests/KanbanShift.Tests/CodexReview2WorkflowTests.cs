@@ -682,6 +682,78 @@ public sealed class CodexReview2WorkflowTests
         Assert.Equal("not_started", push1.GetProperty("code").GetString());
     }
 
+    [Fact]
+    public async Task R2_28_Forbidden_verification_commands_are_rejected_on_add_approve_and_run()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+
+        // 1. Adding a forbidden Git mutation command is rejected with 400 forbidden_command.
+        foreach (var forbidden in new[] { "git push origin main", "git commit -m nope", "git reset --hard" })
+        {
+            var addRejected = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+            {
+                name = "bad",
+                command = forbidden,
+                timeoutSeconds = 30,
+                required = true,
+            }, HttpStatusCode.BadRequest);
+            Assert.Equal("forbidden_command", addRejected.GetProperty("code").GetString());
+        }
+
+        // 2. Approving a proposed command that violates D15/D26 is also rejected.
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        var proposedId = Ulid.NewUlid();
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO verification_commands(id, project_id, name, command, cwd, timeout_s, required, sort, source, status, created_at)
+            VALUES (@id, @projectId, 'proposed-push', 'git push', '', 30, 1, 1, 'detected', 'proposed', @now)
+            """, new
+            {
+                id = proposedId,
+                projectId = env.ProjectId,
+                now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            }, tx));
+
+        var approveRejected = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/verification-commands/{proposedId}/approve",
+            expected: HttpStatusCode.BadRequest);
+        Assert.Equal("forbidden_command", approveRejected.GetProperty("code").GetString());
+
+        await using (var c = await db.OpenReadAsync())
+        {
+            var status = await c.ExecuteScalarAsync<string>(
+                "SELECT status FROM verification_commands WHERE id = @id", new { id = proposedId });
+            Assert.Equal("proposed", status);
+        }
+
+        // 3. Even if a forbidden command already exists as approved in SQLite, Testing blocks before spawning it.
+        var preApprovedId = Ulid.NewUlid();
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO verification_commands(id, project_id, name, command, cwd, timeout_s, required, sort, source, status, created_at, approved_at)
+            VALUES (@id, @projectId, 'injected-commit', 'git commit --allow-empty -m injected', '', 30, 1, 2, 'user', 'approved', @now, @now)
+            """, new
+            {
+                id = preApprovedId,
+                projectId = env.ProjectId,
+                now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            }, tx));
+
+        Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep);
+        await StartAsync(env);
+        var blocked = await WaitAsync(env, "testing/blocked");
+        Assert.Equal(WorkflowReasons.VerificationError, blocked.GetProperty("reason").GetString());
+        Assert.Contains("always-denied", blocked.GetProperty("detail").GetString(), StringComparison.OrdinalIgnoreCase);
+
+        var testResult = blocked.GetProperty("tests")[0];
+        Assert.Equal("blocked", testResult.GetProperty("status").GetString());
+        var cmdResult = Assert.Single(testResult.GetProperty("commands").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, cmdResult.GetProperty("exitCode").ValueKind);
+        Assert.Contains("always-denied", cmdResult.GetProperty("output").GetString(), StringComparison.OrdinalIgnoreCase);
+
+        var workspace = blocked.GetProperty("workspacePath").GetString()!;
+        Assert.Equal("initial", (await GitTestRepo.RunAsync(workspace, "log", "-1", "--format=%s")).Trim());
+    }
+
     private sealed class InterceptingSessions(ISessions inner, Action onStart, Func<Task> onSend) : ISessions
     {
         public Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)

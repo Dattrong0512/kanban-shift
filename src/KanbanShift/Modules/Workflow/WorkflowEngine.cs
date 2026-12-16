@@ -47,6 +47,7 @@ internal sealed partial class WorkflowEngine(
     IProviderRegistry providerRegistry,
     IAgentLauncher agentLauncher,
     IWorkspaceLeases leases,
+    IHookPolicy hookPolicy,
     VerificationCommands verification,
     ProcessLauncher launcher,
     SecretRedactor redactor,
