@@ -170,7 +170,15 @@ internal static partial class PermissionPolicy
             return new PolicyDecision(PolicyVerdict.Deny, forbidden);
         }
 
-        var segments = ShellCommand.Segments(whole).Select(ShellCommand.Normalize).Where(s => s.Length > 0).ToList();
+        var rawSegments = ShellCommand.Segments(whole);
+        if (ShellCommand.HasUnclosedQuote(whole) || rawSegments.Any(ShellCommand.HasUnclosedQuote))
+        {
+            return context.ApprovalMode == ApprovalMode.ReadOnly
+                ? new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may not run commands with unclosed quotes.")
+                : new PolicyDecision(PolicyVerdict.Ask, "The command has unclosed quotes and needs your approval.");
+        }
+
+        var segments = rawSegments.Select(ShellCommand.Normalize).Where(s => s.Length > 0).ToList();
         foreach (var segment in segments)
         {
             if (MatchRule(segment, PermissionRuleKind.Command, PermissionRuleDecision.Deny, context) is { } rule)
@@ -363,35 +371,39 @@ internal static partial class PermissionPolicy
             return "Downloading and running a script is never allowed for agents.";
         }
 
-        foreach (Match m in Redirect().Matches(whole))
+        var expanded = ShellCommand.Segments(whole);
+        foreach (var candidate in expanded.Prepend(whole))
         {
-            var target = m.Groups["target"].Value.Trim('"', '\'');
-            var lower = target.ToLowerInvariant();
-            if (lower is "/dev/null" or "nul" or "$null" or "&1" or "&2")
+            foreach (Match m in Redirect().Matches(candidate))
             {
-                continue;
-            }
-
-            if (IsCredentialPath(target))
-            {
-                return "Agents may not write to credential folders or files.";
-            }
-
-            if (!string.IsNullOrWhiteSpace(workspace))
-            {
-                if (!IsInside(target, workspace))
+                var target = m.Groups["target"].Value.Trim('"', '\'');
+                var lower = target.ToLowerInvariant();
+                if (lower is "/dev/null" or "nul" or "$null" or "&1" or "&2")
                 {
-                    return $"Writing outside the ticket workspace is not allowed ({target}).";
+                    continue;
                 }
 
-                if (IsInGitDir(target, workspace))
+                if (IsCredentialPath(target))
                 {
-                    return "Agents may not edit the repository's .git folder.";
+                    return "Agents may not write to credential folders or files.";
+                }
+
+                if (!string.IsNullOrWhiteSpace(workspace))
+                {
+                    if (!IsInside(target, workspace))
+                    {
+                        return $"Writing outside the ticket workspace is not allowed ({target}).";
+                    }
+
+                    if (IsInGitDir(target, workspace))
+                    {
+                        return "Agents may not edit the repository's .git folder.";
+                    }
                 }
             }
         }
 
-        foreach (var segment in ShellCommand.Segments(whole))
+        foreach (var segment in expanded)
         {
             if (IsCredentialPath(segment) || CredentialTool().IsMatch(segment))
             {
