@@ -364,9 +364,15 @@ internal sealed partial class SessionManager
         {
             if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
             {
-                await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
-                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
-                    "Could not apply the requested approval mode; queued turns were held back.", default).ConfigureAwait(false);
+                const string modeDetail = "Could not apply the requested approval mode; queued turns were held back.";
+                await PublishTurnCompletedAsync(live, new AgentEvent(AgentEventKind.TurnCompleted)
+                {
+                    Status = "failed",
+                    IsError = true,
+                    Code = "approval_mode_failed",
+                    Text = modeDetail,
+                }, modeDetail, null).ConfigureAwait(false);
+                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed", modeDetail, default).ConfigureAwait(false);
                 ArmIdleTimer(live);
                 return;
             }
