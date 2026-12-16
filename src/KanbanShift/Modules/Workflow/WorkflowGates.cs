@@ -1,5 +1,6 @@
 using Dapper;
 using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Modules.Workflow;
 
@@ -170,6 +171,14 @@ internal sealed partial class WorkflowEngine
                         return false;
                     }
 
+                    var approvedNow = await VerificationCommands.ListAsync(c, tx, currentRow.Project_Id, approvedOnly: true).ConfigureAwait(false);
+                    if (approvedNow.Count == 0)
+                    {
+                        return false;
+                    }
+
+                    var configHashNow = VerificationCommands.ConfigHash(approvedNow);
+
                     var latestTestId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
                         "SELECT id FROM test_results WHERE ticket_id = @ticketId ORDER BY started_at DESC, rowid DESC LIMIT 1", new
                         {
@@ -196,7 +205,7 @@ internal sealed partial class WorkflowEngine
                             ticketId,
                             revision = row.Revision,
                             ticketVersion = ticket.Version,
-                            configHash = currentConfigHash,
+                            configHash = configHashNow,
                             fp = current,
                         }, tx)).ConfigureAwait(false);
                     var reviewUpdated = await c.ExecuteAsync(new CommandDefinition(
@@ -249,6 +258,49 @@ internal sealed partial class WorkflowEngine
         var approved = await verification.ListAsync(projectId, approvedOnly: true).ConfigureAwait(false);
         return TestEvidenceProblem(test, "passed", run.Revision, run.Ticket_Version, approved.Count, VerificationCommands.ConfigHash(approved),
             reviewedFingerprint);
+    }
+
+    private static async Task<string?> FinalCodeReviewEvidenceProblemInTxAsync(SqliteConnection c, SqliteTransaction tx, Row row, int revision, string? runId)
+    {
+        var approved = await VerificationCommands.ListAsync(c, tx, row.Project_Id, approvedOnly: true).ConfigureAwait(false);
+        var currentConfigHash = VerificationCommands.ConfigHash(approved);
+        var test = await c.QueryFirstOrDefaultAsync<TestEvidence>(new CommandDefinition(
+            """
+            SELECT id, status, revision, ticket_version, config_hash, fingerprint_start, fingerprint_end
+            FROM test_results
+            WHERE ticket_id = @ticketId
+            ORDER BY started_at DESC, rowid DESC LIMIT 1
+            """, new
+            {
+                ticketId = row.Ticket_Id,
+            }, tx)).ConfigureAwait(false);
+
+        if (runId is not null)
+        {
+            var review = await c.QueryFirstOrDefaultAsync<ReviewEvidence>(new CommandDefinition(
+                """
+                SELECT id, revision, ticket_version, plan_version, effective, fingerprint_start, fingerprint_end, gate_problems_json
+                FROM review_results
+                WHERE step_run_id = @runId AND kind = 'code' AND effective = 'passed'
+                ORDER BY created_at DESC, rowid DESC LIMIT 1
+                """, new
+                {
+                    runId,
+                }, tx)).ConfigureAwait(false);
+            if (review is null)
+            {
+                return "There is no valid passing code review for this run.";
+            }
+
+            if (review.Fingerprint_Start is null || review.Fingerprint_End is null || review.Fingerprint_Start != review.Fingerprint_End)
+            {
+                return "The workspace changed while the review ran.";
+            }
+
+            return TestEvidenceProblem(test, "passed", revision, review.Ticket_Version, approved.Count, currentConfigHash, review.Fingerprint_End);
+        }
+
+        return TestEvidenceProblem(test, "passed", revision, test?.Ticket_Version ?? 0, approved.Count, currentConfigHash, test?.Fingerprint_End ?? "");
     }
 
     private static string? TestEvidenceProblem(TestEvidence? test, string expectedStatus, long revision, long ticketVersion, int approvedCommandCount,

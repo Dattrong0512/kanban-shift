@@ -506,7 +506,8 @@ internal sealed partial class WorkflowEngine(
     /// </summary>
     internal async Task<Decision> ExecuteAsync(string ticketId, WorkflowCommand command, string cause, string actor,
         Func<SqliteConnection, SqliteTransaction, Row, Task>? before, CancellationToken ct, (string ProjectId, int TicketVersion)? ensureRow = null,
-        Func<SqliteConnection, SqliteTransaction, Row, Decision, Task<bool>>? afterDecide = null)
+        Func<SqliteConnection, SqliteTransaction, Row, Decision, Task<bool>>? afterDecide = null,
+        Func<SqliteConnection, SqliteTransaction, Row, WorkflowCommand, Task<WorkflowCommand>>? adjustCommand = null)
     {
         var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct).ConfigureAwait(false);
@@ -553,7 +554,10 @@ internal sealed partial class WorkflowEngine(
                         {
                             ticketId,
                         }, tx, cancellationToken: ct)).ConfigureAwait(false);
-                    var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId));
+                    var effectiveCommand = adjustCommand is null
+                        ? command
+                        : await adjustCommand(c, tx, row, command).ConfigureAwait(false);
+                    var d = WorkflowDecider.Decide(state, effectiveCommand, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId));
                     if (d.Error is not null)
                     {
                         throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
