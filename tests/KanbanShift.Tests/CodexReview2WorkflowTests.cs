@@ -576,6 +576,50 @@ public sealed class CodexReview2WorkflowTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
     }
 
+    [Fact]
+    public async Task R2_23_ManualChangeWatcher_tracks_ks_fp_files_and_ignores_git_admin_files()
+    {
+        var repoRoot = @"C:\work\ks-fp-parent\node_modules\repo";
+        Assert.False(ManualChangeWatcher.IsIgnoredWorkspaceChange(repoRoot, Path.Combine(repoRoot, "src", "ks-fp-parser.cs")));
+        Assert.False(ManualChangeWatcher.IsIgnoredWorkspaceChange(repoRoot, Path.Combine(repoRoot, "src", "index.lock")));
+        Assert.False(ManualChangeWatcher.IsIgnoredWorkspaceChange(repoRoot, Path.Combine(repoRoot, "src", "app.cs")));
+        Assert.True(ManualChangeWatcher.IsIgnoredWorkspaceChange(repoRoot, Path.Combine(repoRoot, ".git", "index.lock")));
+        Assert.True(ManualChangeWatcher.IsIgnoredWorkspaceChange(repoRoot, Path.Combine(repoRoot, ".git", "ks-fp-123.index")));
+        Assert.True(ManualChangeWatcher.IsIgnoredWorkspaceChange(repoRoot, Path.Combine(repoRoot, "web", "node_modules", "pkg", "index.js")));
+        Assert.True(ManualChangeWatcher.IsIgnoredWorkspaceChange(repoRoot, Path.Combine(repoRoot, ".vs", "state.json")));
+
+        // Verify live FileSystemWatcher detects creating src/ks-fp-parser.cs in a Done ticket's workspace.
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "echo ok",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep, CodeReviewStep);
+
+        await StartAsync(env);
+        var done = await WaitAsync(env, "done/idle");
+        var workspace = done.GetProperty("workspacePath").GetString()!;
+
+        var watcher = env.Ctx.F.App.Services.GetRequiredService<ManualChangeWatcher>();
+        var watchDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (DateTime.UtcNow < watchDeadline && !watcher.IsWatching(env.Tickets[0]))
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.True(watcher.IsWatching(env.Tickets[0]));
+
+        var srcDir = Path.Combine(workspace, "src");
+        Directory.CreateDirectory(srcDir);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "ks-fp-parser.cs"), "// tracked file");
+
+        var reopened = await WaitAsync(env, "testing/awaitingUser");
+        Assert.Equal(WorkflowReasons.ManualChanges, reopened.GetProperty("reason").GetString());
+    }
+
     private sealed class InterceptingSessions(ISessions inner, Action onStart, Func<Task> onSend) : ISessions
     {
         public Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)
