@@ -521,8 +521,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var p = envelope.Payload;
         if (envelope.Type == SessionEventTypes.Changed)
         {
-            var status = p.TryGetProperty("status", out var s) ? s.GetString() : null;
-            var queueCode = p.TryGetProperty("code", out var qc) ? qc.GetString() : null;
+            var status = StringProp(p, "status");
+            var queueCode = StringProp(p, "code");
             if ((status == "queued" && SessionWaiting(queueCode) is not null) || status is "starting" or "running")
             {
                 var waitingRun = await FindRunAsync(sessionId, envelope.TicketId, wait: status == "queued", ct).ConfigureAwait(false);
@@ -544,7 +544,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 {
                     var outcome = status == "failed"
                         ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
-                            p.TryGetProperty("code", out var code) ? code.GetString() : "The agent session failed.")
+                            StringProp(p, "code") ?? "The agent session failed.")
                         : new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The agent session ended before the step finished.");
                     await CompleteAsync(run.Ticket_Id, ColumnOf(run.Step), (int)run.Revision, run.Id, outcome).ConfigureAwait(false);
                 }
@@ -560,7 +560,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         var step = ColumnOf(stepRun.Step);
-        var turnStatus = p.TryGetProperty("status", out var ts) ? ts.GetString() : null;
+        var turnStatus = StringProp(p, "status");
         var isError = p.TryGetProperty("isError", out var ie) && ie.ValueKind == JsonValueKind.True;
         StepOutcome result;
         Learning[] learnings = [];
@@ -570,8 +570,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
         else if (isError || turnStatus is not ("completed" or "success" or null))
         {
-            var code = p.TryGetProperty("code", out var cd) ? cd.GetString() : null;
-            var message = p.TryGetProperty("message", out var m) ? m.GetString() : null;
+            var code = StringProp(p, "code");
+            var message = StringProp(p, "message");
             result = code switch
             {
                 "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable, message ?? "The provider sign-in expired."),
@@ -992,6 +992,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
             log.LogWarning("Step {Step} of ticket {Ticket} completed but was not applied: {Code}", step, ticketId, ex.Code);
         }
     }
+
+    private static string? StringProp(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) ? value.GetString() : null;
 
     private async Task<string?> TryFingerprintAsync(string path)
     {

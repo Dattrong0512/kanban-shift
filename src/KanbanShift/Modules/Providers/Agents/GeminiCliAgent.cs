@@ -6,6 +6,7 @@ using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.Extensions.Logging;
+using static KanbanShift.Modules.Providers.Agents.AgentJson;
 
 namespace KanbanShift.Modules.Providers.Agents;
 
@@ -714,7 +715,5 @@ internal sealed class GeminiCliAgent : IAgentSession
             _bufferedText.Clear();
             _messageId = null;
         }
-
-        private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
     }
 }

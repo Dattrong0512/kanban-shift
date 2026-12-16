@@ -384,7 +384,7 @@ internal sealed partial class JiraConnectionService(
         var settings = await GetProjectSettingsAsync(projectId, ct).ConfigureAwait(false);
         var site = (await ReadGlobalAsync(ct).ConfigureAwait(false))?.Site_Url;
         var raw = await GetIssueAsync(issueKey, ct).ConfigureAwait(false);
-        var fields = raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("fields", out var f) ? f : raw;
+        var fields = JiraJson.Fields(raw);
         var key = JiraJson.String(raw, "key") ?? issueKey;
         var description = fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("description", out var d)
             ? AcceptanceCriteriaParser.TextOf(d)
@@ -567,9 +567,7 @@ internal sealed partial class JiraConnectionService(
         try
         {
             var json = await gateway.CallJsonAsync(auth, "atlassianUserInfo", new Dictionary<string, object?>(), ct).ConfigureAwait(false);
-            return json.ValueKind == JsonValueKind.Object && json.TryGetProperty("email", out var e) && e.ValueKind == JsonValueKind.String
-                ? e.GetString()
-                : null;
+            return JiraJson.String(json, "email");
         }
         catch (JiraException)
         {
@@ -591,7 +589,7 @@ internal sealed partial class JiraConnectionService(
         try
         {
             var info = await http.GetFromJsonAsync<JsonElement>(new Uri(site, "/_edge/tenant_info"), ct).ConfigureAwait(false);
-            return info.TryGetProperty("cloudId", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+            return JiraJson.String(info, "cloudId");
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException)
         {
