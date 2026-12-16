@@ -2,7 +2,9 @@ using System.Net;
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Codex;
 using KanbanShift.Modules.Providers.Contracts;
@@ -341,5 +343,70 @@ public sealed class CodexReviewSessionSecurityTests
         Assert.DoesNotContain("partB_998877", persisted, StringComparison.Ordinal);
         Assert.DoesNotContain(p1 + p2 + p3, persisted, StringComparison.Ordinal);
         Assert.Contains("Token: [REDACTED] and [REDACTED]", persisted, StringComparison.Ordinal);
+    }
+
+    // ================================================================ F-35
+
+    [Fact]
+    public async Task F35_mcp_grant_is_revoked_even_when_session_finalization_hits_sqlite_error()
+    {
+        string? capturedToken = null;
+        await using var env = await SessionsTests.SetupAsync(configure: services =>
+        {
+            var existing = services.Last(s => s.ServiceType == typeof(IAgentMcpProxy));
+            services.Remove(existing);
+            services.AddSingleton<IAgentMcpProxy>(sp =>
+            {
+                var tokens = sp.GetRequiredService<AgentTokens>();
+                var endpoint = sp.GetRequiredService<LocalEndpoint>();
+                return new CapturingMcpProxy(tokens, endpoint, t => capturedToken = t);
+            });
+        });
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "Hello for MCP grant",
+        });
+        var sessionId = started.GetProperty("id").GetString()!;
+        await WaitSessionAsync(env, sessionId, d => SessionStatusOf(d) == "idle", "session idle with active MCP grant");
+
+        var agentTokens = env.Ctx.F.App.Services.GetRequiredService<AgentTokens>();
+        Assert.NotNull(capturedToken);
+        Assert.NotNull(agentTokens.Validate(capturedToken));
+
+        // Force a SqliteException inside FinishAsync when recording the cancelled status.
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            CREATE TRIGGER fail_session_cancel
+            BEFORE UPDATE ON agent_sessions
+            WHEN NEW.status = 'cancelled'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated_sqlite_failure');
+            END;
+            """, transaction: tx));
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/stop");
+
+        // Even though persistence failed in FinishAsync, the MCP grant MUST be revoked unconditionally.
+        Assert.Null(agentTokens.Validate(capturedToken));
+
+        // Clean up trigger so fixture teardown completes cleanly.
+        await db.WriteAsync((c, tx) => c.ExecuteAsync("DROP TRIGGER IF EXISTS fail_session_cancel;", transaction: tx));
+    }
+
+    private sealed class CapturingMcpProxy(AgentTokens tokens, LocalEndpoint endpoint, Action<string> onToken)
+        : IAgentMcpProxy
+    {
+        public AgentMcpAccess Grant(string sessionId, string projectId, string? ticketId)
+        {
+            var token = tokens.Issue(sessionId, projectId, ticketId);
+            onToken(token);
+            return new AgentMcpAccess(new Uri(endpoint.Origin + LocalSecurityMiddleware.AgentPath), token);
+        }
+
+        public int Revoke(string sessionId) => tokens.Revoke(sessionId);
     }
 }
