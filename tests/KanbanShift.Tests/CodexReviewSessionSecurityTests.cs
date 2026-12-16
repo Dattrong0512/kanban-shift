@@ -1,12 +1,14 @@
 using System.Net;
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Codex;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
@@ -170,5 +172,174 @@ public sealed class CodexReviewSessionSecurityTests
         }
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/stop");
+    }
+
+    // ================================================================ F-34
+
+    [Fact]
+    public void F34_streaming_redactor_blocks_registered_and_pattern_secrets_split_across_chunks()
+    {
+        var redactor = new SecretRedactor();
+        var runtimeSecret = string.Concat("runtime", "-secret-", "alpha987654");
+        redactor.Register(runtimeSecret);
+        var anthropic = string.Concat("sk-", "ant-", "api03-", "split1234567890");
+        var github = string.Concat("ghp_", "0123456789", "abcdefghij", "klmnopqrst");
+
+        var stream = redactor.CreateStream();
+        var chunks = new[]
+        {
+            "Hello ",
+            "runtime",
+            "-secret-",
+            "alpha987654 ",
+            "key sk-",
+            "ant-api03-",
+            "split1234",
+            "567890 ",
+            "Authorization: ",
+            "Bearer ",
+            "hdrtok",
+            "987654321 ",
+            "ghp_0123456789",
+            "abcdefghij",
+            "klmnopqrst",
+        };
+
+        var emitted = new List<string>();
+        foreach (var chunk in chunks)
+        {
+            var delta = stream.Feed(chunk);
+            if (delta.Length > 0)
+            {
+                emitted.Add(delta);
+            }
+        }
+
+        var tail = stream.Flush();
+        if (tail.Length > 0)
+        {
+            emitted.Add(tail);
+        }
+
+        var combined = string.Concat(emitted);
+        Assert.DoesNotContain(runtimeSecret, combined, StringComparison.Ordinal);
+        Assert.DoesNotContain("alpha987654", combined, StringComparison.Ordinal);
+        Assert.DoesNotContain(anthropic, combined, StringComparison.Ordinal);
+        Assert.DoesNotContain("split1234567890", combined, StringComparison.Ordinal);
+        Assert.DoesNotContain("hdrtok987654321", combined, StringComparison.Ordinal);
+        Assert.DoesNotContain(github, combined, StringComparison.Ordinal);
+        Assert.DoesNotContain("klmnopqrst", combined, StringComparison.Ordinal);
+        Assert.Contains("Hello [REDACTED] key [REDACTED] Authorization: Bearer [REDACTED] [REDACTED]", combined, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task F34_interrupted_split_delta_stream_never_leaks_secrets_to_signalr_or_sqlite()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var redactor = env.Ctx.F.App.Services.GetRequiredService<SecretRedactor>();
+        var registered = string.Concat("ks_live_reg_", "partA_", "partB_998877");
+        redactor.Register(registered);
+
+        var p1 = "sk-ant-";
+        var p2 = "streamSplit";
+        var p3 = "987654321";
+
+        // Replay only stream deltas and exit abruptly without an assistant MessageCompleted event.
+        env.Claude.SetScenario(new
+        {
+            responses = new object[]
+            {
+                new
+                {
+                    match = "leak-test",
+                    events = new object[]
+                    {
+                        new { type = "system", subtype = "init", session_id = "cli-f34", model = "sonnet", apiKeySource = "none" },
+                        new { type = "stream_event", @event = new { type = "message_start", message = new { id = "m1", model = "sonnet" } } },
+                        new { type = "stream_event", @event = new { type = "content_block_start", index = 0, content_block = new { type = "text", text = "" } } },
+                        new { type = "stream_event", @event = new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = "Token: ks_live_reg_" } } },
+                        new { type = "stream_event", @event = new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = "partA_" } } },
+                        new { type = "stream_event", @event = new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = "partB_998877 and " + p1 } } },
+                        new { type = "stream_event", @event = new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = p2 } } },
+                        new { type = "stream_event", @event = new { type = "content_block_delta", index = 0, delta = new { type = "text_delta", text = p3 } } },
+                    },
+                },
+            },
+        });
+
+        var deltas = new List<string>();
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(env.Ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = env.Ctx.Cookie;
+                o.Headers["Origin"] = env.Ctx.F.Origin;
+            })
+            .Build();
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            foreach (var e in batch)
+            {
+                if (e.GetProperty("type").GetString() == SessionEventTypes.Event)
+                {
+                    var payload = e.GetProperty("payload");
+                    if (payload.GetProperty("type").GetString() == "delta")
+                    {
+                        lock (deltas)
+                        {
+                            deltas.Add(payload.GetProperty("data").GetProperty("text").GetString()!);
+                        }
+                    }
+                }
+            }
+        });
+        await hub.StartAsync();
+        await hub.InvokeAsync("SubscribeTicket", env.Tickets[0]);
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "leak-test",
+        });
+        var sessionId = started.GetProperty("id").GetString()!;
+
+        // Wait until live partial snapshot reflects the streamed message, then verify it is redacted BEFORE stop.
+        var liveDetail = await WaitSessionAsync(env, sessionId,
+            d => SessionMessages(d, "assistant").Any(m => m.GetProperty("content").GetString()!.Contains("[REDACTED] and [REDACTED]", StringComparison.Ordinal)),
+            "redacted live partial snapshot");
+        var livePartial = SessionMessages(liveDetail, "assistant").Single().GetProperty("content").GetString()!;
+        Assert.DoesNotContain(registered, livePartial, StringComparison.Ordinal);
+        Assert.DoesNotContain(p1 + p2 + p3, livePartial, StringComparison.Ordinal);
+
+        // Interrupt mid-stream (no MessageCompleted ever arrives) -> FinishAsync must flush redacted partial to SQLite.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/stop");
+        await WaitSessionAsync(env, sessionId, d => SessionStatusOf(d) == "cancelled", "cancelled after mid-stream stop");
+        await Task.Delay(200);
+
+        string streamed;
+        lock (deltas)
+        {
+            streamed = string.Concat(deltas);
+        }
+
+        Assert.DoesNotContain(registered, streamed, StringComparison.Ordinal);
+        Assert.DoesNotContain("partB_998877", streamed, StringComparison.Ordinal);
+        Assert.DoesNotContain(p1 + p2 + p3, streamed, StringComparison.Ordinal);
+        Assert.DoesNotContain(p3, streamed, StringComparison.Ordinal);
+        Assert.Contains(SecretRedactor.Mask, streamed, StringComparison.Ordinal);
+
+        // Verify persisted partial message in SQLite is fully redacted too.
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await using var c = await db.OpenReadAsync();
+        var contents = (await c.QueryAsync<string>("SELECT content FROM session_messages WHERE session_id = @id AND role = 'assistant'", new
+        {
+            id = sessionId,
+        })).ToList();
+        Assert.NotEmpty(contents);
+        var persisted = string.Join("\n", contents);
+        Assert.DoesNotContain(registered, persisted, StringComparison.Ordinal);
+        Assert.DoesNotContain("partB_998877", persisted, StringComparison.Ordinal);
+        Assert.DoesNotContain(p1 + p2 + p3, persisted, StringComparison.Ordinal);
+        Assert.Contains("Token: [REDACTED] and [REDACTED]", persisted, StringComparison.Ordinal);
     }
 }
