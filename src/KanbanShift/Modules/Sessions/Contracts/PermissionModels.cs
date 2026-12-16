@@ -1,4 +1,35 @@
+using KanbanShift.Modules.Providers.Contracts;
+
 namespace KanbanShift.Modules.Sessions.Contracts;
+
+public sealed record ProviderApprovalDefaultDto(
+    ProviderKind Provider,
+    ApprovalMode ApprovalMode,
+    IReadOnlyList<ApprovalMode> SupportedModes,
+    long? UpdatedAt);
+
+public sealed record ProjectApprovalModesDto(
+    string ProjectId,
+    bool FullAccessConfirmed,
+    long? FullAccessConfirmedAt,
+    IReadOnlyList<ProviderApprovalDefaultDto> Providers);
+
+public sealed record UpdateApprovalModeRequest(ApprovalMode ApprovalMode, bool ConfirmFullAccess = false);
+
+/// <summary>Public facade for per-project provider default approval levels (D15, owned by Sessions).</summary>
+public interface IApprovalPreferences
+{
+    Task<ProjectApprovalModesDto> ListAsync(string projectId, CancellationToken ct = default);
+
+    Task<ApprovalMode> GetDefaultAsync(string projectId, ProviderKind provider, CancellationToken ct = default);
+
+    Task<bool> IsFullAccessConfirmedAsync(string projectId, CancellationToken ct = default);
+
+    Task<ProjectApprovalModesDto> SetAsync(string projectId, ProviderKind provider, ApprovalMode mode, bool confirmFullAccess = false,
+        CancellationToken ct = default);
+
+    Task ConfirmFullAccessAsync(string projectId, ProviderKind provider, CancellationToken ct = default);
+}
 
 public enum PermissionRuleKind
 {

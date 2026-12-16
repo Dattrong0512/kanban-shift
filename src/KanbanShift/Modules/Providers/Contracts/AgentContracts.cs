@@ -11,6 +11,18 @@ public enum AgentMode
     Review,
 }
 
+/// <summary>
+/// D15 approval level controlling how edits and shell commands are gated for write-capable providers.
+/// Read-only sessions (Ask chat mode, Explain/Plan/Review workflow steps, Gemini CLI) always stay <see cref="ReadOnly"/>.
+/// </summary>
+public enum ApprovalMode
+{
+    Ask,
+    AutoEdits,
+    FullAccess,
+    ReadOnly,
+}
+
 /// <summary>How a message sent during a running turn reaches the agent (plan §8: never faked).</summary>
 public enum SteeringMode
 {
@@ -23,6 +35,15 @@ public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, b
     bool Streaming = true, bool ReadOnly = true, bool StrictMcp = true, string? BlockedReason = null)
 {
     public const string NoHostApproval = "The CLI cannot request host approval before executing tools.";
+
+    public static readonly IReadOnlyList<ApprovalMode> WriteApprovalModes =
+        [ApprovalMode.Ask, ApprovalMode.AutoEdits, ApprovalMode.FullAccess];
+
+    public static readonly IReadOnlyList<ApprovalMode> ReadOnlyApprovalModes =
+        [ApprovalMode.ReadOnly];
+
+    public IReadOnlyList<ApprovalMode> SupportedApprovalModes =>
+        ApprovalRequests ? WriteApprovalModes : ReadOnlyApprovalModes;
 }
 
 /// <summary>Everything needed to spawn one provider process for a session.</summary>
@@ -36,7 +57,8 @@ public sealed record AgentSessionSpec(
     string? OutputJsonSchema,
     Uri? McpEndpoint,
     string? McpToken,
-    string? ResumeCliSessionId);
+    string? ResumeCliSessionId,
+    ApprovalMode ApprovalMode = ApprovalMode.Ask);
 
 public enum AgentEventKind
 {
@@ -110,6 +132,9 @@ public interface IAgentSession : IAsyncDisposable
     Task InterruptAsync(CancellationToken ct = default);
 
     Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default);
+
+    /// <summary>Applies a new approval mode for subsequent turns without restarting the process.</summary>
+    Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default) => Task.CompletedTask;
 }
 
 /// <summary>Starts provider processes; implemented by the Providers module, used by Sessions (M4) and the workflow (M5).</summary>
