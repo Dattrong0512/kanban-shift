@@ -617,4 +617,47 @@ public sealed class CodexReviewSessionSecurityTests
         Assert.True(capturedPid > 0);
         Assert.False(ProcessInfo.IsAlive(capturedPid), $"Suspended child PID {capturedPid} leaked after job assignment failure.");
     }
+
+    // ================================================================ F-19
+
+    [Fact]
+    public async Task F19_process_registry_validates_creation_time_on_pinned_handle_and_rejects_mismatch()
+    {
+        await using var testDb = await TestDb.CreateAsync();
+        var registry = new ProcessRegistry(testDb.Db, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<ProcessRegistry>.Instance);
+
+        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        })!;
+        try
+        {
+            var ticksFromHandle = ProcessInfo.CreationTimeUtcTicks(child.SafeHandle);
+            var ticksFromPid = ProcessInfo.CreationTimeUtcTicks(child.Id);
+            Assert.NotNull(ticksFromHandle);
+            Assert.Equal(ticksFromHandle, ticksFromPid);
+
+            // Register with a mismatched startTicks: RecoverAsync must NOT kill the live process.
+            await registry.RegisterAsync("agent", child.Id, ticksFromHandle.Value - 10_000, "cmd", null, null);
+            var mismatchDecisions = await registry.RecoverAsync();
+            var mismatch = Assert.Single(mismatchDecisions);
+            Assert.Equal("pid-reused-not-killed", mismatch.Decision);
+            Assert.False(child.HasExited);
+
+            // Register with the exact startTicks: RecoverAsync must validate on the pinned handle and kill it cleanly.
+            await registry.RegisterAsync("agent", child.Id, ticksFromHandle.Value, "cmd", null, null);
+            var matchDecisions = await registry.RecoverAsync();
+            var killed = Assert.Single(matchDecisions);
+            Assert.Equal("killed", killed.Decision);
+            Assert.True(child.HasExited);
+        }
+        finally
+        {
+            if (!child.HasExited)
+            {
+                child.Kill(entireProcessTree: true);
+            }
+        }
+    }
 }
