@@ -153,7 +153,7 @@ function SessionApprovalBadge({ session }: { session: Session }) {
   return (
     <Chip tone={meta.tone} icon={meta.icon} title={title} className="text-[12px]">
       {meta.label}
-      {pendingMeta && <span className="text-[11px] text-muted-foreground"> → {pendingMeta.label}</span>}
+      {pendingMeta && <span className="text-[12px] text-muted-foreground"> → {pendingMeta.label}</span>}
     </Chip>
   )
 }
