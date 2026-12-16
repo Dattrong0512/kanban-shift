@@ -24,6 +24,9 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     [
         "git push",
         "git commit",
+        "git merge",
+        "git rebase",
+        "git cherry-pick",
         "git reset --hard",
         "git clean",
         "git switch",
