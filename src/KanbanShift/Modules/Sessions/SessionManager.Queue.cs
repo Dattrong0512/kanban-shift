@@ -158,14 +158,14 @@ internal sealed partial class SessionManager
                 row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval);
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is AgentStartException or ProviderException or OperationCanceledException or IOException
-                                       or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             var (code, message) = ex switch
             {
                 AgentStartException a => (a.Code, a.Message),
                 ProviderException p => (p.Code, p.Message),
                 OperationCanceledException => (live.StopCode ?? "cancelled", "The session was stopped before it started."),
+                TimeoutException => ("start_timeout", "The agent did not respond in time while starting."),
                 _ => ("start_failed", "The agent could not start: " + redactor.Redact(ex.Message)),
             };
             var status = ex is OperationCanceledException ? live.StopStatus ?? SessionStatus.Cancelled : SessionStatus.Failed;

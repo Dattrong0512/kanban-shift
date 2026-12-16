@@ -56,7 +56,9 @@ internal sealed class CodexRpc : IAsyncDisposable
     }
 
     /// <summary>initialize + initialized handshake.</summary>
-    public async Task InitializeAsync(CancellationToken ct)
+    public Task InitializeAsync(CancellationToken ct) => InitializeAsync(TimeSpan.FromSeconds(20), ct);
+
+    public async Task InitializeAsync(TimeSpan timeout, CancellationToken ct)
     {
         await RequestAsync("initialize", new JsonObject
         {
@@ -66,7 +68,7 @@ internal sealed class CodexRpc : IAsyncDisposable
                 ["title"] = "KanbanShift",
                 ["version"] = typeof(CodexRpc).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
             },
-        }, TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        }, timeout, ct).ConfigureAwait(false);
         await NotifyAsync("initialized", null).ConfigureAwait(false);
     }
 
