@@ -44,6 +44,7 @@ internal sealed partial class WorkflowEngine(
     KanbanShift.Modules.Memory.Contracts.IMemory memory,
     ISessions sessions,
     IProviderRegistry providerRegistry,
+    IAgentLauncher agentLauncher,
     IWorkspaceLeases leases,
     VerificationCommands verification,
     ProcessLauncher launcher,
@@ -157,6 +158,31 @@ internal sealed partial class WorkflowEngine(
 
     public async Task<WorkflowDto> StartTicketAsync(string ticketId, StartTicketRequest request, CancellationToken ct = default)
     {
+        var codeCaps = agentLauncher.CapabilitiesOf(request.CodeProvider);
+        if (codeCaps.BlockedReason is { } codeBlocked)
+        {
+            throw new WorkflowException("provider_blocked", codeBlocked);
+        }
+
+        if (!codeCaps.ApprovalRequests || !codeCaps.NativeStructuredOutput)
+        {
+            throw new WorkflowException("provider_blocked", AgentCapabilities.NoHostApproval);
+        }
+
+        if (request.ReviewProvider is { } reviewProvider)
+        {
+            var reviewCaps = agentLauncher.CapabilitiesOf(reviewProvider);
+            if (reviewCaps.BlockedReason is { } reviewBlocked)
+            {
+                throw new WorkflowException("provider_blocked", reviewBlocked);
+            }
+
+            if (!reviewCaps.ReadOnly || !reviewCaps.NativeStructuredOutput)
+            {
+                throw new WorkflowException("provider_blocked", "This CLI does not support verified structured review output.");
+            }
+        }
+
         var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
         var project = await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "The ticket's project no longer exists.");

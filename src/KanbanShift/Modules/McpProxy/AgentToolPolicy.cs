@@ -33,7 +33,7 @@ internal static class AgentToolPolicy
 
     private static readonly AllowedArgument IssueKey = new("issueIdOrKey", """{"type":"string","description":"Issue key, e.g. PROJ-123"}""");
     private static readonly AllowedArgument Fields = new("fields", StringArraySchema);
-    private static readonly AllowedArgument ContentFormat = new("responseContentFormat", """{"type":"string","enum":["markdown","adf"]}""");
+    private static readonly AllowedArgument ContentFormat = new("responseContentFormat", """{"type":"string","enum":["markdown","html"]}""");
 
     public static readonly IReadOnlyList<AllowedTool> Tools =
     [

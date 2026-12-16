@@ -37,7 +37,11 @@ public class AcceptanceCriteriaParserTests
     [Fact]
     public void Vietnamese_and_bold_and_inline_label_headings()
     {
-        Assert.Equal(["Đăng nhập bằng email", "Hiển thị lỗi"], FromDescription("### Tieu chi chap nhan\n- Đăng nhập bằng email\n- Hiển thị lỗi\n"));
+        Assert.Equal(
+            [VietnameseSamples.SignInWithEmail, VietnameseSamples.ShowError],
+            FromDescription(
+                $"### {VietnameseSamples.AcHeadingFolded}\n- {VietnameseSamples.SignInWithEmail}\n- {VietnameseSamples.ShowError}\n",
+                [VietnameseSamples.AcHeading]));
         Assert.Equal(["works offline", "syncs later"], FromDescription("**Acceptance criteria:**\n- works offline\n- syncs later\n**Out of scope**\n- nothing"));
         Assert.Equal(["only admins can export"], FromDescription("Story text\nAC: only admins can export"));
         Assert.Equal(["Given a user When they log in Then they see the board", "Given a guest Then they see sign in"],
@@ -105,7 +109,7 @@ public class AcMatcherTests
     [Fact]
     public void Normalization_ignores_case_spacing_diacritics_and_trailing_punctuation()
     {
-        Assert.Equal(AcMatcher.Hash("Đăng  nhập thành công."), AcMatcher.Hash("dang nhap THANH cong"));
+        Assert.Equal(AcMatcher.Hash(VietnameseSamples.SignInSucceededWithExtraSpace), AcMatcher.Hash(VietnameseSamples.SignInSucceededFoldedMixedCase));
         Assert.NotEqual(AcMatcher.Hash("sign in"), AcMatcher.Hash("sign out"));
     }
 }
@@ -300,13 +304,13 @@ public class TicketLinksAndCommentsTests
     {
         var page = JiraJson.ParseComments(JsonElement.Parse("""
             {"comments":[
-              {"id":"10","author":{"displayName":"An"},"body":"Looks **good**","created":"2026-12-15T09:00+0700"},
-              {"id":11,"author":{"displayName":"Bình"},"body":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"ADF body"}]}]}},
+              {"id":"10","author":{"displayName":"Alice"},"body":"Looks **good**","created":"2026-12-15T09:00+0700"},
+              {"id":11,"author":{"displayName":"Bob"},"body":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"ADF body"}]}]}},
               {"noid":true}],
              "total":5,"isLast":false}
             """), 0);
         Assert.Equal(2, page.Comments.Count);
-        Assert.Equal("An", page.Comments[0].Author);
+        Assert.Equal("Alice", page.Comments[0].Author);
         Assert.Equal("11", page.Comments[1].Id);
         Assert.Equal("ADF body", page.Comments[1].Body);
         Assert.Equal(5, page.Total);
@@ -336,7 +340,7 @@ public class TicketLinksAndCommentsTests
             },
         };
         ctx.Fake.Issues["PROJ-5"] = Issue(new { type = new { outward = "blocks" }, outwardIssue = new { key = "PROJ-6", fields = new { summary = "Pay" } } });
-        ctx.Fake.Comments["PROJ-5"] = [new { id = "1", author = new { displayName = "An" }, body = "First!", created = "2026-12-15T09:00+0700" }];
+        ctx.Fake.Comments["PROJ-5"] = [new { id = "1", author = new { displayName = "Alice" }, body = "First!", created = "2026-12-15T09:00+0700" }];
 
         var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new { issueKeys = new[] { "PROJ-5" } });
         var ticketId = imported[0].GetProperty("ticketId").GetString();
