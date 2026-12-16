@@ -56,6 +56,7 @@ internal sealed partial class SessionManager(
     ApprovalPreferences approvalPreferences,
     WorkspaceLeases leases,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
+    IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     TimeProvider time,
     ILogger<SessionManager> log) : ISessions, IHostedService, IDisposable
 {
@@ -232,6 +233,19 @@ internal sealed partial class SessionManager(
         var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
                      ?? throw new SessionException("not_found", "Ticket not found.");
         var workspace = request.WorkspacePath;
+        if (workspace is null)
+        {
+            foreach (var lookup in workspaceLookups)
+            {
+                var resolved = await lookup.FindWorkspacePathAsync(ticket.Id, ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    workspace = resolved;
+                    break;
+                }
+            }
+        }
+
         if (workspace is null)
         {
             var project = await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false)

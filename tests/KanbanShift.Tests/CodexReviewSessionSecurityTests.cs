@@ -660,4 +660,67 @@ public sealed class CodexReviewSessionSecurityTests
             }
         }
     }
+
+    // ================================================================ F-08
+
+    [Fact]
+    public async Task F08_standalone_ticket_chat_uses_ticket_worktree_instead_of_main_repo()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification",
+            new { name = "check", command = "if not exist login.txt exit /b 1", timeoutSeconds = 30, required = true });
+
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new
+            {
+                match = "Current step: Implement.",
+                structured = new { summary = "Added login.", filesChanged = new[] { "login.txt" } },
+                writeFiles = new Dictionary<string, string> { ["login.txt"] = "ok" },
+            },
+            new { match = "Current step: CodeReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
+
+        var wfStarted = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            reviewProvider = "claudeCode",
+        });
+        var worktreePath = wfStarted.GetProperty("workspacePath").GetString()!;
+        Assert.NotEqual(Path.GetFullPath(env.Repo.Path), Path.GetFullPath(worktreePath), StringComparer.OrdinalIgnoreCase);
+
+        // Wait for workflow to reach Done so the ticket has no active workflow session.
+        var deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            var wf = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow");
+            if (wf.GetProperty("column").GetString() == "done")
+            {
+                break;
+            }
+
+            await Task.Delay(150);
+        }
+
+        // Start a standalone Ask chat session via HTTP (omitting WorkspacePath): must spawn inside the ticket's worktree!
+        var invocationsBefore = env.Claude.Log().Count;
+        var ask = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "Inspect the worktree changes",
+        });
+        var askId = ask.GetProperty("id").GetString()!;
+        await WaitSessionAsync(env, askId, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "standalone ask idle");
+
+        var logs = env.Claude.Log();
+        Assert.True(logs.Count > invocationsBefore);
+        var askCwd = logs[^1]["cwd"]?.GetValue<string>();
+        Assert.Equal(Path.GetFullPath(worktreePath), Path.GetFullPath(askCwd!), StringComparer.OrdinalIgnoreCase);
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{askId}/stop");
+    }
 }
