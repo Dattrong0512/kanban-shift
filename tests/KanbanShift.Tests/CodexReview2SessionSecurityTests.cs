@@ -1,11 +1,15 @@
 using System.Net;
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KanbanShift.Tests;
 
@@ -209,6 +213,85 @@ public sealed class CodexReview2SessionSecurityTests
         var cols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('agent_sessions')")).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("expected_branch", cols);
         Assert.Null(await r.ExecuteScalarAsync<string?>("SELECT expected_branch FROM agent_sessions WHERE id = 's-existing'"));
+    }
+
+    [Fact]
+    public async Task R2_08_Unresponsive_codex_startup_times_out_as_AgentStartException()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        env.Codex.SetState(new
+        {
+            loggedIn = true,
+            hangMethod = "windowsSandbox/readiness",
+        });
+
+        var launcher = env.Ctx.F.App.Services.GetRequiredService<ProcessLauncher>();
+        var codexHome = Path.Combine(env.Repo.Path, ".codex-home-r208");
+        Directory.CreateDirectory(codexHome);
+        var profile = new ResolvedProfile(ProviderKind.Codex, env.Codex.Exe, "p1", ProfileAuthMode.Subscription, null, "gpt-6.2-sol", codexHome);
+        var spec = new AgentSessionSpec("s-r208", env.Repo.Path, AgentMode.Write, profile, "gpt-6.2-sol", null, null, null, null, null, ApprovalMode.Ask);
+
+        var ex = await Assert.ThrowsAsync<AgentStartException>(() =>
+            CodexAgent.StartAsync(launcher, spec, codexHome, NullLogger.Instance, CancellationToken.None, TimeSpan.FromMilliseconds(350)));
+        Assert.Equal("start_timeout", ex.Code);
+    }
+
+    [Fact]
+    public async Task R2_08_SessionManager_startup_timeout_fails_session_and_releases_slot_lease_and_mcp_grant()
+    {
+        string? capturedMcpToken = null;
+        var throwOnce = 1;
+        await using var env = await SessionsTests.SetupAsync(
+            options: new SessionOptions
+            {
+                MaxConcurrent = 1,
+                MaxPerSubscriptionProvider = 1,
+            },
+            tickets: 2,
+            configure: services =>
+            {
+                var existing = services.Last(d => d.ServiceType == typeof(IAgentLauncher));
+                services.Remove(existing);
+                services.AddSingleton<AgentLauncher>();
+                services.AddSingleton<IAgentLauncher>(sp => new TimeoutOnceLauncher(
+                    sp.GetRequiredService<AgentLauncher>(),
+                    () => Interlocked.Exchange(ref throwOnce, 0) == 1,
+                    token => capturedMcpToken = token));
+            });
+
+        var firstId = (await StartSessionAsync(env, "codex", "Trigger startup timeout", mode: "write"))
+            .GetProperty("id").GetString()!;
+        var failed = await WaitSessionAsync(env, firstId, d => SessionStatusOf(d) == "failed", "failed after startup timeout");
+        Assert.Equal("start_timeout", failed.GetProperty("session").GetProperty("statusCode").GetString());
+
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+        Assert.Null(await leases.HolderAsync(env.Repo.Path));
+
+        var tokens = env.Ctx.F.App.Services.GetRequiredService<AgentTokens>();
+        Assert.NotNull(capturedMcpToken);
+        Assert.Null(tokens.Validate(capturedMcpToken));
+
+        var secondId = (await StartSessionAsync(env, "codex", "Run after timeout cleanup", mode: "write", ticket: 1))
+            .GetProperty("id").GetString()!;
+        var second = await WaitSessionAsync(env, secondId, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "second session starts cleanly");
+        Assert.Equal("idle", SessionStatusOf(second));
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{secondId}/stop");
+    }
+
+    private sealed class TimeoutOnceLauncher(IAgentLauncher inner, Func<bool> shouldTimeout, Action<string?> onMcpToken) : IAgentLauncher
+    {
+        public AgentCapabilities CapabilitiesOf(ProviderKind kind) => inner.CapabilitiesOf(kind);
+
+        public Task<IAgentSession> StartAsync(AgentSessionSpec spec, CancellationToken ct = default)
+        {
+            if (shouldTimeout())
+            {
+                onMcpToken(spec.McpToken);
+                throw new TimeoutException("Simulated unresponsive codex app-server startup.");
+            }
+
+            return inner.StartAsync(spec, ct);
+        }
     }
 
     [Theory]
