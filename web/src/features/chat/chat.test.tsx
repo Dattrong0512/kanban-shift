@@ -137,6 +137,32 @@ const claude: ProviderStatus = {
   detectedAt: 1,
 }
 
+const createGeminiReadiness = (overrides: Partial<AdditionalCliReadiness> = {}): AdditionalCliReadiness => ({
+  kind: 'geminiCli',
+  name: 'Gemini CLI',
+  installed: true,
+  version: '0.73.0',
+  verifiedVersion: '0.73.0',
+  versionVerified: true,
+  jsonEvents: true,
+  planMode: true,
+  readyForAsk: true,
+  allowedModes: ['ask'],
+  blockedReason: null,
+  writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+  capabilities: {
+    streaming: true,
+    resume: true,
+    liveSteering: 'none',
+    interrupt: true,
+    readOnly: true,
+    approvalRequests: false,
+    strictMcp: true,
+    nativeStructuredOutput: false,
+  },
+  ...overrides,
+})
+
 describe('ChatPanel', () => {
   it('starts an Ask session with the ready agent on Ctrl+Enter', async () => {
     const bodies: Record<string, unknown> = {}
@@ -673,31 +699,7 @@ describe('ChatPanel', () => {
     let fullAccessConfirmed = false
     let claudeDefault = 'ask'
 
-    const geminiReady: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
-      planMode: true,
-      readyForAsk: true,
-      allowedModes: ['ask'],
-      blockedReason: null,
-      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
-      capabilities: {
-        streaming: true,
-        resume: true,
-        liveSteering: 'none',
-        interrupt: true,
-        readOnly: true,
-        approvalRequests: false,
-        strictMcp: true,
-        nativeStructuredOutput: false,
-      },
-      supportedApprovalModes: ['readOnly'],
-    }
+    const geminiReady = createGeminiReadiness({ supportedApprovalModes: ['readOnly'] })
 
     const approvalPayload = () => ({
       projectId: 'p1',
@@ -899,30 +901,7 @@ describe('ChatPanel', () => {
   })
 
   it('lists ready Gemini CLI as Ask only and displays Write mode blocked reason', async () => {
-    const geminiReady: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
-      planMode: true,
-      readyForAsk: true,
-      allowedModes: ['ask'],
-      blockedReason: null,
-      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
-      capabilities: {
-        streaming: true,
-        resume: true,
-        liveSteering: 'none',
-        interrupt: true,
-        readOnly: true,
-        approvalRequests: false,
-        strictMcp: true,
-        nativeStructuredOutput: false,
-      },
-    }
+    const geminiReady = createGeminiReadiness()
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
@@ -970,14 +949,7 @@ describe('ChatPanel', () => {
       })
     }
 
-    const geminiBlocked: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
+    const geminiBlocked = createGeminiReadiness({
       planMode: false,
       readyForAsk: false,
       allowedModes: [],
@@ -993,31 +965,8 @@ describe('ChatPanel', () => {
         strictMcp: false,
         nativeStructuredOutput: false,
       },
-    }
-    const geminiReady: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
-      planMode: true,
-      readyForAsk: true,
-      allowedModes: ['ask'],
-      blockedReason: null,
-      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
-      capabilities: {
-        streaming: true,
-        resume: true,
-        liveSteering: 'none',
-        interrupt: true,
-        readOnly: true,
-        approvalRequests: false,
-        strictMcp: true,
-        nativeStructuredOutput: false,
-      },
-    }
+    })
+    const geminiReady = createGeminiReadiness()
 
     let currentAdditional: AdditionalCliReadiness[] = [geminiBlocked]
     vi.stubGlobal(
