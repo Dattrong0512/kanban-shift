@@ -1,6 +1,6 @@
 import { api } from './api'
 
-export type JiraConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error'
+export type JiraConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnectRequired' | 'error'
 
 export interface JiraSite {
   cloudId: string

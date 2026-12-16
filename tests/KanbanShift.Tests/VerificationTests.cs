@@ -222,8 +222,11 @@ public sealed class VerificationTests
         // A required command that runs past its timeout is killed and blocks: never a pass, never a loop back to Implement.
         var slow = await AddCommandAsync(env, "slow", "ping -n 30 127.0.0.1 >nul", timeout: 5);
         await ActionAsync(env, "retry");
-        w = await WaitForTestAsync(env, "blocked");
-        Assert.Equal(("testing/blocked", "verificationError"), (State(w), w.GetProperty("reason").GetString()));
+        await WaitForTestAsync(env, "blocked");
+
+        // The test result is saved just before the workflow leaves Testing/running; wait for the state too.
+        w = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("verificationError", w.GetProperty("reason").GetString());
         Assert.Contains("timed out", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.True(w.GetProperty("tests")[0].GetProperty("commands")[0].GetProperty("timedOut").GetBoolean());
 

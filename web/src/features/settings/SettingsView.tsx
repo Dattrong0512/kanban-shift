@@ -1,29 +1,44 @@
-import { Activity, Monitor, Moon, Sun, Wifi, WifiOff, type LucideIcon } from 'lucide-react'
-import { Card, CardHeader, CardTitle, Chip, Disclosure, TabPanel, Tabs, type TabItem } from '../../components'
+import {
+  Activity,
+  Blocks,
+  BookOpen,
+  Bot,
+  CheckCircle2,
+  FolderCog,
+  Plug,
+  ShieldCheck,
+  SlidersHorizontal,
+  type LucideIcon,
+} from 'lucide-react'
+import { Card, CardHeader, CardTitle } from '../../components'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../../lib/realtime'
 import type { Theme } from '../../lib/theme'
+import type { Project } from '../../lib/types'
 import { ProvidersSettings } from '../providers/ProvidersSettings'
+import { DiagnosticsSettings } from './DiagnosticsSettings'
+import { GeneralSettings } from './GeneralSettings'
+import { JiraSettings } from './JiraSettings'
+import { ProjectSettings, type ProjectSubSection } from './ProjectSettings'
 
-export type SettingsTab = 'providers' | 'appearance' | 'diagnostics'
+export type SettingsSection =
+  | 'general'
+  | 'providers'
+  | 'jira'
+  | 'verification'
+  | 'permissions'
+  | 'memory'
+  | 'automation'
+  | 'diagnostics'
 
-const SETTINGS_TABS: readonly [TabItem<'providers'>, TabItem<'appearance'>, TabItem<'diagnostics'>] = [
-  { id: 'providers', label: 'Providers' },
-  { id: 'appearance', label: 'Appearance' },
-  { id: 'diagnostics', label: 'Diagnostics' },
+const PROJECT_SECTIONS: readonly { id: ProjectSubSection; label: string; icon: LucideIcon }[] = [
+  { id: 'verification', label: 'Verification', icon: CheckCircle2 },
+  { id: 'permissions', label: 'Permissions', icon: ShieldCheck },
+  { id: 'memory', label: 'Memory', icon: BookOpen },
+  { id: 'automation', label: 'Automation', icon: Blocks },
 ]
 
-const THEME_OPTIONS: { id: Theme; label: string; description: string; icon: LucideIcon }[] = [
-  { id: 'light', label: 'Light', description: 'Warm paper surfaces (default).', icon: Sun },
-  { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces for low-light work.', icon: Moon },
-  { id: 'system', label: 'System', description: 'Follow your operating system color preference.', icon: Monitor },
-]
-
-const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
-  connected: 'Connected',
-  connecting: 'Connecting…',
-  reconnecting: 'Reconnecting…',
-  disconnected: 'Disconnected',
-  unauthorized: 'Signed out',
+function isProjectSection(section: SettingsSection): section is ProjectSubSection {
+  return section === 'verification' || section === 'permissions' || section === 'memory' || section === 'automation'
 }
 
 interface Props {
@@ -32,131 +47,180 @@ interface Props {
   system: SystemStatus | null
   theme: Theme
   onThemeChange: (theme: Theme) => void
-  tab: SettingsTab
-  onTabChange: (tab: SettingsTab) => void
+  projects?: Project[]
+  currentProject?: Project | null
+  onSelectProject?: (id: string) => void
+  onAddProject?: () => void
+  onRemoveProject?: (id: string) => Promise<void>
+  section: SettingsSection
+  onSectionChange: (section: SettingsSection) => void
+  focusProjectsToken?: number
 }
 
 /**
- * Workspace Settings view (plan §17.2): Providers, Appearance (Light/Dark/System), and Diagnostics telemetry.
+ * Unified 2-column Settings view (plan §17.2, UI redesign §3):
+ * Left menu: General · Providers · Jira · Project (Verification, Permissions, Memory, Automation) · Diagnostics.
+ * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings.
  */
-export function SettingsView({ realtime = null, connection, system, theme, onThemeChange, tab, onTabChange }: Props) {
+export function SettingsView({
+  realtime = null,
+  connection,
+  system,
+  theme,
+  onThemeChange,
+  projects = [],
+  currentProject = null,
+  onSelectProject,
+  onAddProject,
+  onRemoveProject,
+  section,
+  onSectionChange,
+  focusProjectsToken = 0,
+}: Props) {
+  const projectActive = isProjectSection(section)
+
+  const navItemClass = (active: boolean) =>
+    `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-[14px] transition-colors duration-150 ease-out ${
+      active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+    }`
+
+  const subItemClass = (active: boolean) =>
+    `flex h-8 w-full cursor-pointer items-center gap-2 rounded-pill pl-8 pr-3 text-left text-[13px] transition-colors duration-150 ease-out ${
+      active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+    }`
+
   return (
     <div className="flex h-full flex-col overflow-auto">
-      <div className="flex max-w-4xl flex-col gap-5 p-6">
-        <header className="flex flex-col gap-3">
+      <div className="mx-auto flex w-full max-w-[1000px] flex-1 flex-col gap-6 p-6">
+        <header className="flex flex-col gap-1">
           <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>
-          <Tabs label="Settings sections" idPrefix="settings" items={SETTINGS_TABS} value={tab} onChange={onTabChange} />
+          <p className="text-[14px] text-muted-foreground">Configure workspace appearance, projects, AI providers, Jira, and runtime diagnostics.</p>
         </header>
 
-        <TabPanel idPrefix="settings" tabId="providers" active={tab === 'providers'}>
-          <ProvidersSettings realtime={realtime} embedded />
-        </TabPanel>
+        <div className="flex flex-col gap-6 md:flex-row md:items-start">
+          <nav aria-label="Settings sections" className="w-full shrink-0 md:sticky md:top-0 md:w-[216px]">
+            <ul className="flex flex-col gap-1">
+              <li>
+                <button
+                  type="button"
+                  aria-current={section === 'general' ? 'location' : undefined}
+                  onClick={() => onSectionChange('general')}
+                  className={navItemClass(section === 'general')}
+                >
+                  <SlidersHorizontal aria-hidden="true" className={`size-4 shrink-0 ${section === 'general' ? 'text-primary' : ''}`} />
+                  <span>General</span>
+                </button>
+              </li>
 
-        <TabPanel idPrefix="settings" tabId="appearance" active={tab === 'appearance'}>
-          <AppearanceSection theme={theme} onThemeChange={onThemeChange} />
-        </TabPanel>
+              <li>
+                <button
+                  type="button"
+                  aria-current={section === 'providers' ? 'location' : undefined}
+                  onClick={() => onSectionChange('providers')}
+                  className={navItemClass(section === 'providers')}
+                >
+                  <Bot aria-hidden="true" className={`size-4 shrink-0 ${section === 'providers' ? 'text-primary' : ''}`} />
+                  <span>Providers</span>
+                </button>
+              </li>
 
-        <TabPanel idPrefix="settings" tabId="diagnostics" active={tab === 'diagnostics'}>
-          <DiagnosticsSection connection={connection} system={system} />
-        </TabPanel>
-      </div>
-    </div>
-  )
-}
+              <li>
+                <button
+                  type="button"
+                  aria-current={section === 'jira' ? 'location' : undefined}
+                  onClick={() => onSectionChange('jira')}
+                  className={navItemClass(section === 'jira')}
+                >
+                  <Plug aria-hidden="true" className={`size-4 shrink-0 ${section === 'jira' ? 'text-primary' : ''}`} />
+                  <span>Jira</span>
+                </button>
+              </li>
 
-function AppearanceSection({ theme, onThemeChange }: { theme: Theme; onThemeChange: (theme: Theme) => void }) {
-  return (
-    <Card as="section" aria-label="Appearance" padding="none">
-      <CardHeader>
-        <CardTitle serif>Appearance</CardTitle>
-      </CardHeader>
-      <div className="flex flex-col gap-3 p-4">
-        <p className="text-[14px] text-muted-foreground">Choose how KanbanShift adapts to your workspace lighting.</p>
-        <div role="radiogroup" aria-label="Theme" className="grid gap-3 sm:grid-cols-3">
-          {THEME_OPTIONS.map((option) => {
-            const selected = theme === option.id
-            const Icon = option.icon
+              <li>
+                <button
+                  type="button"
+                  aria-current={projectActive ? 'true' : undefined}
+                  onClick={() => {
+                    if (!projectActive) {
+                      onSectionChange('verification')
+                    }
+                  }}
+                  className={navItemClass(projectActive)}
+                >
+                  <FolderCog aria-hidden="true" className={`size-4 shrink-0 ${projectActive ? 'text-primary' : ''}`} />
+                  <span>Project</span>
+                </button>
+                <ul aria-label="Project settings" className="mt-1 flex flex-col gap-0.5">
+                  {PROJECT_SECTIONS.map(({ id, label, icon: Icon }) => {
+                    const active = section === id
 
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => onThemeChange(option.id)}
-                className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-card border p-4 text-left transition-[border-color,background-color,box-shadow] duration-150 ease-out ${
-                  selected
-                    ? 'border-primary bg-card shadow-card inset-shadow-[2px_0_0_var(--primary)]'
-                    : 'border-border bg-surface hover:bg-muted/60'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-foreground">
-                  <Icon aria-hidden="true" className={`size-4 ${selected ? 'text-primary' : 'text-muted-foreground'}`} />
-                  {option.label}
-                </span>
-                <span className="text-[13px] text-muted-foreground">{option.description}</span>
-              </button>
-            )
-          })}
+                    return (
+                      <li key={id}>
+                        <button
+                          type="button"
+                          aria-current={active ? 'location' : undefined}
+                          onClick={() => onSectionChange(id)}
+                          className={subItemClass(active)}
+                        >
+                          <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${active ? 'text-primary' : ''}`} />
+                          <span>{label}</span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </li>
+
+              <li>
+                <button
+                  type="button"
+                  aria-current={section === 'diagnostics' ? 'location' : undefined}
+                  onClick={() => onSectionChange('diagnostics')}
+                  className={navItemClass(section === 'diagnostics')}
+                >
+                  <Activity aria-hidden="true" className={`size-4 shrink-0 ${section === 'diagnostics' ? 'text-primary' : ''}`} />
+                  <span>Diagnostics</span>
+                </button>
+              </li>
+            </ul>
+          </nav>
+
+          <div className="min-w-0 max-w-[720px] flex-1">
+            {section === 'general' && (
+              <GeneralSettings
+                theme={theme}
+                onThemeChange={onThemeChange}
+                projects={projects}
+                currentProjectId={currentProject?.id ?? null}
+                onSelectProject={onSelectProject}
+                onAddProject={onAddProject}
+                onRemoveProject={onRemoveProject}
+                focusProjectsToken={focusProjectsToken}
+              />
+            )}
+
+            {section === 'providers' && (
+              <Card as="section" aria-label="AI providers" padding="none">
+                <CardHeader>
+                  <div className="flex flex-col gap-0.5">
+                    <CardTitle serif>Providers</CardTitle>
+                    <p className="text-[13px] text-muted-foreground">Use your locally installed agent CLIs with subscription sign-in or an API key.</p>
+                  </div>
+                </CardHeader>
+                <div className="p-4">
+                  <ProvidersSettings realtime={realtime} embedded />
+                </div>
+              </Card>
+            )}
+
+            {section === 'jira' && <JiraSettings project={currentProject} realtime={realtime} />}
+
+            {isProjectSection(section) && <ProjectSettings project={currentProject} section={section} onAddProject={onAddProject} />}
+
+            {section === 'diagnostics' && <DiagnosticsSettings connection={connection} system={system} />}
+          </div>
         </div>
       </div>
-    </Card>
-  )
-}
-
-function DiagnosticsSection({ connection, system }: { connection: ConnectionStatus; system: SystemStatus | null }) {
-  const connected = connection === 'connected'
-
-  return (
-    <div className="flex flex-col gap-4">
-      <Card as="section" aria-label="Diagnostics" padding="none">
-        <CardHeader>
-          <span className="inline-flex items-center gap-2">
-            <Activity aria-hidden="true" className="size-4 text-muted-foreground" />
-            <CardTitle serif>Diagnostics</CardTitle>
-          </span>
-          <Chip tone={connected ? 'success' : 'warning'} icon={connected ? Wifi : WifiOff}>
-            {CONNECTION_LABELS[connection]}
-          </Chip>
-        </CardHeader>
-        <div className="flex flex-col gap-4 p-4">
-          {system ? (
-            <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-card border border-border bg-surface p-3">
-                <dt className="text-[13px] font-semibold text-muted-foreground">Memory</dt>
-                <dd className="mt-1 font-mono text-[15px] text-foreground">RAM {system.workingSetMb.toFixed(0)} MB</dd>
-              </div>
-              <div className="rounded-card border border-border bg-surface p-3">
-                <dt className="text-[13px] font-semibold text-muted-foreground">Active agents</dt>
-                <dd className="mt-1 font-mono text-[15px] text-foreground">Agents: {system.activeAgents}</dd>
-              </div>
-              <div className="rounded-card border border-border bg-surface p-3">
-                <dt className="text-[13px] font-semibold text-muted-foreground">Session queue</dt>
-                <dd className="mt-1 font-mono text-[15px] text-foreground">Queue: {system.queueLength}</dd>
-              </div>
-              <div className="rounded-card border border-border bg-surface p-3">
-                <dt className="text-[13px] font-semibold text-muted-foreground">Version</dt>
-                <dd className="mt-1 font-mono text-[15px] text-foreground">v{system.version}</dd>
-              </div>
-            </dl>
-          ) : (
-            <p className="text-[14px] text-muted-foreground">Waiting for runtime telemetry from the local server…</p>
-          )}
-        </div>
-      </Card>
-
-      <Disclosure title="Runtime details" summary={system ? 'Heartbeat every 5s' : undefined}>
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[13px]">
-          <dt className="font-semibold text-muted-foreground">Realtime status</dt>
-          <dd className="text-foreground">{CONNECTION_LABELS[connection]}</dd>
-          <dt className="font-semibold text-muted-foreground">Started</dt>
-          <dd className="font-mono text-foreground">
-            {system && system.startedAt > 0 ? new Date(system.startedAt).toLocaleString() : 'Unavailable'}
-          </dd>
-          <dt className="font-semibold text-muted-foreground">Heartbeat</dt>
-          <dd className="text-muted-foreground">Updated every 5 seconds over the loopback SignalR channel.</dd>
-        </dl>
-      </Disclosure>
     </div>
   )
 }

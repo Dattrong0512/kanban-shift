@@ -52,11 +52,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
     }
 
-    /// <summary>Cancels the sessions of step runs that were just stopped (their rows are already closed by the command).</summary>
-    private async Task EndStepSessionsAsync(string ticketId)
+    /// <summary>
+    /// Cancels the sessions of step runs that were just stopped (their rows are already closed by the command).
+    /// When <paramref name="endNonStepSessions"/> is true, also ends any active non-step chat session on the ticket
+    /// so the new workflow step can acquire the single-session-per-ticket slot (D17).
+    /// </summary>
+    private async Task EndStepSessionsAsync(string ticketId, bool endNonStepSessions = false)
     {
         CancelVerification(ticketId);
         List<string> ids;
+        HashSet<string> runningStepIds;
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
             ids = [.. await c.QueryAsync<string>(new CommandDefinition(
@@ -65,11 +70,44 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 {
                     ticketId,
                 })).ConfigureAwait(false)];
+            runningStepIds = endNonStepSessions
+                ? [.. await c.QueryAsync<string>(new CommandDefinition(
+                    "SELECT session_id FROM step_runs WHERE ticket_id = @ticketId AND session_id IS NOT NULL AND status = 'running'",
+                    new
+                    {
+                        ticketId,
+                    })).ConfigureAwait(false)]
+                : [];
         }
 
+        var handled = new HashSet<string>(StringComparer.Ordinal);
         foreach (var id in ids)
         {
+            handled.Add(id);
             await EndSessionQuietlyAsync(id, SessionStatus.Cancelled, "workflow_stopped").ConfigureAwait(false);
+        }
+
+        if (!endNonStepSessions)
+        {
+            return;
+        }
+
+        var ticketSessions = await sessions.ListForTicketAsync(ticketId).ConfigureAwait(false);
+        foreach (var s in ticketSessions)
+        {
+            if (handled.Contains(s.Id) || runningStepIds.Contains(s.Id))
+            {
+                continue;
+            }
+
+            if (s.Status == SessionStatus.Idle)
+            {
+                await EndSessionQuietlyAsync(s.Id, SessionStatus.Completed, "workflow_started").ConfigureAwait(false);
+            }
+            else if (s.Status is SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval)
+            {
+                await EndSessionQuietlyAsync(s.Id, SessionStatus.Cancelled, "workflow_stopped").ConfigureAwait(false);
+            }
         }
     }
 
@@ -141,8 +179,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
-        // A stopped step's session may still be shutting down (Cancel then Retry): end it first, one session per ticket (D17).
-        await EndStepSessionsAsync(ticketId).ConfigureAwait(false);
+        // A stopped step's session or an idle/active Ask chat session may still hold the ticket slot (D17): end it first.
+        await EndStepSessionsAsync(ticketId, endNonStepSessions: true).ConfigureAwait(false);
         var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
         if (ticket is null || row.Workspace_Path is null || KindOf(row.Code_Provider) is not { } codeProvider)
         {
@@ -469,7 +507,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             var queueCode = p.TryGetProperty("code", out var qc) ? qc.GetString() : null;
             if ((status == "queued" && SessionWaiting(queueCode) is not null) || status is "starting" or "running")
             {
-                var waitingRun = await FindRunAsync(sessionId, wait: status == "queued", ct).ConfigureAwait(false);
+                var waitingRun = await FindRunAsync(sessionId, envelope.TicketId, wait: status == "queued", ct).ConfigureAwait(false);
                 if (waitingRun is { Status: "running" } && envelope.At >= waitingRun.Started_At)
                 {
                     var reason = status == "queued" ? SessionWaiting(queueCode) : null;
@@ -481,7 +519,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
             if (status is "failed" or "cancelled" or "interrupted" or "completed")
             {
-                var run = await FindRunAsync(sessionId, wait: false, ct).ConfigureAwait(false);
+                var run = await FindRunAsync(sessionId, envelope.TicketId, wait: false, ct).ConfigureAwait(false);
 
                 // A resumed session (D24) ended its earlier run before this one started: that end is not about this run.
                 if (run is { Status: "running" } && envelope.At > run.Started_At)
@@ -497,7 +535,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
-        var stepRun = await FindRunAsync(sessionId, wait: true, ct).ConfigureAwait(false);
+        var stepRun = await FindRunAsync(sessionId, envelope.TicketId, wait: true, ct).ConfigureAwait(false);
         if (stepRun is not { Status: "running" })
         {
             return;
@@ -592,14 +630,20 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
     }
 
-    /// <summary>The step-run row may be written a moment after the session started; wait briefly for it.</summary>
-    private async Task<StepRow?> FindRunAsync(string sessionId, bool wait, CancellationToken ct)
+    /// <summary>
+    /// Finds the step run linked to <paramref name="sessionId"/>. Only waits when <paramref name="ticketId"/> has an
+    /// unlinked running step run (<c>session_id IS NULL</c>), so standalone Ask chat sessions return immediately without
+    /// stalling the serial outbox dispatcher.
+    /// </summary>
+    private async Task<StepRow?> FindRunAsync(string sessionId, string? ticketId, bool wait, CancellationToken ct)
     {
         for (var i = 0; i < (wait ? 30 : 1); i++)
         {
+            var pendingLink = false;
             await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
             {
-                var run = await c.QueryFirstOrDefaultAsync<StepRow>(new CommandDefinition($"SELECT {StepColumns} FROM step_runs WHERE session_id = @sessionId ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                var run = await c.QueryFirstOrDefaultAsync<StepRow>(new CommandDefinition(
+                    $"SELECT {StepColumns} FROM step_runs WHERE session_id = @sessionId ORDER BY started_at DESC, rowid DESC LIMIT 1",
                     new
                     {
                         sessionId,
@@ -608,12 +652,24 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 {
                     return run;
                 }
+
+                if (wait && ticketId is not null)
+                {
+                    pendingLink = await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+                        "SELECT EXISTS(SELECT 1 FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' AND session_id IS NULL)",
+                        new
+                        {
+                            ticketId,
+                        }, cancellationToken: ct)).ConfigureAwait(false);
+                }
             }
 
-            if (wait)
+            if (!pendingLink)
             {
-                await Task.Delay(100, ct).ConfigureAwait(false);
+                return null;
             }
+
+            await Task.Delay(100, ct).ConfigureAwait(false);
         }
 
         return null;

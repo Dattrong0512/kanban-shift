@@ -24,7 +24,15 @@ import { Button } from '../../components/Button'
 import { Chip, type ChipTone } from '../../components/Chip'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { ApiError } from '../../lib/api'
-import { listProviders, openProviderLogin, type ProviderKind, type ProviderQuota, type ProviderStatus } from '../../lib/providers'
+import {
+  listAdditionalProviders,
+  listProviders,
+  openProviderLogin,
+  type AdditionalCliReadiness,
+  type ProviderKind,
+  type ProviderQuota,
+  type ProviderStatus,
+} from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   interruptSession,
@@ -64,6 +72,8 @@ const FAILED_STATUS: Record<string, { icon: LucideIcon; label: string; tone: Chi
 const PROVIDER_NAME: Record<ProviderKind, string> = {
   claudeCode: 'Claude Code',
   codex: 'Codex',
+  geminiCli: 'Gemini CLI',
+  openCode: 'OpenCode',
 }
 
 const SESSION_MODE: Record<AgentMode, string> = {
@@ -140,6 +150,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
   const [mode, setMode] = useState<ChatMode>('ask')
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
+  const [additional, setAdditional] = useState<AdditionalCliReadiness[]>([])
   const [provider, setProvider] = useState<ProviderKind | ''>('')
   const [text, setText] = useState('')
   const [proposal, setProposal] = useState<string | null>(null)
@@ -155,16 +166,24 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
 
   const loadProviders = useCallback(() => {
     const seq = ++providerLoadSeq.current
-    listProviders()
-      .then((list) => {
+    Promise.all([
+      listProviders().catch(() => [] as ProviderStatus[]),
+      listAdditionalProviders().catch(() => [] as AdditionalCliReadiness[]),
+    ])
+      .then(([list, extra]) => {
         if (seq !== providerLoadSeq.current) {
           return
         }
 
         const primary = Array.isArray(list) ? list : []
+        const extraList = Array.isArray(extra) ? extra.filter((a) => typeof a?.kind === 'string') : []
         setProviders(primary)
-        const readyKinds = new Set<ProviderKind>(primary.filter(usable).map((p) => p.kind))
-        const firstReady = primary.find(usable)?.kind ?? ''
+        setAdditional(extraList)
+        const readyKinds = new Set<ProviderKind>([
+          ...primary.filter(usable).map((p) => p.kind),
+          ...extraList.filter((a) => a.readyForAsk).map((a) => a.kind),
+        ])
+        const firstReady = primary.find(usable)?.kind ?? extraList.find((a) => a.readyForAsk)?.kind ?? ''
         setProvider((current) => (current && readyKinds.has(current) ? current : firstReady))
       })
       .catch(() => {
@@ -173,6 +192,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
         }
 
         setProviders([])
+        setAdditional([])
       })
   }, [])
 
@@ -394,10 +414,13 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }
 
   const usableProviders = (providers ?? []).filter(usable)
-  const selectableAskAgents: Array<{ kind: ProviderKind; label: string }> = usableProviders.map((p) => ({
-    kind: p.kind,
-    label: p.displayName,
-  }))
+  const readyAdditional = additional.filter((a) => a.readyForAsk)
+  const blockedAdditional = additional.filter((a) => !a.readyForAsk && a.installed && a.blockedReason)
+  const selectedAdditional = readyAdditional.find((a) => a.kind === provider) ?? null
+  const selectableAskAgents: Array<{ kind: ProviderKind; label: string }> = [
+    ...usableProviders.map((p) => ({ kind: p.kind, label: p.displayName })),
+    ...readyAdditional.map((a) => ({ kind: a.kind, label: `${a.name} (Ask only)` })),
+  ]
   // D5: use whichever quota report is fresher — the latest streamed event or the provider record updated via ProviderChanged.
   const liveQuota = chat?.detail.events.findLast((e) => e.type === 'quota')?.data.quota as ProviderQuota | undefined
   const savedQuota = session ? (providers?.find((p) => p.kind === session.provider)?.quota ?? null) : null
@@ -665,7 +688,11 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
       </div>
 
       {proposal !== null && (
-        <section role="alertdialog" aria-label="Confirm code change" className="mx-3 mb-2 flex flex-col gap-2.5 rounded-[16px] border border-border bg-card p-3.5 shadow-card">
+        <section
+          role="alertdialog"
+          aria-label="Confirm code change"
+          className="mx-3 mb-2 flex flex-col gap-2.5 rounded-[16px] border border-border bg-card p-3.5 shadow-card"
+        >
           <label className="flex flex-col gap-1.5 text-[13px] font-medium text-foreground">
             <span>Review the request before starting a new implementation revision.</span>
             <textarea
@@ -800,6 +827,24 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             </div>
           </div>
         </div>
+
+        {!active && !rework && selectedAdditional && (
+          <p className="flex items-center gap-1.5 px-1 text-[12px] text-foreground">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+            <span>Write mode — Blocked: {selectedAdditional.writeBlockedReason ?? 'The CLI cannot request host approval before executing tools.'}</span>
+          </p>
+        )}
+
+        {!active &&
+          !rework &&
+          blockedAdditional.map((a) => (
+            <p key={a.kind} className="flex items-center gap-1.5 px-1 text-[12px] text-foreground">
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+              <span>
+                {a.name} — Blocked: {a.blockedReason}
+              </span>
+            </p>
+          ))}
 
         <p className="px-1 text-[12px] text-muted-foreground">
           {primaryHint ?? (inWorkflow ? 'Ctrl+Enter to send · Alt+M mode' : 'Ctrl+Enter to send')}
