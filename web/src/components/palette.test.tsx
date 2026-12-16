@@ -29,4 +29,33 @@ describe('CommandPalette', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
     expect(board).not.toHaveBeenCalled()
   })
+
+  it('resets query and active index when closed and reopened, and renders Esc at 12px', () => {
+    const commands = [
+      { id: 'a', label: 'Go to Board', run: vi.fn() },
+      { id: 'b', label: 'PROJ-7 Sign in', hint: 'Ticket', run: vi.fn() },
+      { id: 'c', label: 'PROJ-8 Sign out', hint: 'Ticket', run: vi.fn() },
+    ]
+    const { rerender } = render(<CommandPalette open commands={commands} onClose={vi.fn()} />)
+
+    const esc = screen.getByText('Esc')
+    expect(esc.tagName).toBe('KBD')
+    expect(esc).toHaveClass('text-[12px]')
+    expect(esc).not.toHaveClass('text-[11px]')
+
+    const input = screen.getByRole('combobox', { name: /command or ticket key/ })
+    fireEvent.change(input, { target: { value: 'PROJ-8' } })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(input).toHaveValue('PROJ-8')
+
+    rerender(<CommandPalette open={false} commands={commands} onClose={vi.fn()} />)
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+
+    rerender(<CommandPalette open commands={commands} onClose={vi.fn()} />)
+    const reopenedInput = screen.getByRole('combobox', { name: /command or ticket key/ })
+    expect(reopenedInput).toHaveValue('')
+    const options = screen.getAllByRole('option')
+    expect(options).toHaveLength(3)
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+  })
 })

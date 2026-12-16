@@ -46,7 +46,7 @@ import { applyTheme, loadTheme, type Theme } from '../lib/theme'
 
 export const PANEL = { min: 320, max: 760, initial: 440 } as const
 
-type View = 'board' | 'tickets' | 'projects' | 'settings' | 'memory' | 'automation'
+export type View = 'board' | 'tickets' | 'projects' | 'settings' | 'memory' | 'automation'
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: 'Board', icon: KanbanSquare },
   { id: 'tickets', label: 'Jira tickets', icon: Ticket },
@@ -59,6 +59,7 @@ const NAV: { id: View; label: string; icon: LucideIcon }[] = [
 interface Props {
   connection: ConnectionStatus
   system: SystemStatus | null
+  initialView?: View
   projects?: Project[]
   currentProject?: Project | null
   onSelectProject?: (id: string) => void
@@ -76,6 +77,7 @@ function isTyping(target: EventTarget | null) {
 export function AppShell({
   connection,
   system,
+  initialView = 'board',
   projects = [],
   currentProject = null,
   onSelectProject,
@@ -84,7 +86,7 @@ export function AppShell({
   onLogout,
   realtime = null,
 }: Props) {
-  const [view, setView] = useState<View>('board')
+  const [view, setView] = useState<View>(initialView)
   const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)

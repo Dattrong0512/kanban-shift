@@ -187,7 +187,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime }: Props) {
           )}
           <WorkflowResults workflow={workflow} busy={busy} onMark={(reviewId, findingId, resolved) => void run(() => markFinding(ticketId, reviewId, findingId, resolved))} />
           {workflow.workspacePath && (
-            <DeliveryPanel ticketId={ticketId} refreshKey={`${workflow.revision}:${workflow.column}:${workflow.substate}`} />
+            <DeliveryPanel ticketId={ticketId} realtime={realtime} refreshKey={`${workflow.revision}:${workflow.column}:${workflow.substate}`} />
           )}
         </>
       )}

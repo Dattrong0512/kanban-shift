@@ -170,7 +170,7 @@ export function PermissionSettings({ projectId }: { projectId: string }) {
           <Plus aria-hidden="true" className="size-3.5" /> Add rule
         </button>
       </form>
-      <p className="mt-1 text-[11px] text-muted-foreground">A trailing * matches any command that starts with the text before it.</p>
+      <p className="mt-1 text-[12px] text-muted-foreground">A trailing * matches any command that starts with the text before it.</p>
 
       {error && (
         <p role="alert" className="mt-2 flex items-center gap-1 text-[12px] text-danger">
