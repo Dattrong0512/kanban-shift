@@ -55,7 +55,12 @@ public sealed class ManagedProcess : IAsyncDisposable
         }
         if (Spec.NewProcessGroup)
         {
-            Kernel32.GenerateConsoleCtrlEvent(Kernel32.CTRL_BREAK_EVENT, (uint)Process.Id);
+            if (!Kernel32.GenerateConsoleCtrlEvent(Kernel32.CTRL_BREAK_EVENT, (uint)Process.Id))
+            {
+                // No shared console (e.g. console-less launcher): skip waiting for an undelivered CTRL_BREAK and terminate the job directly.
+                await KillAsync().ConfigureAwait(false);
+                return;
+            }
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -125,7 +130,9 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
         {
             WorkingDirectory = spec.WorkingDirectory,
             UseShellExecute = false,
-            CreateNoWindow = true,
+            // Share the parent console when a new process group needs CTRL_BREAK and a console exists;
+            // otherwise hide the window so console-less launches never flash a console (PoC-Process F3).
+            CreateNoWindow = !(spec.NewProcessGroup && Kernel32.GetConsoleWindow() != 0),
             RedirectStandardInput = spec.RedirectStdin,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
