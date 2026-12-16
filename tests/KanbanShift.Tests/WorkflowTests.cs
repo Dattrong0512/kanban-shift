@@ -144,6 +144,53 @@ public sealed class WorkflowTests
     }
 
     [Fact]
+    public async Task Rerun_steps_resume_their_session_with_only_the_changed_brief()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Plan to review v2", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: PlanReview.", structured = Review("changes_requested", ("AC-1", "met"), ("AC-2", "not_met")) },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+
+        await StartAsync(env);
+        var w = await WaitAsync(env, "testing/blocked");
+        var runs = w.GetProperty("steps").EnumerateArray().Reverse()
+            .Select(s => (Step: s.GetProperty("step").GetString(), Session: s.GetProperty("sessionId").GetString()))
+            .ToList();
+        Assert.Equal(["explain", "plan", "planReview", "plan", "planReview", "implement"], runs.Select(r => r.Step));
+
+        // The second Plan and Plan Review runs continue the first runs' sessions instead of starting new ones.
+        Assert.Equal(runs[1].Session, runs[3].Session);
+        Assert.Equal(runs[2].Session, runs[4].Session);
+        Assert.Equal(4, runs.Select(r => r.Session).Distinct().Count());
+        Assert.Equal(2, env.Claude.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--resume")));
+
+        // The resumed Plan session receives only what changed: the review findings, not the ticket again.
+        var detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{runs[1].Session}");
+        var user = detail.GetProperty("messages").EnumerateArray().Where(m => m.GetProperty("role").GetString() == "user")
+            .Select(m => m.GetProperty("content").GetString()!)
+            .ToList();
+        Assert.Equal(2, user.Count);
+        Assert.StartsWith("KanbanShift update", user[1], StringComparison.Ordinal);
+        Assert.Contains("<<<UNTRUSTED review-findings", user[1], StringComparison.Ordinal);
+        Assert.Contains("Wrong password path missing", user[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("As a user I want to sign in", user[1], StringComparison.Ordinal);
+
+        // The resumed review receives the new plan version only.
+        detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{runs[2].Session}");
+        var reviewDelta = detail.GetProperty("messages").EnumerateArray().Where(m => m.GetProperty("role").GetString() == "user")
+            .Select(m => m.GetProperty("content").GetString()!)
+            .Last();
+        Assert.Contains("Plan to review v2", reviewDelta, StringComparison.Ordinal);
+        Assert.DoesNotContain("acceptance-criteria", reviewDelta, StringComparison.Ordinal);
+
+        var sessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        Assert.All(sessions.EnumerateArray(), s => Assert.Equal("completed", s.GetProperty("status").GetString()));
+    }
+
+    [Fact]
     public async Task Missing_ac_are_proposed_confirmed_and_a_rejected_plan_loops_back_with_the_findings()
     {
         await using var env = await SessionsTests.SetupAsync();
