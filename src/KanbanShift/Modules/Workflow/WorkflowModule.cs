@@ -1,6 +1,7 @@
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -27,12 +28,15 @@ public sealed class WorkflowModule : IAppModule
         services.AddSingleton<WorkflowEngine>();
         services.AddSingleton<IWorkflow>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<WorkflowEngine>());
+        services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<WorkflowEngine>());
         services.AddSingleton<TicketWatcher>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<TicketWatcher>());
+        services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddHostedService(sp => sp.GetRequiredService<TicketWatcher>());
         services.AddSingleton<ManualChangeWatcher>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<ManualChangeWatcher>());
+        services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<ManualChangeWatcher>());
         services.AddHostedService(sp => sp.GetRequiredService<ManualChangeWatcher>());
     }
 

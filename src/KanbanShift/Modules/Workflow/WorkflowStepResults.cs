@@ -17,10 +17,21 @@ internal sealed partial class WorkflowEngine
 {
     // ================================================================ session results (outbox)
 
-    public bool CanHandle(string eventType) => eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed or TicketEvents.VersionCreated;
+    public bool CanHandle(string eventType) =>
+        eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed or TicketEvents.VersionCreated or TicketEvents.Removed;
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
+        if (envelope.Type == TicketEvents.Removed)
+        {
+            if (envelope.TicketId is { } removedTicketId)
+            {
+                await RetireTicketAsync(removedTicketId, repoLockHeld: false, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
         if (envelope.Type == TicketEvents.VersionCreated)
         {
             await OnTicketVersionAsync(envelope, ct).ConfigureAwait(false);
