@@ -613,6 +613,27 @@ public sealed class CodexReview2SessionSecurityTests
         }
     }
 
+    [Fact]
+    public async Task R2_39_Failed_and_disconnected_jira_api_tokens_are_not_retained_in_redactor()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var redactor = env.Ctx.F.App.Services.GetRequiredService<SecretRedactor>();
+
+        // 1. Disconnecting the existing API-token connection removes its token from the redactor.
+        Assert.Equal("[REDACTED]", redactor.Redact(FakeAtlassianMcp.Token));
+        await env.Ctx.JsonAsync(HttpMethod.Delete, "/api/jira/connection", expected: HttpStatusCode.NoContent);
+        Assert.Equal(FakeAtlassianMcp.Token, redactor.Redact(FakeAtlassianMcp.Token));
+
+        // 2. A failed API-token connect must unregister both temporary connect and gateway scopes.
+        const string badToken = "wrong-ephemeral-jira-token-r2-39";
+        await env.Ctx.JsonAsync(HttpMethod.Post, "/api/jira/connection/api-token", new
+        {
+            email = FakeAtlassianMcp.Email,
+            token = badToken,
+        }, HttpStatusCode.FailedDependency);
+        Assert.Equal(badToken, redactor.Redact(badToken));
+    }
+
     [Theory]
     [InlineData("git status")]
     [InlineData("git --no-pager diff --stat")]
