@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CheckCircle2, FileDown, Pencil, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Markdown } from '../../components/Markdown'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import { exportPlan, type Plan } from '../../lib/workflow'
 
 interface Props {
@@ -46,7 +46,7 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
       setExported(r.path)
       setConfirmExport(false)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not export the plan.')
+      setError(apiErrorMessage(e, 'Could not export the plan.'))
     }
   }
 

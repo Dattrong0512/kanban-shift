@@ -13,9 +13,9 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS } from '../../components'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../../lib/projects'
-import { listProviders, type ProviderStatus } from '../../lib/providers'
+import { isProviderReady, listProviders, type ProviderStatus } from '../../lib/providers'
 import type { CheckState, EnvironmentCheck, OnboardingState, Project } from '../../lib/types'
 
 const STATE: Record<CheckState, { icon: LucideIcon; tone: string }> = {
@@ -33,10 +33,6 @@ interface Props {
   /** Injected in tests. */
   load?: () => Promise<OnboardingState>
   loadProviders?: () => Promise<ProviderStatus[]>
-}
-
-function isProviderReady(p: ProviderStatus): boolean {
-  return p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
 }
 
 function summarizeProviders(
@@ -180,7 +176,7 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
       setPath('')
       setState((s) => (s ? { ...s, pendingProject: null, projectCount: s.projectCount + 1 } : s))
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not add the project.')
+      setError(apiErrorMessage(e, 'Could not add the project.'))
     } finally {
       setBusy(null)
     }

@@ -12,7 +12,7 @@ import {
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Markdown } from '../../components/Markdown'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicketComments, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { WorkflowAc } from '../../lib/workflow'
@@ -248,8 +248,8 @@ function Comments({ ticketId, count, realtime }: { ticketId: string; count: numb
       setComments((await getTicketComments(ticketId)).comments)
     } catch (e) {
       setError({
-        message: e instanceof ApiError ? e.message : 'Could not load comments.',
-        reauthRequired: e instanceof ApiError && e.code === 'reauth_required',
+        message: apiErrorMessage(e, 'Could not load comments.'),
+        reauthRequired: isReauthError(e),
       })
     } finally {
       setBusy(false)

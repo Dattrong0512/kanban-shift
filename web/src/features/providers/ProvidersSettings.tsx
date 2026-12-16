@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { FullAccessConfirmDialog } from '../../components/FullAccessConfirmDialog'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import {
   APPROVAL_MODES,
   defaultApprovalModeFor,
@@ -46,10 +46,6 @@ const AUTH: Record<AuthState, { icon: LucideIcon; label: string; tone: string }>
 const EVENTS = ['ProviderChanged'] as const
 const APPROVAL_EVENTS = ['ApprovalModesChanged'] as const
 
-function message(e: unknown, fallback: string) {
-  return e instanceof ApiError ? e.message : fallback
-}
-
 /** Settings → Providers (M4a): detection, login state, executable override, profiles and per-project approval defaults. */
 export function ProvidersSettings({
   realtime = null,
@@ -71,7 +67,7 @@ export function ProvidersSettings({
   const load = useCallback(() => {
     listProviders()
       .then(setProviders)
-      .catch((e: unknown) => setFailure(message(e, 'Could not load providers.')))
+      .catch((e: unknown) => setFailure(apiErrorMessage(e, 'Could not load providers.')))
   }, [])
 
   const loadApprovals = useCallback(() => {
@@ -117,7 +113,7 @@ export function ProvidersSettings({
       const updated = await setProjectApprovalMode(projectId, kind, nextMode, confirmFullAccess)
       setApprovals(updated)
     } catch (e) {
-      setFailure(message(e, 'Could not update the default approval level.'))
+      setFailure(apiErrorMessage(e, 'Could not update the default approval level.'))
     } finally {
       setSavingApproval(null)
     }
@@ -228,7 +224,7 @@ function ProviderCard({
     try {
       await action()
     } catch (e) {
-      setFailure(message(e, 'The request failed.'))
+      setFailure(apiErrorMessage(e, 'The request failed.'))
     } finally {
       setBusy(null)
     }
@@ -625,7 +621,7 @@ function AdditionalCliCard({
     try {
       onUpdated(await setAdditionalProviderPath(entry.kind, path))
     } catch (err) {
-      setError(message(err, 'Could not update the executable path.'))
+      setError(apiErrorMessage(err, 'Could not update the executable path.'))
     } finally {
       setSaving(false)
     }

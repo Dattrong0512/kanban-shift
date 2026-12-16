@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { getSession, listTicketSessions, replaySession, type Session, type SessionEvent } from '../../lib/sessions'
 import { applyEvent, fromDetail, type ChatState } from './chatState'
@@ -55,7 +55,7 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
       })
       .catch((e: unknown) => {
         if (mine === generation.current) {
-          setError(e instanceof ApiError ? e.message : 'Could not load the conversation.')
+          setError(apiErrorMessage(e, 'Could not load the conversation.'))
           setLoading(false)
         }
       })

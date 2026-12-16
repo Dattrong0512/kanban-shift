@@ -4,7 +4,7 @@ import { Button } from '../../components/Button'
 import { Chip } from '../../components/Chip'
 import { Disclosure } from '../../components/Disclosure'
 import { Tabs, type TabItem } from '../../components/Tabs'
-import { api, ApiError } from '../../lib/api'
+import { api, apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {
@@ -136,7 +136,7 @@ export function TicketPanel({
         setTicket(t)
         setLoadError(null)
       })
-      .catch((e: unknown) => setLoadError(e instanceof ApiError ? e.message : 'Could not load the ticket.'))
+      .catch((e: unknown) => setLoadError(apiErrorMessage(e, 'Could not load the ticket.')))
   }, [ticketId])
 
   const loadWorkflow = useCallback(() => {
@@ -255,7 +255,7 @@ export function TicketPanel({
       return true
     } catch (e) {
       setActionAlert({
-        message: e instanceof ApiError ? e.message : 'The action failed.',
+        message: apiErrorMessage(e, 'The action failed.'),
         reauthRequired: false,
       })
       return false
@@ -276,8 +276,8 @@ export function TicketPanel({
       loadWorkflow()
     } catch (e) {
       setActionAlert({
-        message: e instanceof ApiError ? e.message : 'Refresh failed.',
-        reauthRequired: e instanceof ApiError && e.code === 'reauth_required',
+        message: apiErrorMessage(e, 'Refresh failed.'),
+        reauthRequired: isReauthError(e),
       })
     } finally {
       setBusy(false)
@@ -297,7 +297,7 @@ export function TicketPanel({
       onRemoved?.()
     } catch (e) {
       setActionAlert({
-        message: e instanceof ApiError ? e.message : 'Could not remove the ticket.',
+        message: apiErrorMessage(e, 'Could not remove the ticket.'),
         reauthRequired: false,
       })
       setBusy(false)
@@ -328,7 +328,7 @@ export function TicketPanel({
       loadWorkflow()
     } catch (e) {
       setActionAlert({
-        message: e instanceof ApiError ? e.message : 'Could not remove the worktree.',
+        message: apiErrorMessage(e, 'Could not remove the worktree.'),
         reauthRequired: false,
       })
     } finally {
@@ -371,7 +371,7 @@ export function TicketPanel({
       setNotice(`Pushed ${result.delivery.branch ?? ''}`.trim())
     } catch (e) {
       setActionAlert({
-        message: e instanceof ApiError ? e.message : 'The push did not go through.',
+        message: apiErrorMessage(e, 'The push did not go through.'),
         reauthRequired: false,
       })
     } finally {

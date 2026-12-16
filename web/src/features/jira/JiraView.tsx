@@ -15,7 +15,7 @@ import {
   Unplug,
   XCircle,
 } from 'lucide-react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage, isReauthError } from '../../lib/api'
 import {
   cancelJiraConnect,
   connectJiraApiToken,
@@ -47,10 +47,6 @@ const primaryButton =
   'inline-flex h-8 items-center justify-center gap-1.5 rounded-card bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50'
 const secondaryButton = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-card border border-border px-3 font-semibold disabled:opacity-50'
 
-function message(e: unknown, fallback: string) {
-  return e instanceof ApiError ? e.message : fallback
-}
-
 export function useJiraConnection(rt: Realtime | null) {
   const [connection, setConnection] = useState<JiraConnection | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -61,7 +57,7 @@ export function useJiraConnection(rt: Realtime | null) {
         setConnection(c)
         setError(null)
       })
-      .catch((e: unknown) => setError(message(e, 'Could not read the Jira connection.')))
+      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not read the Jira connection.')))
   }, [])
 
   useEffect(() => {
@@ -167,7 +163,7 @@ function ConnectionCard({ connection, onChange }: { connection: JiraConnection |
         onChange(next)
       }
     } catch (e) {
-      setFailure(message(e, 'The Jira request failed.'))
+      setFailure(apiErrorMessage(e, 'The Jira request failed.'))
     } finally {
       setBusy(null)
     }
@@ -389,7 +385,7 @@ function SettingsCard({
       setSource(saved.acSource)
       setNotice('Saved.')
     } catch (err) {
-      setFailure(message(err, 'Could not save the Jira settings.'))
+      setFailure(apiErrorMessage(err, 'Could not save the Jira settings.'))
     } finally {
       setBusy(false)
     }
@@ -401,11 +397,11 @@ function SettingsCard({
     try {
       setFields(await listIssueFields(sample.trim().toUpperCase()))
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'reauth_required') {
+      if (isReauthError(err)) {
         onReauthRequired()
       }
 
-      setFailure(message(err, 'Could not read that issue.'))
+      setFailure(apiErrorMessage(err, 'Could not read that issue.'))
     }
   }
 
@@ -543,11 +539,11 @@ function SearchCard({
         setResults(null)
       }
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'reauth_required') {
+      if (isReauthError(e)) {
         onReauthRequired()
       }
 
-      setFailure(message(e, 'The search failed.'))
+      setFailure(apiErrorMessage(e, 'The search failed.'))
     } finally {
       setBusy(null)
     }
@@ -562,11 +558,11 @@ function SearchCard({
       setResults(r)
       setSelected(new Set())
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'reauth_required') {
+      if (isReauthError(e)) {
         onReauthRequired()
       }
 
-      setFailure(message(e, 'The import failed.'))
+      setFailure(apiErrorMessage(e, 'The import failed.'))
     } finally {
       setBusy(null)
     }
