@@ -15,5 +15,8 @@
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
+    <!-- PoC-only (tools/poc/PoC.Embedding; not shipped in kanban-shift.exe) -->
+    <PackageVersion Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageVersion Include="Microsoft.ML.Tokenizers" Version="3.0.0" />
   </ItemGroup>
 </Project>

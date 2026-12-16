@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>poc-embedding</AssemblyName>
+    <RootNamespace>PoC.Embedding</RootNamespace>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <!-- PoC only: not shipped in kanban-shift.exe. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" />
+    <PackageReference Include="Microsoft.ML.Tokenizers" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\src\KanbanShift\Infrastructure\Text\VietFold.cs" Link="Shared\VietFold.cs" />
+    <Compile Include="..\..\..\src\KanbanShift\Modules\Memory\PotionModel.cs" Link="Shared\PotionModel.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="data\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

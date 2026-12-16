@@ -1,6 +1,10 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Workflow;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
@@ -652,5 +656,182 @@ public sealed class WorkflowTests
         Assert.Contains("Lock after 5 tries", w.GetProperty("plan").GetProperty("markdown").GetString(), StringComparison.Ordinal);
         Assert.Equal(2, w.GetProperty("plan").GetProperty("acMapping").GetArrayLength());
         Assert.Equal(2, w.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"));
+    }
+
+    [Fact]
+    public async Task Change_code_ends_an_idle_ask_session_instead_of_blocking_with_ticket_busy()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "if not exist login.txt exit /b 1",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new
+            {
+                match = "Current step: Implement.",
+                structured = new { summary = "Added login.", filesChanged = new[] { "login.txt" } },
+                writeFiles = new Dictionary<string, string> { ["login.txt"] = "v1" },
+            },
+            new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "How should we handle rate limits?", text = "Add a login rate limiter." });
+
+        await StartAsync(env);
+        var done = await WaitAsync(env, "done/idle");
+        Assert.Equal(1, done.GetProperty("revision").GetInt32());
+
+        // Start a non-step Ask session on the Done ticket and wait until it settles to Idle.
+        var ask = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "How should we handle rate limits?",
+        });
+        var askId = ask.GetProperty("id").GetString()!;
+        var deadline = DateTime.UtcNow + WaitLimit;
+        JsonElement askDetail = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            askDetail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{askId}");
+            if (askDetail.GetProperty("session").GetProperty("status").GetString() == "idle")
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.Equal("idle", askDetail.GetProperty("session").GetProperty("status").GetString());
+
+        // Apply as code change (changeCode) must close the idle Ask session and run revision 2 to Done, not block with ticketBusy.
+        var rework = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
+        {
+            text = "Add a login rate limiter.",
+        });
+        Assert.Equal("implement/running", State(rework));
+        Assert.Equal(2, rework.GetProperty("revision").GetInt32());
+
+        var finished = await WaitAsync(env, "done/idle");
+        Assert.Equal(2, finished.GetProperty("revision").GetInt32());
+
+        var closedAsk = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{askId}");
+        Assert.Equal("completed", closedAsk.GetProperty("session").GetProperty("status").GetString());
+        Assert.Equal("workflow_started", closedAsk.GetProperty("session").GetProperty("statusCode").GetString());
+    }
+
+    [Fact]
+    public async Task Standalone_ask_turns_do_not_stall_the_outbox_dispatcher()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Turn 1", text = "Answer 1" },
+            new { match = "Turn 2", text = "Answer 2" },
+            new { match = "Turn 3", text = "Answer 3" },
+            new { match = "Current step: Explain.", structured = new { summary = "Login.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Added login.", filesChanged = Array.Empty<string>() } });
+
+        // Direct handler check: multiple standalone Ask session events must return without polling 3s each.
+        var workflowHandler = env.Ctx.F.App.Services.GetServices<IEventHandler>().OfType<WorkflowEngine>().Single();
+        var directWatch = Stopwatch.StartNew();
+        for (var i = 0; i < 4; i++)
+        {
+            await workflowHandler.HandleAsync(EventEnvelope.Create(SessionEventTypes.Changed, new
+            {
+                sessionId = $"ask-direct-{i}",
+                status = "queued",
+                code = SessionQueueCodes.ConcurrencyLimit,
+            }, env.ProjectId, env.Tickets[0], $"ask-direct-{i}"), default);
+            await workflowHandler.HandleAsync(EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
+            {
+                sessionId = $"ask-direct-{i}",
+                status = "completed",
+                isError = false,
+            }, env.ProjectId, env.Tickets[0], $"ask-direct-{i}"), default);
+        }
+
+        directWatch.Stop();
+        Assert.True(directWatch.Elapsed < TimeSpan.FromMilliseconds(500),
+            $"Standalone Ask events stalled WorkflowEngine.HandleAsync for {directWatch.Elapsed.TotalMilliseconds:F0} ms.");
+
+        // End-to-end outbox check: 3 real Ask turns must not delay a subsequent SignalR outbox event.
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(env.Ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = env.Ctx.Cookie;
+                o.Headers["Origin"] = env.Ctx.F.Origin;
+            })
+            .Build();
+        var probeReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            if (batch.Any(e => e.GetProperty("type").GetString() == "OutboxProbe"))
+            {
+                probeReceived.TrySetResult(true);
+            }
+        });
+        await hub.StartAsync();
+
+        var ask = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "Turn 1",
+        });
+        var askId = ask.GetProperty("id").GetString()!;
+
+        async Task WaitAskIdleAsync(int expectedMessages)
+        {
+            var deadline = DateTime.UtcNow + WaitLimit;
+            while (DateTime.UtcNow < deadline)
+            {
+                var d = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{askId}");
+                if (d.GetProperty("session").GetProperty("status").GetString() == "idle"
+                    && d.GetProperty("messages").GetArrayLength() >= expectedMessages)
+                {
+                    return;
+                }
+
+                await Task.Delay(50);
+            }
+
+            throw new TimeoutException($"Ask session did not settle with {expectedMessages} messages.");
+        }
+
+        await WaitAskIdleAsync(2);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{askId}/messages", new
+        {
+            text = "Turn 2",
+            delivery = "queue",
+        });
+        await WaitAskIdleAsync(4);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{askId}/messages", new
+        {
+            text = "Turn 3",
+            delivery = "queue",
+        });
+        await WaitAskIdleAsync(6);
+
+        var outboxWatch = Stopwatch.StartNew();
+        await env.Ctx.F.App.Services.GetRequiredService<EventStore>().PublishAsync(EventEnvelope.Create("OutboxProbe", new
+        {
+            ok = true,
+        }));
+        Assert.True(await probeReceived.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        outboxWatch.Stop();
+        Assert.True(outboxWatch.Elapsed < TimeSpan.FromSeconds(2),
+            $"OutboxProbe arrived after {outboxWatch.Elapsed.TotalMilliseconds:F0} ms, indicating head-of-line outbox stall.");
+
+        // Workflow steps must still link and complete normally afterward.
+        await StartAsync(env);
+        var w = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("noVerificationCommands", w.GetProperty("reason").GetString());
     }
 }

@@ -13,7 +13,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react'
-import { AnsiText } from '../../components/AnsiText'
+import { AnsiText, stripAnsi } from '../../components/AnsiText'
 import { Chip } from '../../components/Chip'
 import { Markdown } from '../../components/Markdown'
 import { isActive, type ApprovalChoice, type SessionDetail } from '../../lib/sessions'
@@ -89,7 +89,7 @@ export function ChatTimeline({ detail, busy, onDecide, onApply }: Props) {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onApply(m.content)}
+                  onClick={() => onApply(stripAnsi(m.content))}
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 self-start rounded-pill border border-border bg-card px-3 text-[13px] font-medium text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Code2 aria-hidden="true" className="size-3.5 shrink-0 text-primary" />

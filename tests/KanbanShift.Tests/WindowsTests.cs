@@ -14,8 +14,8 @@ public class CredentialStoreTests
         var store = new CredentialStore("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            store.Write("api-key", "p1", "sk-test-đăng-nhập-🔑");
-            Assert.Equal("sk-test-đăng-nhập-🔑", store.Read("api-key", "p1"));
+            store.Write("api-key", "p1", "sk-test-unicode-key-🔑");
+            Assert.Equal("sk-test-unicode-key-🔑", store.Read("api-key", "p1"));
             store.Write("api-key", "p1", "rotated");
             Assert.Equal("rotated", store.Read("api-key", "p1"));
         }
@@ -31,7 +31,7 @@ public class CredentialStoreTests
     public void Large_secrets_are_split_into_parts_and_cleaned_up()
     {
         var store = new CredentialStore("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
-        var big = string.Concat(Enumerable.Repeat("tokên-🔑-", 900));
+        var big = string.Concat(Enumerable.Repeat("token-🔑-", 900));
         try
         {
             store.Write("oauth", "c1", big);
@@ -136,5 +136,30 @@ public class ProcessTests
         Assert.True(orphan.WaitForExit(5000));
         Assert.True(ProcessInfo.IsAlive(self));
         Assert.Empty(await registry.RecoverAsync()); // nothing left marked running
+    }
+
+    [Fact]
+    public async Task Stop_with_new_process_group_terminates_tree_cleanly()
+    {
+        var (t, _, launcher) = await SetupAsync();
+        await using var _ = t;
+        await using var p = await launcher.StartAsync(new ProcessSpec(Cmd, ["/c", "ping -n 60 127.0.0.1 > nul"], Path.GetTempPath(), "test", NewProcessGroup: true));
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        int[] tree;
+        while ((tree = p.Job.ProcessIds()).Length < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.True(tree.Length >= 2, "expected cmd + ping in the session job");
+
+        await p.StopAsync(TimeSpan.FromSeconds(5));
+        Assert.All(tree, pid => Assert.False(ProcessInfo.IsAlive(pid)));
+        await using var r = await t.Db.OpenReadAsync();
+        var status = await Dapper.SqlMapper.ExecuteScalarAsync<string>(r, "SELECT status FROM processes WHERE id=@id", new
+        {
+            id = p.RegistryId
+        });
+        Assert.NotEqual("running", status);
     }
 }

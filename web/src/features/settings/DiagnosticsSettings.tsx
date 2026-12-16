@@ -1,0 +1,77 @@
+import { Activity, Wifi, WifiOff } from 'lucide-react'
+import { Card, CardHeader, CardTitle, Chip, Disclosure } from '../../components'
+import type { ConnectionStatus, SystemStatus } from '../../lib/realtime'
+
+const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
+  connected: 'Connected',
+  connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
+  disconnected: 'Disconnected',
+  unauthorized: 'Signed out',
+}
+
+interface Props {
+  connection: ConnectionStatus
+  system: SystemStatus | null
+}
+
+/** Settings -> Diagnostics: runtime telemetry moved out of the removed bottom status bar (D3, plan §17.2). */
+export function DiagnosticsSettings({ connection, system }: Props) {
+  const connected = connection === 'connected'
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Card as="section" aria-label="Diagnostics" padding="none">
+        <CardHeader>
+          <div className="flex flex-col gap-0.5">
+            <span className="inline-flex items-center gap-2">
+              <Activity aria-hidden="true" className="size-4 text-muted-foreground" />
+              <CardTitle serif>Diagnostics</CardTitle>
+            </span>
+            <p className="text-[13px] text-muted-foreground">Live local server telemetry, active agent sessions, and queue depth.</p>
+          </div>
+          <Chip tone={connected ? 'success' : 'warning'} icon={connected ? Wifi : WifiOff}>
+            {CONNECTION_LABELS[connection]}
+          </Chip>
+        </CardHeader>
+        <div className="flex flex-col gap-4 p-4">
+          {system ? (
+            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-card border border-border bg-surface p-3">
+                <dt className="text-[13px] font-semibold text-muted-foreground">Memory</dt>
+                <dd className="mt-1 font-mono text-[15px] text-foreground">RAM {system.workingSetMb.toFixed(0)} MB</dd>
+              </div>
+              <div className="rounded-card border border-border bg-surface p-3">
+                <dt className="text-[13px] font-semibold text-muted-foreground">Active agents</dt>
+                <dd className="mt-1 font-mono text-[15px] text-foreground">Agents: {system.activeAgents}</dd>
+              </div>
+              <div className="rounded-card border border-border bg-surface p-3">
+                <dt className="text-[13px] font-semibold text-muted-foreground">Session queue</dt>
+                <dd className="mt-1 font-mono text-[15px] text-foreground">Queue: {system.queueLength}</dd>
+              </div>
+              <div className="rounded-card border border-border bg-surface p-3">
+                <dt className="text-[13px] font-semibold text-muted-foreground">Version</dt>
+                <dd className="mt-1 font-mono text-[15px] text-foreground">v{system.version}</dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="text-[14px] text-muted-foreground">Waiting for runtime telemetry from the local server…</p>
+          )}
+        </div>
+      </Card>
+
+      <Disclosure title="Runtime details" summary={system ? 'Heartbeat every 5s' : undefined}>
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[13px]">
+          <dt className="font-semibold text-muted-foreground">Realtime status</dt>
+          <dd className="text-foreground">{CONNECTION_LABELS[connection]}</dd>
+          <dt className="font-semibold text-muted-foreground">Started</dt>
+          <dd className="font-mono text-foreground">
+            {system && system.startedAt > 0 ? new Date(system.startedAt).toLocaleString() : 'Unavailable'}
+          </dd>
+          <dt className="font-semibold text-muted-foreground">Heartbeat</dt>
+          <dd className="text-muted-foreground">Updated every 5 seconds over the loopback SignalR channel.</dd>
+        </dl>
+      </Disclosure>
+    </div>
+  )
+}

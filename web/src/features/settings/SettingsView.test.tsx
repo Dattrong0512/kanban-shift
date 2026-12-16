@@ -1,25 +1,38 @@
 import { useState } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Theme } from '../../lib/theme'
-import { SettingsView, type SettingsTab } from './SettingsView'
+import type { Project } from '../../lib/types'
+import { SettingsView, type SettingsSection } from './SettingsView'
 
 const sampleSystem = { version: '0.1.0', startedAt: 1_765_700_000_000, workingSetMb: 74.2, activeAgents: 1, queueLength: 3 }
 
+const sampleProjects: Project[] = [
+  { id: 'p1', name: 'shop-api', repoPath: 'C:\\src\\shop-api', currentBranch: 'main', inSyncedFolder: false, createdAt: 1, lastOpenedAt: 2 },
+  { id: 'p2', name: 'docs-site', repoPath: 'C:\\Users\\dev\\OneDrive\\docs-site', currentBranch: 'docs', inSyncedFolder: true, createdAt: 1, lastOpenedAt: 1 },
+]
+
+afterEach(() => vi.unstubAllGlobals())
+
 describe('SettingsView', () => {
-  it('renders Diagnostics telemetry and expandable Runtime details', () => {
+  it('renders 2-column navigation and Diagnostics telemetry with expandable Runtime details', () => {
     render(
       <SettingsView
         connection="connected"
         system={sampleSystem}
         theme="light"
         onThemeChange={vi.fn()}
-        tab="diagnostics"
-        onTabChange={vi.fn()}
+        section="diagnostics"
+        onSectionChange={vi.fn()}
       />,
     )
 
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveClass('font-serif', 'font-medium')
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' })
+    for (const label of ['General', 'Providers', 'Jira', 'Project', 'Verification', 'Permissions', 'Memory', 'Automation', 'Diagnostics']) {
+      expect(within(nav).getByRole('button', { name: label })).toBeInTheDocument()
+    }
+
     expect(screen.getByText('RAM 74 MB')).toBeInTheDocument()
     expect(screen.getByText('Agents: 1')).toBeInTheDocument()
     expect(screen.getByText('Queue: 3')).toBeInTheDocument()
@@ -40,8 +53,8 @@ describe('SettingsView', () => {
         system={null}
         theme="light"
         onThemeChange={vi.fn()}
-        tab="diagnostics"
-        onTabChange={vi.fn()}
+        section="diagnostics"
+        onSectionChange={vi.fn()}
       />,
     )
 
@@ -49,11 +62,13 @@ describe('SettingsView', () => {
     expect(screen.getByText(/Waiting for runtime telemetry/)).toBeInTheDocument()
   })
 
-  it('lets users switch between Light, Dark, and System themes in Appearance', () => {
+  it('lets users switch themes and manage projects in General', async () => {
     const onThemeChange = vi.fn()
+    const onSelectProject = vi.fn()
+    const onRemoveProject = vi.fn(() => Promise.resolve())
 
     function Harness() {
-      const [tab, setTab] = useState<SettingsTab>('appearance')
+      const [section, setSection] = useState<SettingsSection>('general')
       const [theme, setTheme] = useState<Theme>('light')
       return (
         <SettingsView
@@ -64,13 +79,21 @@ describe('SettingsView', () => {
             setTheme(next)
             onThemeChange(next)
           }}
-          tab={tab}
-          onTabChange={setTab}
+          projects={sampleProjects}
+          currentProject={sampleProjects[0]}
+          onSelectProject={onSelectProject}
+          onAddProject={vi.fn()}
+          onRemoveProject={onRemoveProject}
+          section={section}
+          onSectionChange={setSection}
         />
       )
     }
 
     render(<Harness />)
+
+    expect(screen.getByRole('heading', { name: 'Appearance' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('heading', { name: 'Projects' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
 
     expect(screen.getByRole('radio', { name: /Light/ })).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(screen.getByRole('radio', { name: /Dark/ }))
@@ -80,5 +103,153 @@ describe('SettingsView', () => {
     fireEvent.click(screen.getByRole('radio', { name: /System/ }))
     expect(onThemeChange).toHaveBeenCalledWith('system')
     expect(screen.getByRole('radio', { name: /System/ })).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    expect(onSelectProject).toHaveBeenCalledWith('p2')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove docs-site' }))
+    expect(screen.getByText(/Files stay on disk/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(onRemoveProject).toHaveBeenCalledWith('p2'))
+  })
+
+  it('shows a calm empty state in Project sections when no project is selected', () => {
+    const onAddProject = vi.fn()
+    render(
+      <SettingsView
+        connection="connected"
+        system={sampleSystem}
+        theme="light"
+        onThemeChange={vi.fn()}
+        projects={[]}
+        currentProject={null}
+        onAddProject={onAddProject}
+        section="verification"
+        onSectionChange={vi.fn()}
+      />,
+    )
+
+    const heading = screen.getByRole('heading', { name: 'No project selected' })
+    expect(heading).toHaveClass('font-serif', 'text-[24px]', 'font-medium')
+    fireEvent.click(screen.getByRole('button', { name: /Add project/ }))
+    expect(onAddProject).toHaveBeenCalledOnce()
+  })
+
+  it('notes local Ollama or LM Studio for multilingual E5 in Settings -> Memory search settings', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/embeddings')) {
+          return Promise.resolve(Response.json({ provider: 'openai', endpoint: 'http://127.0.0.1:11434/v1/embeddings', model: 'multilingual-e5' }))
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(
+      <SettingsView
+        connection="connected"
+        system={sampleSystem}
+        theme="light"
+        onThemeChange={vi.fn()}
+        projects={sampleProjects}
+        currentProject={sampleProjects[0]}
+        section="memory"
+        onSectionChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Memory' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(await screen.findByText(/Ollama or LM Studio/i)).toBeInTheDocument()
+    expect(screen.getByText(/multilingual E5/i)).toBeInTheDocument()
+  })
+
+  it('renders Jira connection, Verification, Permissions, and Automation cards cleanly inside Settings', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/jira/connection')) {
+          return Promise.resolve(
+            Response.json({
+              status: 'connected',
+              authKind: 'oauth',
+              accountEmail: 'dev@example.com',
+              cloudId: 'c1',
+              siteUrl: 'https://acme.atlassian.net',
+              sites: [{ cloudId: 'c1', name: 'acme', url: 'https://acme.atlassian.net' }],
+              authorizeUrl: null,
+              error: null,
+              lastTestedAt: null,
+            }),
+          )
+        }
+
+        if (url.includes('/projects/p1/jira')) {
+          return Promise.resolve(Response.json({ jiraProjectKey: 'PROJ', acSource: { kind: 'heading', headings: ['AC'] } }))
+        }
+
+        if (url.includes('/verification')) {
+          return Promise.resolve(
+            Response.json({
+              commands: [{ id: 'v1', name: 'Unit tests', command: 'npm test', cwd: null, timeoutSeconds: 600, required: true, status: 'approved' }],
+            }),
+          )
+        }
+
+        if (url.includes('/permission-rules')) {
+          return Promise.resolve(
+            Response.json({
+              builtIn: { alwaysDenied: ['git push'], alwaysAllowed: ['read-only'] },
+              rules: [{ id: 'r1', projectId: 'p1', ticketId: null, kind: 'command', pattern: 'npm test', decision: 'allow', source: 'user', createdAt: 1 }],
+            }),
+          )
+        }
+
+        if (url.includes('/automation')) {
+          return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules: [], runs: [] }))
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    function Harness() {
+      const [section, setSection] = useState<SettingsSection>('jira')
+      return (
+        <SettingsView
+          connection="connected"
+          system={sampleSystem}
+          theme="light"
+          onThemeChange={vi.fn()}
+          projects={sampleProjects}
+          currentProject={sampleProjects[0]}
+          section={section}
+          onSectionChange={setSection}
+        />
+      )
+    }
+
+    render(<Harness />)
+
+    expect(screen.getByRole('heading', { name: 'Atlassian connection' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(await screen.findByDisplayValue('PROJ')).toBeInTheDocument()
+
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' })
+    fireEvent.click(within(nav).getByRole('button', { name: 'Verification' }))
+    expect(screen.getByRole('heading', { name: 'Verification' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(await screen.findByText('Unit tests')).toBeInTheDocument()
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Permissions' }))
+    expect(screen.getByRole('heading', { name: 'Permissions' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(await screen.findByText('git push')).toBeInTheDocument()
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Automation' }))
+    expect(screen.getByRole('heading', { name: 'Automation' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(await screen.findByRole('button', { name: 'Save for review' })).toBeInTheDocument()
   })
 })
