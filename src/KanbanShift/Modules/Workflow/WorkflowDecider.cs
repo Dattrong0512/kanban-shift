@@ -119,7 +119,7 @@ internal sealed record Decision(WorkflowState State, IReadOnlyList<WorkflowEffec
 }
 
 /// <summary>Gate data the decider needs but cannot compute (read by the engine inside the command transaction).</summary>
-internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits);
+internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false);
 
 /// <summary>
 /// Plan §7.2: the workflow state machine as a pure function. No I/O: the engine loads the state and context, applies the decision
@@ -140,28 +140,28 @@ internal static class WorkflowDecider
         {
             Column: Column.PlanReview, Substate: Substate.AwaitingUser,
             Reason: "approveImplementation", AutoVersion: not null
-        } => Run(s with { AutoVersion = null }, Column.Implement),
+        } => RequirePlanForImplement(s, ctx) ?? Run(s with { AutoVersion = null }, Column.Implement),
         ReworkCommand { Scope: false } when s.AutoVersion is not null =>
             Decision.Reject(s, "approval_required", "Approve the reviewed plan before implementing."),
         StartCommand => Start(s),
         StepCompletedCommand c => StepCompleted(s, c, ctx),
         ConfirmAcCommand => ConfirmAc(s),
-        RetryCommand => Retry(s),
+        RetryCommand => Retry(s, ctx),
         CancelCommand => Cancel(s),
-        ReworkCommand r => Rework(s, r),
-        DragCommand d => Drag(s, d.Target),
+        ReworkCommand r => Rework(s, r, ctx),
+        DragCommand d => Drag(s, d.Target, ctx),
         RunTestsCommand => RunTests(s),
         ManualChangesCommand => ManualChanges(s),
         TicketChangedCommand t => TicketChanged(s, t.Version),
         ContinueCommand => Continue(s, ctx),
-        ManualRevertCommand => ManualRevert(s),
+        ManualRevertCommand => ManualRevert(s, ctx),
         PlanEditedCommand => PlanEdited(s),
-        AnswerCommand a => Answer(s, a.Note),
+        AnswerCommand a => Answer(s, a.Note, ctx),
         _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
     };
 
     /// <summary>Actions the UI may offer in this state (the decider still re-checks each one).</summary>
-    public static IReadOnlyList<string> AllowedActions(WorkflowState s)
+    public static IReadOnlyList<string> AllowedActions(WorkflowState s, bool hasConfirmedAc = false, bool hasApprovedPlan = false)
     {
         var actions = new List<string>();
         if (s.Column == Column.Backlog)
@@ -202,7 +202,10 @@ internal static class WorkflowDecider
 
         if (s.AutoVersion is null)
         {
-            actions.Add("changeCode");
+            if (hasConfirmedAc && hasApprovedPlan)
+            {
+                actions.Add("changeCode");
+            }
         }
         else if (s.Reason == "approveImplementation")
         {
@@ -263,6 +266,12 @@ internal static class WorkflowDecider
             (Column.Explain, OutcomeKind.Passed or OutcomeKind.NeedsAcConfirmation) =>
                 new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc, o.Detail), []),
             (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview),
+            (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasConfirmedAc =>
+                new Decision(next.To(Column.PlanReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
+                    "Confirmed acceptance criteria are required before implementing."), []),
+            (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasApprovedPlan =>
+                new Decision(next.To(Column.PlanReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
+                    "An approved plan is required before implementing."), []),
             (Column.PlanReview, OutcomeKind.Passed) when s.AutoVersion is not null =>
                 new Decision(next.To(Column.PlanReview, Substate.AwaitingUser, "approveImplementation",
                     "Review the plan for this Jira version before allowing any code changes."), []),
@@ -273,9 +282,21 @@ internal static class WorkflowDecider
                 b => b.PlanReview > ctx.Limits.PlanReview, Column.Plan, o.Detail),
             (Column.Implement, OutcomeKind.Passed) => Run(next, Column.Testing),
             (Column.Testing, OutcomeKind.Passed) => Run(next, Column.CodeReview),
+            (Column.Testing, OutcomeKind.Rejected) when !ctx.HasConfirmedAc || !ctx.HasApprovedPlan =>
+                new Decision(next.To(Column.Testing, Substate.Blocked, WorkflowReasons.StepFailed,
+                    "Confirmed acceptance criteria and an approved plan are required before implementing."), []),
             (Column.Testing, OutcomeKind.Rejected) => Loop(next, ctx, b => b with { Testing = b.Testing + 1, Implementation = b.Implementation + 1 },
                 b => b.Testing > ctx.Limits.Testing || b.Implementation > ctx.Limits.Implementation, Column.Implement, o.Detail),
+            (Column.CodeReview, OutcomeKind.Passed) when !ctx.HasConfirmedAc =>
+                new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
+                    "Confirmed acceptance criteria are required before Done."), []),
+            (Column.CodeReview, OutcomeKind.Passed) when !ctx.HasApprovedPlan =>
+                new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
+                    "An approved plan is required before Done."), []),
             (Column.CodeReview, OutcomeKind.Passed) => new Decision(next.To(Column.Done, Substate.Idle), []),
+            (Column.CodeReview, OutcomeKind.Rejected) when !ctx.HasConfirmedAc || !ctx.HasApprovedPlan =>
+                new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
+                    "Confirmed acceptance criteria and an approved plan are required before implementing."), []),
             (Column.CodeReview, OutcomeKind.Rejected) => Loop(next, ctx,
                 b => b with { CodeReview = b.CodeReview + 1, Implementation = b.Implementation + 1 },
                 b => b.CodeReview > ctx.Limits.CodeReview || b.Implementation > ctx.Limits.Implementation, Column.Implement, o.Detail),
@@ -311,7 +332,7 @@ internal static class WorkflowDecider
         return Run(s, Column.Plan);
     }
 
-    private static Decision Retry(WorkflowState s)
+    private static Decision Retry(WorkflowState s, DecideContext ctx)
     {
         if (s.Column is Column.Backlog or Column.Done || s.Substate is not (Substate.Blocked or Substate.Interrupted))
         {
@@ -321,6 +342,11 @@ internal static class WorkflowDecider
         if (s.Reason == WorkflowReasons.RetryBudgetExhausted)
         {
             return Decision.Reject(s, "budget_exhausted", "The retry limit is reached. Change code or scope to start a new revision.");
+        }
+
+        if (s.Column == Column.Implement && RequirePlanForImplement(s, ctx) is { } rejected)
+        {
+            return rejected;
         }
 
         return Run(s with { InvalidRetries = 0 }, s.Column);
@@ -342,11 +368,16 @@ internal static class WorkflowDecider
         return new Decision(s.To(s.Column, Substate.Interrupted, WorkflowReasons.Cancelled), [new StopStepEffect("cancelled")]);
     }
 
-    private static Decision Rework(WorkflowState s, ReworkCommand r)
+    private static Decision Rework(WorkflowState s, ReworkCommand r, DecideContext ctx)
     {
         if (s.Column == Column.Backlog)
         {
             return Decision.Reject(s, "not_started", "Start the ticket first.");
+        }
+
+        if (!r.Scope && RequirePlanForImplement(s, ctx) is { } rejected)
+        {
+            return rejected;
         }
 
         var target = r.Scope ? Column.Plan : Column.Implement;
@@ -366,7 +397,7 @@ internal static class WorkflowDecider
         return new Decision(next, effects);
     }
 
-    private static Decision Drag(WorkflowState s, Column target)
+    private static Decision Drag(WorkflowState s, Column target, DecideContext ctx)
     {
         // D7: moving to Testing confirms "I finished my manual changes".
         if (target == Column.Testing && s is { Column: Column.Testing or Column.CodeReview or Column.Done } && s.Substate != Substate.Running)
@@ -382,6 +413,11 @@ internal static class WorkflowDecider
         if (Index(target) > Index(s.Column))
         {
             return Decision.Reject(s, "forward_drag", "A ticket moves forward only when its step passes; Testing and Code Review are never skipped.");
+        }
+
+        if (target == Column.Implement && RequirePlanForImplement(s, ctx) is { } rejected)
+        {
+            return rejected;
         }
 
         var effects = new List<WorkflowEffect>();
@@ -503,25 +539,51 @@ internal static class WorkflowDecider
         return new Decision(s.To(Column.PlanReview, Substate.Running) with { InvalidRetries = 0 }, effects);
     }
 
-    private static Decision Answer(WorkflowState s, string note)
+    private static Decision Answer(WorkflowState s, string note, DecideContext ctx)
     {
         if (s is not { Column: Column.PlanReview or Column.CodeReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ReviewQuestion })
         {
             return Decision.Reject(s, "not_awaiting_answer", "This ticket is not waiting for answers to review questions.");
         }
 
+        var target = s.Column == Column.PlanReview ? Column.Plan : Column.Implement;
+        if (target == Column.Implement && RequirePlanForImplement(s, ctx) is { } rejected)
+        {
+            return rejected;
+        }
+
         // The user is in the loop here, so the answered round costs no retry budget; the next review re-checks everything.
-        return Run(s with { InvalidRetries = 0 }, s.Column == Column.PlanReview ? Column.Plan : Column.Implement, note);
+        return Run(s with { InvalidRetries = 0 }, target, note);
     }
 
-    private static Decision ManualRevert(WorkflowState s)
+    private static Decision ManualRevert(WorkflowState s, DecideContext ctx)
     {
         if (s is not { Column: Column.Testing, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ManualChanges })
         {
             return Decision.Ignore(s);
         }
 
+        if (!ctx.HasConfirmedAc || !ctx.HasApprovedPlan)
+        {
+            return Decision.Ignore(s);
+        }
+
         return new Decision(s.To(Column.Done, Substate.Idle), []);
+    }
+
+    private static Decision? RequirePlanForImplement(WorkflowState s, DecideContext ctx)
+    {
+        if (!ctx.HasConfirmedAc)
+        {
+            return Decision.Reject(s, "ac_required", "Confirm acceptance criteria before implementing or changing code.");
+        }
+
+        if (!ctx.HasApprovedPlan)
+        {
+            return Decision.Reject(s, "plan_required", "An approved plan is required before implementing or changing code.");
+        }
+
+        return null;
     }
 
     /// <summary>D27: a human intent starts a new revision with a fresh retry budget.</summary>

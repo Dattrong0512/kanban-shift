@@ -358,8 +358,40 @@ internal sealed partial class WorkflowEngine
             return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, evidence + " Run the tests again.");
         }
 
+        if (step == Column.CodeReview)
+        {
+            var ticket = await tickets.GetAsync(run.Ticket_Id).ConfigureAwait(false);
+            var currentPlan = await ReadPlanAsync(run.Ticket_Id, null).ConfigureAwait(false);
+            string? gateProblem = null;
+            if (ticket is null || ticket.Version != run.Ticket_Version)
+            {
+                gateProblem = "The ticket version changed since the code review started.";
+            }
+            else if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
+            {
+                gateProblem = "Confirmed acceptance criteria are required before Done.";
+            }
+            else if (currentPlan is not { Status: "approved" } || currentPlan.TicketVersion != ticket.Version || currentPlan.Version != run.Plan_Version)
+            {
+                gateProblem = "An approved plan for the current ticket version is required before Done.";
+            }
+
+            if (gateProblem is not null)
+            {
+                await SaveReviewAsync(run, kind, review, "stale", [gateProblem], output, fingerprintEnd).ConfigureAwait(false);
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ReviewInvalid, gateProblem);
+            }
+        }
+
         if (step == Column.PlanReview)
         {
+            if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != run.Ticket_Version)
+            {
+                await SaveReviewAsync(run, kind, review, "stale", ["Confirmed acceptance criteria are required."], output, fingerprintEnd)
+                    .ConfigureAwait(false);
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ReviewInvalid, "Confirmed acceptance criteria are required.");
+            }
+
             var plan = await ReadPlanAsync(run.Ticket_Id, "draft").ConfigureAwait(false);
             if (plan is null || plan.Version != run.Plan_Version)
             {

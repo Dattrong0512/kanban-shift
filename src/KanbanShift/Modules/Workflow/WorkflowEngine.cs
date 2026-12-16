@@ -413,6 +413,7 @@ internal sealed partial class WorkflowEngine(
         Decision decision;
         try
         {
+            var ticketVersion = ensureRow?.TicketVersion ?? (await tickets.GetAsync(ticketId, ct).ConfigureAwait(false))?.Version;
             decision = await db.WriteAsync(async (c, tx) =>
             {
                 if (ensureRow is { } e)
@@ -436,25 +437,14 @@ internal sealed partial class WorkflowEngine(
                     }, tx, cancellationToken: ct)).ConfigureAwait(false)
                           ?? throw new WorkflowException("not_started", "This ticket has not been started.");
                 var state = row.State;
-                var hasAc = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                    "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed' AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)", new
-                    {
-                        ticketId,
-                    }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
                 if (before is not null)
                 {
                     await before(c, tx, row).ConfigureAwait(false);
-                    if (command is ConfirmAcCommand or StartCommand or ContinueCommand)
-                    {
-                        hasAc = await c.ExecuteScalarAsync<long>(new CommandDefinition(
-                            "SELECT COUNT(*) FROM workflow_ac WHERE ticket_id = @ticketId AND status = 'confirmed' AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)", new
-                            {
-                                ticketId,
-                            }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
-                    }
                 }
 
-                var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits));
+                var hasAc = await HasConfirmedAcAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
+                var hasApprovedPlan = await HasApprovedPlanAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
+                var d = WorkflowDecider.Decide(state, command, new DecideContext(hasAc, options.Limits, hasApprovedPlan));
                 if (d.Error is not null)
                 {
                     throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
@@ -591,6 +581,45 @@ internal sealed partial class WorkflowEngine(
                 items = StepContracts.Json(items),
                 now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             }, tx, cancellationToken: ct));
+
+    private static async Task<bool> HasConfirmedAcAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, CancellationToken ct)
+    {
+        var sql = ticketVersion is { } version
+            ? """
+              SELECT COUNT(*) FROM workflow_ac
+              WHERE ticket_id = @ticketId AND ticket_version = @version AND status = 'confirmed' AND items_json <> '[]'
+              """
+            : """
+              SELECT COUNT(*) FROM workflow_ac
+              WHERE ticket_id = @ticketId AND status = 'confirmed' AND items_json <> '[]'
+                  AND ticket_version = (SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id = @ticketId)
+              """;
+        return await c.ExecuteScalarAsync<long>(new CommandDefinition(sql, new
+        {
+            ticketId,
+            version = ticketVersion,
+        }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
+    }
+
+    private static async Task<bool> HasApprovedPlanAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, CancellationToken ct)
+    {
+        var sql = ticketVersion is { } version
+            ? """
+              SELECT COUNT(*) FROM plans
+              WHERE ticket_id = @ticketId AND ticket_version = @version AND status = 'approved'
+                  AND version = (SELECT MAX(version) FROM plans WHERE ticket_id = @ticketId AND status <> 'superseded')
+              """
+            : """
+              SELECT COUNT(*) FROM plans
+              WHERE ticket_id = @ticketId AND status = 'approved'
+                  AND version = (SELECT MAX(version) FROM plans WHERE ticket_id = @ticketId AND status <> 'superseded')
+              """;
+        return await c.ExecuteScalarAsync<long>(new CommandDefinition(sql, new
+        {
+            ticketId,
+            version = ticketVersion,
+        }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
+    }
 
     private void Track(Task task)
     {

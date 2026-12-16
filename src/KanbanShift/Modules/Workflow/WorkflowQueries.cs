@@ -92,8 +92,13 @@ internal sealed partial class WorkflowEngine
         }
 
         var tests = await ReadTestsAsync(c, ticketId, ct).ConfigureAwait(false);
+        var currentTicket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
         var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ct).ConfigureAwait(false);
         var plan = await ReadPlanAsync(ticketId, null, ct).ConfigureAwait(false);
+        var hasConfirmedAc = ac is { Status: "confirmed", Items.Count: > 0 }
+                             && (currentTicket is null || ac.TicketVersion == currentTicket.Version);
+        var hasApprovedPlan = plan is { Status: "approved" }
+                              && (currentTicket is null || plan.TicketVersion == currentTicket.Version);
         var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
             "SELECT waiting, waiting_detail FROM ticket_workflow WHERE ticket_id = @ticketId", new
             {
@@ -105,7 +110,8 @@ internal sealed partial class WorkflowEngine
                 "worktree" => WorkspaceMode.Worktree,
                 "localBranch" => WorkspaceMode.LocalBranch,
                 _ => null,
-            }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews, WorkflowDecider.AllowedActions(state))
+            }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews,
+            WorkflowDecider.AllowedActions(state, hasConfirmedAc, hasApprovedPlan))
         {
             Tests = tests,
             Waiting = waiting.Waiting,
