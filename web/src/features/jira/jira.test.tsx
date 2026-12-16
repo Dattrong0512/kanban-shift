@@ -342,16 +342,18 @@ describe('TicketPanel', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
     expect(await screen.findByText('Sign in with SSO')).toBeInTheDocument()
     expect(screen.getByText('Changed')).toBeInTheDocument()
     expect(screen.getByText('New')).toBeInTheDocument()
     expect(screen.getByText('Removed')).toBeInTheDocument()
     expect(screen.getByText('Acceptance criteria (3)')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Open in Jira/ })).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-1')
     expect(screen.getByRole('link', { name: 'PROJ-7' })).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-7')
     fireEvent.click(screen.getByRole('button', { name: 'Load comments' }))
     expect(await screen.findByText('Ship it')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Refresh from Jira/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.getByRole('menuitem', { name: /Open in Jira/ })).toHaveAttribute('href', 'https://acme.atlassian.net/browse/PROJ-1')
+    fireEvent.click(screen.getByRole('menuitem', { name: /Refresh from Jira/ }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Already up to date with Jira.'))
   })
 
@@ -373,7 +375,7 @@ describe('TicketPanel', () => {
     )
 
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={realtime} />)
-    await screen.findByText('Jira watcher · disabled')
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
     fireEvent.click(screen.getByRole('button', { name: 'Load comments' }))
 
     const comments = screen.getByRole('region', { name: 'Comments' })
@@ -406,7 +408,7 @@ describe('TicketPanel', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={realtime} />)
-    await screen.findByText('Jira watcher · disabled')
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
     fireEvent.click(screen.getByRole('button', { name: 'Load comments' }))
 
     const comments = screen.getByRole('region', { name: 'Comments' })
@@ -440,8 +442,8 @@ describe('TicketPanel', () => {
     )
 
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={realtime} />)
-    await screen.findByText('Jira watcher · disabled')
-    fireEvent.click(screen.getByRole('button', { name: /Refresh from Jira/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Refresh from Jira/ }))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Reconnect required — Atlassian rejected the API token. Reconnect Jira with a valid API token.')

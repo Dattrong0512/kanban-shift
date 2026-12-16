@@ -1,0 +1,298 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { AlertTriangle, Loader2, Play } from 'lucide-react'
+import { Button } from '../../components/Button'
+import { Card } from '../../components/Card'
+import { Disclosure } from '../../components/Disclosure'
+import { FIELD_INPUT_CLASS } from '../../components/Field'
+import { gitBranches, gitFetch, type BranchList } from '../../lib/git'
+import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { previewStart, type StartPreview, type StartTicketBody, type WorkspaceMode } from '../../lib/workflow'
+
+const usable = (p: ProviderStatus) =>
+  p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
+
+interface Props {
+  projectId: string
+  ticketId: string
+  busy: boolean
+  onStart: (body: StartTicketBody) => Promise<boolean>
+  onCancel?: () => void
+}
+
+/** BeforeTicketStart form: choose workspace mode, base branch and agents before starting the workflow. */
+export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }: Props) {
+  const [providers, setProviders] = useState<ProviderStatus[]>([])
+  const [mode, setMode] = useState<WorkspaceMode>('worktree')
+  const [baseBranch, setBaseBranch] = useState('')
+  const [branches, setBranches] = useState<BranchList | null>(null)
+  const [fetching, setFetching] = useState(false)
+  const [branchError, setBranchError] = useState<string | null>(null)
+  const [reuse, setReuse] = useState(false)
+  const [code, setCode] = useState<ProviderKind | ''>('')
+  const [review, setReview] = useState<ProviderKind | ''>('')
+  const [preview, setPreview] = useState<StartPreview | null>(null)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+
+  useEffect(() => {
+    gitBranches(projectId)
+      .then(setBranches)
+      .catch(() => setBranchError('Could not list branches. Enter a base ref or fetch again.'))
+  }, [projectId])
+
+  const fetchBranches = async () => {
+    setFetching(true)
+    setBranchError(null)
+    setPreview(null)
+
+    try {
+      await gitFetch(projectId)
+      setBranches(await gitBranches(projectId))
+    } catch (e) {
+      setBranchError(e instanceof Error ? e.message : 'Fetch failed.')
+    } finally {
+      setFetching(false)
+    }
+  }
+
+  useEffect(() => {
+    if (fetching) {
+      return undefined
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      previewStart(ticketId, { workspaceMode: mode, baseBranch: baseBranch.trim() || undefined, reuseExisting: reuse }, controller.signal)
+        .then((p) => {
+          if (controller.signal.aborted) {
+            return
+          }
+
+          setPreview(p)
+          setPreviewError(null)
+        })
+        .catch((e: unknown) => {
+          if (controller.signal.aborted) {
+            return
+          }
+
+          setPreview(null)
+          setPreviewError(e instanceof Error ? e.message : String(e))
+        })
+    }, 300)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [ticketId, mode, baseBranch, reuse, fetching])
+
+  const problems = previewError ? [previewError] : (preview?.problems ?? [])
+
+  useEffect(() => {
+    listProviders()
+      .then((list) => {
+        const ready = list.filter(usable)
+        setProviders(ready)
+        setCode((c) => c || (ready[0]?.kind ?? ''))
+      })
+      .catch(() => setProviders([]))
+  }, [])
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+
+    if (!code || !preview || problems.length > 0 || fetching || busy) {
+      return
+    }
+
+    void onStart({
+      workspaceMode: mode,
+      baseBranch: baseBranch.trim() || undefined,
+      reuseExisting: reuse,
+      codeProvider: code,
+      reviewProvider: review || undefined,
+    })
+  }
+
+  return (
+    <Card as="div" padding="md">
+      <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 text-[13px]">
+        <p className="text-muted-foreground">Choose a workspace and agent; nothing is committed or pushed until you click.</p>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Workspace</legend>
+          <label className="flex cursor-pointer items-center gap-2 text-[14px]">
+            <input
+              type="radio"
+              name="mode"
+              checked={mode === 'worktree'}
+              onChange={() => {
+                setPreview(null)
+                setMode('worktree')
+              }}
+            />
+            Separate worktree (recommended)
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-[14px]">
+            <input
+              type="radio"
+              name="mode"
+              checked={mode === 'localBranch'}
+              onChange={() => {
+                setPreview(null)
+                setMode('localBranch')
+              }}
+            />
+            Branch in my checkout
+          </label>
+          {mode === 'localBranch' && (
+            <p className="flex items-center gap-1.5 text-[12px] text-warning">
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>The agent writes directly into your working folder.</span>
+            </p>
+          )}
+
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] font-medium text-muted-foreground">Base branch (empty = default branch)</span>
+            <input
+              list="ticket-base-refs"
+              value={baseBranch}
+              onChange={(e) => {
+                setPreview(null)
+                setBaseBranch(e.target.value)
+              }}
+              className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
+            />
+          </label>
+          <datalist id="ticket-base-refs">
+            {branches?.local?.map((b) => (
+              <option key={b.name} value={b.name} />
+            ))}
+          </datalist>
+
+          <div className="flex items-center gap-2">
+            <select
+              aria-label="Remote base branch"
+              className={`${FIELD_INPUT_CLASS} min-w-0 flex-1 text-[13px]`}
+              value={branches?.remote?.some((b) => b.name === baseBranch) ? baseBranch : ''}
+              onChange={(e) => {
+                setPreview(null)
+                setBaseBranch(e.target.value)
+              }}
+            >
+              <option value="">Choose a remote base…</option>
+              {branches?.remote?.map((b) => (
+                <option key={b.name} value={b.name}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+            <Button variant="secondary" disabled={fetching || busy} onClick={() => void fetchBranches()} className="px-3 text-[13px]">
+              {fetching ? 'Fetching…' : 'Fetch branches'}
+            </Button>
+          </div>
+          {branchError && (
+            <p role="alert" className="text-[12px] text-danger">
+              {branchError}
+            </p>
+          )}
+          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+            <input
+              type="checkbox"
+              checked={reuse}
+              onChange={(e) => {
+                setPreview(null)
+                setReuse(e.target.checked)
+              }}
+            />
+            Reuse an existing branch or worktree
+          </label>
+        </fieldset>
+
+        <section aria-label="Workspace preview" className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3 text-[12px]">
+          {preview && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              <dt className="text-muted-foreground">Branch</dt>
+              <dd className="break-all font-mono text-[12.5px]">
+                {preview.branch}
+                {preview.branchExists && <span className="font-sans text-[12px] text-muted-foreground"> (exists)</span>}
+              </dd>
+              <dt className="text-muted-foreground">Folder</dt>
+              <dd className="break-all font-mono text-[12.5px]">{preview.path}</dd>
+              <dt className="text-muted-foreground">Base</dt>
+              <dd className="break-all font-mono text-[12.5px]">{preview.baseBranch}</dd>
+            </dl>
+          )}
+          {preview && preview.commands.length > 0 && (
+            <Disclosure title="Git commands" summary={`${preview.commands.length}`}>
+              <ul className="flex flex-col gap-1 font-mono text-[12.5px]">
+                {preview.commands.map((c) => (
+                  <li key={c} className="break-all">
+                    {c}
+                  </li>
+                ))}
+              </ul>
+            </Disclosure>
+          )}
+          {!preview && !previewError && <p className="text-muted-foreground">Checking workspace…</p>}
+          {problems.length > 0 && (
+            <ul role="alert" className="flex flex-col gap-1 text-warning">
+              {problems.map((p) => (
+                <li key={p} className="flex items-start gap-1.5">
+                  <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{p}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Agents</legend>
+          <label className="flex items-center justify-between gap-3">
+            <span>Code agent</span>
+            <select
+              value={code}
+              onChange={(e) => setCode(e.target.value as ProviderKind)}
+              className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
+            >
+              {providers.length === 0 && <option value="">No agent ready</option>}
+              {providers.map((p) => (
+                <option key={p.kind} value={p.kind}>
+                  {p.displayName}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-3">
+            <span>Review agent</span>
+            <select
+              value={review}
+              onChange={(e) => setReview(e.target.value as ProviderKind | '')}
+              className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
+            >
+              <option value="">Same as code agent</option>
+              {providers.map((p) => (
+                <option key={p.kind} value={p.kind}>
+                  {p.displayName}
+                </option>
+              ))}
+            </select>
+          </label>
+        </fieldset>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          {onCancel && (
+            <Button variant="ghost" disabled={busy} onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+          <Button variant="primary" type="submit" disabled={busy || !code || !preview || fetching || problems.length > 0}>
+            {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-4" />}
+            Start
+          </Button>
+        </div>
+      </form>
+    </Card>
+  )
+}

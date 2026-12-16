@@ -1,24 +1,52 @@
-import { AlertTriangle, CircleDot, Hand, Hourglass, Loader2, PauseCircle, type LucideIcon } from 'lucide-react'
-import type { Substate } from '../../lib/workflow'
+import { AlertTriangle, CheckCircle2, CircleDot, Hand, Hourglass, Loader2, PauseCircle, type LucideIcon } from 'lucide-react'
+import { Chip, type ChipTone } from '../../components/Chip'
+import { columnLabel, type Column, type Substate } from '../../lib/workflow'
 
-/** §17.3: status is icon + text, never colour alone. */
-const MAP: Record<Substate, { icon: LucideIcon; label: string; tone: string; spin?: boolean }> = {
-  idle: { icon: CircleDot, label: 'Idle', tone: 'text-muted-foreground' },
-  running: { icon: Loader2, label: 'Running', tone: 'text-running', spin: true },
-  awaitingUser: { icon: Hand, label: 'Needs you', tone: 'text-warning' },
-  blocked: { icon: AlertTriangle, label: 'Blocked', tone: 'text-danger' },
-  interrupted: { icon: PauseCircle, label: 'Interrupted', tone: 'text-warning' },
+export interface StatusMeta {
+  icon: LucideIcon
+  label: string
+  tone: ChipTone
+  spin?: boolean
 }
 
-const WAITING = { icon: Hourglass, label: 'Waiting', tone: 'text-muted-foreground', spin: false }
+/** §17.3 / D3: status is always icon + text; icon carries status colour, text stays ink. */
+const SUBSTATE_MAP: Record<Substate, StatusMeta> = {
+  idle: { icon: CircleDot, label: 'Idle', tone: 'neutral' },
+  running: { icon: Loader2, label: 'Running', tone: 'running', spin: true },
+  awaitingUser: { icon: Hand, label: 'Needs you', tone: 'warning' },
+  blocked: { icon: AlertTriangle, label: 'Blocked', tone: 'danger' },
+  interrupted: { icon: PauseCircle, label: 'Interrupted', tone: 'warning' },
+}
+
+const WAITING: StatusMeta = { icon: Hourglass, label: 'Waiting', tone: 'neutral', spin: false }
+
+/** Single status chip metadata for the sticky Ticket Panel header (shown once per ticket). */
+export function ticketStatusMeta(column: Column, substate: Substate, waiting = false): StatusMeta {
+  if (substate === 'running' && waiting) {
+    return WAITING
+  }
+
+  if (substate === 'idle') {
+    if (column === 'done') {
+      return { icon: CheckCircle2, label: 'Done', tone: 'success' }
+    }
+
+    if (column === 'backlog') {
+      return { icon: CircleDot, label: 'Backlog', tone: 'neutral' }
+    }
+
+    return { icon: CircleDot, label: columnLabel(column), tone: 'neutral' }
+  }
+
+  return SUBSTATE_MAP[substate] ?? SUBSTATE_MAP.idle
+}
 
 /** A running step that waits for a slot or its workspace (D17) shows Waiting, not Running. */
 export function WorkflowBadge({ substate, waiting = false }: { substate: Substate; waiting?: boolean }) {
-  const s = substate === 'running' && waiting ? WAITING : (MAP[substate] ?? MAP.idle)
+  const s = substate === 'running' && waiting ? WAITING : (SUBSTATE_MAP[substate] ?? SUBSTATE_MAP.idle)
   return (
-    <span className={`inline-flex items-center gap-1 rounded-badge border border-border px-1.5 py-px text-[12px] ${s.tone}`}>
-      <s.icon aria-hidden="true" className={`size-3.5 ${s.spin ? 'animate-spin motion-reduce:animate-none' : ''}`} />
-      <span>{s.label}</span>
-    </span>
+    <Chip tone={s.tone} icon={s.icon} spin={s.spin}>
+      {s.label}
+    </Chip>
   )
 }

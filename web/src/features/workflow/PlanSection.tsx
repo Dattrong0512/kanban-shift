@@ -1,26 +1,36 @@
 import { useState } from 'react'
-import { FileDown, Pencil, XCircle } from 'lucide-react'
+import { CheckCircle2, FileDown, Pencil, XCircle } from 'lucide-react'
+import { Button } from '../../components/Button'
 import { Markdown } from '../../components/Markdown'
 import { ApiError } from '../../lib/api'
 import { exportPlan, type Plan } from '../../lib/workflow'
-
-const button =
-  'inline-flex h-7 items-center gap-1 rounded-card border border-border px-2 text-[12px] font-semibold hover:bg-muted disabled:opacity-50'
 
 interface Props {
   ticketId: string
   plan: Plan
   canEdit: boolean
   busy: boolean
+  /** Optional controlled export confirmation, so the header "Export plan" menu item can open it. */
+  confirmExport?: boolean
+  onConfirmExportChange?: (open: boolean) => void
   onSave: (markdown: string) => Promise<boolean>
 }
 
-/** D16: the plan (sanitized Markdown), editing it as a new version that is reviewed again, and the manual export to the repo. */
-export function PlanSection({ ticketId, plan, canEdit, busy, onSave }: Props) {
+/** D16: the plan (sanitized Markdown), editing it as a new version that is reviewed again, and manual export to the repo. */
+export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: controlledConfirm, onConfirmExportChange, onSave }: Props) {
   const [draft, setDraft] = useState<string | null>(null)
-  const [confirmExport, setConfirmExport] = useState(false)
+  const [localConfirm, setLocalConfirm] = useState(false)
   const [exported, setExported] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const confirmExport = controlledConfirm ?? localConfirm
+
+  const setConfirmExport = (open: boolean) => {
+    if (controlledConfirm === undefined) {
+      setLocalConfirm(open)
+    }
+
+    onConfirmExportChange?.(open)
+  }
 
   const save = async () => {
     if (draft !== null && (await onSave(draft))) {
@@ -41,45 +51,57 @@ export function PlanSection({ ticketId, plan, canEdit, busy, onSave }: Props) {
   }
 
   return (
-    <section aria-label="Plan" className="border-b border-border p-3">
-      <div className="mb-2 flex items-center gap-2">
-        <h3 className="text-[13px] font-semibold text-muted-foreground">
-          Plan v{plan.version} · {plan.status === 'approved' ? 'approved' : 'draft'}
+    <section aria-label="Plan" className="flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[12.5px] text-muted-foreground">
+          v{plan.version} · {plan.status === 'approved' ? 'approved' : 'draft'}
           {plan.createdBy === 'user' ? ' · edited by you' : ''}
-        </h3>
+        </span>
         {draft === null && (
-          <div className="ml-auto flex gap-2">
-            <button
-              type="button"
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
               disabled={!canEdit || busy}
               onClick={() => setDraft(plan.markdown)}
-              className={button}
               title={canEdit ? 'Edit the plan; it is reviewed again' : 'Stop the running step to edit the plan'}
+              className="h-8 px-3 text-[13px]"
             >
-              <Pencil aria-hidden="true" className="size-3.5" /> Edit plan
-            </button>
-            <button type="button" disabled={busy} onClick={() => setConfirmExport(true)} className={button}>
-              <FileDown aria-hidden="true" className="size-3.5" /> Export to repo
-            </button>
+              <Pencil aria-hidden="true" className="size-3.5" /> Edit
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => setConfirmExport(true)} className="h-8 px-3 text-[13px]">
+              <FileDown aria-hidden="true" className="size-3.5" /> Export
+            </Button>
           </div>
         )}
       </div>
 
       {confirmExport && (
-        <div role="group" aria-label="Confirm export" className="mb-2 flex flex-wrap items-center gap-2 rounded-card border border-border p-2 text-[12px]">
-          <span className="text-muted-foreground">Writes the plan to docs/plans in the ticket's workspace. It counts as a change to the code.</span>
-          <button type="button" onClick={() => void doExport()} className={button}>
-            Export
-          </button>
-          <button type="button" onClick={() => setConfirmExport(false)} className={button}>
-            Cancel
-          </button>
+        <div
+          role="group"
+          aria-label="Confirm export"
+          className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface p-2.5 text-[12px]"
+        >
+          <span className="text-muted-foreground">Writes the plan to docs/plans in this workspace and counts as a file change.</span>
+          <div className="ml-auto flex gap-2">
+            <Button variant="secondary" onClick={() => void doExport()} className="h-8 px-3 text-[12px]">
+              Export
+            </Button>
+            <Button variant="ghost" onClick={() => setConfirmExport(false)} className="h-8 px-3 text-[12px]">
+              Cancel
+            </Button>
+          </div>
         </div>
       )}
-      {exported && <p className="mb-2 text-[12px] text-success">Exported to {exported}</p>}
+      {exported && (
+        <p role="status" className="flex items-center gap-1.5 text-[12px] text-success">
+          <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>Exported to {exported}</span>
+        </p>
+      )}
       {error && (
-        <p role="alert" className="mb-2 flex items-center gap-1 text-[12px] text-danger">
-          <XCircle aria-hidden="true" className="size-3.5" /> {error}
+        <p role="alert" className="flex items-center gap-1.5 text-[12px] text-danger">
+          <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>{error}</span>
         </p>
       )}
 
@@ -87,10 +109,10 @@ export function PlanSection({ ticketId, plan, canEdit, busy, onSave }: Props) {
         <>
           <Markdown text={plan.markdown} className="text-[13px]" />
           {plan.acMapping.length > 0 && (
-            <ul className="mt-2 flex flex-col gap-1 text-[12px]">
+            <ul className="flex flex-col gap-1.5 border-t border-border pt-2 text-[12px]">
               {plan.acMapping.map((m) => (
                 <li key={m.criterionId} className="flex gap-2">
-                  <span className="w-11 shrink-0 font-mono text-muted-foreground">{m.criterionId}</span>
+                  <span className="w-12 shrink-0 font-mono text-[12.5px] text-muted-foreground">{m.criterionId}</span>
                   <span>{m.approach}</span>
                 </li>
               ))}
@@ -106,22 +128,22 @@ export function PlanSection({ ticketId, plan, canEdit, busy, onSave }: Props) {
             id="plan-editor"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            rows={12}
-            className="w-full resize-y rounded-card border border-border bg-background px-2 py-1.5 font-mono text-[12px]"
+            rows={10}
+            className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-2 font-mono text-[12.5px] text-foreground"
           />
-          <p className="text-[12px] text-muted-foreground">Saving creates plan v{plan.version + 1} and runs Plan Review on it.</p>
+          <p className="text-[12px] text-muted-foreground">Saving creates plan v{plan.version + 1} and runs Plan Review.</p>
           <div className="flex gap-2">
-            <button
-              type="button"
+            <Button
+              variant="primary"
               disabled={busy || !draft.trim() || draft.trim() === plan.markdown.trim()}
               onClick={() => void save()}
-              className="inline-flex h-7 items-center rounded-card bg-primary px-2 text-[12px] font-semibold text-primary-foreground disabled:opacity-50"
+              className="h-8 px-3 text-[13px]"
             >
-              Save and review
-            </button>
-            <button type="button" onClick={() => setDraft(null)} className={button}>
+              Save
+            </Button>
+            <Button variant="ghost" onClick={() => setDraft(null)} className="h-8 px-3 text-[13px]">
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       )}
