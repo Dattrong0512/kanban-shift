@@ -1,10 +1,17 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git;
 using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.IssueTracking.Contracts;
+using KanbanShift.Modules.Tickets;
+using KanbanShift.Modules.Tickets.Contracts;
 
 namespace KanbanShift.Tests;
 
@@ -274,6 +281,112 @@ public sealed class CodexReview2JiraGitTests
         Assert.Equal("main", pushed.Branch);
         var remoteAfter = await GitTestRepo.RunAsync(repo.RemotePath, "log", "--format=%s", "main");
         Assert.Contains("commit B with new secret", remoteAfter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task R2_18_Removing_ticket_during_in_flight_refresh_does_not_recreate_ticket()
+    {
+        await using var t = new TestDb();
+        await new MigrationRunner(t.Db).MigrateAsync();
+
+        var fetchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFetch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pauseNextFetch = false;
+        var tracker = new BlockingIssueTracker(async () =>
+        {
+            if (pauseNextFetch)
+            {
+                fetchStarted.TrySetResult();
+                await releaseFetch.Task;
+            }
+        });
+
+        using var service = new TicketsService(t.Db, new OutboxSignal(), tracker, TimeProvider.System);
+        var imported = await service.ImportAsync("proj-r2-18", ["PROJ-18"]);
+        var ticketId = imported[0].TicketId!;
+        Assert.Equal(ImportOutcome.Imported, imported[0].Outcome);
+
+        pauseNextFetch = true;
+        var refreshTask = service.RefreshAsync(ticketId);
+        await fetchStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(await service.RemoveAsync(ticketId));
+        releaseFetch.TrySetResult();
+
+        var refreshed = await refreshTask;
+        Assert.Null(refreshed);
+        Assert.Null(await service.GetAsync(ticketId));
+        Assert.Empty(await service.ListAsync("proj-r2-18"));
+
+        await using var conn = await t.Db.OpenReadAsync();
+        var activeRows = await conn.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM tickets WHERE project_id = 'proj-r2-18' AND removed_at IS NULL");
+        var totalRows = await conn.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM tickets WHERE project_id = 'proj-r2-18'");
+        Assert.Equal(0, activeRows);
+        Assert.Equal(1, totalRows);
+    }
+
+    private sealed class BlockingIssueTracker(Func<Task> onFetch) : IIssueTracker
+    {
+        private int _version;
+
+        public Task<JiraConnectionDto> GetConnectionAsync(CancellationToken ct = default) =>
+            Task.FromResult(new JiraConnectionDto(
+                JiraConnectionStatus.Connected,
+                JiraAuthKind.ApiToken,
+                "user@example.invalid",
+                "cloud-1",
+                "https://acme.atlassian.net",
+                [new JiraSiteDto("cloud-1", "acme", "https://acme.atlassian.net")],
+                null,
+                null,
+                1));
+
+        public Task<ProjectJiraSettingsDto> GetProjectSettingsAsync(string projectId, CancellationToken ct = default) =>
+            Task.FromResult(new ProjectJiraSettingsDto("PROJ", AcSourceDto.Default));
+
+        public Task<JiraSearchPage> SearchAsync(string jql, string? nextPageToken, int maxResults, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
+        public Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
+        public async Task<JiraIssueContent> FetchIssueContentAsync(string projectId, string issueKey, CancellationToken ct = default)
+        {
+            await onFetch();
+            var n = Interlocked.Increment(ref _version);
+            return new JiraIssueContent(
+                issueKey,
+                $"Refresh race title v{n}",
+                $"Updated description v{n}",
+                "Task",
+                "Medium",
+                "To Do",
+                [],
+                "2026-12-16T00:00:00Z",
+                [$"AC item v{n}"],
+                AcFound: true,
+                AcSourceDto.Heading,
+                $"https://acme.atlassian.net/browse/{issueKey}",
+                JsonElement.Parse("{}"))
+            {
+                CloudId = "cloud-1",
+            };
+        }
+
+        public Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
+        public Task<JsonElement> ListCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
+        public Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
+        public Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
+        public Task<JiraCacheScope> GetActiveCacheScopeAsync(CancellationToken ct = default) =>
+            Task.FromResult(new JiraCacheScope("conn-1", "cloud-1", 1));
     }
 
     private static async Task CreateJunctionAsync(string linkPath, string targetPath)
