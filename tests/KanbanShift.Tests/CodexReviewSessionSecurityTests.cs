@@ -921,4 +921,41 @@ public sealed class CodexReviewSessionSecurityTests
         Assert.Equal(2, SessionMessages(implDetail, "user").Count(m => m.GetProperty("status").GetString() == "complete"));
         Assert.Equal(2, SessionMessages(implDetail, "assistant").Count());
     }
+
+    // ================================================================ F-15
+
+    [Fact]
+    public async Task F15_immediate_startup_failure_never_drops_session_failed_and_unblocks_workflow()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+
+        // Delete the fake claude executable after detection so LaunchAsync fails synchronously inside StartAsync
+        // within the same ManualTime millisecond as step_runs creation.
+        File.Delete(env.Claude.Exe);
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            reviewProvider = "claudeCode",
+        });
+
+        JsonElement wf = default;
+        var deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            wf = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/workflow");
+            if (wf.GetProperty("substate").GetString() != "running")
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.Equal("explain", wf.GetProperty("column").GetString());
+        Assert.Equal("blocked", wf.GetProperty("substate").GetString());
+        Assert.Equal(WorkflowReasons.ProviderUnavailable, wf.GetProperty("reason").GetString());
+    }
 }

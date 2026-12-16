@@ -62,10 +62,12 @@ internal sealed partial class WorkflowEngine
 
             if (status is "failed" or "cancelled" or "interrupted" or "completed")
             {
-                var run = await FindRunAsync(sessionId, envelope.TicketId, wait: false, ct).ConfigureAwait(false);
+                var run = await FindRunAsync(sessionId, envelope.TicketId, wait: true, ct).ConfigureAwait(false);
 
-                // A resumed session (D24) ended its earlier run before this one started: that end is not about this run.
-                if (run is { Status: "running" } && envelope.At > run.Started_At)
+                // A resumed session (D24) ended its earlier run as "completed" before this one started: ignore that stale end.
+                // Same-millisecond startup failures/cancellations (>=) always belong to the current running attempt.
+                var belongsToRun = run is not null && (status == "completed" ? envelope.At > run.Started_At : envelope.At >= run.Started_At);
+                if (run is { Status: "running" } && belongsToRun)
                 {
                     var outcome = status == "failed"
                         ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
