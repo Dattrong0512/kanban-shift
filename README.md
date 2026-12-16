@@ -34,7 +34,7 @@ actually tested. KanbanShift puts a workflow around the agent:
 
 ## Quick start
 
-Requirements: Windows 10/11 x64, Git, and Claude Code or Codex signed in.
+Requirements: Windows 10/11 x64, Git, and Claude Code or Codex installed (Codex signs in once for KanbanShift's isolated home in Settings → Providers).
 
 ```powershell
 npx kanban-shift
