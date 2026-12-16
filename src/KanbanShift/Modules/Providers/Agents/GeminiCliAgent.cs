@@ -109,7 +109,7 @@ internal sealed class GeminiCliAgent : IAgentSession
         Directory.CreateDirectory(geminiHome);
         if (spec.McpToken is not null)
         {
-            redactor.Register(spec.McpToken);
+            redactor.RegisterScope("mcp:" + spec.SessionId, spec.McpToken);
         }
 
         var settingsPath = PrivateFile.Write(privateDirectory, "gemini-" + spec.SessionId, BuildSystemSettings(spec).ToJsonString());

@@ -50,12 +50,8 @@ internal sealed class CredentialTokenCache(CredentialStore store, SecretRedactor
         }
     }
 
-    private void RegisterSecrets(TokenContainer tokens)
-    {
-        redactor.Register(tokens.AccessToken);
-        redactor.Register(tokens.RefreshToken);
-        redactor.Register(tokens.ClientSecret);
-    }
+    private void RegisterSecrets(TokenContainer tokens) =>
+        redactor.RegisterScope("jira-oauth:" + connectionId, tokens.AccessToken, tokens.RefreshToken, tokens.ClientSecret);
 }
 
 /// <summary>
