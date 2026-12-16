@@ -85,15 +85,54 @@ describe('ChangesPanel', () => {
     expect(state.refresh).toHaveBeenCalled()
   })
 
-  it('shows hook output when the commit is rejected', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn<typeof fetch>().mockResolvedValue(json({ error: 'The commit did not go through', code: 'commit_failed', detail: 'eslint: 3 errors' }, 422)),
-    )
+  it('shows a calm 1-line error with Retry and hides hook output behind Details when the commit is rejected', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(json({ error: 'The commit did not go through', code: 'commit_failed', detail: 'eslint: 3 errors' }, 422))
+    vi.stubGlobal('fetch', fetchMock)
     render(<ChangesPanel projectId="p1" git={gitState()} />)
+
     fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'x' } })
     fireEvent.click(screen.getByRole('button', { name: /Commit 3 files/ }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('eslint: 3 errors')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The commit did not go through')
+    expect(screen.queryByText('eslint: 3 errors')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByText('eslint: 3 errors')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+  })
+
+  it('hides the Commit button when 0 files are available or selected', () => {
+    const cleanStatus: WorkingTreeStatus = { ...status, isClean: true, hasTrackedChanges: false, files: [] }
+    const { rerender } = render(<ChangesPanel projectId="p1" git={gitState({ status: cleanStatus })} />)
+
+    expect(screen.queryByRole('button', { name: /Commit/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publish' })).toBeInTheDocument()
+
+    rerender(<ChangesPanel projectId="p1" git={gitState()} />)
+    expect(screen.getByRole('button', { name: /Commit 3 files/ })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText(/Select all for commit/))
+    expect(screen.queryByRole('button', { name: /Commit/ })).not.toBeInTheDocument()
+  })
+
+  it('renders a calm status error with Retry and Details when Git status fails', () => {
+    const state = gitState({ status: null, error: 'Could not read Git status.\nfatal: not a git repository' })
+    render(<ChangesPanel projectId="p1" git={state} />)
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Could not read Git status.')
+    expect(screen.queryByText(/not a git repository/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByText(/not a git repository/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(state.refresh).toHaveBeenCalledOnce()
   })
 
   it('requires reviewing secret warnings before publishing', async () => {

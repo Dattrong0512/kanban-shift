@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderStatus } from '../../lib/providers'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Session, SessionDetail, SessionEvent } from '../../lib/sessions'
 import { ChatPanel } from './ChatPanel'
 import { applyEvent, fromDetail, timeline, type ChatState } from './chatState'
@@ -179,6 +180,55 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: /Stop & send/ })).toBeInTheDocument()
   })
 
+  it('renders user bubble, unboxed warm-paper agent reply, and collapsed tool call expandable to arguments and ANSI output', async () => {
+    const rich = detail({
+      session: session({ status: 'idle' }),
+      messages: [
+        { id: 'm1', seq: 1, seqLast: 1, role: 'user', content: 'Check README', status: 'complete', createdAt: 1, completedAt: 1 },
+        { id: 'm2', seq: 4, seqLast: 4, role: 'assistant', content: 'README looks good.', status: 'complete', createdAt: 4, completedAt: 4 },
+      ],
+      events: [
+        ev(2, 'toolStarted', { callId: 'c1', name: 'Read', input: { file_path: 'README.md', offset: 1 } }),
+        ev(3, 'toolCompleted', { callId: 'c1', output: '\u001b[32mOK\u001b[0m line 1', isError: false }),
+      ],
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([rich.session]))
+        }
+
+        return Promise.resolve(json(rich))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+
+    const userBubble = await screen.findByText('Check README')
+    expect(userBubble).toHaveClass('rounded-[16px]', 'bg-muted')
+
+    const assistantText = screen.getByText('README looks good.')
+    const assistantItem = assistantText.closest('li')
+    expect(assistantItem).not.toHaveClass('bg-muted')
+    expect(assistantItem).not.toHaveClass('border')
+
+    const toolTrigger = screen.getByRole('button', { name: /Read.*README\.md/ })
+    expect(toolTrigger).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Arguments')).not.toBeInTheDocument()
+    expect(screen.queryByText('line 1')).not.toBeInTheDocument()
+
+    fireEvent.click(toolTrigger)
+    expect(toolTrigger).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Arguments')).toBeInTheDocument()
+    expect(screen.getByText(/"offset": 1/)).toBeInTheDocument()
+    expect(screen.getByText('OK')).toHaveClass('text-success')
+  })
+
   it('shows a pending approval and sends the decision', async () => {
     const posted: string[] = []
     const awaiting = detail({
@@ -211,46 +261,55 @@ describe('ChatPanel', () => {
     await waitFor(() => expect(posted).toContain('/api/sessions/s1/approvals/r1 {"decision":"deny"}'))
   })
 
-  it('shows the provider quota in the header and the latest streamed report over the saved one (D5)', async () => {
+  it('shows provider quota inside the session options menu and prefers the latest streamed report over the saved one (D5)', async () => {
     const saved = { windows: [{ name: '5h', usedPercent: 10, resetsAt: null, limited: false }], limited: false, resetsAt: null, usingOverage: false, plan: null, updatedAt: 1 }
     const live = detail({
       session: session({ status: 'idle' }),
       events: [ev(2, 'quota', { provider: 'claudeCode', quota: { ...saved, windows: [{ name: '5h', usedPercent: 64, resetsAt: null, limited: false }] } })],
     })
-    vi.stubGlobal('fetch', vi.fn((url: string) => {
-      if (url === '/api/providers') {
-        return Promise.resolve(json([{ ...claude, quota: saved }]))
-      }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([{ ...claude, quota: saved }]))
+        }
 
-      if (url === '/api/tickets/t1/sessions') {
-        return Promise.resolve(json([live.session]))
-      }
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([live.session]))
+        }
 
-      return Promise.resolve(json(live))
-    }))
+        return Promise.resolve(json(live))
+      }),
+    )
     render(<ChatPanel ticketId="t1" realtime={null} />)
 
+    const menuButton = await screen.findByRole('button', { name: 'Session options' })
+    expect(screen.queryByLabelText('5h window 64% used')).not.toBeInTheDocument()
+    fireEvent.click(menuButton)
     expect(await screen.findByLabelText('5h window 64% used')).toBeInTheDocument()
   })
 
   it('moves a queued session to the front with Run next (D17)', async () => {
     const posted: string[] = []
     const queued = detail({ session: session({ status: 'queued', queuePosition: 2 }) })
-    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        posted.push(url)
-      }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posted.push(url)
+        }
 
-      if (url === '/api/providers') {
-        return Promise.resolve(json([claude]))
-      }
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
 
-      if (url === '/api/tickets/t1/sessions') {
-        return Promise.resolve(json([queued.session]))
-      }
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([queued.session]))
+        }
 
-      return Promise.resolve(json(queued))
-    }))
+        return Promise.resolve(json(queued))
+      }),
+    )
     render(<ChatPanel ticketId="t1" realtime={null} />)
 
     fireEvent.click(await screen.findByRole('button', { name: /Run next/ }))
@@ -263,21 +322,24 @@ describe('ChatPanel', () => {
       session: session({ status: 'awaitingApproval' }),
       events: [ev(2, 'approvalRequested', { requestId: 'r1', toolName: 'Bash', input: { command: 'make deploy' }, reason: 'Needs approval.', canRemember: true })],
     })
-    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        posted.push(`${url} ${String(init.body)}`)
-      }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posted.push(`${url} ${String(init.body)}`)
+        }
 
-      if (url === '/api/providers') {
-        return Promise.resolve(json([claude]))
-      }
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
 
-      if (url === '/api/tickets/t1/sessions') {
-        return Promise.resolve(json([awaiting.session]))
-      }
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([awaiting.session]))
+        }
 
-      return Promise.resolve(json(awaiting))
-    }))
+        return Promise.resolve(json(awaiting))
+      }),
+    )
     render(<ChatPanel ticketId="t1" realtime={null} />)
 
     expect(await screen.findByText('Needs approval.')).toBeInTheDocument()
@@ -286,7 +348,7 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: 'Allow for this ticket' })).toBeInTheDocument()
   })
 
-  it('offers explicit modes once the ticket is in the workflow, holds Ask during a read-only step and sends Change code as a workflow request', async () => {
+  it('offers segmented pill modes once the ticket is in the workflow, supports Alt+M, holds Ask during a read-only step and sends Change code as a workflow request', async () => {
     const bodies: Record<string, unknown> = {}
     const review = session({ mode: 'review', status: 'running' })
     vi.stubGlobal(
@@ -317,38 +379,58 @@ describe('ChatPanel', () => {
     )
     render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
 
-    const modeSelect = await screen.findByRole('combobox', { name: /Mode/ })
+    const askRadio = await screen.findByRole('radio', { name: 'Ask' })
+    const changeCodeRadio = screen.getByRole('radio', { name: 'Change code' })
+    const changeScopeRadio = screen.getByRole('radio', { name: 'Change scope' })
+    expect(askRadio).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText(/Review \(read-only\)/)).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Use OAuth' } })
+
+    const input = screen.getByLabelText('Message to the agent')
+    fireEvent.change(input, { target: { value: 'Use OAuth' } })
     expect(screen.getByText(/The Plan Review step is running/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Queue/ })).toBeDisabled()
 
-    fireEvent.change(modeSelect, { target: { value: 'changeCode' } })
+    // Alt+M cycles Ask -> Change code -> Change scope -> Ask.
+    fireEvent.keyDown(input, { key: 'm', altKey: true })
+    expect(changeCodeRadio).toHaveAttribute('aria-checked', 'true')
+    fireEvent.keyDown(input, { key: 'm', altKey: true })
+    expect(changeScopeRadio).toHaveAttribute('aria-checked', 'true')
+    fireEvent.keyDown(input, { key: 'm', altKey: true })
+    expect(askRadio).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(changeCodeRadio)
     const send = screen.getByRole('button', { name: 'Change code' })
     expect(send).toBeEnabled()
     fireEvent.click(send)
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/changeCode']).toEqual({ text: 'Use OAuth' }))
-    await waitFor(() => expect(modeSelect).toHaveValue('ask'))
+    await waitFor(() => expect(askRadio).toHaveAttribute('aria-checked', 'true'))
   })
 
   it('only applies a completed Ask answer after review and explicit confirmation', async () => {
     const posts: unknown[] = []
     const ask = session({ status: 'idle' })
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-      if (init.method === 'POST') {
-        posts.push([url, JSON.parse(String(init.body))])
-      }
-      if (url.endsWith('/providers')) {
-        return json([claude])
-      }
-      if (url.endsWith('/workflow') || url.endsWith('/changeCode')) {
-        return json({ column: 'done', substate: 'idle', allowedActions: ['changeCode'] })
-      }
-      if (url.endsWith('/sessions')) {
-        return json([ask])
-      }
-      return json(detail({ session: ask, messages: [{ ...detail().messages[0]!, content: 'Add login validation', role: 'assistant' }] }))
-    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (init.method === 'POST') {
+          posts.push([url, JSON.parse(String(init.body))])
+        }
+
+        if (url.endsWith('/providers')) {
+          return json([claude])
+        }
+
+        if (url.endsWith('/workflow') || url.endsWith('/changeCode')) {
+          return json({ column: 'done', substate: 'idle', allowedActions: ['changeCode'] })
+        }
+
+        if (url.endsWith('/sessions')) {
+          return json([ask])
+        }
+
+        return json(detail({ session: ask, messages: [{ ...detail().messages[0]!, content: 'Add login validation', role: 'assistant' }] }))
+      }),
+    )
     render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Apply as code change' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -360,7 +442,7 @@ describe('ChatPanel', () => {
     expect(posts).toEqual([['/api/tickets/t1/workflow/changeCode', { text: 'Validate email' }]])
   })
 
-  it('shows an earlier session read-only when picked in the session selector', async () => {
+  it('shows an earlier session read-only when picked in the session options menu', async () => {
     const latest = session({ id: 's2', status: 'idle', mode: 'ask', createdAt: 2 })
     const older = session({ id: 's1', status: 'completed', mode: 'write', createdAt: 1 })
     const loaded: string[] = []
@@ -394,14 +476,230 @@ describe('ChatPanel', () => {
     render(<ChatPanel ticketId="t1" realtime={null} />)
 
     expect(await screen.findByText('message of s2')).toBeInTheDocument()
-    const selector = screen.getByRole('combobox', { name: 'Session' })
-    expect(screen.getByRole('option', { name: /^#1 · Workflow step/ })).toBeInTheDocument()
-    fireEvent.change(selector, { target: { value: 's1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Session options' }))
+    const olderItem = await screen.findByRole('menuitemradio', { name: /^#1 · Workflow step/ })
+    fireEvent.click(olderItem)
 
     expect(await screen.findByText('message of s1')).toBeInTheDocument()
     expect(loaded).toContain('s1')
-    expect(screen.getByText(/Viewing an earlier session/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Viewing an earlier session/).length).toBeGreaterThan(0)
     fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'hi' } })
     expect(screen.getByRole('button', { name: /Continue|Send|Ask/ })).toBeDisabled()
+  })
+
+  it('starts a fresh Ask session instead of resuming an ended review or write workflow session (D8)', async () => {
+    for (const endedMode of ['review', 'write'] as const) {
+      const posts: { url: string; body: unknown }[] = []
+      const ended = session({ id: `s-${endedMode}`, mode: endedMode, status: 'completed', provider: 'claudeCode' })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
+            return Promise.resolve(json(session({ id: 's-ask', mode: 'ask', status: 'queued' })))
+          }
+
+          if (url === '/api/providers') {
+            return Promise.resolve(json([claude]))
+          }
+
+          if (url === '/api/tickets/t1/sessions') {
+            return Promise.resolve(json([ended]))
+          }
+
+          if (url === '/api/tickets/t1/workflow') {
+            return Promise.resolve(json({ ticketId: 't1', projectId: 'p1', column: 'done', substate: 'idle', allowedActions: ['changeCode'] }))
+          }
+
+          return Promise.resolve(json(detail({ session: ended })))
+        }),
+      )
+
+      const { unmount } = render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+      const agent = await screen.findByRole('combobox', { name: /Agent/ })
+      await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+
+      const askButton = screen.getByRole('button', { name: 'Ask' })
+      expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument()
+
+      fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Explain login.txt' } })
+      fireEvent.click(askButton)
+
+      await waitFor(() =>
+        expect(posts).toContainEqual({
+          url: '/api/tickets/t1/sessions',
+          body: { provider: 'claudeCode', mode: 'ask', text: 'Explain login.txt' },
+        }),
+      )
+      expect(posts.some((p) => p.url.includes(`/api/sessions/${ended.id}/messages`))).toBe(false)
+      unmount()
+    }
+  })
+
+  it('continues an ended Ask session when using the same provider', async () => {
+    const posts: { url: string; body: unknown }[] = []
+    const endedAsk = session({ id: 's-ask-1', mode: 'ask', status: 'completed', provider: 'claudeCode' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
+          return Promise.resolve(json(endedAsk))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([endedAsk]))
+        }
+
+        return Promise.resolve(json(detail({ session: endedAsk })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+
+    const continueButton = screen.getByRole('button', { name: 'Continue' })
+    fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Follow up' } })
+    fireEvent.click(continueButton)
+
+    await waitFor(() =>
+      expect(posts).toContainEqual({
+        url: '/api/sessions/s-ask-1/messages',
+        body: { text: 'Follow up', delivery: 'queue' },
+      }),
+    )
+  })
+
+  it('refreshes provider quota on ProviderChanged and surfaces Rate limited badge and Usage limit reached without page reload (D5)', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const realtime = {
+      subscribeTicket: () => () => undefined,
+      subscribeProject: () => () => undefined,
+      subscribe(listener: (batch: EventEnvelope[]) => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      onStatus: () => () => undefined,
+    } as unknown as Realtime
+
+    let currentProvider: ProviderStatus = {
+      ...claude,
+      quota: { windows: [{ name: '5h', usedPercent: 39, resetsAt: null, limited: false }], limited: false, resetsAt: null, usingOverage: false, plan: null, updatedAt: 10 },
+    }
+    const rateLimitedSession = session({ status: 'failed', statusCode: 'rate_limited', statusDetail: "The provider's usage limit was reached." })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([currentProvider]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([rateLimitedSession]))
+        }
+
+        return Promise.resolve(json(detail({ session: rateLimitedSession })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={realtime} />)
+    expect(await screen.findByText('Rate limited')).toBeInTheDocument()
+
+    // Normal quota lives in the menu until limit is reached.
+    fireEvent.click(screen.getByRole('button', { name: 'Session options' }))
+    expect(await screen.findByLabelText('5h window 39% used')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    currentProvider = {
+      ...claude,
+      quota: { windows: [{ name: '5h', usedPercent: 100, resetsAt: 2_000_000_000_000, limited: true }], limited: true, resetsAt: 2_000_000_000_000, usingOverage: false, plan: null, updatedAt: 20 },
+    }
+    act(() => {
+      for (const listener of listeners) {
+        listener([{ id: 'ev-p1', type: 'ProviderChanged', at: 20, payload: { kind: 'claudeCode' } }])
+      }
+    })
+
+    // Once limited, the usage limit banner surfaces immediately in the header without opening the menu.
+    expect(await screen.findByText(/Usage limit reached/)).toBeInTheDocument()
+  })
+
+  it('shows Sign-in expired badge and Re-login button invoking official CLI login on auth_expired (D5)', async () => {
+    const posts: string[] = []
+    const expired = session({ status: 'failed', statusCode: 'auth_expired', statusDetail: 'Your provider sign-in expired.' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posts.push(url)
+          return Promise.resolve(json({ opened: true }))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([expired]))
+        }
+
+        return Promise.resolve(json(detail({ session: expired })))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    expect(await screen.findByText('Sign-in expired')).toBeInTheDocument()
+    const relogin = screen.getByRole('button', { name: 'Re-login' })
+    fireEvent.click(relogin)
+
+    await waitFor(() => expect(posts).toContain('/api/providers/claudeCode/login'))
+    expect(await screen.findByText(/official login command/)).toBeInTheDocument()
+  })
+
+  it('renders a calm 1-line error with Retry and tucks technical output behind Details', async () => {
+    let attempts = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions' && init?.method === 'POST') {
+          attempts += 1
+          return Promise.resolve(json({ error: 'Could not start the agent.', detail: 'stderr: exit code 127 at cli.exe' }, 500))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json(detail()))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    const agent = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agent).toHaveValue('claudeCode'))
+
+    fireEvent.change(screen.getByLabelText('Message to the agent'), { target: { value: 'Hello' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Could not start the agent.')
+    expect(screen.queryByText(/exit code 127/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByText(/exit code 127/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(attempts).toBe(2))
   })
 })
