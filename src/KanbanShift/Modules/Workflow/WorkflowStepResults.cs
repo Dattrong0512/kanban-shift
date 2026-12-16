@@ -541,8 +541,57 @@ internal sealed partial class WorkflowEngine
                 }
             }
 
+            var passedBeforeExecute = step == Column.CodeReview && outcome.Kind == OutcomeKind.Passed;
             var decision = await ExecuteAsync(ticketId, new StepCompletedCommand(step, revision, outcome, runId), "step:" + ColumnDb(step), "system", null,
-                default, afterDecide: async (c, tx, row, _) =>
+                default,
+                adjustCommand: async (c, tx, row, cmd) =>
+                {
+                    if (step != Column.CodeReview || outcome.Kind != OutcomeKind.Passed)
+                    {
+                        return cmd;
+                    }
+
+                    if (row.Revision != revision || row.State.Column != step || row.Substate != "running")
+                    {
+                        return cmd;
+                    }
+
+                    if (runId is not null)
+                    {
+                        var activeRunId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
+                            "SELECT id FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' LIMIT 1", new
+                            {
+                                ticketId,
+                            }, tx)).ConfigureAwait(false);
+                        if (!string.Equals(runId, activeRunId, StringComparison.Ordinal))
+                        {
+                            return cmd;
+                        }
+                    }
+
+                    var evidence = await FinalCodeReviewEvidenceProblemInTxAsync(c, tx, row, revision, runId).ConfigureAwait(false);
+                    if (evidence is null)
+                    {
+                        return cmd;
+                    }
+
+                    if (runId is not null)
+                    {
+                        await c.ExecuteAsync(new CommandDefinition(
+                            """
+                            UPDATE review_results SET effective = 'stale', gate_problems_json = @problems
+                            WHERE step_run_id = @runId AND kind = 'code' AND effective = 'passed'
+                            """, new
+                            {
+                                runId,
+                                problems = StepContracts.Json(new[] { evidence }),
+                            }, tx)).ConfigureAwait(false);
+                    }
+
+                    outcome = new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.TestEvidenceStale, evidence + " Run the tests again.");
+                    return new StepCompletedCommand(step, revision, outcome, runId);
+                },
+                afterDecide: async (c, tx, row, _) =>
                 {
                     if (runId is null)
                     {
@@ -603,6 +652,11 @@ internal sealed partial class WorkflowEngine
                         detail = outcome.Detail,
                         now = Now(),
                     }, tx))).ConfigureAwait(false);
+            }
+
+            if (passedBeforeExecute && outcome.Kind == OutcomeKind.Blocked && isCurrentAttempt && active?.Workspace_Path is { } errorPath)
+            {
+                await automation.FireAsync("OnError", new(active.Project_Id, ticketId, errorPath, active.Col)).ConfigureAwait(false);
             }
 
             if (decision.Changed && decision.State.Column == Column.Done && active?.Workspace_Path is { } path)

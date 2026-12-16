@@ -21,6 +21,12 @@ internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade pr
     public async Task<IReadOnlyList<VerificationCommandDto>> ListAsync(string projectId, bool approvedOnly = false, CancellationToken ct = default)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await ListAsync(c, null, projectId, approvedOnly, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<IReadOnlyList<VerificationCommandDto>> ListAsync(SqliteConnection c, SqliteTransaction? tx, string projectId,
+        bool approvedOnly = false, CancellationToken ct = default)
+    {
         var rows = await c.QueryAsync<Row>(new CommandDefinition(
             $"""
              SELECT id, name, command, cwd, timeout_s, required, source, status FROM verification_commands
@@ -28,7 +34,7 @@ internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade pr
              """, new
             {
                 projectId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
         return [.. rows.Select(r => new VerificationCommandDto(r.Id, r.Name, r.Command, r.Cwd, (int)r.Timeout_S, r.Required == 1, r.Source, r.Status))];
     }
 
