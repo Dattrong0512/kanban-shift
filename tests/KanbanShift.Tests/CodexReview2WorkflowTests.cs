@@ -5,6 +5,8 @@ using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow;
@@ -363,6 +365,104 @@ public sealed class CodexReview2WorkflowTests
         var noCommands = await WaitAsync(env, "testing/blocked");
         Assert.Equal(WorkflowReasons.NoVerificationCommands, noCommands.GetProperty("reason").GetString());
         Assert.Single(noCommands.GetProperty("tests").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task R2_04_Cancelling_step_run_after_insertion_skips_session_linkage_and_start_async()
+    {
+        var startCount = 0;
+        var resumeAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        WorkflowEngine? engineRef = null;
+        string? ticketIdRef = null;
+
+        await using var env = await SessionsTests.SetupAsync(
+            description: WithAc,
+            configure: services =>
+            {
+                services.AddSingleton<ISessions>(sp => new InterceptingSessions(
+                    sp.GetRequiredService<SessionManager>(),
+                    onStart: () => Interlocked.Increment(ref startCount),
+                    onSend: async () =>
+                    {
+                        await engineRef!.CommandAsync(ticketIdRef!, "cancel", null, null).ConfigureAwait(false);
+                        resumeAttempted.TrySetResult();
+                        throw new SessionException("cannot_resume", "Simulated resume failure after cancellation.");
+                    }));
+            });
+
+        engineRef = env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>();
+        ticketIdRef = env.Tickets[0];
+
+        // First Explain attempt returns invalid structured output so WorkflowDecider immediately queues attempt 2
+        // (which tries to resume attempt 1's completed session, cancels mid-fallback, and falls through to pre-launch linkage).
+        Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            structured = new { },
+        });
+
+        await StartAsync(env);
+        await resumeAttempted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // Wait briefly for StartStepAsync's post-fallback linkage check to complete.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline && engineRef.TrackedBackgroundTaskCount > 0)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.Equal(1, Volatile.Read(ref startCount));
+
+        var workflow = await GetAsync(env);
+        Assert.Equal("explain/interrupted", State(workflow));
+        var steps = workflow.GetProperty("steps").EnumerateArray().ToList();
+        Assert.Equal(2, steps.Count);
+        var cancelledStep = steps.Single(s => s.GetProperty("attempt").GetInt32() == 2);
+        Assert.Equal("cancelled", cancelledStep.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, cancelledStep.GetProperty("sessionId").ValueKind);
+
+        var sessionList = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        Assert.Single(sessionList.EnumerateArray());
+    }
+
+    private sealed class InterceptingSessions(ISessions inner, Action onStart, Func<Task> onSend) : ISessions
+    {
+        public Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)
+        {
+            onStart();
+            return inner.StartAsync(request, ct);
+        }
+
+        public Task<IReadOnlyList<SessionDto>> ListForTicketAsync(string ticketId, CancellationToken ct = default) =>
+            inner.ListForTicketAsync(ticketId, ct);
+
+        public Task<SessionDto?> GetAsync(string sessionId, CancellationToken ct = default) =>
+            inner.GetAsync(sessionId, ct);
+
+        public Task<SessionDetailDto?> GetDetailAsync(string sessionId, CancellationToken ct = default) =>
+            inner.GetDetailAsync(sessionId, ct);
+
+        public async Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default)
+        {
+            await onSend().ConfigureAwait(false);
+            return await inner.SendAsync(sessionId, text, delivery, ct).ConfigureAwait(false);
+        }
+
+        public Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default) =>
+            inner.SetApprovalModeAsync(sessionId, mode, confirmFullAccess, ct);
+
+        public Task InterruptAsync(string sessionId, CancellationToken ct = default) =>
+            inner.InterruptAsync(sessionId, ct);
+
+        public Task<SessionDto> StopAsync(string sessionId, CancellationToken ct = default) =>
+            inner.StopAsync(sessionId, ct);
+
+        public Task<SessionDto> EndAsync(string sessionId, SessionStatus status, string code, CancellationToken ct = default) =>
+            inner.EndAsync(sessionId, status, code, ct);
+
+        public Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision,
+            ApprovalScope scope = ApprovalScope.Once, CancellationToken ct = default) =>
+            inner.ResolveApprovalAsync(sessionId, requestId, decision, scope, ct);
     }
 
     private static async Task WaitForWaitingAsync(SessionsTests.Env env, string expected, int ticket = 0)

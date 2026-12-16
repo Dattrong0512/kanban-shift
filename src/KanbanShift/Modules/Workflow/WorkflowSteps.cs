@@ -328,11 +328,16 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
         // F-15: pre-allocate and persist session_id BEFORE StartAsync pumps the queue so immediate launch failures are never dropped.
         var sessionId = Ulid.NewUlid(time.GetUtcNow());
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = @session WHERE id = @id", new
+        var linked = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE step_runs SET session_id = @session WHERE id = @id AND status = 'running'", new
+            {
+                id = runId,
+                session = sessionId,
+            }, tx))).ConfigureAwait(false);
+        if (linked == 0)
         {
-            id = runId,
-            session = sessionId,
-        }, tx))).ConfigureAwait(false);
+            return;
+        }
 
         try
         {
