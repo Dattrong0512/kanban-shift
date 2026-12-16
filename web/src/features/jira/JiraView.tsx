@@ -385,7 +385,7 @@ function SettingsCard({
             <input
               className={input}
               value={(source.headings ?? []).join(', ')}
-              placeholder="Acceptance Criteria, AC, Tiêu chí chấp nhận"
+              placeholder="Acceptance Criteria, AC"
               onChange={(e) =>
                 setSource({
                   ...source,
