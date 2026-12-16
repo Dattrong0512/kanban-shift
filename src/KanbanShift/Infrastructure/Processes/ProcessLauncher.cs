@@ -174,7 +174,7 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
             p = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {spec.FileName}.");
             assignToJob(job, p);
             assigned = true;
-            var startTicks = ProcessInfo.CreationTimeUtcTicks(p.Id) ?? throw new InvalidOperationException("Process vanished before resume.");
+            var startTicks = ProcessInfo.CreationTimeUtcTicks(p.SafeHandle) ?? throw new InvalidOperationException("Process vanished before resume.");
             var commandLine = redactor.Redact(spec.RawArguments is not null ? spec.FileName + " " + spec.RawArguments
                 : string.Join(' ', new[] { spec.FileName }.Concat(spec.Arguments.Select(Quote))));
             var id = await registry.RegisterAsync(spec.Kind, p.Id, startTicks, commandLine, spec.SessionId, spec.WorkspaceId, ct).ConfigureAwait(false);
