@@ -199,6 +199,11 @@ internal static partial class ProviderSignals
         text is not null && (text.Contains("OAuth", StringComparison.OrdinalIgnoreCase)
                              || text.Contains("/login", StringComparison.OrdinalIgnoreCase)
                              || text.Contains("authentication_error", StringComparison.OrdinalIgnoreCase)
+                             || text.Contains("authentication failed", StringComparison.OrdinalIgnoreCase)
+                             || text.Contains("unauthenticated", StringComparison.OrdinalIgnoreCase)
+                             || text.Contains("not authenticated", StringComparison.OrdinalIgnoreCase)
+                             || text.Contains("invalid credentials", StringComparison.OrdinalIgnoreCase)
+                             || text.Contains("401 unauthorized", StringComparison.OrdinalIgnoreCase)
                              || text.Contains("Invalid API key", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Codex <c>codexErrorInfo</c>: a string ("usageLimitExceeded") or an object keyed by the variant.</summary>
@@ -280,10 +285,11 @@ internal static partial class ProviderSignals
 
         return providerCode.ToLowerInvariant() switch
         {
-            "unauthorized" or "authentication_failed" or "authentication_error" or "cloud_credential_error" => AuthExpired,
+            "unauthorized" or "unauthenticated" or "providerautherror" or "autherror" or "authenticationerror" or "401"
+                or "authentication_failed" or "authentication_error" or "cloud_credential_error" => AuthExpired,
             "usagelimitexceeded" or "ratelimitexceeded" or "apikeyspendlimitexceeded" or "projectspendlimitexceeded"
-                or "organizationspendlimitexceeded" or "sessionbudgetexceeded" or "toomanyrequests" or "rate_limit"
-                or "rate_limit_error" => RateLimited,
+                or "organizationspendlimitexceeded" or "sessionbudgetexceeded" or "toomanyrequests" or "resource_exhausted"
+                or "resourceexhausted" or "429" or "rate_limit" or "rate_limit_error" => RateLimited,
             "cyberpolicy" or "biopolicy" or "misalignmentpolicyviolation" or "inferencehookdenied" or "forbidden"
                 or "accountsuspended" or "accountdisabled" or "modelproviderpolicyconflict" or "permission_error"
                 or "oauth_org_not_allowed" or "account_on_hold" or "verification_required" or "billing_error" => ProviderPolicy,
@@ -338,7 +344,7 @@ internal static partial class ProviderSignals
 
     private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    [GeneratedRegex(@"usage limit|rate[ _-]?limit|hit your limit|limit reached|too many requests|\b429\b|quota exceeded|exceeded your (current )?quota", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"usage limit|rate[ _-]?limit|hit your limit|limit reached|too many requests|\b429\b|quota exceeded|exceeded your (current )?quota|resource[_ ]exhausted", RegexOptions.IgnoreCase)]
     private static partial Regex RateLimit();
 
     [GeneratedRegex(@"permission_error|organization (has been )?disabled|account (has been )?(suspended|disabled|banned)|not (permitted|allowed) to use|violat\w* (our|the) (usage )?polic|terms of (service|use)", RegexOptions.IgnoreCase)]

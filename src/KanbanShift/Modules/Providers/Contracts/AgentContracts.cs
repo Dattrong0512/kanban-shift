@@ -19,7 +19,11 @@ public enum SteeringMode
     Inject,
 }
 
-public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, bool Interrupt, bool NativeStructuredOutput, bool ApprovalRequests);
+public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, bool Interrupt, bool NativeStructuredOutput, bool ApprovalRequests,
+    bool Streaming = true, bool ReadOnly = true, bool StrictMcp = true, string? BlockedReason = null)
+{
+    public const string NoHostApproval = "The CLI cannot request host approval before executing tools.";
+}
 
 /// <summary>Everything needed to spawn one provider process for a session.</summary>
 public sealed record AgentSessionSpec(
