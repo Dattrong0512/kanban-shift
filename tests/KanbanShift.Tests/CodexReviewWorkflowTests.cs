@@ -177,4 +177,55 @@ public sealed class CodexReviewWorkflowTests
         Assert.Equal("passed", restored.GetProperty("tests")[0].GetProperty("status").GetString());
         Assert.Equal("passed", restored.GetProperty("reviews")[0].GetProperty("effective").GetString());
     }
+
+    [Fact]
+    public async Task F03_Mutating_failing_verification_command_reports_stale_and_spends_no_retry_budget()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "mutating-fail",
+            command = "echo mutated > mutated.txt & exit /b 1",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            },
+            new
+            {
+                match = "Current step: Plan.",
+                structured = Plan,
+            },
+            new
+            {
+                match = "Current step: PlanReview.",
+                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
+            },
+            new
+            {
+                match = "Current step: Implement.",
+                structured = new
+                {
+                    summary = "Done.",
+                    filesChanged = Array.Empty<string>(),
+                },
+            });
+
+        await StartAsync(env);
+        var blocked = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("verificationStale", blocked.GetProperty("reason").GetString());
+        Assert.Equal("stale", blocked.GetProperty("tests")[0].GetProperty("status").GetString());
+        Assert.Equal(0, blocked.GetProperty("budget").GetProperty("testingUsed").GetInt32());
+        Assert.Equal(0, blocked.GetProperty("budget").GetProperty("implementationUsed").GetInt32());
+        Assert.Equal(1, blocked.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"));
+    }
 }
