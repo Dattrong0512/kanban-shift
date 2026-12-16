@@ -119,7 +119,6 @@ kanban-shift/
 │   ├── FakeAgent/                       # fake-agent.exe (D20)
 │   ├── FakeMcp/                         # fake Atlassian MCP server
 │   └── fixtures/{transcripts,repos}/
-├── tools/poc/                           # PoC console apps Phase 0 (không ship)
 ├── docs/{IMPLEMENTATION-PLAN.md, research/, poc/, adr/, screenshots/}
 ├── assets/brand/                        # logo PNG/SVG, compact icon, favicon
 ├── .github/workflows/                   # ci.yml, release.yml
@@ -469,7 +468,7 @@ Event có giá trị audit/recovery (status change, step, review, verification, 
 - **MCP Proxy:** ngoại lệ cookie/Origin; bắt buộc bearer + Host.
 - **Credentials:** Windows Credential Manager (`CRED_TYPE_GENERIC`, target `KanbanShift/<kind>/<id>`); SQLite chỉ lưu `credential_ref`.
 - **Redaction:** bộ pattern (API key Anthropic/OpenAI, Atlassian token, JWT, private key block, `Authorization:` header, connection string) + giá trị secret đã biết được đăng ký runtime → áp dụng cho logs, chat, tool output, artifacts, memory.
-- **Repository hygiene:** `.gitignore` theo SPEC mục 17 + `wwwroot/` build output + `tools/poc/**/bin`; **gitleaks** trong pre-commit và CI; CI license check (D19); `SECURITY.md` (private vulnerability reporting).
+- **Repository hygiene:** `.gitignore` theo SPEC mục 17 + `wwwroot/` build output; **gitleaks** trong pre-commit và CI; CI license check (D19); `SECURITY.md` (private vulnerability reporting).
 
 ---
 
@@ -748,7 +747,7 @@ Song song hóa hợp lý: M2 ∥ M3 sau M1; trong M4, provider adapters ∥ chat
 | R14 | Windows sandbox của Codex fail-open im lặng khi chưa cấu hình, hoặc lỗi helper (ACL) khi dùng chung `~/.codex` | Trung bình | Cao | `CODEX_HOME` riêng + `sandbox = "unelevated"`; kiểm `windowsSandbox/readiness` trước mỗi session; lỗi `helper_sandbox_*` → Blocked |
 | R2 | Chính sách subscription của provider hạn chế dùng qua ứng dụng bên thứ ba | Trung bình | Cao | D5 (không chạm token), API Key là đường chính thức, theo dõi ToS, README trung thực |
 | R3 | Atlassian Remote MCP thiếu tool batch/pagination/`updated` filter, rate limit chặt, OAuth phức tạp với client local | Thấp (PoC xong: batch, phân trang, OAuth DCR đều OK; 100 req/≤60s) | Cao (watcher) | Token bucket chung, watcher nhường quota; watermark lùi 1 phút + hash; D13 cho phép bổ sung REST khi chứng minh MCP thiếu |
-| R15 | Bề mặt tool Atlassian do server kiểm soát (tool Beta, `executeWrite`/`executeDestructive` luôn hiện, catalog 454 operation) thay đổi ngoài ý muốn | Trung bình | Cao | Contract test so `tools/list` + input schema với snapshot `tools.json`; allowlist theo tool + operation ở Proxy, tool mới mặc định bị chặn |
+| R15 | Bề mặt tool Atlassian do server kiểm soát (tool Beta, `executeWrite`/`executeDestructive` luôn hiện, catalog 454 operation) thay đổi ngoài ý muốn | Trung bình | Cao | Contract test so `tools/list` + input schema với snapshot `atlassian-mcp-tools.json`; allowlist theo tool + operation ở Proxy, tool mới mặc định bị chặn |
 | R4 | Race Job Object khi spawn → process cháu thoát khỏi job | Thấp (PoC-Process: StartSuspended → assign → Resume bắt 30/30) | Trung bình | App-level job từ khởi động + session job + `KillOnParentExit` + registry `(pid, creation time)` ([báo cáo](poc/process.md)) |
 | R5 | sqlite-vec / `e_sqlite3` native trong single-file (load extension, đường dẫn giải nén, AV quét DLL) | Thấp (PoC: load + giải nén OK) | Trung bình | Hash check; lazy-load; fallback FTS5; phương án B tự giải nén vào `%LOCALAPPDATA%`; clean-machine smoke test trước 0.1 |
 | R17 | Nhà cung cấp siết chính sách dùng subscription với công cụ điều phối bên thứ ba / thực thi "ordinary use" không báo trước | Trung bình | Cao (profile Subscription) | Mặc định thận trọng (1 session/provider subscription, Auto Update tắt, dừng khi rate limit), API Key ngang hàng, kiểm tra chính sách mỗi release, `Blocked(ProviderPolicy)` ([báo cáo](poc/subscription-policy.md)) |

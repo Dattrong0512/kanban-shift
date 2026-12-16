@@ -1,9 +1,0 @@
-{
-  "files": 20000,
-  "status_plain": 1789,
-  "fp_copyIndex_plain": 1628,
-  "status_fsmonitor": 70,
-  "fp_copyIndex_fsmonitor": 1150,
-  "fp_copyIndex_fsmonitor_10edits": 1138,
-  "treeStillCorrect": true
-}

@@ -1,19 +1,23 @@
 # PoC-Codex — `codex app-server` qua stdio (JSON-RPC)
 
 > Phase 0 · 2026-12-14 · Codex CLI **0.175.0** (gọi thẳng `codex.exe` native trong gói npm `@openai/codex-win32-x64`) · model online **`gpt-6.2-sol`**, effort `low` · tài khoản ChatGPT · .NET SDK 11.0.101 · Windows 11 x64
-> Harness: [`tools/poc/PoC.Codex`](../../tools/poc/PoC.Codex) (dùng chung JobObject/CleanEnvironment/Redactor với PoC-Claude) · Kết quả: [`codex/results.json`](codex/results.json) · Transcript đã redact: [`codex/transcripts/`](codex/transcripts)
+> The PoC harness was removed after the decision was locked; see git history.
 >
 > **Trạng thái: HOÀN THÀNH (đã xác nhận end-to-end trong `CODEX_HOME` riêng ngày 2026-12-16).** Kết luận: **D4 khả thi với Codex**, giao thức còn giàu hơn Claude Code (steering thật). Nhưng **bắt buộc chạy Codex trong `CODEX_HOME` riêng của KanbanShift** — home mặc định của người dùng làm rò cấu hình, hooks, skills, MCP và (trên máy này) làm hỏng sandbox.
 
-## Cách chạy lại
+## Kiểm chứng lại với Codex thật
+
+Live re-verification cho Codex chạy qua bộ test opt-in trong [`tests/KanbanShift.Tests/LiveProviderTest.cs`](../../tests/KanbanShift.Tests/LiveProviderTest.cs) (tự động skip khi `CI=true` hoặc khi chưa đặt `KANBANSHIFT_LIVE`; yêu cầu đã đăng nhập trước vào `%LOCALAPPDATA%\KanbanShift\providers\codex`; xem thêm [`docs/cli-compatibility.md`](../cli-compatibility.md)):
 
 ```powershell
-cd tools/poc/PoC.Codex
-$codex = "<path>\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe"
-dotnet run -c Release -- offline      --codex $codex --out ../../../docs/poc/codex
-dotnet run -c Release -- sandbox-exec --codex $codex --out ../../../docs/poc/codex
-dotnet run -c Release -- online       --codex $codex --model gpt-6.2-sol --effort low --out ../../../docs/poc/codex
-dotnet run -c Release -- isolated-e2e --codex $codex --codex-home "$env:LOCALAPPDATA\KanbanShift\providers\codex" --model gpt-6.2-sol --effort low --out "$env:TEMP\ks-poc-codex-isolated"
+$env:KANBANSHIFT_LIVE = 'codex'
+# 1 lượt Ask read-only trong repo Git tạm
+dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_provider_answers_in_an_isolated_temporary_repository*"
+# Kiểm chứng Ask every time + Deny giữ nguyên file
+dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_ask_every_time_prompts_and_deny_leaves_file_untouched*"
+# Luồng M5 Backlog -> Done đầy đủ trong worktree tạm (kiểm tra sandboxStatus = ready, 0 commit/push)
+dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*Live_workflow_runs_tiny_ticket_from_backlog_to_done*"
+Remove-Item Env:KANBANSHIFT_LIVE
 ```
 
 Schema giao thức sinh từ chính CLI (nguồn sự thật cho adapter và contract tests): `codex app-server generate-json-schema --out <dir>` (~4.7 MB, 110 client requests, 10 server requests, ~90 notifications).
@@ -109,7 +113,7 @@ Home riêng **chưa** khai báo `[windows] sandbox` → `readiness = notConfigur
 
 ## Xác nhận end-to-end trong `CODEX_HOME` riêng (2026-12-16)
 
-Chạy `PoC.Codex isolated-e2e` với Codex CLI **0.175.0**, model `gpt-6.2-sol` (`effort: low`), trong `CODEX_HOME` riêng của KanbanShift (`%LOCALAPPDATA%\KanbanShift\providers\codex`, đã đăng nhập bằng lệnh chính thức `codex login`, `config.toml` có `notify = []` và `[windows] sandbox = "unelevated"`). Không lưu transcript thô vào Git.
+Kết quả lịch sử khi chạy kịch bản `isolated-e2e` với Codex CLI **0.175.0**, model `gpt-6.2-sol` (`effort: low`), trong `CODEX_HOME` riêng của KanbanShift (`%LOCALAPPDATA%\KanbanShift\providers\codex`, đã đăng nhập bằng lệnh chính thức `codex login`, `config.toml` có `notify = []` và `[windows] sandbox = "unelevated"`). Không lưu transcript thô vào Git. Để chạy lại live verification hiện tại, dùng `KANBANSHIFT_LIVE=codex` với `Live_provider_answers_in_an_isolated_temporary_repository` và `Live_workflow_runs_tiny_ticket_from_backlog_to_done` trong [`tests/KanbanShift.Tests/LiveProviderTest.cs`](../../tests/KanbanShift.Tests/LiveProviderTest.cs).
 
 | # | Kịch bản | Kết quả trong `CODEX_HOME` riêng | So với home mặc định (F3–F5) |
 |---|---|---|---|
