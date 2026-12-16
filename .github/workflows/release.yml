@@ -45,6 +45,8 @@ jobs:
         id: v
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $version = "${{ github.ref_name }}".TrimStart('v')
           if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Bad tag ${{ github.ref_name }}" }
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -53,6 +55,8 @@ jobs:
         shell: pwsh
         working-directory: web
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci
           npx tsc --noEmit -p .
           npm run lint
@@ -70,6 +74,8 @@ jobs:
           KANBANSHIFT_POTION_TEST: ""
           KANBANSHIFT_SCREENSHOTS: ""
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           dotnet format whitespace kanban-shift.slnx --verify-no-changes
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore
@@ -84,6 +90,8 @@ jobs:
       - name: Publish single-file exe
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           if (Test-Path out/publish) { Remove-Item -Recurse -Force out/publish }
           dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o out/publish -p:Version="${{ steps.v.outputs.version }}" -p:SkipWeb=true
       - name: Sign executable (optional, disabled by default)
@@ -95,6 +103,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw 'signtool.exe not found in Windows SDK.' }
           $pfx = Join-Path $env:RUNNER_TEMP ("ks-sign-" + [guid]::NewGuid().ToString('N') + '.pfx')
@@ -110,6 +119,8 @@ jobs:
       - name: Package exe + zip + SHA256SUMS
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           ./tools/release/package.ps1 -Version "${{ steps.v.outputs.version }}" -OutDir dist -SkipPublish
           $sha = (Get-FileHash "dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Algorithm SHA256).Hash.ToLower()
           "SHA256=$sha" >> $env:GITHUB_ENV
@@ -119,6 +130,8 @@ jobs:
         env:
           KANBANSHIFT_E2E_EXE: ${{ github.workspace }}\dist\kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           npm test
           npm pack --dry-run
       - name: Performance budget
@@ -127,6 +140,7 @@ jobs:
       - name: Verify release assets
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $v = "${{ steps.v.outputs.version }}"
           $expected = @(
             "dist/kanban-shift-$v-win-x64.exe",
@@ -142,6 +156,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $flags = @('--generate-notes', '--title', "KanbanShift ${{ steps.v.outputs.version }}")
           if ("${{ steps.v.outputs.prerelease }}" -eq 'true') { $flags += '--prerelease' }
           gh release create "${{ github.ref_name }}" dist/* @flags
@@ -152,6 +168,8 @@ jobs:
         shell: pwsh
         working-directory: packaging/npm
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $v = "${{ steps.v.outputs.version }}"
           npm version $v --no-git-tag-version --allow-same-version
           @{ version = $v; file = "kanban-shift-$v-win-x64.exe"; sha256 = $env:SHA256 } | ConvertTo-Json | Out-File -Encoding utf8NoBOM checksums.json
