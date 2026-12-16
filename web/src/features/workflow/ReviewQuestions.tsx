@@ -56,7 +56,7 @@ export function ReviewQuestions({ review, busy, formId, primarySubmit = true, on
               disabled={busy}
               onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: e.target.value }))}
               placeholder={q.kind === 'disagreement' ? 'Fix it, or accept it as it is (and why)…' : 'Your answer…'}
-              className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-subtle-foreground"
+              className="w-full resize-y rounded-input border border-input bg-card px-2.5 py-1.5 text-[13px] text-foreground placeholder:text-muted-foreground"
             />
           </div>
         )

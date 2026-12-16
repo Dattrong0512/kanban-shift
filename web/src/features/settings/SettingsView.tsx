@@ -90,15 +90,15 @@ export function SettingsView({
     }`
 
   return (
-    <div className="flex h-full flex-col overflow-auto">
+    <div className="@container flex h-full flex-col overflow-auto">
       <div className="mx-auto flex w-full max-w-[1000px] flex-1 flex-col gap-6 p-6">
         <header className="flex flex-col gap-1">
           <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>
           <p className="text-[14px] text-muted-foreground">Configure workspace appearance, projects, AI providers, Jira, and runtime diagnostics.</p>
         </header>
 
-        <div className="flex flex-col gap-6 md:flex-row md:items-start">
-          <nav aria-label="Settings sections" className="w-full shrink-0 md:sticky md:top-0 md:w-[216px]">
+        <div className="flex flex-col gap-6 @[720px]:flex-row @[720px]:items-start">
+          <nav aria-label="Settings sections" className="w-full shrink-0 @[720px]:sticky @[720px]:top-0 @[720px]:w-[216px]">
             <ul className="flex flex-col gap-1">
               <li>
                 <button
