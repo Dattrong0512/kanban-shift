@@ -25,6 +25,7 @@ internal sealed partial class ProviderService(
     CredentialStore credentials,
     ITerminalLauncher terminal,
     AppPaths paths,
+    ProviderOptions options,
     SecretRedactor redactor,
     TimeProvider time,
     ILogger<ProviderService> log) : IProviderRegistry, IDisposable
@@ -215,7 +216,9 @@ internal sealed partial class ProviderService(
     /// <summary>PoC-Codex F6/F7: notify off and the unelevated Windows sandbox (otherwise sandboxing silently fails open).</summary>
     public string EnsureCodexHome()
     {
-        var home = ProviderCatalog.CodexHome(paths);
+        var home = string.IsNullOrWhiteSpace(options.CodexHomeOverride)
+            ? ProviderCatalog.CodexHome(paths)
+            : options.CodexHomeOverride;
         Directory.CreateDirectory(home);
         var config = Path.Combine(home, "config.toml");
         const string Content = """

@@ -1,7 +1,8 @@
 // PoC-Codex — verifies how KanbanShift can drive `codex app-server` (JSON-RPC over stdio).
-// Usage: dotnet run -- <scenario|offline|online|all> --codex <path-to-codex.exe> [--model <m>] [--effort low] [--out <dir>]
+// Usage: dotnet run -- <scenario|offline|online|isolated-e2e|all> --codex <path-to-codex.exe> [--codex-home <dir>] [--model <m>] [--effort low] [--out <dir>]
 // Offline (no model turn): initialize, env-auth, isolation
 // Online  (small turns):   stream, steer, interrupt, resume, readonly, schema, approval, approval-allow
+// Isolated E2E (dedicated CODEX_HOME): initialize, stream, interrupt, readonly, schema, approval, approval-allow
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PoC.ClaudeCode;
@@ -9,11 +10,27 @@ using PoC.Codex;
 
 var o = Opts.Parse(args);
 Directory.CreateDirectory(o.Out);
+if (!string.IsNullOrWhiteSpace(o.CodexHome))
+{
+    Directory.CreateDirectory(o.CodexHome);
+    var cfg = Path.Combine(o.CodexHome, "config.toml");
+    const string Expected = "notify = []\n\n[windows]\nsandbox = \"unelevated\"\n";
+    if (!File.Exists(cfg))
+    {
+        File.WriteAllText(cfg, Expected);
+    }
+}
+
 string[] offline = ["initialize", "env-auth", "isolation"];
 string[] online = ["stream", "steer", "interrupt", "resume", "readonly", "schema", "approval", "approval-allow"];
+string[] isolatedE2e = ["initialize", "stream", "interrupt", "readonly", "schema", "approval", "approval-allow"];
 var selected = o.Scenario switch
 {
-    "all" => offline.Concat(online).ToArray(), "offline" => offline, "online" => online, _ => [o.Scenario],
+    "all" => offline.Concat(online).ToArray(),
+    "offline" => offline,
+    "online" => online,
+    "isolated-e2e" => isolatedE2e,
+    _ => [o.Scenario],
 };
 
 var resultsPath = Path.Combine(o.Out, "results.json");
@@ -53,16 +70,35 @@ foreach (var name in selected)
     File.WriteAllText(resultsPath, Redactor.Apply(results.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
 }
 
-internal sealed record Opts(string Scenario, string Codex, string? Model, string Effort, string Out)
+internal sealed record Opts(string Scenario, string Codex, string? CodexHome, string? Model, string Effort, string Out)
 {
     public string T(string n) => Path.Combine(Out, "transcripts", n + ".log");
     public static Opts Parse(string[] a)
     {
         string sc = a.Length > 0 ? a[0] : "offline", codex = "codex", effort = "low", outDir = "out";
-        string? model = null;
+        string? model = null, codexHome = null;
         for (var i = 1; i < a.Length - 1; i++)
-            switch (a[i]) { case "--codex": codex = a[++i]; break; case "--model": model = a[++i]; break; case "--effort": effort = a[++i]; break; case "--out": outDir = a[++i]; break; }
-        return new Opts(sc, codex, model, effort, Path.GetFullPath(outDir));
+        {
+            switch (a[i])
+            {
+                case "--codex":
+                    codex = a[++i];
+                    break;
+                case "--codex-home":
+                    codexHome = Path.GetFullPath(a[++i]);
+                    break;
+                case "--model":
+                    model = a[++i];
+                    break;
+                case "--effort":
+                    effort = a[++i];
+                    break;
+                case "--out":
+                    outDir = a[++i];
+                    break;
+            }
+        }
+        return new Opts(sc, codex, codexHome, model, effort, Path.GetFullPath(outDir));
     }
 }
 
@@ -96,7 +132,16 @@ internal static class S
 
     private static async Task<(AppServerClient c, JsonObject init)> Open(Opts o, string ws, string transcript, Dictionary<string, string>? inject = null)
     {
-        var c = AppServerClient.Start(o.Codex, ws, LaunchArgs, o.T(transcript), inject);
+        Dictionary<string, string>? env = inject is null ? null : new Dictionary<string, string>(inject, StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(o.CodexHome))
+        {
+            env ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!env.ContainsKey("CODEX_HOME"))
+            {
+                env["CODEX_HOME"] = o.CodexHome;
+            }
+        }
+        var c = AppServerClient.Start(o.Codex, ws, LaunchArgs, o.T(transcript), env);
         var init = await c.RequestAsync("initialize", new JsonObject
         {
             ["clientInfo"] = new JsonObject { ["name"] = "kanbanshift-poc", ["title"] = "KanbanShift PoC", ["version"] = "0.0.1" },
