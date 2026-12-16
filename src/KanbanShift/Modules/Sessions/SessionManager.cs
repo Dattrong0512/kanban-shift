@@ -8,6 +8,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
@@ -53,6 +54,7 @@ internal sealed partial class SessionManager(
     IAgentMcpProxy mcp,
     ITickets tickets,
     IProjectsFacade projects,
+    IWorkspaces workspaces,
     SecretRedactor redactor,
     SessionOptions options,
     PermissionRules permissionRules,
@@ -133,7 +135,8 @@ internal sealed partial class SessionManager(
         long Queued_At,
         long? Started_At,
         long? Ended_At,
-        string Approval_Mode);
+        string Approval_Mode,
+        string? Expected_Branch);
 
     private sealed record MessageRow(string Id, long Seq_First, long Seq_Last, string Role, string Content, string Status, long Created_At, long? Completed_At);
 
@@ -141,7 +144,7 @@ internal sealed partial class SessionManager(
 
     private const string SessionColumns =
         "id, project_id, ticket_id, provider_kind, profile_id, model, mode, workspace_path, system_prompt, output_schema, cli_session_id, status, " +
-        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode";
+        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode, expected_branch";
 
     // ================================================================ hosted service
 
@@ -232,7 +235,7 @@ internal sealed partial class SessionManager(
             throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
         }
 
-        var text = ValidateText(request.Text);
+        var text = redactor.Redact(ValidateText(request.Text));
         var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
                      ?? throw new SessionException("not_found", "Ticket not found.");
         var workspace = request.WorkspacePath;
@@ -277,9 +280,10 @@ internal sealed partial class SessionManager(
 
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, approval_mode, workspace_path, system_prompt,
-                                               output_schema, status, last_seq, created_at, queued_at)
-                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @approvalMode, @workspace, @prompt, @schema, 'queued', 1, @now, @now)
+                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, approval_mode, workspace_path, expected_branch,
+                                               system_prompt, output_schema, status, last_seq, created_at, queued_at)
+                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @approvalMode, @workspace, @expectedBranch,
+                            @prompt, @schema, 'queued', 1, @now, @now)
                     """, new
                     {
                         id,
@@ -291,6 +295,7 @@ internal sealed partial class SessionManager(
                         mode = ModeDb(request.Mode),
                         approvalMode = ApprovalPreferences.ModeDb(approvalMode),
                         workspace,
+                        expectedBranch = string.IsNullOrWhiteSpace(request.ExpectedBranch) ? null : request.ExpectedBranch.Trim(),
                         prompt,
                         schema = request.OutputJsonSchema,
                         now,
@@ -319,7 +324,15 @@ internal sealed partial class SessionManager(
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var rows = await c.QueryAsync<SessionRow>(new CommandDefinition(
-            $"SELECT {SessionColumns} FROM agent_sessions WHERE ticket_id = @ticketId ORDER BY created_at DESC, id DESC", new
+            $"""
+             SELECT {SessionColumns} FROM agent_sessions
+             WHERE ticket_id = @ticketId
+             ORDER BY
+                 CASE WHEN status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle') THEN 0 ELSE 1 END,
+                 MAX(COALESCE(started_at, 0), queued_at, created_at) DESC,
+                 created_at DESC,
+                 id DESC
+             """, new
             {
                 ticketId,
             }, cancellationToken: ct)).ConfigureAwait(false);
@@ -353,7 +366,7 @@ internal sealed partial class SessionManager(
                     {
                         sessionId,
                     }, cancellationToken: ct)).ConfigureAwait(false))
-                .Select(m => new SessionMessageDto(m.Id, m.Seq_First, m.Seq_Last, m.Role, m.Content, m.Status, m.Created_At, m.Completed_At))
+                .Select(m => new SessionMessageDto(m.Id, m.Seq_First, m.Seq_Last, m.Role, redactor.Redact(m.Content), m.Status, m.Created_At, m.Completed_At))
                 .ToList();
             var events = (await c.QueryAsync<EventRow>(new CommandDefinition(
                     "SELECT seq, type, payload_json, at FROM session_events WHERE session_id = @sessionId ORDER BY seq", new
@@ -449,7 +462,7 @@ internal sealed partial class SessionManager(
 
     public async Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default)
     {
-        text = ValidateText(text);
+        text = redactor.Redact(ValidateText(text));
         var pump = false;
         var gate = Gate(sessionId);
         await gate.WaitAsync(ct).ConfigureAwait(false);
@@ -734,7 +747,17 @@ internal sealed partial class SessionManager(
     public async Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, ApprovalScope scope = ApprovalScope.Once,
         CancellationToken ct = default)
     {
-        var allow = decision != ApprovalDecision.Deny;
+        if (decision is not (ApprovalDecision.Allow or ApprovalDecision.Deny))
+        {
+            throw new SessionException("invalid_decision", "Choose either allow or deny.");
+        }
+
+        if (scope is not (ApprovalScope.Once or ApprovalScope.Ticket or ApprovalScope.Project))
+        {
+            throw new SessionException("invalid_scope", "Choose a valid approval scope (once, ticket, or project).");
+        }
+
+        var allow = decision == ApprovalDecision.Allow;
         if (!allow)
         {
             scope = ApprovalScope.Once;
@@ -749,7 +772,41 @@ internal sealed partial class SessionManager(
                 throw new SessionException("not_running", "The session is not running anymore.");
             }
 
-            var pending = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            (string? Tool, string Payload)? pendingRow;
+            await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+            {
+                pendingRow = await c.QuerySingleOrDefaultAsync<(string? Tool, string Payload)?>(new CommandDefinition(
+                    "SELECT tool_name, payload_json FROM approval_requests WHERE session_id = @sessionId AND request_id = @requestId AND status = 'pending'", new
+                    {
+                        sessionId,
+                        requestId,
+                    }, cancellationToken: ct)).ConfigureAwait(false);
+            }
+
+            if (pendingRow is null)
+            {
+                throw new SessionException("unknown_approval", "That approval request is no longer pending.");
+            }
+
+            (PermissionRuleKind Kind, List<string> Patterns)? rulesToStore = null;
+            if (scope != ApprovalScope.Once)
+            {
+                rulesToStore = await PrepareRememberAsync(live, pendingRow.Value.Tool, pendingRow.Value.Payload, scope, ct).ConfigureAwait(false);
+            }
+
+            // Deliver the decision to the provider BEFORE finalizing SQLite so validation or transport errors leave the approval pending for retry.
+            // Codex can also remember for its own session (acceptForSession); the stored rule covers later sessions.
+            var agentDecision = !allow ? ApprovalDecision.Deny : scope == ApprovalScope.Once ? ApprovalDecision.Allow : ApprovalDecision.AllowForSession;
+            try
+            {
+                await agent.ResolveApprovalAsync(requestId, agentDecision, null, ct).ConfigureAwait(false);
+            }
+            catch (AgentStartException ex)
+            {
+                throw new SessionException(ex.Code, ex.Message);
+            }
+
+            var updated = await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                 """
                 UPDATE approval_requests SET status = @status, decided_by = 'user', decision_scope = @scope, resolved_at = @now
                 WHERE session_id = @sessionId AND request_id = @requestId AND status = 'pending'
@@ -761,25 +818,18 @@ internal sealed partial class SessionManager(
                     scope = allow ? ScopeDb(scope) : null,
                     now = Now(),
                 }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
-            if (pending == 0)
+            if (updated == 0)
             {
                 throw new SessionException("unknown_approval", "That approval request is no longer pending.");
             }
 
-            if (scope != ApprovalScope.Once)
+            if (rulesToStore is { } toStore)
             {
-                await RememberAsync(live, sessionId, requestId, scope, ct).ConfigureAwait(false);
-            }
-
-            // Codex can also remember for its own session (acceptForSession); the stored rule covers later sessions.
-            var agentDecision = !allow ? ApprovalDecision.Deny : scope == ApprovalScope.Once ? ApprovalDecision.Allow : ApprovalDecision.AllowForSession;
-            try
-            {
-                await agent.ResolveApprovalAsync(requestId, agentDecision, null, ct).ConfigureAwait(false);
-            }
-            catch (AgentStartException ex)
-            {
-                throw new SessionException(ex.Code, ex.Message);
+                foreach (var pattern in toStore.Patterns)
+                {
+                    await permissionRules.AddAsync(live.ProjectId, scope == ApprovalScope.Ticket ? live.TicketId : null, toStore.Kind, pattern,
+                        PermissionRuleDecision.Allow, "approval", ct).ConfigureAwait(false);
+                }
             }
 
             await EmitAsync(live, "approvalResolved", new
@@ -819,35 +869,37 @@ internal sealed partial class SessionManager(
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
     }
 
-    /// <summary>"Allow for this ticket / project": store a rule per command segment (or the tool name) of the request.</summary>
-    private async Task RememberAsync(Live live, string sessionId, string requestId, ApprovalScope scope, CancellationToken ct)
+    /// <summary>"Allow for this ticket / project": computes and validates every rule pattern before consuming an approval.</summary>
+    private async Task<(PermissionRuleKind Kind, List<string> Patterns)> PrepareRememberAsync(Live live, string? tool, string payload, ApprovalScope scope,
+        CancellationToken ct)
     {
+        if (scope is not (ApprovalScope.Ticket or ApprovalScope.Project))
+        {
+            throw new SessionException("invalid_scope", "Choose either ticket or project scope to remember a rule.");
+        }
+
         if (scope == ApprovalScope.Ticket && live.TicketId is null)
         {
             throw new SessionException("invalid_scope", "This session has no ticket; allow it once or for the project.");
         }
 
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var row = await c.QuerySingleAsync<(string? Tool, string Payload)>(new CommandDefinition(
-            "SELECT tool_name, payload_json FROM approval_requests WHERE session_id = @sessionId AND request_id = @requestId", new
-            {
-                sessionId,
-                requestId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
         var context = await PolicyContextAsync(live, ct).ConfigureAwait(false);
-        var patterns = PermissionPolicy.RulePatterns(row.Tool, JsonNode.Parse(row.Payload), context);
-        var kind = PermissionPolicy.IsShellTool(row.Tool) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
+        var patterns = PermissionPolicy.RulePatterns(tool, JsonNode.Parse(payload), context);
+        var kind = PermissionPolicy.IsShellTool(tool) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
+        var validated = new List<string>(patterns.Count);
         foreach (var pattern in patterns)
         {
-            await permissionRules.AddAsync(live.ProjectId, scope == ApprovalScope.Ticket ? live.TicketId : null, kind, pattern,
-                PermissionRuleDecision.Allow, "approval", ct).ConfigureAwait(false);
+            validated.Add(PermissionRules.Validate(kind, pattern));
         }
+
+        return (kind, validated);
     }
 
     private static string ScopeDb(ApprovalScope scope) => scope switch
     {
+        ApprovalScope.Once => "once",
         ApprovalScope.Ticket => "ticket",
         ApprovalScope.Project => "project",
-        _ => "once",
+        _ => throw new SessionException("invalid_scope", "Choose a valid approval scope (once, ticket, or project)."),
     };
 }

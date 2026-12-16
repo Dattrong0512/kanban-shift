@@ -49,7 +49,7 @@ public sealed class BootstrapTokens(TimeProvider time, SecretRedactor redactor)
     internal static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }
 
-public sealed record BrowserSession(string CsrfToken, DateTimeOffset CreatedAt);
+public sealed record BrowserSession(string CsrfToken, DateTimeOffset CreatedAt, string Hash = "");
 
 /// <summary>Opaque in-memory sessions (lost on restart by design). The cookie carries only the random session id.</summary>
 public sealed class SessionStore(TimeProvider time, SecretRedactor redactor)
@@ -60,7 +60,7 @@ public sealed class SessionStore(TimeProvider time, SecretRedactor redactor)
     {
         var id = BootstrapTokens.Base64Url(RandomNumberGenerator.GetBytes(32));
         var hash = BootstrapTokens.Hash(id);
-        var session = new BrowserSession(BootstrapTokens.Base64Url(RandomNumberGenerator.GetBytes(32)), time.GetUtcNow());
+        var session = new BrowserSession(BootstrapTokens.Base64Url(RandomNumberGenerator.GetBytes(32)), time.GetUtcNow(), hash);
         _sessions[hash] = session;
         redactor.RegisterScope("browser:" + hash, id, session.CsrfToken);
         return (id, session);
@@ -70,14 +70,20 @@ public sealed class SessionStore(TimeProvider time, SecretRedactor redactor)
         string.IsNullOrEmpty(sessionId) || sessionId.Length > 128 ? null
             : _sessions.TryGetValue(BootstrapTokens.Hash(sessionId), out var s) ? s : null;
 
-    public void Remove(string? sessionId)
+    public bool ContainsHash(string? sessionHash) =>
+        !string.IsNullOrEmpty(sessionHash) && _sessions.ContainsKey(sessionHash);
+
+    public string? Remove(string? sessionId)
     {
-        if (!string.IsNullOrEmpty(sessionId))
+        if (string.IsNullOrEmpty(sessionId))
         {
-            var hash = BootstrapTokens.Hash(sessionId);
-            _sessions.TryRemove(hash, out _);
-            redactor.UnregisterScope("browser:" + hash);
+            return null;
         }
+
+        var hash = BootstrapTokens.Hash(sessionId);
+        var removed = _sessions.TryRemove(hash, out _);
+        redactor.UnregisterScope("browser:" + hash);
+        return removed ? hash : null;
     }
 
     public int Count => _sessions.Count;

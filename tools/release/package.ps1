@@ -25,6 +25,85 @@ if ([string]::IsNullOrWhiteSpace($OutDir) -or $OutDir -match '[*?]')
 $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
 $rootPath = [IO.Path]::GetFullPath($root.Path).TrimEnd('\', '/')
 $rootPrefix = $rootPath + [IO.Path]::DirectorySeparatorChar
+$name = "kanban-shift-$Version-win-x64"
+
+function Test-PathOverlaps
+{
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$PathA,
+        [Parameter(Mandatory = $true)]
+        [string]$PathB
+    )
+
+    $sep = [IO.Path]::DirectorySeparatorChar
+    return $PathA.Equals($PathB, [StringComparison]::OrdinalIgnoreCase) -or
+        $PathA.StartsWith($PathB + $sep, [StringComparison]::OrdinalIgnoreCase) -or
+        $PathB.StartsWith($PathA + $sep, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Assert-SafeManagedDirectory
+{
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$TargetPath,
+        [Parameter(Mandatory = $true)]
+        [string]$RootPath,
+        [Parameter(Mandatory = $true)]
+        [string]$Label
+    )
+
+    $prefix = $RootPath + [IO.Path]::DirectorySeparatorChar
+    if (-not $TargetPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))
+    {
+        throw "Refusing to use $Label (resolved to '$TargetPath'): must be strictly inside repository root '$RootPath'."
+    }
+
+    $relative = $TargetPath.Substring($prefix.Length)
+    $segments = @($relative -split '[\\/]' | Where-Object { $_ -ne '' })
+    $current = $RootPath
+    foreach ($segment in $segments)
+    {
+        $current = Join-Path $current $segment
+        if (-not (Test-Path -LiteralPath $current))
+        {
+            break
+        }
+
+        $item = Get-Item -LiteralPath $current -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        {
+            throw "Refusing to use ${Label}: reparse points are not allowed ('$current')."
+        }
+
+        if (-not $item.PSIsContainer)
+        {
+            throw "Refusing to use ${Label}: path '$current' exists as a file, not a directory."
+        }
+    }
+
+    if (Test-Path -LiteralPath $TargetPath)
+    {
+        $queue = [System.Collections.Generic.Queue[string]]::new()
+        $queue.Enqueue($TargetPath)
+        while ($queue.Count -gt 0)
+        {
+            $dir = $queue.Dequeue()
+            foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force))
+            {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)
+                {
+                    throw "Refusing to remove ${Label}: reparse points are not allowed ('$($child.FullName)')."
+                }
+
+                if ($child.PSIsContainer)
+                {
+                    $queue.Enqueue($child.FullName)
+                }
+            }
+        }
+    }
+}
 
 $candidateOutDir = if ([IO.Path]::IsPathRooted($OutDir))
 {
@@ -49,18 +128,28 @@ if ($protectedSegments -contains $topSegment.ToLowerInvariant())
     throw "Refusing to use OutDir '$OutDir': '$topSegment' is a protected repository directory."
 }
 
-$publishFullPath = [IO.Path]::GetFullPath((Join-Path $rootPath 'out/publish')).TrimEnd('\', '/')
-if ($resolvedOutDir.Equals($publishFullPath, [StringComparison]::OrdinalIgnoreCase) -or
-    $publishFullPath.StartsWith($resolvedOutDir + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))
+$outFullPath = [IO.Path]::GetFullPath((Join-Path $rootPath 'out')).TrimEnd('\', '/')
+$publishFullPath = [IO.Path]::GetFullPath((Join-Path $outFullPath 'publish')).TrimEnd('\', '/')
+$stagingFullPath = [IO.Path]::GetFullPath((Join-Path $outFullPath $name)).TrimEnd('\', '/')
+
+if (Test-PathOverlaps -PathA $resolvedOutDir -PathB $publishFullPath)
 {
     throw "Refusing to use OutDir '$OutDir': overlaps with publish directory '$publishFullPath'."
 }
 
-if ((Test-Path -LiteralPath $resolvedOutDir) -and
-    ((Get-Item -LiteralPath $resolvedOutDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint))
+if (Test-PathOverlaps -PathA $resolvedOutDir -PathB $stagingFullPath)
 {
-    throw "Refusing to use OutDir '$OutDir': reparse points are not allowed."
+    throw "Refusing to use OutDir '$OutDir': overlaps with staging directory '$stagingFullPath'."
 }
+
+if (Test-PathOverlaps -PathA $resolvedOutDir -PathB $outFullPath)
+{
+    throw "Refusing to use OutDir '$OutDir': 'out' is reserved for build and staging output."
+}
+
+Assert-SafeManagedDirectory -TargetPath $resolvedOutDir -RootPath $rootPath -Label "OutDir '$OutDir'"
+Assert-SafeManagedDirectory -TargetPath $publishFullPath -RootPath $rootPath -Label "publish directory 'out/publish'"
+Assert-SafeManagedDirectory -TargetPath $stagingFullPath -RootPath $rootPath -Label "staging directory 'out/$name'"
 
 Push-Location $root
 try
@@ -68,9 +157,10 @@ try
     $publish = 'out/publish'
     if (-not $SkipPublish)
     {
-        if (Test-Path -LiteralPath $publish)
+        if (Test-Path -LiteralPath $publishFullPath)
         {
-            Remove-Item -LiteralPath $publish -Recurse -Force
+            Assert-SafeManagedDirectory -TargetPath $publishFullPath -RootPath $rootPath -Label "publish directory '$publish'"
+            Remove-Item -LiteralPath $publishFullPath -Recurse -Force
         }
 
         dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o $publish -p:Version=$Version
@@ -81,13 +171,13 @@ try
     }
 
     # D31: the publish folder holds exactly one file.
-    $files = @(Get-ChildItem -LiteralPath $publish -File)
+    $files = @(Get-ChildItem -LiteralPath $publishFullPath -File)
     if ($files.Count -ne 1 -or $files[0].Name -ne 'kanban-shift.exe')
     {
         throw "Expected only kanban-shift.exe in $publish, found: $($files.Name -join ', ')"
     }
 
-    $reported = (& "$publish/kanban-shift.exe" --version | Out-String).Trim()
+    $reported = (& "$publishFullPath/kanban-shift.exe" --version | Out-String).Trim()
     if ($reported -ne $Version)
     {
         throw "kanban-shift.exe --version printed '$reported', expected '$Version'"
@@ -95,24 +185,24 @@ try
 
     if (Test-Path -LiteralPath $resolvedOutDir)
     {
+        Assert-SafeManagedDirectory -TargetPath $resolvedOutDir -RootPath $rootPath -Label "OutDir '$OutDir'"
         Remove-Item -LiteralPath $resolvedOutDir -Recurse -Force
     }
 
     New-Item -ItemType Directory -Path $resolvedOutDir | Out-Null
-    $name = "kanban-shift-$Version-win-x64"
-    Copy-Item -LiteralPath "$publish/kanban-shift.exe" -Destination (Join-Path $resolvedOutDir "$name.exe")
+    Copy-Item -LiteralPath "$publishFullPath/kanban-shift.exe" -Destination (Join-Path $resolvedOutDir "$name.exe")
 
-    $staging = Join-Path 'out' $name
-    if (Test-Path -LiteralPath $staging)
+    if (Test-Path -LiteralPath $stagingFullPath)
     {
-        Remove-Item -LiteralPath $staging -Recurse -Force
+        Assert-SafeManagedDirectory -TargetPath $stagingFullPath -RootPath $rootPath -Label "staging directory 'out/$name'"
+        Remove-Item -LiteralPath $stagingFullPath -Recurse -Force
     }
 
-    New-Item -ItemType Directory -Path $staging | Out-Null
-    Copy-Item -LiteralPath "$publish/kanban-shift.exe" -Destination $staging
-    Copy-Item -LiteralPath 'LICENSE', 'THIRD_PARTY_NOTICES.md' -Destination $staging
-    Copy-Item -LiteralPath 'docs/release/INSTALL.md' -Destination $staging
-    Compress-Archive -Path "$staging/*" -DestinationPath (Join-Path $resolvedOutDir "$name.zip") -CompressionLevel Optimal
+    New-Item -ItemType Directory -Path $stagingFullPath | Out-Null
+    Copy-Item -LiteralPath "$publishFullPath/kanban-shift.exe" -Destination $stagingFullPath
+    Copy-Item -LiteralPath 'LICENSE', 'THIRD_PARTY_NOTICES.md' -Destination $stagingFullPath
+    Copy-Item -LiteralPath 'docs/release/INSTALL.md' -Destination $stagingFullPath
+    Compress-Archive -Path "$stagingFullPath/*" -DestinationPath (Join-Path $resolvedOutDir "$name.zip") -CompressionLevel Optimal
 
     $sums = foreach ($file in @("$name.exe", "$name.zip"))
     {

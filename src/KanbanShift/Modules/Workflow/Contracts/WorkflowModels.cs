@@ -263,11 +263,18 @@ public sealed record DeliveryDto(
     string? PushProblem,
     bool StepRunning,
     string CommitMessage,
-    string PrDescription);
+    string PrDescription)
+{
+    /// <summary>Deterministic digest of the reviewed push preview; binds secret acknowledgement to this exact state.</summary>
+    public string? PreviewToken { get; init; }
+
+    /// <summary>True when outgoing commits could not be scanned for secrets.</summary>
+    public bool SecretScanFailed { get; init; }
+}
 
 public sealed record DeliveryCommitRequest(string? Message, IReadOnlyList<string>? Paths);
 
-public sealed record DeliveryPushRequest(bool AcknowledgeSecrets);
+public sealed record DeliveryPushRequest(bool AcknowledgeSecrets, string? PreviewToken = null);
 
 /// <summary>Result of Commit or Push: the new delivery state plus the commit sha and what git/hooks printed.</summary>
 public sealed record DeliveryResultDto(DeliveryDto Delivery, string? Sha, string Output);

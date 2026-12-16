@@ -20,7 +20,10 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
 {
     internal static TimeSpan Debounce { get; set; } = TimeSpan.FromSeconds(1.5);
 
-    private static readonly string[] IgnoredFragments = [@"\.git\", @"\node_modules\", @"\.vs\", "ks-fp-", "index.lock"];
+    private static readonly HashSet<string> IgnoredSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "node_modules", ".vs",
+    };
 
     private readonly ConcurrentDictionary<string, Watch> _watches = new(StringComparer.Ordinal);
 
@@ -206,7 +209,13 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
             watcher.Changed += (_, e) => OnChange(watch, e.FullPath);
             watcher.Created += (_, e) => OnChange(watch, e.FullPath);
             watcher.Deleted += (_, e) => OnChange(watch, e.FullPath);
-            watcher.Renamed += (_, e) => OnChange(watch, e.FullPath);
+            watcher.Renamed += (_, e) =>
+            {
+                if (!IsIgnoredWorkspaceChange(watch.Path, e.FullPath) || !IsIgnoredWorkspaceChange(watch.Path, e.OldFullPath))
+                {
+                    watch.Trigger();
+                }
+            };
             watcher.Error += (_, _) => watch.Trigger();
             watcher.EnableRaisingEvents = true;
             if (!_watches.TryAdd(ticketId, watch))
@@ -340,14 +349,47 @@ internal sealed class ManualChangeWatcher(SqliteDatabase db, WorkflowEngine engi
         }
     }
 
+    internal static bool IsIgnoredWorkspaceChange(string workspaceRoot, string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return true;
+        }
+
+        string relative;
+        try
+        {
+            relative = Path.GetRelativePath(workspaceRoot, fullPath);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+
+        if (Path.IsPathRooted(relative)
+            || relative == ".."
+            || relative.StartsWith(@"..\", StringComparison.Ordinal)
+            || relative.StartsWith("../", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        foreach (var segment in relative.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (IgnoredSegments.Contains(segment))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static void OnChange(Watch watch, string fullPath)
     {
-        foreach (var fragment in IgnoredFragments)
+        if (IsIgnoredWorkspaceChange(watch.Path, fullPath))
         {
-            if (fullPath.Contains(fragment, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
+            return;
         }
 
         watch.Trigger();

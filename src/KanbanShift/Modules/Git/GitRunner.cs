@@ -1,6 +1,8 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Text;
 using KanbanShift.Infrastructure.Diagnostics;
+using KanbanShift.Infrastructure.Processes;
 
 namespace KanbanShift.Modules.Git;
 
@@ -23,8 +25,8 @@ internal sealed record GitResult(int ExitCode, string Stdout, string Stderr)
 /// <summary>
 /// Runs git with fixed, non-shell arguments. Every call:
 /// - has a timeout and kills the process tree when it expires;
+/// - uses the D4 allowlisted child environment plus narrow Git/SSH/proxy variables (never inheriting parent API keys or GIT_DIR/GIT_INDEX_FILE);
 /// - never prompts in a terminal (GIT_TERMINAL_PROMPT=0) and prints English messages (LC_ALL=C) so output is parseable;
-/// - ignores GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE inherited from the parent (only the caller may set them);
 /// - enables long paths for this invocation only (D29: never written to the user's config).
 /// </summary>
 internal static class GitRunner
@@ -33,11 +35,17 @@ internal static class GitRunner
     public static readonly TimeSpan NetworkTimeout = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan HookTimeout = TimeSpan.FromMinutes(10);
 
-    private static readonly string[] InheritedVariablesToDrop =
-    [
-        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE", "GIT_PREFIX", "GIT_COMMON_DIR",
-    ];
+    private static readonly HashSet<string> GitAllowedParentVariables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SSH_AUTH_SOCK",
+        "SSH_AGENT_PID",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+    };
 
     private static readonly Lazy<string?> GitPath = new(() => CommandProbe.Find("git"));
 
@@ -47,6 +55,7 @@ internal static class GitRunner
         TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string>? environment = null,
         bool readOnly = false,
+        bool literalPathspecs = false,
         CancellationToken ct = default)
     {
         var git = GitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
@@ -69,6 +78,12 @@ internal static class GitRunner
             psi.ArgumentList.Add("--no-optional-locks");
         }
 
+        if (literalPathspecs)
+        {
+            // Treat file-selection pathspecs literally so characters like [id] do not act as globs.
+            psi.ArgumentList.Add("--literal-pathspecs");
+        }
+
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("core.quotepath=false");
         psi.ArgumentList.Add("-c");
@@ -81,23 +96,10 @@ internal static class GitRunner
             psi.ArgumentList.Add(arg);
         }
 
-        foreach (var name in InheritedVariablesToDrop)
+        psi.Environment.Clear();
+        foreach (var (key, value) in BuildEnvironment(environment))
         {
-            psi.Environment.Remove(name);
-        }
-
-        psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        psi.Environment["LC_ALL"] = "C";
-        psi.Environment["LANGUAGE"] = "C";
-        psi.Environment["GIT_PAGER"] = "cat";
-        psi.Environment["GIT_EDITOR"] = "true";
-
-        if (environment is not null)
-        {
-            foreach (var (key, value) in environment)
-            {
-                psi.Environment[key] = value;
-            }
+            psi.Environment[key] = value;
         }
 
         using var process = Process.Start(psi) ?? throw new GitOperationException("git_failed", "Could not start git.");
@@ -138,9 +140,10 @@ internal static class GitRunner
         TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string>? environment = null,
         bool readOnly = false,
+        bool literalPathspecs = false,
         CancellationToken ct = default)
     {
-        var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, ct).ConfigureAwait(false);
+        var result = await RunAsync(workingDirectory, args, timeout, environment, readOnly, literalPathspecs, ct).ConfigureAwait(false);
 
         if (!result.Ok)
         {
@@ -148,6 +151,35 @@ internal static class GitRunner
         }
 
         return result.Stdout;
+    }
+
+    private static Dictionary<string, string> BuildEnvironment(IReadOnlyDictionary<string, string>? environment)
+    {
+        var inject = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        {
+            var key = (string)entry.Key;
+            if (GitAllowedParentVariables.Contains(key) || key.StartsWith("GCM_", StringComparison.OrdinalIgnoreCase))
+            {
+                inject[key] = (string?)entry.Value ?? string.Empty;
+            }
+        }
+
+        inject["GIT_TERMINAL_PROMPT"] = "0";
+        inject["LC_ALL"] = "C";
+        inject["LANGUAGE"] = "C";
+        inject["GIT_PAGER"] = "cat";
+        inject["GIT_EDITOR"] = "true";
+
+        if (environment is not null)
+        {
+            foreach (var (key, value) in environment)
+            {
+                inject[key] = value;
+            }
+        }
+
+        return ChildEnvironment.Build(inject);
     }
 
     private static void TryKill(Process process)

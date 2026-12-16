@@ -16,30 +16,37 @@ export interface SplitRow {
   hunk?: string
 }
 
-const META = ['+++', '---', 'diff --git', 'index ', 'new file mode', 'deleted file mode', 'similarity index', 'rename from', 'rename to', '\\ No newline']
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 
-/** Unified patch → numbered lines (metadata dropped). */
+/** Unified patch → numbered lines (file headers and no-newline markers dropped). */
 export function parsePatch(patch: string): DiffLine[] {
   const out: DiffLine[] = []
   let oldNo = 0
   let newNo = 0
+  let inHunk = false
 
-  for (const line of patch.replace(/\n$/, '').split('\n')) {
+  for (const line of patch.replace(/\r?\n$/, '').split(/\r?\n/)) {
     const hunk = HUNK.exec(line)
 
     if (hunk) {
       oldNo = Number(hunk[1])
       newNo = Number(hunk[2])
+      inHunk = true
       out.push({ kind: 'hunk', text: line, oldNo: null, newNo: null })
-    } else if (META.some((m) => line.startsWith(m))) {
+    } else if (line.startsWith('diff --git ')) {
+      inHunk = false
+    } else if (!inHunk) {
+      continue
+    } else if (line.startsWith('\\ No newline')) {
       continue
     } else if (line.startsWith('+')) {
       out.push({ kind: 'add', text: line.slice(1), oldNo: null, newNo: newNo++ })
     } else if (line.startsWith('-')) {
       out.push({ kind: 'del', text: line.slice(1), oldNo: oldNo++, newNo: null })
-    } else {
+    } else if (line.startsWith(' ') || line === '') {
       out.push({ kind: 'ctx', text: line.slice(1), oldNo: oldNo++, newNo: newNo++ })
+    } else {
+      inHunk = false
     }
   }
 

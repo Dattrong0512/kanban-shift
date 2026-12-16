@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChangesPanel } from './ChangesPanel'
-import { DiffView } from './DiffView'
-import type { GitStatusState } from './useGitStatus'
+import { DiffView, parsePatch } from './DiffView'
+import { useGitStatus, type GitStatusState } from './useGitStatus'
 import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from '../../lib/git'
 
 const status: WorkingTreeStatus = {
@@ -79,6 +79,48 @@ describe('DiffView', () => {
     expect(screen.getByText(/Binary file/)).toBeInTheDocument()
     rerender(<DiffView diff={{ path: 'x', oldPath: null, binary: false, tooLarge: true, untracked: false, lines: 0, patch: '' }} />)
     expect(screen.getByText(/too large/)).toBeInTheDocument()
+  })
+
+  it('preserves added ++counter and deleted --counter lines inside hunks with accurate line numbers (R2-17)', () => {
+    const patch = [
+      'diff --git a/counter.ts b/counter.ts',
+      'index 1111111..2222222 100644',
+      '--- a/counter.ts',
+      '+++ b/counter.ts',
+      '@@ -1,3 +1,3 @@',
+      ' let counter = 0',
+      '---counter',
+      '+++counter',
+      ' return counter',
+      '',
+    ].join('\n')
+
+    expect(parsePatch(patch)).toEqual([
+      { kind: 'hunk', text: '@@ -1,3 +1,3 @@', oldNo: null, newNo: null },
+      { kind: 'ctx', text: 'let counter = 0', oldNo: 1, newNo: 1 },
+      { kind: 'del', text: '--counter', oldNo: 2, newNo: null },
+      { kind: 'add', text: '++counter', oldNo: null, newNo: 2 },
+      { kind: 'ctx', text: 'return counter', oldNo: 3, newNo: 3 },
+    ])
+
+    render(
+      <DiffView
+        diff={{
+          path: 'counter.ts',
+          oldPath: null,
+          binary: false,
+          tooLarge: false,
+          untracked: false,
+          lines: 4,
+          patch,
+        }}
+      />,
+    )
+
+    expect(screen.getByText('--counter')).toBeInTheDocument()
+    expect(screen.getByText('++counter')).toBeInTheDocument()
+    expect(screen.queryByText(/--- a\/counter\.ts/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/\+\+\+ b\/counter\.ts/)).not.toBeInTheDocument()
   })
 })
 
@@ -176,5 +218,59 @@ describe('ChangesPanel', () => {
     fireEvent.click(confirm)
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Pushed feature/login to origin'))
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ remote: null, acknowledgeSecrets: true })
+  })
+})
+
+describe('useGitStatus', () => {
+  it('clears project A status immediately when switching to project B while B is loading (R2-14)', async () => {
+    const statusA: WorkingTreeStatus = {
+      ...status,
+      branch: 'branch-a',
+      files: [{ path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: '.', kind: 'staged' }],
+    }
+    const statusB: WorkingTreeStatus = {
+      ...status,
+      branch: 'branch-b',
+      files: [{ path: 'src/b.ts', originalPath: null, indexStatus: 'M', worktreeStatus: '.', kind: 'staged' }],
+    }
+
+    let resolveB: ((res: Response) => void) | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/projects/pA/git/status') {
+          return Promise.resolve(json(statusA))
+        }
+
+        if (url === '/api/projects/pB/git/status') {
+          return new Promise<Response>((resolve) => {
+            resolveB = resolve
+          })
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    const { result, rerender } = renderHook(
+      ({ projectId, ticketId }: { projectId: string | null; ticketId?: string }) => useGitStatus(projectId, null, ticketId),
+      { initialProps: { projectId: 'pA' as string | null, ticketId: undefined as string | undefined } },
+    )
+
+    await waitFor(() => expect(result.current.status?.branch).toBe('branch-a'))
+
+    // Switching projects must not expose project A's files under project B while B is loading.
+    rerender({ projectId: 'pB', ticketId: undefined })
+    expect(result.current.status).toBeNull()
+    expect(result.current.error).toBeNull()
+
+    await waitFor(() => expect(resolveB).not.toBeNull())
+    await act(async () => {
+      resolveB!(json(statusB))
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(result.current.status?.branch).toBe('branch-b'))
+    expect(result.current.status?.files.map((f) => f.path)).toEqual(['src/b.ts'])
   })
 })

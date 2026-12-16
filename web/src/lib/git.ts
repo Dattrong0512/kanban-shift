@@ -57,6 +57,8 @@ export interface PublishPreview {
   commitsToPush: number
   command: string
   secretWarnings: string[]
+  secretScanFailed?: boolean
+  previewToken?: string
 }
 
 export type DiffMode = 'current' | 'base'
@@ -102,10 +104,10 @@ export const gitSwitch = (projectId: string, branch: string, fromRemote?: string
 
 export const gitPublishPreview = (projectId: string, ticketId?: string) => api<PublishPreview>(`${base(projectId, ticketId)}/publish/preview`)
 
-export const gitPush = (projectId: string, acknowledgeSecrets: boolean) =>
+export const gitPush = (projectId: string, acknowledgeSecrets: boolean, previewToken?: string | null) =>
   api<{ branch: string; remote: string; output: string }>(`${base(projectId)}/push`, {
     method: 'POST',
-    body: { remote: null, acknowledgeSecrets },
+    body: previewToken ? { remote: null, acknowledgeSecrets, previewToken } : { remote: null, acknowledgeSecrets },
   })
 
 export const gitCommit = (projectId: string, message: string, paths: string[]) =>

@@ -73,7 +73,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         {
             foreach (var key in keys)
             {
-                results.Add(await ImportOneAsync(projectId, key, ct).ConfigureAwait(false));
+                var imported = await ImportOneAsync(projectId, key, expectedTicketId: null, allowInsert: true, ct).ConfigureAwait(false);
+                results.Add(imported!);
             }
         }
         finally
@@ -97,29 +98,59 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
 
     public async Task<ImportResult?> RefreshAsync(string ticketId, CancellationToken ct = default)
     {
-        var ticket = await ReadTicketAsync(ticketId, ct).ConfigureAwait(false);
-        if (ticket is null)
+        var initial = await ReadTicketAsync(ticketId, ct).ConfigureAwait(false);
+        if (initial is null)
         {
             return null;
         }
 
-        var result = (await ImportAsync(ticket.Project_Id, [ticket.Issue_Key], ct).ConfigureAwait(false))[0];
+        ImportResult? result;
+        await _importGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var current = await ReadTicketAsync(ticketId, ct).ConfigureAwait(false);
+            if (current is null)
+            {
+                return null;
+            }
+
+            result = await ImportOneAsync(current.Project_Id, current.Issue_Key, expectedTicketId: current.Id, allowInsert: false, ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _importGate.Release();
+        }
+
+        if (result is null)
+        {
+            return null;
+        }
+
         if (result.Outcome == ImportOutcome.Failed)
         {
             throw new JiraException(result.ErrorCode ?? "jira_error", result.Error ?? "Refresh failed.");
         }
 
+        outbox.Notify();
         return result;
     }
 
-    private async Task<ImportResult> ImportOneAsync(string projectId, string key, CancellationToken ct)
+    private async Task<ImportResult?> ImportOneAsync(string projectId, string key, string? expectedTicketId, bool allowInsert, CancellationToken ct)
     {
         if (!IssueKeyRegex().IsMatch(key))
         {
             return new ImportResult(key, ImportOutcome.Failed, null, null, "Not a Jira issue key (PROJ-123).", "invalid_key");
         }
 
-        var existingBeforeFetch = await ReadTicketByKeyAsync(projectId, key, ct).ConfigureAwait(false);
+        var existingBeforeFetch = expectedTicketId is not null
+            ? await ReadTicketAsync(expectedTicketId, ct).ConfigureAwait(false)
+            : await ReadTicketByKeyAsync(projectId, key, ct).ConfigureAwait(false);
+        if (!allowInsert && existingBeforeFetch is null)
+        {
+            return null;
+        }
+
         if (existingBeforeFetch is not null)
         {
             var connection = await tracker.GetConnectionAsync(ct).ConfigureAwait(false);
@@ -147,15 +178,27 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         var hash = ContentHash(content);
         return await db.WriteAsync(async (c, tx) =>
         {
-            var existing = await c.QuerySingleOrDefaultAsync<TicketRow>(new CommandDefinition(
-                $"SELECT {TicketColumns} FROM tickets WHERE project_id = @projectId AND issue_key = @key AND removed_at IS NULL",
-                new
-                {
-                    projectId,
-                    key = content.Key,
-                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            var existing = expectedTicketId is not null
+                ? await c.QuerySingleOrDefaultAsync<TicketRow>(new CommandDefinition(
+                    $"SELECT {TicketColumns} FROM tickets WHERE id = @ticketId AND removed_at IS NULL",
+                    new
+                    {
+                        ticketId = expectedTicketId,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false)
+                : await c.QuerySingleOrDefaultAsync<TicketRow>(new CommandDefinition(
+                    $"SELECT {TicketColumns} FROM tickets WHERE project_id = @projectId AND issue_key = @key AND removed_at IS NULL",
+                    new
+                    {
+                        projectId,
+                        key = content.Key,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
             if (existing is null)
             {
+                if (!allowInsert)
+                {
+                    return null;
+                }
+
                 return await InsertTicketAsync(c, tx, projectId, content, hash, now, ct).ConfigureAwait(false);
             }
 

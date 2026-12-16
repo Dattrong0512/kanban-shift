@@ -134,7 +134,7 @@ internal static class WorkflowDecider
 
     public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
     {
-        AutoPlanCommand auto when s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } =>
+        AutoPlanCommand auto when s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } && ctx.HasConfirmedAc =>
             Run(s with { AutoVersion = auto.Version }, Column.Plan, "Re-plan the updated requirement. Do not implement without explicit approval."),
         ApproveImplementationCommand when s is
         {
@@ -155,7 +155,7 @@ internal static class WorkflowDecider
         TicketChangedCommand t => TicketChanged(s, t.Version),
         ContinueCommand => Continue(s, ctx),
         ManualRevertCommand => ManualRevert(s, ctx),
-        PlanEditedCommand => PlanEdited(s),
+        PlanEditedCommand => PlanEdited(s, ctx),
         AnswerCommand a => Answer(s, a.Note, ctx),
         _ => Decision.Reject(s, "unknown_command", "Unknown workflow command."),
     };
@@ -212,7 +212,11 @@ internal static class WorkflowDecider
             actions.Add("approveImplementation");
         }
 
-        actions.Add("changeScope");
+        if (hasConfirmedAc)
+        {
+            actions.Add("changeScope");
+        }
+
         return actions;
     }
 
@@ -354,6 +358,11 @@ internal static class WorkflowDecider
             return Decision.Reject(s, "budget_exhausted", "The retry limit is reached. Change code or scope to start a new revision.");
         }
 
+        if (s.Column is Column.Plan or Column.PlanReview && RequireConfirmedAcForPlan(s, ctx) is { } noAc)
+        {
+            return noAc;
+        }
+
         if (s.Column == Column.Implement && RequirePlanForImplement(s, ctx) is { } rejected)
         {
             return rejected;
@@ -383,6 +392,11 @@ internal static class WorkflowDecider
         if (s.Column == Column.Backlog)
         {
             return Decision.Reject(s, "not_started", "Start the ticket first.");
+        }
+
+        if (r.Scope && RequireConfirmedAcForPlan(s, ctx) is { } noAc)
+        {
+            return noAc;
         }
 
         if (!r.Scope && RequirePlanForImplement(s, ctx) is { } rejected)
@@ -423,6 +437,11 @@ internal static class WorkflowDecider
         if (Index(target) > Index(s.Column))
         {
             return Decision.Reject(s, "forward_drag", "A ticket moves forward only when its step passes; Testing and Code Review are never skipped.");
+        }
+
+        if (target is Column.Plan or Column.PlanReview && RequireConfirmedAcForPlan(s, ctx) is { } noAc)
+        {
+            return noAc;
         }
 
         if (target == Column.Implement && RequirePlanForImplement(s, ctx) is { } rejected)
@@ -527,11 +546,16 @@ internal static class WorkflowDecider
             : Run(s, Column.Explain);
     }
 
-    private static Decision PlanEdited(WorkflowState s)
+    private static Decision PlanEdited(WorkflowState s, DecideContext ctx)
     {
         if (Index(s.Column) < Index(Column.Plan))
         {
             return Decision.Reject(s, "no_plan", "There is no plan to edit yet.");
+        }
+
+        if (RequireConfirmedAcForPlan(s, ctx) is { } noAc)
+        {
+            return noAc;
         }
 
         if (s.Substate == Substate.Running)
@@ -557,6 +581,11 @@ internal static class WorkflowDecider
         }
 
         var target = s.Column == Column.PlanReview ? Column.Plan : Column.Implement;
+        if (target == Column.Plan && RequireConfirmedAcForPlan(s, ctx) is { } noAc)
+        {
+            return noAc;
+        }
+
         if (target == Column.Implement && RequirePlanForImplement(s, ctx) is { } rejected)
         {
             return rejected;
@@ -580,6 +609,11 @@ internal static class WorkflowDecider
 
         return new Decision(s.To(Column.Done, Substate.Idle), []);
     }
+
+    private static Decision? RequireConfirmedAcForPlan(WorkflowState s, DecideContext ctx) =>
+        ctx.HasConfirmedAc
+            ? null
+            : Decision.Reject(s, "ac_required", "Confirm acceptance criteria before changing scope or planning.");
 
     private static Decision? RequirePlanForImplement(WorkflowState s, DecideContext ctx)
     {

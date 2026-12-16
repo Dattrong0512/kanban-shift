@@ -88,7 +88,12 @@ public sealed class ManagedProcess : IAsyncDisposable
         }
         catch (TimeoutException)
         {
+            if (!Process.HasExited)
+            {
+                return;
+            }
         }
+
         await FinishAsync(_killRequested ? "killed" : "exited").ConfigureAwait(false);
     }
 

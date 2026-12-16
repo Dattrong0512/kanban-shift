@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Sqlite;
 using Microsoft.AspNetCore.Builder;
@@ -23,6 +24,14 @@ internal static class ApiEndpoints
                 {
                     error = "invalid or expired token"
                 }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            if (sessions.Get(ctx.Request.Cookies[identity.CookieName]) is { } existing)
+            {
+                return Results.Ok(new
+                {
+                    csrfToken = existing.CsrfToken
+                });
             }
 
             var (id, session) = sessions.Create();
@@ -53,9 +62,14 @@ internal static class ApiEndpoints
                     authenticated = false
                 }));
 
-        auth.MapPost("/logout", (HttpContext ctx, SessionStore sessions, InstanceIdentity identity) =>
+        auth.MapPost("/logout", (HttpContext ctx, SessionStore sessions, SessionConnections connections, InstanceIdentity identity) =>
         {
-            sessions.Remove(ctx.Request.Cookies[identity.CookieName]);
+            var removedHash = sessions.Remove(ctx.Request.Cookies[identity.CookieName]);
+            if (removedHash is not null)
+            {
+                connections.AbortSession(removedHash);
+            }
+
             ctx.Response.Cookies.Delete(identity.CookieName, new CookieOptions { Path = "/", SameSite = SameSiteMode.Strict, HttpOnly = true });
             return Results.NoContent();
         });
