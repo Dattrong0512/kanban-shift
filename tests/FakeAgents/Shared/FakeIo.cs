@@ -60,6 +60,20 @@ internal static class FakeIo
         }
     }
 
+    /// <summary>Appends a protocol trace entry (e.g. set_permission_mode or codex RPC params) to fake-events.jsonl.</summary>
+    public static void LogEvent(string kind, JsonObject payload)
+    {
+        var entry = new JsonObject
+        {
+            ["event"] = kind,
+            ["payload"] = payload,
+        };
+        lock (WriteLock)
+        {
+            File.AppendAllText(Path.Combine(Dir, "fake-events.jsonl"), entry.ToJsonString() + "\n");
+        }
+    }
+
     /// <summary>Server names (never headers) from a JSON config file; null when absent or not a readable file.</summary>
     private static JsonArray? ServerNamesFromFile(string? path, string property)
     {

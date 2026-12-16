@@ -48,8 +48,88 @@ internal static class FakeClaude
         private readonly Queue<JsonObject> _pending = new();
         private readonly string _sessionId = FakeIo.ArgValue(args, "--session-id") ?? FakeIo.ArgValue(args, "--resume") ?? Guid.NewGuid().ToString();
         private readonly string _model = FakeIo.ArgValue(args, "--model") ?? "sonnet";
+        private readonly bool _allowBypass = args.Contains("--allow-dangerously-skip-permissions");
+        private readonly HashSet<string> _disallowedTools = ParseDisallowed(args);
+        private string _permissionMode = FakeIo.ArgValue(args, "--permission-mode") ?? "manual";
         private bool _initSent;
         private int _permission;
+
+        private static HashSet<string> ParseDisallowed(string[] args)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (FakeIo.ArgValue(args, "--disallowedTools") is { } list)
+            {
+                foreach (var rule in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    set.Add(rule);
+                }
+            }
+
+            if (FakeIo.ArgValue(args, "--settings") is { } settingsPath && File.Exists(settingsPath))
+            {
+                try
+                {
+                    var node = JsonNode.Parse(File.ReadAllText(settingsPath));
+                    if (node?["permissions"]?["deny"] is JsonArray deny)
+                    {
+                        foreach (var item in deny)
+                        {
+                            if (item?.GetValue<string>() is { Length: > 0 } rule)
+                            {
+                                set.Add(rule);
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore malformed settings in fake double.
+                }
+            }
+
+            return set;
+        }
+
+        private bool IsLayer1Denied(string toolName, string target)
+        {
+            if (string.Equals(toolName, "Bash", StringComparison.OrdinalIgnoreCase))
+            {
+                var normalized = target.Trim();
+                foreach (var rule in _disallowedTools)
+                {
+                    if (!rule.StartsWith("Bash(", StringComparison.OrdinalIgnoreCase) || !rule.EndsWith(')'))
+                    {
+                        continue;
+                    }
+
+                    var inner = rule[5..^1];
+                    if (inner.EndsWith(" *", StringComparison.Ordinal))
+                    {
+                        var prefix = inner[..^2];
+                        if (normalized.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                            || normalized.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                    else if (normalized.Equals(inner, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            var path = target.Replace('\\', '/');
+            if ((path.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) || path.Contains("/.git/", StringComparison.OrdinalIgnoreCase))
+                && (_disallowedTools.Contains("Edit(.git/**)") || _disallowedTools.Contains("Write(.git/**)")))
+            {
+                return true;
+            }
+
+            return false;
+        }
 
         public async Task RunAsync()
         {
@@ -90,6 +170,53 @@ internal static class FakeClaude
         {
             var id = msg["request_id"]?.GetValue<string>();
             var subtype = msg["request"]?["subtype"]?.GetValue<string>();
+            if (subtype == "set_permission_mode")
+            {
+                var requested = msg["request"]?["mode"]?.GetValue<string>() ?? "manual";
+                FakeIo.LogEvent("claude-set-permission-mode", new JsonObject
+                {
+                    ["mode"] = requested,
+                    ["allowBypass"] = _allowBypass,
+                });
+                if (requested == "bypassPermissions" && !_allowBypass)
+                {
+                    FakeIo.Send(new JsonObject
+                    {
+                        ["type"] = "control_response",
+                        ["response"] = new JsonObject
+                        {
+                            ["subtype"] = "error",
+                            ["request_id"] = id,
+                            ["error"] = "bypass_not_launched",
+                        },
+                    });
+                    return;
+                }
+
+                _permissionMode = requested;
+                var reported = requested == "manual" ? "default" : requested;
+                FakeIo.Send(new JsonObject
+                {
+                    ["type"] = "control_response",
+                    ["response"] = new JsonObject
+                    {
+                        ["subtype"] = "success",
+                        ["request_id"] = id,
+                        ["response"] = new JsonObject
+                        {
+                            ["mode"] = reported,
+                        },
+                    },
+                });
+                FakeIo.Send(new JsonObject
+                {
+                    ["type"] = "system",
+                    ["subtype"] = "status",
+                    ["permissionMode"] = reported,
+                });
+                return;
+            }
+
             JsonObject response = subtype == "initialize"
                 ? new JsonObject
                 {
@@ -195,20 +322,83 @@ internal static class FakeClaude
             }
 
             var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
+            if (prompt.Contains("[mode-check]", StringComparison.Ordinal))
+            {
+                reply = "mode=" + _permissionMode;
+            }
+
+            if (FakeIo.Directive(prompt, "edit") is { } editPath)
+            {
+                if (IsLayer1Denied("Edit", editPath))
+                {
+                    ToolRoundTrip("Edit", new JsonObject { ["file_path"] = editPath }, "Permission to use Edit has been denied.", isError: true);
+                    reply = "cli-denied edit " + editPath;
+                }
+                else
+                {
+                    var full = Path.GetFullPath(Path.IsPathRooted(editPath) ? editPath : Path.Combine(Environment.CurrentDirectory, editPath));
+                    var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.CurrentDirectory));
+                    var inside = full.Equals(root, StringComparison.OrdinalIgnoreCase)
+                                 || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                    bool? allowed;
+                    if (_permissionMode == "bypassPermissions" || (_permissionMode == "acceptEdits" && inside))
+                    {
+                        allowed = true;
+                    }
+                    else
+                    {
+                        allowed = await AskToolPermissionAsync("Edit", new JsonObject { ["file_path"] = editPath }, "Edit " + editPath).ConfigureAwait(false);
+                        if (allowed is null)
+                        {
+                            return;
+                        }
+                    }
+
+                    if (allowed.Value)
+                    {
+                        if (inside)
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                            File.WriteAllText(full, "edited\n");
+                        }
+
+                        ToolRoundTrip("Edit", new JsonObject { ["file_path"] = editPath }, "ok");
+                    }
+
+                    reply = allowed.Value ? "edited " + editPath : "denied edit " + editPath;
+                }
+            }
+
             if (FakeIo.Directive(prompt, "approval") is { } command)
             {
-                var allowed = await AskPermissionAsync(command).ConfigureAwait(false);
-                if (allowed is null)
+                if (_permissionMode == "bypassPermissions")
                 {
-                    return;
+                    if (IsLayer1Denied("Bash", command))
+                    {
+                        ToolRoundTrip("Bash", new JsonObject { ["command"] = command }, $"Permission to use Bash with command {command} has been denied.", isError: true);
+                        reply = "cli-denied " + command;
+                    }
+                    else
+                    {
+                        ToolRoundTrip("Bash", new JsonObject { ["command"] = command }, "ok");
+                        reply = "ran " + command;
+                    }
                 }
-
-                if (allowed.Value)
+                else
                 {
-                    ToolRoundTrip("Bash", new JsonObject { ["command"] = command }, "ok");
-                }
+                    var allowed = await AskPermissionAsync(command).ConfigureAwait(false);
+                    if (allowed is null)
+                    {
+                        return;
+                    }
 
-                reply = allowed.Value ? "ran " + command : "denied " + command;
+                    if (allowed.Value)
+                    {
+                        ToolRoundTrip("Bash", new JsonObject { ["command"] = command }, "ok");
+                    }
+
+                    reply = allowed.Value ? "ran " + command : "denied " + command;
+                }
             }
 
             if (prompt.Contains("[tool]", StringComparison.Ordinal))
@@ -273,7 +463,10 @@ internal static class FakeClaude
             return false;
         }
 
-        private async Task<bool?> AskPermissionAsync(string command)
+        private Task<bool?> AskPermissionAsync(string command) =>
+            AskToolPermissionAsync("Bash", new JsonObject { ["command"] = command }, "Run " + command);
+
+        private async Task<bool?> AskToolPermissionAsync(string toolName, JsonObject input, string description)
         {
             var id = "perm-" + ++_permission;
             FakeIo.Send(new JsonObject
@@ -283,10 +476,10 @@ internal static class FakeClaude
                 ["request"] = new JsonObject
                 {
                     ["subtype"] = "can_use_tool",
-                    ["tool_name"] = "Bash",
-                    ["display_name"] = "Bash",
-                    ["input"] = new JsonObject { ["command"] = command },
-                    ["description"] = "Run " + command,
+                    ["tool_name"] = toolName,
+                    ["display_name"] = toolName,
+                    ["input"] = input,
+                    ["description"] = description,
                     ["tool_use_id"] = "toolu_" + id,
                 },
             });
@@ -310,7 +503,7 @@ internal static class FakeClaude
             return null;
         }
 
-        private void ToolRoundTrip(string tool, JsonObject input, string output)
+        private void ToolRoundTrip(string tool, JsonObject input, string output, bool isError = false)
         {
             var toolId = "toolu_" + Guid.NewGuid().ToString("N")[..10];
             FakeIo.Send(new JsonObject
@@ -330,7 +523,13 @@ internal static class FakeClaude
                 ["message"] = new JsonObject
                 {
                     ["role"] = "user",
-                    ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = toolId, ["content"] = output }),
+                    ["content"] = new JsonArray(new JsonObject
+                    {
+                        ["type"] = "tool_result",
+                        ["tool_use_id"] = toolId,
+                        ["content"] = output,
+                        ["is_error"] = isError,
+                    }),
                 },
             });
         }

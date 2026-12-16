@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
 
@@ -11,6 +12,9 @@ public class PermissionPolicyTest
 
     private static PolicyContext Context(IReadOnlyList<PermissionRuleDto>? rules = null, params string[] approved) =>
         new(Workspace, approved, rules ?? []);
+
+    private static PolicyContext ContextWithMode(ApprovalMode mode, IReadOnlyList<PermissionRuleDto>? rules = null, params string[] approved) =>
+        new(Workspace, approved, rules ?? [], mode);
 
     private static PermissionRuleDto Rule(string pattern, PermissionRuleDecision decision, PermissionRuleKind kind = PermissionRuleKind.Command,
         string? ticket = null) => new("r-" + pattern, "p1", ticket, kind, PermissionPolicy.NormalizePattern(pattern), decision, "settings", 0);
@@ -120,20 +124,26 @@ public class PermissionPolicyTest
     }
 
     [Theory]
-    [InlineData("Write", @"C:\ks\wt\p1\PROJ-1\src\a.cs", "Allow")]
-    [InlineData("Edit", "src/b.ts", "Allow")]
-    [InlineData("Write", @"C:\ks\wt\p1\PROJ-10\src\a.cs", "Deny")]
-    [InlineData("Edit", @"C:\Windows\System32\drivers\etc\hosts", "Deny")]
-    [InlineData("Edit", @"..\..\other\a.cs", "Deny")]
-    [InlineData("Write", @"C:\ks\wt\p1\PROJ-1\.git\hooks\pre-commit", "Deny")]
-    [InlineData("Read", @"C:\ks\wt\p1\PROJ-1\README.md", "Allow")]
-    [InlineData("Read", @"C:\Users\me\.ssh\id_ed25519", "Deny")]
-    [InlineData("Read", @"C:\Users\me\notes.txt", "Ask")]
-    public void File_tools_are_judged_by_path(string tool, string path, string expected)
+    [InlineData("Write", @"C:\ks\wt\p1\PROJ-1\src\a.cs", "Ask", "Allow", "Allow", "Deny")]
+    [InlineData("Edit", "src/b.ts", "Ask", "Allow", "Allow", "Deny")]
+    [InlineData("Write", @"C:\ks\wt\p1\PROJ-10\src\a.cs", "Deny", "Deny", "Deny", "Deny")]
+    [InlineData("Edit", @"C:\Windows\System32\drivers\etc\hosts", "Deny", "Deny", "Deny", "Deny")]
+    [InlineData("Edit", @"..\..\other\a.cs", "Deny", "Deny", "Deny", "Deny")]
+    [InlineData("Write", @"C:\ks\wt\p1\PROJ-1\.git\hooks\pre-commit", "Deny", "Deny", "Deny", "Deny")]
+    [InlineData("Read", @"C:\ks\wt\p1\PROJ-1\README.md", "Allow", "Allow", "Allow", "Allow")]
+    [InlineData("Read", @"C:\Users\me\.ssh\id_ed25519", "Deny", "Deny", "Deny", "Deny")]
+    [InlineData("Read", @"C:\Users\me\notes.txt", "Ask", "Ask", "Ask", "Deny")]
+    public void File_tools_are_judged_by_path(string tool, string path, string askExpected, string autoEditsExpected, string fullAccessExpected,
+        string readOnlyExpected)
     {
-        var decision = PermissionPolicy.Evaluate(tool, new JsonObject { ["file_path"] = path }, Context());
-
-        Assert.Equal(expected, decision.Verdict.ToString());
+        var input = new JsonObject
+        {
+            ["file_path"] = path,
+        };
+        Assert.Equal(askExpected, PermissionPolicy.Evaluate(tool, input, ContextWithMode(ApprovalMode.Ask)).Verdict.ToString());
+        Assert.Equal(autoEditsExpected, PermissionPolicy.Evaluate(tool, input, ContextWithMode(ApprovalMode.AutoEdits)).Verdict.ToString());
+        Assert.Equal(fullAccessExpected, PermissionPolicy.Evaluate(tool, input, ContextWithMode(ApprovalMode.FullAccess)).Verdict.ToString());
+        Assert.Equal(readOnlyExpected, PermissionPolicy.Evaluate(tool, input, ContextWithMode(ApprovalMode.ReadOnly)).Verdict.ToString());
     }
 
     [Fact]

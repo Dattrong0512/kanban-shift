@@ -83,12 +83,15 @@ public sealed class SessionsTests
         return new Env(ctx, repo, claude, codex, projectId, ticketIds);
     }
 
-    private static Task<JsonElement> StartAsync(Env env, string provider, string text, int ticket = 0, HttpStatusCode expected = HttpStatusCode.OK) =>
+    private static Task<JsonElement> StartAsync(Env env, string provider, string text, int ticket = 0, HttpStatusCode expected = HttpStatusCode.OK,
+        string mode = "ask", string? approvalMode = null, bool confirmFullAccess = false) =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/sessions", new
         {
             provider,
-            mode = "ask",
+            mode,
             text,
+            approvalMode,
+            confirmFullAccess,
         }, expected);
 
     private static Task<JsonElement> DetailAsync(Env env, string sessionId) =>
@@ -260,7 +263,7 @@ public sealed class SessionsTests
     public async Task Approvals_wait_for_the_user(string provider, string decision, string expected)
     {
         await using var env = await SetupAsync();
-        var id = (await StartAsync(env, provider, "Run it [approval:make deploy]")).GetProperty("id").GetString()!;
+        var id = (await StartAsync(env, provider, "Run it [approval:make deploy]", mode: "write")).GetProperty("id").GetString()!;
 
         var detail = await WaitStatusAsync(env, id, "awaitingApproval");
         var request = Assert.Single(Events(detail, "approvalRequested")).GetProperty("data");
@@ -297,7 +300,7 @@ public sealed class SessionsTests
         await using var env = await SetupAsync(tickets: 2);
 
         // Tier 1: always denied, answered by KanbanShift without asking; the agent hears why.
-        var id = (await StartAsync(env, provider, "Ship it [approval:git push origin main]")).GetProperty("id").GetString()!;
+        var id = (await StartAsync(env, provider, "Ship it [approval:git push origin main]", mode: "write")).GetProperty("id").GetString()!;
         var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "idle after policy denial");
         Assert.Contains(Assistant(detail), m => m.Contains("denied git push origin main", StringComparison.Ordinal));
         Assert.Empty(Events(detail, "approvalRequested"));
@@ -327,7 +330,7 @@ public sealed class SessionsTests
         Assert.NotEmpty(rules.GetProperty("builtIn").GetProperty("alwaysDenied").EnumerateArray());
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
-        var second = (await StartAsync(env, provider, "Again [approval:make deploy]", ticket: 1)).GetProperty("id").GetString()!;
+        var second = (await StartAsync(env, provider, "Again [approval:make deploy]", ticket: 1, mode: "write")).GetProperty("id").GetString()!;
         detail = await WaitAsync(env, second, d => Status(d) == "idle" && Assistant(d).Any(), "second ticket idle");
         Assert.Contains(Assistant(detail), m => m.Contains("ran make deploy", StringComparison.Ordinal));
         Assert.Empty(Events(detail, "approvalRequested"));
@@ -359,7 +362,8 @@ public sealed class SessionsTests
     {
         await using var env = await SetupAsync();
         var inside = Path.Combine(env.Repo.Path, "hello.txt");
-        var id = (await StartAsync(env, "codex", $"Create it [file-approval:{inside}]")).GetProperty("id").GetString()!;
+        var id = (await StartAsync(env, "codex", $"Create it [file-approval:{inside}]", mode: "write", approvalMode: "autoEdits"))
+            .GetProperty("id").GetString()!;
         var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "in-workspace file change allowed");
         Assert.Contains(Assistant(detail), m => m.Contains("wrote " + inside, StringComparison.Ordinal));
         Assert.Empty(Events(detail, "approvalRequested"));

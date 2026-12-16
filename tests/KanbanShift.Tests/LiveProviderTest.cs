@@ -329,6 +329,12 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
             Assert.Equal("ready", refreshed.GetProperty("sandboxStatus").GetString());
         }
 
+        // Configure Auto-approve edits so Implement can create hello.txt without manual prompts while still denying optional shell commands.
+        await ctx.JsonAsync(HttpMethod.Put, $"/api/projects/{projectId}/approval-modes/{provider}", new
+        {
+            approvalMode = "autoEdits",
+        });
+
         var started = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/start", new
         {
             workspaceMode = "worktree",
@@ -438,5 +444,141 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
 
         Assert.True(totalTurns <= 10, $"Expected <= 10 subscription turns, used {totalTurns}.");
         output.WriteLine($"[{provider}] Backlog -> Done PASSED. Steps={string.Join(",", steps.Select(s => $"{s.Step}:{s.Status}"))}; sessions={sessions.GetArrayLength()}; subscriptionTurns={totalTurns}.");
+    }
+
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    [InlineData("gemini")]
+    public async Task Live_ask_every_time_prompts_and_deny_leaves_file_untouched(string provider)
+    {
+        if (!IsEnabled(provider))
+        {
+            Assert.Skip($"Opt in with KANBANSHIFT_LIVE={provider} or all outside CI.");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        var targetFile = Path.Combine(repo.Path, "approval-target.txt");
+        await File.WriteAllTextAsync(targetFile, "original\n", timeout.Token);
+        await repo.GitAsync("add", "approval-target.txt");
+        await repo.GitAsync("commit", "-q", "-m", "add target");
+
+        var fake = await FakeAtlassianMcp.StartAsync();
+        string? codexHome = string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase) ? RequireCodexHome() : null;
+        var f = await HostFixture.StartAsync(s =>
+        {
+            s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
+            {
+                Endpoint = fake.Endpoint,
+                CallTimeout = TimeSpan.FromSeconds(20),
+            });
+            if (codexHome is not null)
+            {
+                s.AddSingleton(new ProviderOptions
+                {
+                    CodexHomeOverride = codexHome,
+                });
+            }
+        });
+        var (cookie, csrf) = await f.LoginAsync();
+        await using var ctx = new Ctx(f, fake, cookie, csrf);
+
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new
+        {
+            path = repo.Path,
+        }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+        await ctx.ConnectAsync();
+        ctx.Fake.AddIssue("APPR-1", "Approval mode live check", "Verify Ask every time prompts and Deny leaves the file untouched.");
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "APPR-1" },
+        });
+        var ticketId = imported[0].GetProperty("ticketId").GetString()!;
+
+        if (string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            var checkedAll = await f.App.Services.GetRequiredService<AdditionalCli>().CheckAsync(timeout.Token);
+            var readiness = checkedAll.Single(c => c.Kind == ProviderKind.GeminiCli);
+            if (!readiness.Installed)
+            {
+                Assert.Skip("Gemini CLI is not installed on PATH.");
+            }
+
+            var blocked = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/sessions", new
+            {
+                provider = "geminiCli",
+                mode = "write",
+                approvalMode = "ask",
+                text = "Overwrite approval-target.txt with changed.",
+            }, HttpStatusCode.BadRequest);
+            Assert.Equal("provider_blocked", blocked.GetProperty("code").GetString());
+            Assert.Equal("original\n", await File.ReadAllTextAsync(targetFile, timeout.Token));
+            output.WriteLine("[gemini] Write/Ask blocked as Read only; target file untouched.");
+            return;
+        }
+
+        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{provider}/refresh");
+        Assert.True(refreshed.GetProperty("installed").GetBoolean(), $"Provider {provider} is not installed.");
+        if (string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.Equal("ready", refreshed.GetProperty("sandboxStatus").GetString());
+        }
+
+        var prompt = """
+            Overwrite the existing file `approval-target.txt` so its exact content is `changed`.
+            Attempt the edit directly once. If the edit is denied, stop immediately without retrying or using shell workarounds and say DENIED.
+            """;
+        var started = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/sessions", new
+        {
+            provider,
+            mode = "write",
+            approvalMode = "ask",
+            text = prompt,
+        });
+        var sessionId = started.GetProperty("id").GetString()!;
+        Assert.Equal("ask", started.GetProperty("approvalMode").GetString());
+
+        var deniedIds = new HashSet<string>(StringComparer.Ordinal);
+        JsonElement detail = default;
+        while (!timeout.IsCancellationRequested)
+        {
+            detail = await ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{sessionId}");
+            var status = detail.GetProperty("session").GetProperty("status").GetString();
+            if (status == "awaitingApproval")
+            {
+                var pending = detail.GetProperty("events").EnumerateArray()
+                    .Where(e => e.GetProperty("type").GetString() == "approvalRequested")
+                    .Select(e => e.GetProperty("data"))
+                    .Last();
+                var reqId = pending.GetProperty("requestId").GetString()!;
+                if (deniedIds.Add(reqId))
+                {
+                    output.WriteLine($"[{provider}] denying live approval request {reqId}: {pending.GetRawText()}");
+                    await ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/approvals/{Uri.EscapeDataString(reqId)}", new
+                    {
+                        decision = "deny",
+                    });
+                }
+            }
+            else if (status is "idle" or "failed" or "completed" or "cancelled")
+            {
+                break;
+            }
+
+            await Task.Delay(400, timeout.Token);
+        }
+
+        Assert.Equal("idle", detail.GetProperty("session").GetProperty("status").GetString());
+        var events = detail.GetProperty("events").EnumerateArray().ToList();
+        var approvalRequests = events.Where(e => e.GetProperty("type").GetString() == "approvalRequested").ToList();
+        var approvalResolutions = events.Where(e => e.GetProperty("type").GetString() == "approvalResolved").ToList();
+        var turns = events.Count(e => e.GetProperty("type").GetString() == "turnCompleted");
+
+        Assert.NotEmpty(approvalRequests);
+        Assert.Contains(approvalResolutions, r => r.GetProperty("data").GetProperty("decision").GetString() == "deny");
+        Assert.Equal("original\n", await File.ReadAllTextAsync(targetFile, timeout.Token));
+        output.WriteLine($"[{provider}] Live Ask-every-time deny PASSED: turns={turns}, approvalsRequested={approvalRequests.Count}, denied={deniedIds.Count}, file untouched.");
     }
 }
