@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
+  AlertTriangle,
   CheckCircle2,
   CircleDot,
   Clock,
   Hand,
   ListStart,
   Loader2,
+  LogIn,
   PauseCircle,
   Power,
   Send,
@@ -15,7 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { ApiError } from '../../lib/api'
-import { listProviders, type ProviderKind, type ProviderQuota, type ProviderStatus } from '../../lib/providers'
+import { listProviders, openProviderLogin, type ProviderKind, type ProviderQuota, type ProviderStatus } from '../../lib/providers'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { columnLabel, getWorkflow, workflowAction, type Workflow } from '../../lib/workflow'
@@ -55,6 +57,7 @@ const SESSION_MODE: Record<AgentMode, string> = { ask: 'Ask (read-only)', write:
 type ChatMode = 'ask' | 'changeCode' | 'changeScope'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
+const PROVIDER_EVENTS = ['ProviderChanged'] as const
 
 /** Scroll position per session, kept while the user switches tickets or tabs (the panel remounts). */
 const scrollMemory = new Map<string, { top: number; pinned: boolean }>()
@@ -77,13 +80,20 @@ const QUEUE_REASON: Record<string, string> = {
   waiting_slot: 'Waiting for a free agent slot',
 }
 
+const FAILED_STATUS: Record<string, { icon: LucideIcon; label: string; tone: string }> = {
+  auth_expired: { icon: AlertTriangle, label: 'Sign-in expired', tone: 'text-warning' },
+  rate_limited: { icon: AlertTriangle, label: 'Rate limited', tone: 'text-warning' },
+}
+
 function SessionStatusBadge({ session }: { session: Session }) {
-  const s = STATUS[session.status]
+  const override = session.status === 'failed' && session.statusCode ? FAILED_STATUS[session.statusCode] : undefined
+  const s = override ?? STATUS[session.status]
   const label = session.status === 'queued' && session.queuePosition ? `Queued #${session.queuePosition}` : s.label
   const why = session.status === 'queued' && session.statusCode ? QUEUE_REASON[session.statusCode] : undefined
+  const spin = !override && STATUS[session.status].spin
   return (
     <span title={why} className={`inline-flex items-center gap-1 rounded-badge border border-border px-1.5 py-px text-[12px] ${s.tone}`}>
-      <s.icon aria-hidden="true" className={`size-3.5 ${s.spin ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+      <s.icon aria-hidden="true" className={`size-3.5 ${spin ? 'animate-spin motion-reduce:animate-none' : ''}`} />
       <span>{label}</span>
       {why && <span className="sr-only">. {why}</span>}
     </span>
@@ -108,17 +118,24 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [proposal, setProposal] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loginNotice, setLoginNotice] = useState<{ sessionId: string; text: string } | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
 
-  useEffect(() => {
+  const loadProviders = useCallback(() => {
     listProviders()
       .then((list) => {
         setProviders(list)
-        setProvider((current) => current || (list.find(usable)?.kind ?? ''))
+        setProvider((current) => (current && list.some((p) => p.kind === current && usable(p)) ? current : (list.find(usable)?.kind ?? '')))
       })
-      .catch(() => setProviders([]))
+      .catch(() => setProviders((prev) => prev ?? []))
   }, [])
+
+  useEffect(() => {
+    loadProviders()
+  }, [loadProviders])
+
+  useRealtimeEvents(realtime, PROVIDER_EVENTS, null, loadProviders)
 
   const loadWorkflow = useCallback(() => {
     getWorkflow(ticketId)
@@ -185,6 +202,9 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
     }
   }
 
+  // D8: Ask (read-only) may only continue an ended Ask session — never resume an ended workflow write or review session.
+  const canContinueAsk = session !== null && !active && session.mode === 'ask' && (provider === '' || provider === session.provider)
+
   const send = async (delivery: MessageDelivery) => {
     const value = text.trim()
 
@@ -204,9 +224,8 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
       return
     }
 
-    const sameProvider = session !== null && (provider === '' || provider === session.provider)
     const ok = await run(async () => {
-      if (session && (active || sameProvider)) {
+      if (session && (active || canContinueAsk)) {
         await sendSessionMessage(session.id, value, delivery)
       } else {
         if (!provider) {
@@ -242,7 +261,8 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
     }
   }
 
-  const askLabel = !session || !active ? (session && provider === session.provider ? 'Continue' : 'Ask') : running ? (session.steering === 'inject' ? 'Steer' : 'Queue') : 'Send'
+  const askLabel =
+    !session || !active ? (session && session.mode === 'ask' && provider === session.provider ? 'Continue' : 'Ask') : running ? (session.steering === 'inject' ? 'Steer' : 'Queue') : 'Send'
   const primaryLabel = mode === 'changeCode' ? 'Change code' : mode === 'changeScope' ? 'Change scope' : askLabel
   const primaryHint = viewingOld
     ? 'Viewing an earlier session (read-only). Choose Latest session to chat.'
@@ -271,9 +291,38 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }
 
   const usableProviders = (providers ?? []).filter(usable)
-  // D5: the latest quota report streamed in this session, else the last one the provider saved.
+  // D5: use whichever quota report is fresher — the latest streamed event or the provider record updated via ProviderChanged.
   const liveQuota = chat?.detail.events.findLast((e) => e.type === 'quota')?.data.quota as ProviderQuota | undefined
-  const quota = session ? (liveQuota ?? providers?.find((p) => p.kind === session.provider)?.quota ?? null) : null
+  const savedQuota = session ? (providers?.find((p) => p.kind === session.provider)?.quota ?? null) : null
+  const quota = liveQuota && savedQuota ? (savedQuota.updatedAt > liveQuota.updatedAt ? savedQuota : liveQuota) : (liveQuota ?? savedQuota)
+  const canRelogin =
+    !viewingOld &&
+    session !== null &&
+    session.status === 'failed' &&
+    session.statusCode === 'auth_expired' &&
+    (session.provider === 'claudeCode' || session.provider === 'codex')
+
+  const relogin = async () => {
+    if (!session) {
+      return
+    }
+
+    setBusy(true)
+    setError(null)
+    setLoginNotice(null)
+
+    try {
+      await openProviderLogin(session.provider)
+      setLoginNotice({
+        sessionId: session.id,
+        text: 'A console window opened with the official login command. Finish signing in there, then continue the chat.',
+      })
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not open the login command.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -304,6 +353,16 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             </label>
           )}
           <div className="ml-auto flex gap-1">
+            {canRelogin && (
+              <button
+                type="button"
+                onClick={() => void relogin()}
+                disabled={busy}
+                className="inline-flex h-7 items-center gap-1.5 rounded-card bg-primary px-2.5 font-semibold text-primary-foreground disabled:opacity-50"
+              >
+                <LogIn aria-hidden="true" className="size-3.5" /> Re-login
+              </button>
+            )}
             {session.status === 'queued' && !viewingOld && (
               <button
                 type="button"
@@ -338,6 +397,12 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
           {session.statusDetail && !active && (
             <p role="status" className="w-full text-muted-foreground">
               {session.statusDetail}
+            </p>
+          )}
+          {loginNotice?.sessionId === session.id && (
+            <p role="status" className="flex w-full items-center gap-1.5 text-success">
+              <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>{loginNotice.text}</span>
             </p>
           )}
         </header>
@@ -455,7 +520,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             )}
             <button
               type="submit"
-              disabled={busy || askBlocked || viewingOld || text.trim().length === 0 || (!rework && !active && !session && !provider)}
+              disabled={busy || askBlocked || viewingOld || text.trim().length === 0 || (!rework && !active && !canContinueAsk && !provider)}
               className="inline-flex h-8 items-center gap-1.5 rounded-card bg-primary px-3 text-[13px] font-semibold text-primary-foreground disabled:opacity-50"
             >
               {busy ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Send aria-hidden="true" className="size-3.5" />}
