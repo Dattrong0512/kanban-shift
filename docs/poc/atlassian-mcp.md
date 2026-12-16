@@ -1,21 +1,10 @@
 # PoC-AtlassianMCP — Atlassian Remote MCP qua C# MCP SDK
 
 > Phase 0 · 2026-12-14 · Endpoint `https://mcp.atlassian.com/v2/mcp` (Streamable HTTP) · `ModelContextProtocol.Core` **2.4.1** (Apache-2.0) · server `atlassian-mcp-server 1.0.0`, protocol **`2026-07-28`** · .NET SDK 11.0.101 · Windows 11 x64
-> Harness: [`tools/poc/PoC.AtlassianMcp`](../../tools/poc/PoC.AtlassianMcp) · Kết quả (chỉ số, không có nội dung tenant): [`atlassian-mcp/results.json`](atlassian-mcp/results.json) · Danh sách tool + input schema: [`atlassian-mcp/tools.json`](atlassian-mcp/tools.json)
+> The PoC harness was removed after the decision was locked; see git history.
+> Contract snapshot: [`atlassian-mcp-tools.json`](../../tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json)
 >
 > **Trạng thái: HOÀN THÀNH.** Kết luận: **D13 (MCP-first, không REST adapter ở Phase 1) khả thi.** OAuth 2.1 + DCR + PKCE chạy được bằng SDK chính thức, không cần đăng ký app thủ công. Phân trang, batch JQL, comments, Confluence và changelog đều hoạt động. Có **3 điểm bắt buộc phải xử lý trong thiết kế**: (1) `executeWrite`/`executeDestructive` vẫn xuất hiện trong `tools/list` dù chỉ xin read scope; (2) `updated` của issue chỉ chính xác **đến phút**; (3) Acceptance Criteria không có field chuẩn, mà được ánh xạ theo **tên hiển thị** custom field.
-
-## Cách chạy lại
-
-```powershell
-cd tools/poc/PoC.AtlassianMcp
-dotnet run -c Release -- login                      # mở trình duyệt, người dùng tự đăng nhập; token lưu DPAPI
-dotnet run -c Release -- tools --out ../../../docs/poc/atlassian-mcp
-dotnet run -c Release -- call getAccessibleAtlassianResources '{}' --out $env:TEMP\ks-atl
-dotnet run -c Release -- logout                     # xóa token cache
-```
-
-Token cache PoC: `%LOCALAPPDATA%\KanbanShift-poc\atlassian-token.bin` (DPAPI CurrentUser). Output thô của `call` (có nội dung ticket thật) được ghi vào `%TEMP%`, **không đưa vào repo**.
 
 ## Tóm tắt kết quả
 
@@ -92,11 +81,11 @@ Nội dung description/comment là văn bản do người dùng Jira viết và 
 
 ## Rủi ro mới
 
-- **R15 — Bề mặt tool Atlassian thay đổi phía server.** Danh sách tool và catalog operation do Atlassian kiểm soát (protocol `2026-07-28`, tool đang có nhãn "Beta"). Giảm thiểu: contract test `AtlassianContractTest` so sánh allowlist của Proxy (`AgentToolPolicy`) và `JiraGateway` với snapshot `tools.json` (offline trong CI) và so `tools/list` + input schema thực tế khi bật `KANBANSHIFT_LIVE_JIRA=1` (opt-in ngoài CI). Tool mới hoặc chưa duyệt **mặc định bị chặn** ở cả Proxy lẫn Gateway; `executeWrite` và `executeDestructive` không bao giờ lộ ra.
+- **R15 — Bề mặt tool Atlassian thay đổi phía server.** Danh sách tool và catalog operation do Atlassian kiểm soát (protocol `2026-07-28`, tool đang có nhãn "Beta"). Giảm thiểu: contract test `AtlassianContractTest` so sánh allowlist của Proxy (`AgentToolPolicy`) và `JiraGateway` với snapshot `tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json` (offline trong CI) và so `tools/list` + input schema thực tế khi bật `KANBANSHIFT_LIVE_JIRA=1` (opt-in ngoài CI). Tool mới hoặc chưa duyệt **mặc định bị chặn** ở cả Proxy lẫn Gateway; `executeWrite` và `executeDestructive` không bao giờ lộ ra.
 
-## Làm mới snapshot `tools.json` an toàn (R15)
+## Làm mới snapshot `atlassian-mcp-tools.json` an toàn (R15)
 
-Chỉ lưu **tên tool, annotation (`readOnlyHint`/`destructiveHint`) và `inputSchema`** vào `docs/poc/atlassian-mcp/tools.json`. **Tuyệt đối không** đưa dữ liệu tenant (URL site, `cloudId`, key/nội dung issue, email, token, `Mcp-Session-Id`) vào repo.
+Chỉ lưu **tên tool, annotation (`readOnlyHint`/`destructiveHint`) và `inputSchema`** vào [`tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json`](../../tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json). **Tuyệt đối không** đưa dữ liệu tenant (URL site, `cloudId`, key/nội dung issue, email, token, `Mcp-Session-Id`) vào repo.
 
 1. **Kiểm tra drift bằng live contract test (opt-in, luôn skip trong CI):**
    ```powershell
@@ -110,20 +99,13 @@ Chỉ lưu **tên tool, annotation (`readOnlyHint`/`destructiveHint`) và `input
    $env:KANBANSHIFT_LIVE_JIRA_API_TOKEN = "<api-token>"
    dotnet test --solution kanban-shift.slnx -c Release -- --filter-class "KanbanShift.Tests.AtlassianContractTest"
    ```
-   Nếu có thay đổi về danh sách tool, cờ `readOnlyHint`/`destructiveHint` hoặc `inputSchema` của các tool KanbanShift đang dùng, test sẽ in diff rõ ràng theo đường dẫn trường.
+   Nếu có thay đổi về danh sách tool, cờ `readOnlyHint`/`destructiveHint` hoặc `inputSchema` của các tool KanbanShift đang dùng, `Live_atlassian_mcp_tools_match_snapshot` sẽ in diff rõ ràng theo đường dẫn trường.
 
-2. **Cập nhật snapshot `tools.json` khi thay đổi là hợp lệ:**
-   ```powershell
-   Push-Location tools/poc/PoC.AtlassianMcp
-   dotnet run -c Release -- login                              # đăng nhập tài khoản demo, token lưu DPAPI ngoài repo
-   dotnet run -c Release -- tools --out ../../../docs/poc/atlassian-mcp
-   dotnet run -c Release -- logout                             # xóa token cache PoC ngay sau khi xong
-   Pop-Location
-   ```
-   Chỉ chạy lệnh `tools` (chỉ gọi `tools/list`), **không** chạy `call` vào thư mục `docs/`.
+2. **Cập nhật snapshot `atlassian-mcp-tools.json` khi thay đổi là hợp lệ:**
+   Cập nhật trực tiếp [`tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json`](../../tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json) theo diff hợp lệ từ `tools/list` (chỉ gồm metadata tool, **không** đưa dữ liệu tenant hay kết quả gọi tool vào repo).
 
 3. **Kiểm tra vệ sinh dữ liệu & contract trước khi commit:**
-   - Rà `git diff docs/poc/atlassian-mcp/tools.json`: xác nhận chỉ có metadata tool (`name`, `title`, `description`, `readOnlyHint`, `destructiveHint`, `inputSchema`, `server`, `protocol`, `scopes_requested`, `rate_limit_headers_seen`) và **không có** site URL, `cloudId`, email, issue key, token hay `Mcp-Session-Id`.
+   - Rà `git diff tests/KanbanShift.Tests/Fixtures/atlassian-mcp-tools.json`: xác nhận chỉ có metadata tool (`name`, `title`, `description`, `readOnlyHint`, `destructiveHint`, `inputSchema`, `server`, `protocol`, `scopes_requested`, `rate_limit_headers_seen`) và **không có** site URL, `cloudId`, email, issue key, token hay `Mcp-Session-Id`.
    - Nếu tool mới xuất hiện, nó mặc định vẫn bị chặn — chỉ thêm vào `AgentToolPolicy` / `JiraGateway.AllowedTools` sau khi rà soát read-only.
    - Chạy lại offline contract test:
      ```powershell

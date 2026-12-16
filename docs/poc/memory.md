@@ -1,7 +1,7 @@
 # PoC-Embedding — Local semantic search benchmark
 
 > Phase 2 · 2026-12-16 · Windows 11 x64 (`10.0.26200`) · Intel Core 5 120U (10 cores / 12 logical processors, AVX2) · .NET **11.0.1** · `Microsoft.Data.Sqlite` **11.0.1** · `sqlite-vec` **v0.1.9**
-> Harness: [`tools/poc/PoC.Embedding`](../../tools/poc/PoC.Embedding) (not shipped) · Synthetic dataset: [`corpus.json`](../../tools/poc/PoC.Embedding/data/corpus.json) (210 items), [`queries.json`](../../tools/poc/PoC.Embedding/data/queries.json) (72 labeled queries) · Raw output: [`memory/results.json`](memory/results.json)
+> The PoC harness was removed after the decision was locked; see git history.
 >
 > **Status: COMPLETED.** Recommendations:
 > 1. **Keep FTS5 + `VietFold` as the zero-download default** (D22 unchanged). It achieves **100% Recall@5** on accented Vietnamese, unaccented Vietnamese (`đ→d`), English, and mixed VI/EN queries with 0 MB extra binary/disk/RAM cost.
@@ -30,34 +30,25 @@ All models and runtimes were verified for Apache-2.0 compatibility (D19) prior t
 |---|---|---|---|---|
 | `minishlab/potion-multilingual-128M` | `73908c3438cf03b6a01bcb9611d62b23d0726f08` | MIT | Product (opt-in download) | Already in `THIRD_PARTY_NOTICES.md`. Upstream ships F32 only (`model.safetensors` + `tokenizer.json`, 531.0 MB). |
 | `intfloat/multilingual-e5-small` | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | MIT | **PoC only** | Official ONNX exports: `onnx/model_qint8_avx512_vnni.onnx` (118.3 MB), `onnx/model.onnx` (470.3 MB), `onnx/sentencepiece.bpe.model` (5.1 MB). |
-| `Microsoft.ML.OnnxRuntime` & `.Managed` | `1.32.0` | MIT (`LICENSE` file) | **PoC only** | Pinned in `Directory.Packages.props` for `PoC.Embedding` only; **not** referenced by `src/KanbanShift`. `runtimes/win-x64/native/onnxruntime.dll` is **20,602,168 bytes (20.6 MB)**. |
-| `Microsoft.ML.Tokenizers` | `3.0.0` | MIT (SPDX) | **PoC only** | Pinned in `Directory.Packages.props` for `PoC.Embedding` only; loads `sentencepiece.bpe.model`. |
+| `Microsoft.ML.OnnxRuntime` & `.Managed` | `1.32.0` | MIT (`LICENSE` file) | **PoC only** | Was pinned in `Directory.Packages.props` for the PoC only (removed after the decision was locked); **not** referenced by `src/KanbanShift`. `runtimes/win-x64/native/onnxruntime.dll` is **20,602,168 bytes (20.6 MB)**. |
+| `Microsoft.ML.Tokenizers` | `3.0.0` | MIT (SPDX) | **PoC only** | Was pinned in `Directory.Packages.props` for the PoC only (removed after the decision was locked); loaded `sentencepiece.bpe.model`. |
 | `sqlite-vec-windows-x64` (`vec0.dll`) | `0.1.9` | MIT OR Apache-2.0 | Product & PoC | SHA-256 verified (`FCF98662…6476E6`), loaded per connection with immediate `EnableExtensions(false)`. |
 
 ---
 
-## How to reproduce
+## Benchmark methodology & production verification
 
-### 1. Full multi-model benchmark (`PoC.Embedding`)
+### 1. Multi-model benchmark methodology
 
-Prerequisite: run `npm ci` once in `web/` so `web/node_modules/sqlite-vec-windows-x64/vec0.dll` exists.
-
-```powershell
-$env:CI = "true"
-dotnet build tools/poc/PoC.Embedding/PoC.Embedding.csproj -c Release
-dotnet run --project tools/poc/PoC.Embedding/PoC.Embedding.csproj -c Release --no-build -- --out docs/poc/memory/results.json
-```
-
-Notes:
-- Models are automatically downloaded with SHA-256 verification to `%LOCALAPPDATA%\KanbanShift\poc-cache\` (override with `--cache-dir <path>`). Nothing is downloaded into the repository.
-- Each model runs in a **fresh isolated child worker process** (`--worker <model-id>`) so native heaps and GC segments from one model never contaminate another model's peak or post-unload RAM measurements.
-- `potion-f32` links directly against production [`PotionModel.cs`](../../src/KanbanShift/Modules/Memory/PotionModel.cs) and [`VietFold.cs`](../../src/KanbanShift/Infrastructure/Text/VietFold.cs). `potion-int8` quantizes `model.safetensors` locally in the cache folder to per-row symmetric INT8 (`float scale + sbyte[256]`, 260 bytes/row) and streams rows on demand with SHA-256 verification on load.
-- `e5-small-int8` and `e5-small-f32` apply official E5 prefixes (`"passage: "` / `"query: "`), masked mean pooling, and L2 normalization. `SentencePieceTokenizer` on `sentencepiece.bpe.model` (+1 XLM-R offset) was cross-checked against HuggingFace `onnx/tokenizer.json` on 4/4 multilingual probes (and against Python `tokenizers` + `onnxruntime` on cross-language queries).
+- Models were downloaded with SHA-256 verification to an external cache outside the repository (`%LOCALAPPDATA%\KanbanShift\poc-cache\`).
+- Each model ran in a **fresh isolated child worker process** so native heaps and GC segments from one model never contaminated another model's peak or post-unload RAM measurements.
+- `potion-f32` linked directly against production [`PotionModel.cs`](../../src/KanbanShift/Modules/Memory/PotionModel.cs) and [`VietFold.cs`](../../src/KanbanShift/Infrastructure/Text/VietFold.cs). `potion-int8` quantized `model.safetensors` locally in the cache folder to per-row symmetric INT8 (`float scale + sbyte[256]`, 260 bytes/row) and streamed rows on demand with SHA-256 verification on load.
+- `e5-small-int8` and `e5-small-f32` applied official E5 prefixes (`"passage: "` / `"query: "`), masked mean pooling, and L2 normalization. `SentencePieceTokenizer` on `sentencepiece.bpe.model` (+1 XLM-R offset) was cross-checked against HuggingFace `onnx/tokenizer.json` on 4/4 multilingual probes (and against Python `tokenizers` + `onnxruntime` on cross-language queries).
 
 ### 2. Replay the pinned C# production `VectorTest`
 
 ```powershell
-$env:KANBANSHIFT_POTION_TEST = "$env:LOCALAPPDATA\KanbanShift\poc-cache\potion-multilingual-128M\73908c3438cf03b6a01bcb9611d62b23d0726f08"
+$env:KANBANSHIFT_POTION_TEST = "<path-to-downloaded-potion-multilingual-128M>"
 dotnet test --solution kanban-shift.slnx -c Release -- --filter-method "*VectorTest.*"
 ```
 
@@ -67,7 +58,7 @@ No model weights are committed or downloaded by CI.
 
 ## Synthetic dataset
 
-Zero real Jira data or personal content. Stored as JSON under [`tools/poc/PoC.Embedding/data/`](../../tools/poc/PoC.Embedding/data/):
+Zero real Jira data or personal content. The synthetic JSON dataset used for the benchmark (210 corpus items and 72 labeled queries; removed with the PoC harness, see git history) consisted of:
 
 - **210 memory items** (`corpus.json`) spanning 14 engineering domains (auth, orders, payments, database, search, caching, jobs, security, processes, git, frontend, testing, notifications, files) — 15 items per domain with near-miss distractors:
   - 70 English (`en`), 70 accented Vietnamese (`vi`), 70 mixed Vietnamese/English technical (`mixed`).
@@ -83,7 +74,7 @@ Zero real Jira data or personal content. Stored as JSON under [`tools/poc/PoC.Em
 
 ## Benchmark results
 
-All numbers below come from [`docs/poc/memory/results.json`](memory/results.json) (SQLite FTS5 + `VietFold` + `sqlite-vec v0.1.9`, exact production RRF `1 / (61 + i)`).
+All numbers below were measured against SQLite FTS5 + `VietFold` + `sqlite-vec v0.1.9` using the exact production RRF (`1 / (61 + i)`).
 
 ### 1. Overall retrieval quality (210 memories, 72 queries)
 

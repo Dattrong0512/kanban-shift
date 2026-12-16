@@ -1,17 +1,11 @@
 # PoC-Process — Job Object, gán job không race, Process Registry, stdio bất đồng bộ
 
 > Phase 0 · 2026-12-14 · .NET runtime **11.0.1** · Windows 11 x64 (10.0.26200)
-> Harness: [`tools/poc/PoC.Process`](../../tools/poc/PoC.Process) · Kết quả: [`process/results.json`](process/results.json)
+> The PoC harness was removed after the decision was locked; see git history.
 >
 > **Trạng thái: HOÀN THÀNH.** Kết luận: **D9 khả thi và đơn giản hơn dự kiến.** .NET 11 có API mới `ProcessStartInfo.StartSuspended` + `SafeProcessHandle.Resume()`, nên quy trình "spawn suspended → gán job → resume" viết được hoàn toàn bằng API managed. Chỉ còn ~6 hàm P/Invoke cho Job Object. Kill app bằng Task Manager không để lại process mồ côi. Process Registry dùng creation time chính xác đến 100 ns, phân biệt được PID bị tái sử dụng.
 
-## Cách chạy lại
-
-```powershell
-cd tools/poc/PoC.Process
-dotnet build -c Release
-.\bin\Release\net11.0\win-x64\poc-process.exe all --out ..\..\..\docs\poc\process
-```
+## Phương pháp đo
 
 Cây process thử nghiệm là "app" → `tree 2 2`, gồm 7 process con/cháu. Tất cả đều là chính exe PoC chạy ở chế độ con, nên **không kill process nào ngoài PoC**.
 
