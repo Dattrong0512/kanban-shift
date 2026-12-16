@@ -159,12 +159,18 @@ internal sealed partial class JiraConnectionService
     public async Task<JiraCacheScope> GetActiveCacheScopeAsync(CancellationToken ct = default)
     {
         var (row, _, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
-        return new JiraCacheScope(row.Id, cloudId, Volatile.Read(ref _connectionGeneration));
+        return new JiraCacheScope(row.Id, cloudId, Volatile.Read(ref _connectionGeneration), row.Site_Url);
     }
 
-    public async Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, CancellationToken ct = default)
+    public async Task<JiraToolResult> CallReadToolAsync(string tool, IReadOnlyDictionary<string, JsonElement> arguments, string? expectedCloudId = null,
+        CancellationToken ct = default)
     {
         var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(expectedCloudId) && !string.Equals(cloudId, expectedCloudId, StringComparison.Ordinal))
+        {
+            throw new JiraException("site_mismatch", "The active Jira site changed before the request was sent.");
+        }
+
         var args = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (k, v) in arguments)
         {
