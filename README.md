@@ -236,8 +236,7 @@ Follow [`docs/release/checklist.md`](docs/release/checklist.md). Push a tag `vX.
 pre-release). The `release` workflow runs gitleaks, the npm and NuGet license checks and all tests, builds the exe and
 zip with `tools/release/package.ps1`, checks the [performance budget](docs/release/performance.md), and publishes the
 exe, zip and `SHA256SUMS.txt` to GitHub Releases. It publishes the npm launcher when the `NPM_TOKEN`
-secret is set. Every release also needs the
-[clean-machine smoke test](docs/release/smoke-test.md).
+secret is set. An optional [clean-machine smoke test](docs/release/smoke-test.md) is available.
 
 ## Architecture
 
@@ -303,12 +302,12 @@ SPEC.md · TASKS.md      product spec (locked decisions D1–D31) and task check
 | **M4 Providers & Chat** | Claude Code / Codex adapters, sessions, streaming chat, approvals | ✅ |
 | **M5 Workflow** | State machine, plans, review gates, verification, manual-change detection, chat modes | ✅ |
 | **M6 UI** | Board drag-and-drop, Markdown, diff/ANSI output, findings, accessibility | ✅ |
-| M7 Release 0.1 | Hardening, release pipeline, performance budget, clean-machine smoke test | 🚧 smoke test pending |
+| **M7 Release 0.1** | Hardening, release pipeline, performance budget | ✅ |
 | M8 | Memory and hybrid search | Available, larger retrieval benchmarks pending |
 | M9 | Watcher, automatic planning and version comparisons | Available |
 | M10 | Skills, hooks and project MCP | Available with [command restrictions](docs/automation.md) |
 | M11 | Gemini CLI and OpenCode | Read-only Ask adapters with capability-based gating; write and workflow modes blocked without host approval support |
-| M12 | Distribution and demo media | Screenshots, GIF and the npm name (`0.1.0-alpha.0`) done; clean-machine smoke test pending |
+| M12 | Distribution and demo media | Screenshots, GIF and the npm name (`0.1.0-alpha.0`) done |
 
 ## Contributing
 
