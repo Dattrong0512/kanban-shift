@@ -25,6 +25,14 @@ internal static class ApiEndpoints
                 }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
+            if (sessions.Get(ctx.Request.Cookies[identity.CookieName]) is { } existing)
+            {
+                return Results.Ok(new
+                {
+                    csrfToken = existing.CsrfToken
+                });
+            }
+
             var (id, session) = sessions.Create();
             ctx.Response.Cookies.Append(identity.CookieName, id, new CookieOptions
             {

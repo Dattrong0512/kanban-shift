@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Dapper;
@@ -460,6 +461,39 @@ public sealed class CodexReview2JiraGitTests
         var restored = await client.CallToolAsync("getJiraIssue", args);
         Assert.NotEqual(true, restored.IsError);
         Assert.Contains("Site A Restored", McpProxyTests.Text(restored), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task R2_20_Second_bootstrap_exchange_reuses_valid_browser_session_and_preserves_existing_tab_csrf()
+    {
+        await using var f = await HostFixture.StartAsync();
+        var (cookie, firstCsrf) = await f.LoginAsync();
+        var sessions = f.App.Services.GetRequiredService<SessionStore>();
+        Assert.Equal(1, sessions.Count);
+
+        using var client = f.Client();
+        var secondToken = f.IssueToken();
+        using var secondExchange = await client.SendAsync(f.Post("/api/auth/exchange", new
+        {
+            token = secondToken,
+        }, cookie: cookie));
+        Assert.Equal(HttpStatusCode.OK, secondExchange.StatusCode);
+        Assert.False(secondExchange.Headers.Contains("Set-Cookie"));
+
+        var secondCsrf = (await secondExchange.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("csrfToken").GetString();
+        Assert.Equal(firstCsrf, secondCsrf);
+        Assert.Equal(1, sessions.Count);
+
+        // The second bootstrap token was still consumed single-use.
+        using var replay = await client.SendAsync(f.Post("/api/auth/exchange", new
+        {
+            token = secondToken,
+        }, cookie: cookie));
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+
+        // Tab 1 can still submit authenticated POST mutations using its original cookie and CSRF token.
+        using var mutation = await client.SendAsync(f.Post("/api/auth/logout", cookie: cookie, csrf: firstCsrf));
+        Assert.Equal(HttpStatusCode.NoContent, mutation.StatusCode);
     }
 
     private static async Task CreateJunctionAsync(string linkPath, string targetPath)
