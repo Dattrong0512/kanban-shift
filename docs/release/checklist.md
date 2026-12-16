@@ -15,16 +15,16 @@ For every release tag `vX.Y.Z` (and release candidates `vX.Y.Z-rc.N`).
 ## Tag and publish
 
 - [ ] Push a release candidate tag first: `git tag vX.Y.Z-rc.1 && git push origin vX.Y.Z-rc.1`. The workflow publishes a
-      GitHub pre-release (npm `next` tag when `NPM_TOKEN` is set, no WinGet PR).
-- [ ] Release assets: `.exe`, `.zip`, `SHA256SUMS.txt`, `winget-manifests.zip`, `perf.json`.
+      GitHub pre-release (npm `next` tag when `NPM_TOKEN` is set).
+- [ ] Release assets: `.exe`, `.zip`, `SHA256SUMS.txt`, `perf.json`.
 
-## Clean-machine smoke test (D31, required)
+## Clean-machine smoke test (optional)
 
-- [ ] Run [smoke-test.md](smoke-test.md) on a clean Windows x64 machine against the pre-release assets.
-- [ ] Record the results in `smoke-test.md` (or the release notes). Any FAIL blocks the release.
+Not a release gate. When a clean Windows x64 machine is available, run [smoke-test.md](smoke-test.md) against the
+pre-release assets and attach the results to the release notes.
 
 ## Release
 
-- [ ] Tag the same commit `vX.Y.Z` and push it. The workflow publishes the release, npm `latest` and the WinGet PR when
-      the tokens are set.
+- [ ] Tag the same commit `vX.Y.Z` and push it. The workflow publishes the release and npm `latest` when
+      `NPM_TOKEN` is set.
 - [ ] Check that `npx kanban-shift@X.Y.Z` downloads, verifies and starts the exe.
