@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Dapper;
@@ -555,6 +557,59 @@ public sealed class CodexReview2SessionSecurityTests
         finally
         {
             redactor.UnregisterScope("test:r2-31");
+        }
+    }
+
+    [Fact]
+    public async Task R2_19_Process_recovery_keeps_row_running_when_termination_times_out_or_fails_and_retries_cleanly()
+    {
+        await using var t = await TestDb.CreateAsync();
+        var registry = new ProcessRegistry(t.Db, TimeProvider.System, NullLogger<ProcessRegistry>.Instance);
+
+        using var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        })!;
+        try
+        {
+            var startTicks = ProcessInfo.CreationTimeUtcTicks(child.SafeHandle)!.Value;
+            var id = await registry.RegisterAsync("agent", child.Id, startTicks, "cmd", null, null);
+
+            // 1. TimeoutException during termination must leave the DB row 'running' instead of marking 'gone'.
+            registry.TerminateOrphanAsync = (_, _) => throw new TimeoutException("Simulated exit timeout.");
+            var timeoutDecisions = await registry.RecoverAsync();
+            Assert.Equal("kill-timeout", Assert.Single(timeoutDecisions).Decision);
+            await using (var c = await t.Db.OpenReadAsync())
+            {
+                Assert.Equal("running", await c.ExecuteScalarAsync<string>("SELECT status FROM processes WHERE id = @id", new { id }));
+            }
+
+            // 2. Win32Exception with matching creation time (process still alive) must also keep row 'running'.
+            registry.TerminateOrphanAsync = (_, _) => throw new Win32Exception(5, "Access denied.");
+            var failedDecisions = await registry.RecoverAsync();
+            Assert.Equal("kill-failed", Assert.Single(failedDecisions).Decision);
+            await using (var c = await t.Db.OpenReadAsync())
+            {
+                Assert.Equal("running", await c.ExecuteScalarAsync<string>("SELECT status FROM processes WHERE id = @id", new { id }));
+            }
+
+            // 3. A subsequent recovery pass retries cleanly, kills the orphan, and marks it 'orphan_killed'.
+            registry.TerminateOrphanAsync = null;
+            var recovered = await registry.RecoverAsync();
+            Assert.Equal("killed", Assert.Single(recovered).Decision);
+            Assert.True(child.HasExited);
+            await using (var c = await t.Db.OpenReadAsync())
+            {
+                Assert.Equal("orphan_killed", await c.ExecuteScalarAsync<string>("SELECT status FROM processes WHERE id = @id", new { id }));
+            }
+        }
+        finally
+        {
+            if (!child.HasExited)
+            {
+                child.Kill(entireProcessTree: true);
+            }
         }
     }
 
