@@ -734,7 +734,17 @@ internal sealed partial class SessionManager(
     public async Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, ApprovalScope scope = ApprovalScope.Once,
         CancellationToken ct = default)
     {
-        var allow = decision != ApprovalDecision.Deny;
+        if (decision is not (ApprovalDecision.Allow or ApprovalDecision.Deny))
+        {
+            throw new SessionException("invalid_decision", "Choose either allow or deny.");
+        }
+
+        if (scope is not (ApprovalScope.Once or ApprovalScope.Ticket or ApprovalScope.Project))
+        {
+            throw new SessionException("invalid_scope", "Choose a valid approval scope (once, ticket, or project).");
+        }
+
+        var allow = decision == ApprovalDecision.Allow;
         if (!allow)
         {
             scope = ApprovalScope.Once;
@@ -822,6 +832,11 @@ internal sealed partial class SessionManager(
     /// <summary>"Allow for this ticket / project": store a rule per command segment (or the tool name) of the request.</summary>
     private async Task RememberAsync(Live live, string sessionId, string requestId, ApprovalScope scope, CancellationToken ct)
     {
+        if (scope is not (ApprovalScope.Ticket or ApprovalScope.Project))
+        {
+            throw new SessionException("invalid_scope", "Choose either ticket or project scope to remember a rule.");
+        }
+
         if (scope == ApprovalScope.Ticket && live.TicketId is null)
         {
             throw new SessionException("invalid_scope", "This session has no ticket; allow it once or for the project.");
@@ -846,8 +861,9 @@ internal sealed partial class SessionManager(
 
     private static string ScopeDb(ApprovalScope scope) => scope switch
     {
+        ApprovalScope.Once => "once",
         ApprovalScope.Ticket => "ticket",
         ApprovalScope.Project => "project",
-        _ => "once",
+        _ => throw new SessionException("invalid_scope", "Choose a valid approval scope (once, ticket, or project)."),
     };
 }

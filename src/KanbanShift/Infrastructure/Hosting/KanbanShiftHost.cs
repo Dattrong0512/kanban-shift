@@ -79,8 +79,9 @@ public static class KanbanShiftHost
         // Test seam: later registrations win (fake MCP endpoints, isolated credential prefix).
         options.ConfigureServices?.Invoke(s);
 
-        // API JSON: camelCase enums as strings ("ok", "claudeCode") for the UI.
-        s.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase)));
+        // API JSON: camelCase enums as strings ("ok", "claudeCode") for the UI; reject arbitrary integer values.
+        s.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(
+            new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false)));
         s.AddSignalR(o => { o.MaximumReceiveMessageSize = 64 * 1024; o.EnableDetailedErrors = false; });
         s.AddSingleton<RealtimeBatcher>();
         s.AddHostedService(sp => sp.GetRequiredService<RealtimeBatcher>());
