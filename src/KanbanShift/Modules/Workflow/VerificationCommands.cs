@@ -131,6 +131,29 @@ internal sealed class VerificationCommands(SqliteDatabase db, IProjectsFacade pr
             id,
         }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) > 0;
 
+    public async Task<bool> IsApprovedAsync(string projectId, VerificationCommandDto command, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+            """
+            SELECT EXISTS(
+                SELECT 1 FROM verification_commands
+                WHERE id = @id AND project_id = @projectId AND status = 'approved'
+                    AND name = @name AND command = @command AND cwd = @cwd
+                    AND timeout_s = @timeout AND required = @required
+            )
+            """, new
+            {
+                id = command.Id,
+                projectId,
+                name = command.Name,
+                command = command.Command,
+                cwd = command.Cwd,
+                timeout = command.TimeoutSeconds,
+                required = command.Required ? 1 : 0,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+    }
+
     /// <summary>A sub-folder of the workspace; never absolute or outside it.</summary>
     private static string NormalizeCwd(string? cwd)
     {
