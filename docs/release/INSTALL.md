@@ -3,9 +3,9 @@
 KanbanShift is one portable `kanban-shift.exe` for **Windows 10/11 x64**. It does not need .NET, Node.js or a database
 server. It runs a local server on `127.0.0.1` and opens the UI in your browser.
 
-> **Pre-release status:** while 0.1 pre-release builds are being verified, download from GitHub Releases (once a release
-> tag is published) or [build from source](../../README.md#build-from-source). The npm (`npx kanban-shift@latest`) and
-> WinGet (`Dattrong0512.KanbanShift`) distribution channels become active once published.
+> **Distribution channels:** KanbanShift ships as a portable Windows x64 executable/ZIP on GitHub Releases and via the
+> npm launcher (`npx kanban-shift@latest`; package name reserved at `0.1.0-alpha.0`, executable downloads become active
+> once a release tag is published). Until then, [build from source](../../README.md#build-from-source).
 
 ## 1. Requirements
 
@@ -42,15 +42,12 @@ The hash must match the line for that file in `SHA256SUMS.txt`. If it does not, 
 
 To open a repository directly, run it from inside the repository: `kanban-shift.exe .`
 
-Once published to npm or WinGet, you can also run:
+Once a release is published to npm, you can also run:
 
 ```powershell
 # npm launcher (requires Node.js 18+; downloads and verifies the release exe automatically)
 npx kanban-shift@latest
 cd my-project; npx kanban-shift@latest .
-
-# WinGet portable package
-winget install Dattrong0512.KanbanShift
 ```
 
 ## 4. Commands
@@ -96,8 +93,7 @@ winget install Dattrong0512.KanbanShift
 ## 7. Uninstall
 
 1. `kanban-shift stop`
-2. Delete the folder that holds `kanban-shift.exe` (or run `winget uninstall Dattrong0512.KanbanShift` if installed via
-   WinGet).
+2. Delete the folder that holds `kanban-shift.exe`.
 3. Optional: delete `%LOCALAPPDATA%\KanbanShift\` (all projects, tickets, history, cached `npx` binaries and extracted
    extensions) and the `KanbanShift/...` entries in Windows Credential Manager.
 
@@ -105,6 +101,6 @@ winget install Dattrong0512.KanbanShift
 
 - Pre-release builds are not code-signed by default (see step 3 for SmartScreen verification guidance).
 - Windows x64 only (Linux, macOS and ARM64 are deferred).
-- Gemini CLI and OpenCode are detection-only (blocked for ticket sessions pending permission and isolation verification).
+- Gemini CLI and OpenCode support read-only Ask sessions; write and workflow steps remain blocked without a host approval protocol.
 - Local semantic search (`Model2Vec` opt-in download) is available; larger multilingual retrieval benchmarks remain open
   ([docs/poc/memory.md](../poc/memory.md)).
