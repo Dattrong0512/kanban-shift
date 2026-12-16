@@ -74,7 +74,6 @@ public sealed partial class EnglishOnlyCodeTest
         "docs/release/performance.md",
         "docs/release/smoke-test.md",
         "packaging/npm/README.md",
-        "packaging/winget/README.md",
     ];
 
     [Fact]
