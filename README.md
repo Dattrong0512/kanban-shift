@@ -7,7 +7,7 @@
 **Shift tickets into code.**
 
 A local-first Kanban workspace for Windows that turns Jira tickets into verified code
-with the AI coding agent you already use. You approve every step.
+with the AI coding agent you already use. You control agent approvals, human decisions and Git delivery.
 
 [![CI](https://github.com/Dattrong0512/kanban-shift/actions/workflows/ci.yml/badge.svg)](https://github.com/Dattrong0512/kanban-shift/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/kanban-shift)](https://www.npmjs.com/package/kanban-shift)
@@ -24,7 +24,9 @@ Running an AI agent ticket by ticket from a terminal loses context, mixes work o
 actually tested. KanbanShift puts a workflow around the agent:
 
 - **One ticket, one workspace.** Each ticket gets its own branch or Git worktree.
-- **Plan before code.** The agent explains the ticket and writes a plan. Nothing changes until you approve it.
+- **Plan before code.** The agent explains the ticket, writes a plan and passes Plan Review before touching code.
+  Missing acceptance criteria, review questions and Jira requirement updates pause for your decision, and edits
+  follow your chosen approval level (default: Ask every time).
 - **Done means verified.** A ticket reaches Done only when tests pass, the review approves and the code still matches
   what was reviewed.
 - **Your agent, your account.** KanbanShift runs the Claude Code or Codex CLI you have signed in to. No cloud
@@ -51,14 +53,15 @@ The dashboard opens in your browser on `127.0.0.1`. Run `kanban-shift doctor` if
 ## Features
 
 **Board and workflow**
-- Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, with an approval gate at each step.
+- Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, advancing through automated review and
+  verification gates and pausing when human input is required.
 - Waiting tickets show why they are waiting: verification slot, busy workspace, subscription limit or agent slot.
-- A rerun step continues the same agent session and sends only what changed.
-- When the subscription quota is used up, the next step waits for the reset. It never switches to API billing.
+- Compatible reruns within the same revision resume the previous agent session and send only what changed.
+- When the subscription quota is used up, the next step stops until you retry after the reset. It never switches to API billing.
 
 **Agents**
 - Streaming chat per ticket in three modes: Ask, Change code and Change scope.
-- Three approval levels per agent: Ask every time, Auto-approve edits, or Full access inside the ticket workspace.
+- Three approval levels for Claude Code and Codex: Ask every time, Auto-approve edits, or Full access inside the ticket workspace (Gemini CLI stays Read only).
 - `git commit`, `git push` and `git reset --hard` are blocked for agents at every level.
 
 **Jira**
@@ -137,7 +140,7 @@ Data lives in `%LOCALAPPDATA%\KanbanShift\`. Set `KANBANSHIFT_HOME` to use anoth
 ## Security
 
 - Listens on `127.0.0.1` only, with single-use sign-in, origin and CSRF checks and a strict CSP.
-- Tokens are stored in Windows Credential Manager and redacted from logs.
+- Jira credentials and API keys are stored in Windows Credential Manager (browser sessions and agent proxy grants stay in memory, and subscription sign-in stays with the provider CLI); secrets are redacted from logs.
 - Agents never see your Jira token. They use a read-only MCP proxy with a per-session key.
 
 Report vulnerabilities through [SECURITY.md](SECURITY.md).

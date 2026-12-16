@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Windows;
@@ -124,7 +125,10 @@ public sealed class ManagedProcess : IAsyncDisposable
 /// </summary>
 public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor redactor)
 {
-    public async Task<ManagedProcess> StartAsync(ProcessSpec spec, CancellationToken ct = default)
+    public Task<ManagedProcess> StartAsync(ProcessSpec spec, CancellationToken ct = default) =>
+        StartAsync(spec, static (job, process) => job.Assign(process.SafeHandle), ct);
+
+    internal async Task<ManagedProcess> StartAsync(ProcessSpec spec, Action<JobObject, Process> assignToJob, CancellationToken ct = default)
     {
         var psi = new ProcessStartInfo(spec.FileName)
         {
@@ -164,11 +168,13 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
 
         var job = new JobObject();
         Process? p = null;
+        var assigned = false;
         try
         {
             p = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start {spec.FileName}.");
-            job.Assign(p.SafeHandle);
-            var startTicks = ProcessInfo.CreationTimeUtcTicks(p.Id) ?? throw new InvalidOperationException("Process vanished before resume.");
+            assignToJob(job, p);
+            assigned = true;
+            var startTicks = ProcessInfo.CreationTimeUtcTicks(p.SafeHandle) ?? throw new InvalidOperationException("Process vanished before resume.");
             var commandLine = redactor.Redact(spec.RawArguments is not null ? spec.FileName + " " + spec.RawArguments
                 : string.Join(' ', new[] { spec.FileName }.Concat(spec.Arguments.Select(Quote))));
             var id = await registry.RegisterAsync(spec.Kind, p.Id, startTicks, commandLine, spec.SessionId, spec.WorkspaceId, ct).ConfigureAwait(false);
@@ -180,10 +186,34 @@ public sealed class ProcessLauncher(ProcessRegistry registry, SecretRedactor red
         }
         catch
         {
-            job.Terminate();
+            if (assigned)
+            {
+                job.Terminate();
+            }
+            else if (p is not null)
+            {
+                KillUnassigned(p);
+            }
+
             job.Dispose();
             p?.Dispose();
             throw;
+        }
+    }
+
+    private static void KillUnassigned(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(2000);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            // Process already exited or cannot be killed.
         }
     }
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AdditionalCliReadiness, ProviderStatus } from '../../lib/providers'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
@@ -6,6 +6,7 @@ import type { Session, SessionDetail, SessionEvent } from '../../lib/sessions'
 import { ApprovalMenu } from './ApprovalMenu'
 import { ChatPanel } from './ChatPanel'
 import { applyEvent, fromDetail, timeline, type ChatState } from './chatState'
+import { useTicketSession } from './useTicketSession'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -135,6 +136,32 @@ const claude: ProviderStatus = {
   sandboxStatus: null,
   detectedAt: 1,
 }
+
+const createGeminiReadiness = (overrides: Partial<AdditionalCliReadiness> = {}): AdditionalCliReadiness => ({
+  kind: 'geminiCli',
+  name: 'Gemini CLI',
+  installed: true,
+  version: '0.73.0',
+  verifiedVersion: '0.73.0',
+  versionVerified: true,
+  jsonEvents: true,
+  planMode: true,
+  readyForAsk: true,
+  allowedModes: ['ask'],
+  blockedReason: null,
+  writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+  capabilities: {
+    streaming: true,
+    resume: true,
+    liveSteering: 'none',
+    interrupt: true,
+    readOnly: true,
+    approvalRequests: false,
+    strictMcp: true,
+    nativeStructuredOutput: false,
+  },
+  ...overrides,
+})
 
 describe('ChatPanel', () => {
   it('starts an Ask session with the ready agent on Ctrl+Enter', async () => {
@@ -672,31 +699,7 @@ describe('ChatPanel', () => {
     let fullAccessConfirmed = false
     let claudeDefault = 'ask'
 
-    const geminiReady: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
-      planMode: true,
-      readyForAsk: true,
-      allowedModes: ['ask'],
-      blockedReason: null,
-      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
-      capabilities: {
-        streaming: true,
-        resume: true,
-        liveSteering: 'none',
-        interrupt: true,
-        readOnly: true,
-        approvalRequests: false,
-        strictMcp: true,
-        nativeStructuredOutput: false,
-      },
-      supportedApprovalModes: ['readOnly'],
-    }
+    const geminiReady = createGeminiReadiness({ supportedApprovalModes: ['readOnly'] })
 
     const approvalPayload = () => ({
       projectId: 'p1',
@@ -898,30 +901,7 @@ describe('ChatPanel', () => {
   })
 
   it('lists ready Gemini CLI as Ask only and displays Write mode blocked reason', async () => {
-    const geminiReady: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
-      planMode: true,
-      readyForAsk: true,
-      allowedModes: ['ask'],
-      blockedReason: null,
-      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
-      capabilities: {
-        streaming: true,
-        resume: true,
-        liveSteering: 'none',
-        interrupt: true,
-        readOnly: true,
-        approvalRequests: false,
-        strictMcp: true,
-        nativeStructuredOutput: false,
-      },
-    }
+    const geminiReady = createGeminiReadiness()
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
@@ -969,14 +949,7 @@ describe('ChatPanel', () => {
       })
     }
 
-    const geminiBlocked: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
+    const geminiBlocked = createGeminiReadiness({
       planMode: false,
       readyForAsk: false,
       allowedModes: [],
@@ -992,31 +965,8 @@ describe('ChatPanel', () => {
         strictMcp: false,
         nativeStructuredOutput: false,
       },
-    }
-    const geminiReady: AdditionalCliReadiness = {
-      kind: 'geminiCli',
-      name: 'Gemini CLI',
-      installed: true,
-      version: '0.73.0',
-      verifiedVersion: '0.73.0',
-      versionVerified: true,
-      jsonEvents: true,
-      planMode: true,
-      readyForAsk: true,
-      allowedModes: ['ask'],
-      blockedReason: null,
-      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
-      capabilities: {
-        streaming: true,
-        resume: true,
-        liveSteering: 'none',
-        interrupt: true,
-        readOnly: true,
-        approvalRequests: false,
-        strictMcp: true,
-        nativeStructuredOutput: false,
-      },
-    }
+    })
+    const geminiReady = createGeminiReadiness()
 
     let currentAdditional: AdditionalCliReadiness[] = [geminiBlocked]
     vi.stubGlobal(
@@ -1142,5 +1092,141 @@ describe('ApprovalMenu', () => {
 
     fireEvent.click(trigger)
     expect(screen.getByRole('menu', { name: 'Approval level options' })).toHaveClass('left-0')
+  })
+})
+
+describe('useTicketSession', () => {
+  it('discards stale replay responses and buffered events after switching sessions (F-20)', async () => {
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const fakeRealtime = {
+      subscribe(listener: (batch: EventEnvelope[]) => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+      subscribeProject: () => () => undefined,
+      subscribeTicket: () => () => undefined,
+      onStatus: () => () => undefined,
+    } as unknown as Realtime
+
+    const sessionA = session({ id: 'sA', lastSeq: 1 })
+    const sessionB = session({ id: 'sB', lastSeq: 1 })
+    const detailA = detail({
+      session: sessionA,
+      messages: [{ id: 'mA', seq: 1, seqLast: 1, role: 'user', content: 'Prompt A', status: 'complete', createdAt: 1, completedAt: 1 }],
+    })
+    const detailB = detail({
+      session: sessionB,
+      messages: [{ id: 'mB', seq: 1, seqLast: 1, role: 'user', content: 'Prompt B', status: 'complete', createdAt: 2, completedAt: 2 }],
+    })
+
+    let resolveReplayA: ((response: Response) => void) | null = null
+    const replayAPromise = new Promise<Response>((resolve) => {
+      resolveReplayA = resolve
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([sessionB, sessionA]))
+        }
+
+        if (url === '/api/sessions/sA') {
+          return Promise.resolve(json(detailA))
+        }
+
+        if (url === '/api/sessions/sB') {
+          return Promise.resolve(json(detailB))
+        }
+
+        if (url === '/api/sessions/sA/events?afterSeq=1') {
+          return replayAPromise
+        }
+
+        if (url === '/api/sessions/sB/events?afterSeq=1') {
+          return Promise.resolve(
+            json({
+              gap: false,
+              events: [ev(2, 'delta', { messageId: 'b-reply', text: 'Answer B' })],
+            }),
+          )
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    const { result, rerender } = renderHook(
+      ({ pinned }: { pinned: string | null }) => useTicketSession('t1', fakeRealtime, pinned),
+      { initialProps: { pinned: 'sA' as string | null } },
+    )
+
+    await waitFor(() => expect(result.current.chat?.detail.session.id).toBe('sA'))
+
+    // Trigger a seq gap on session A (seq 3 after lastSeq 1) plus a buffered seq 4 while replay is in flight.
+    act(() => {
+      for (const listener of listeners) {
+        listener([
+          {
+            id: 'env-1',
+            type: 'SessionEvent',
+            at: 10,
+            ticketId: 't1',
+            sessionId: 'sA',
+            payload: ev(3, 'message', { messageId: 'a-reply', text: 'Leaked from A' }),
+          },
+          {
+            id: 'env-2',
+            type: 'SessionEvent',
+            at: 11,
+            ticketId: 't1',
+            sessionId: 'sA',
+            payload: ev(4, 'status', { status: 'completed' }),
+          },
+        ])
+      }
+    })
+
+    // Switch to session B before session A's replay resolves.
+    rerender({ pinned: 'sB' })
+    await waitFor(() => expect(result.current.chat?.detail.session.id).toBe('sB'))
+    expect(result.current.chat?.detail.messages.map((m) => m.content)).toEqual(['Prompt B'])
+
+    // Now resolve the stale session A replay; session B must remain completely untouched.
+    await act(async () => {
+      resolveReplayA!(
+        json({
+          gap: false,
+          events: [ev(2, 'delta', { messageId: 'a-reply', text: 'Leaked from A' })],
+        }),
+      )
+      await Promise.resolve()
+    })
+
+    expect(result.current.chat?.detail.session.id).toBe('sB')
+    expect(result.current.chat?.lastSeq).toBe(1)
+    expect(result.current.chat?.detail.messages.map((m) => m.content)).toEqual(['Prompt B'])
+
+    // Session B can still perform its own replay afterward without interference from A's cleanup.
+    act(() => {
+      for (const listener of listeners) {
+        listener([
+          {
+            id: 'env-3',
+            type: 'SessionEvent',
+            at: 20,
+            ticketId: 't1',
+            sessionId: 'sB',
+            payload: ev(3, 'message', { messageId: 'b-reply', text: 'Answer B' }),
+          },
+        ])
+      }
+    })
+
+    await waitFor(() => expect(result.current.chat?.detail.messages.map((m) => m.content)).toEqual(['Prompt B', 'Answer B']))
+    expect(result.current.chat?.detail.session.id).toBe('sB')
+    expect(result.current.chat?.lastSeq).toBe(3)
   })
 })

@@ -239,7 +239,9 @@ export function DeliveryPanel({
               <li key={f.path}>
                 <label className="flex cursor-pointer items-center gap-2 font-mono text-[12.5px]">
                   <input type="checkbox" checked={!excluded.has(f.path)} onChange={() => toggle(f.path)} />
-                  <span className="break-all">{f.path}</span>
+                  <span className="break-all" title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}>
+                    {f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}
+                  </span>
                   <span className="ml-auto shrink-0 font-sans text-[12px] text-muted-foreground">{f.kind}</span>
                 </label>
               </li>

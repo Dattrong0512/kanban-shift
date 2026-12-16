@@ -35,6 +35,9 @@ public sealed class SessionOptions
 
     /// <summary>Subscription policy §3: running sessions per provider on a Subscription profile (API key profiles only use <see cref="MaxConcurrent"/>).</summary>
     public int MaxPerSubscriptionProvider { get; set; } = 1;
+
+    /// <summary>Number of queued rows inspected per keyset page while searching for an eligible session.</summary>
+    internal int QueueScanPageSize { get; set; } = 50;
 }
 
 /// <summary>
@@ -56,6 +59,7 @@ internal sealed partial class SessionManager(
     ApprovalPreferences approvalPreferences,
     WorkspaceLeases leases,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
+    IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     TimeProvider time,
     ILogger<SessionManager> log) : ISessions, IHostedService, IDisposable
 {
@@ -69,7 +73,7 @@ internal sealed partial class SessionManager(
     private readonly SemaphoreSlim _slotLock = new(1, 1);
     private volatile bool _stopping;
 
-    private sealed class Live(string id, string projectId, string? ticketId, ProviderKind kind, int ringCapacity)
+    private sealed class Live(string id, string projectId, string? ticketId, ProviderKind kind, int ringCapacity, SecretRedactor redactor)
     {
         public string Id { get; } = id;
         public string ProjectId { get; } = projectId;
@@ -103,6 +107,7 @@ internal sealed partial class SessionManager(
         public long PartialSeqFirst { get; set; }
         public long PartialCreatedAt { get; set; }
         public StringBuilder Partial { get; } = new();
+        public StreamingRedactor StreamRedactor { get; } = redactor.CreateStream();
         public int FlushedLength { get; set; } = -1;
         public ITimer? IdleTimer { get; set; }
     }
@@ -233,6 +238,19 @@ internal sealed partial class SessionManager(
         var workspace = request.WorkspacePath;
         if (workspace is null)
         {
+            foreach (var lookup in workspaceLookups)
+            {
+                var resolved = await lookup.FindWorkspacePathAsync(ticket.Id, ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    workspace = resolved;
+                    break;
+                }
+            }
+        }
+
+        if (workspace is null)
+        {
             var project = await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false)
                           ?? throw new SessionException("not_found", "The ticket's project no longer exists.");
             workspace = project.RepoPath;
@@ -240,7 +258,7 @@ internal sealed partial class SessionManager(
 
         var prompt = request.SystemPrompt ?? DefaultBrief(ticket);
         var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, request, caps, ct).ConfigureAwait(false);
-        var id = Ulid.NewUlid(time.GetUtcNow());
+        var id = string.IsNullOrWhiteSpace(request.SessionId) ? Ulid.NewUlid(time.GetUtcNow()) : request.SessionId;
         var now = Now();
         try
         {
@@ -354,9 +372,9 @@ internal sealed partial class SessionManager(
                 };
                 if (live.PartialId is { } partialId)
                 {
-                    // The in-memory text is newer than the last flush.
-                    var partial = new SessionMessageDto(partialId, live.PartialSeqFirst, live.Seq, "assistant", live.Partial.ToString(), "partial",
-                        live.PartialCreatedAt, null);
+                    // The in-memory text is newer than the last flush; always redact the full accumulated buffer.
+                    var partial = new SessionMessageDto(partialId, live.PartialSeqFirst, live.Seq, "assistant", redactor.Redact(live.Partial.ToString()),
+                        "partial", live.PartialCreatedAt, null);
                     var index = messages.FindIndex(m => m.Id == partialId);
                     if (index >= 0)
                     {
@@ -515,13 +533,6 @@ internal sealed partial class SessionManager(
                 }
             }
 
-            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-                "UPDATE agent_sessions SET approval_mode = @mode WHERE id = @id", new
-                {
-                    id = sessionId,
-                    mode = ApprovalPreferences.ModeDb(mode),
-                }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
-
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
                 if (live.Agent is { } agent && !live.TurnActive && live.Status == SessionStatus.Idle)
@@ -537,6 +548,7 @@ internal sealed partial class SessionManager(
                             throw new SessionException(ex.Code, ex.Message);
                         }
 
+                        await PersistApprovalModeAsync(sessionId, mode, ct).ConfigureAwait(false);
                         live.ApprovalMode = mode;
                         live.PendingApprovalMode = null;
                         await EmitAsync(live, "approvalModeChanged", new
@@ -557,6 +569,10 @@ internal sealed partial class SessionManager(
                         pending = live.PendingApprovalMode is not null,
                     }, persist: true, ct).ConfigureAwait(false);
                 }
+            }
+            else
+            {
+                await PersistApprovalModeAsync(sessionId, mode, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -605,30 +621,41 @@ internal sealed partial class SessionManager(
         return caps.SupportedApprovalModes.Contains(projectDefault) ? projectDefault : ApprovalMode.Ask;
     }
 
-    private async Task ApplyPendingApprovalModeAsync(Live live, CancellationToken ct)
+    private Task<int> PersistApprovalModeAsync(string sessionId, ApprovalMode mode, CancellationToken ct) =>
+        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE agent_sessions SET approval_mode = @mode WHERE id = @id", new
+            {
+                id = sessionId,
+                mode = ApprovalPreferences.ModeDb(mode),
+            }, tx, cancellationToken: ct)), ct);
+
+    private async Task<bool> ApplyPendingApprovalModeAsync(Live live, CancellationToken ct)
     {
         if (live.Mode != AgentMode.Write || live.PendingApprovalMode is not { } pending || live.Agent is not { } agent
             || live.Finished || live.StopStatus is not null)
         {
-            return;
+            return true;
         }
 
-        live.PendingApprovalMode = null;
         if (live.ApprovalMode == pending)
         {
-            return;
+            live.PendingApprovalMode = null;
+            return true;
         }
 
         try
         {
             await agent.SetApprovalModeAsync(pending, ct).ConfigureAwait(false);
+            await PersistApprovalModeAsync(live.Id, pending, ct).ConfigureAwait(false);
             live.ApprovalMode = pending;
+            live.PendingApprovalMode = null;
             await EmitAsync(live, "approvalModeChanged", new
             {
                 approvalMode = ApprovalPreferences.ModeDb(pending),
                 pendingApprovalMode = (string?)null,
                 pending = false,
             }, persist: true, ct).ConfigureAwait(false);
+            return true;
         }
         catch (AgentStartException ex)
         {
@@ -638,6 +665,7 @@ internal sealed partial class SessionManager(
                 code = ex.Code,
                 message = redactor.Redact(ex.Message),
             }, persist: true, ct).ConfigureAwait(false);
+            return false;
         }
     }
 

@@ -8,6 +8,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -184,7 +185,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             }
         }
 
-        return text.ToString(0, Math.Min(4000, text.Length)).Replace("UNTRUSTED>>>", "[delimiter]", StringComparison.Ordinal);
+        return UntrustedData.Sanitize(text.ToString(0, Math.Min(4000, text.Length)));
     }
 
     public async Task<string?> FireAsync(string eventName, AutomationContext context, CancellationToken ct = default)

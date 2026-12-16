@@ -121,7 +121,7 @@ public sealed class ReviewDialogueTest
     [Fact]
     public void Decider_waits_for_answers_without_spending_budget_then_reruns_the_producer()
     {
-        var limits = new DecideContext(true, new RetryLimits());
+        var limits = new DecideContext(true, new RetryLimits(), true);
         foreach (var (review, producer) in new[] { (Column.PlanReview, Column.Plan), (Column.CodeReview, Column.Implement) })
         {
             var running = WorkflowState.New with { Column = review, Substate = Substate.Running };

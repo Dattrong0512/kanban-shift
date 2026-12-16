@@ -26,6 +26,12 @@ internal static class CodexRules
         )
 
         prefix_rule(
+            pattern = ["git", ["merge", "rebase", "cherry-pick"]],
+            decision = "forbidden",
+            justification = "KanbanShift D15/D26: agents may never merge, rebase or cherry-pick branches.",
+        )
+
+        prefix_rule(
             pattern = ["git", "reset", "--hard"],
             decision = "forbidden",
             justification = "KanbanShift D15: agents may never run git reset --hard.",

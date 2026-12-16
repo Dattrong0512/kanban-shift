@@ -425,7 +425,7 @@ internal sealed partial class ProviderService(
         string? reference = null;
         if (mode == ProfileAuthMode.ApiKey)
         {
-            redactor.Register(apiKey);
+            redactor.RegisterScope("provider-key:" + id, apiKey);
             credentials.Write(ApiKeyKind, id, apiKey!);
             reference = credentials.Target(ApiKeyKind, id);
         }
@@ -450,6 +450,7 @@ internal sealed partial class ProviderService(
         catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 19)
         {
             credentials.Delete(ApiKeyKind, id);
+            redactor.UnregisterScope("provider-key:" + id);
             throw new ProviderException("duplicate", "A profile with this name already exists.");
         }
 
@@ -508,6 +509,7 @@ internal sealed partial class ProviderService(
             id,
         }, tx, cancellationToken: ct)).ConfigureAwait(false), ct).ConfigureAwait(false);
         credentials.Delete(ApiKeyKind, id);
+        redactor.UnregisterScope("provider-key:" + id);
         return true;
     }
 
@@ -536,7 +538,7 @@ internal sealed partial class ProviderService(
         if (profile.AuthMode == ProfileAuthMode.ApiKey)
         {
             key = credentials.Read(ApiKeyKind, profile.Id) ?? throw new ProviderException("missing_key", "The API key of this profile is missing. Add it again.");
-            redactor.Register(key);
+            redactor.RegisterScope("provider-key:" + profile.Id, key);
         }
 
         var model = profile.DefaultModel ?? status.Models.FirstOrDefault(m => m.IsDefault)?.Id ?? (status.Models.Count > 0 ? status.Models[0].Id : null);

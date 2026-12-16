@@ -95,4 +95,69 @@ describe('Realtime', () => {
     expect(invoke).toHaveBeenCalledTimes(2)
     expect(invoke).toHaveBeenLastCalledWith('UnsubscribeProject', 'p1')
   })
+
+  it('notifies onReconnected listeners only after resubscribing active groups (F-21)', async () => {
+    const { HubConnectionState } = await import('@microsoft/signalr')
+    const { Realtime } = await import('./realtime')
+
+    const callOrder: string[] = []
+    let resolveSub: (() => void) | null = null
+    let reconnectedHandler: (() => void) | null = null
+    let closeHandler: (() => void) | null = null
+    const fakeConnection = {
+      state: HubConnectionState.Disconnected,
+      on: vi.fn(),
+      onreconnecting: vi.fn(),
+      onreconnected: vi.fn((cb: () => void) => {
+        reconnectedHandler = cb
+      }),
+      onclose: vi.fn((cb: () => void) => {
+        closeHandler = cb
+      }),
+      start: vi.fn(async () => {
+        fakeConnection.state = HubConnectionState.Connected
+      }),
+      stop: vi.fn(async () => {
+        fakeConnection.state = HubConnectionState.Disconnected
+      }),
+      invoke: vi.fn((method: string, id: string) => {
+        callOrder.push(`invoke:${method}:${id}`)
+        if (resolveSub === null && callOrder.length >= 2) {
+          return new Promise<void>((resolve) => {
+            resolveSub = resolve
+          })
+        }
+
+        return Promise.resolve()
+      }),
+    }
+
+    const rt = new Realtime('http://127.0.0.1/hubs/app', fakeConnection as never)
+    const reconnected = vi.fn(() => {
+      callOrder.push('reconnected')
+    })
+    rt.onReconnected(reconnected)
+
+    // Initial connect subscribes without firing onReconnected.
+    rt.subscribeProject('p1')
+    await rt.start()
+    expect(reconnected).not.toHaveBeenCalled()
+
+    // Automatic SignalR reconnect must finish resubscribing before firing onReconnected.
+    reconnectedHandler!()
+    await Promise.resolve()
+    expect(reconnected).not.toHaveBeenCalled()
+
+    resolveSub!()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(reconnected).toHaveBeenCalledTimes(1)
+    expect(callOrder).toEqual(['invoke:SubscribeProject:p1', 'invoke:SubscribeProject:p1', 'reconnected'])
+
+    // Full disconnect + retry start also notifies onReconnected after resubscribing.
+    fakeConnection.state = HubConnectionState.Disconnected
+    closeHandler!()
+    await rt.stop()
+    await rt.start()
+    expect(reconnected).toHaveBeenCalledTimes(2)
+  })
 })

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -60,34 +61,43 @@ public sealed class ProcessRegistry(SqliteDatabase db, TimeProvider time, ILogge
         foreach (var (id, pid64, startTicks, kind) in rows)
         {
             var pid = (int)pid64;
-            var now = ProcessInfo.CreationTimeUtcTicks(pid);
             string status, decision;
-            if (now is null)
+            try
             {
-                status = "gone";
-                decision = "gone";
-            }
-            else if (now.Value != startTicks)
-            {
-                status = "gone";
-                decision = "pid-reused-not-killed";
-            }
-            else
-            {
-                try
+                // Pin the kernel process handle BEFORE validating creation time so Windows cannot reuse the PID in between (D9).
+                using var p = System.Diagnostics.Process.GetProcessById(pid);
+                var now = ProcessInfo.CreationTimeUtcTicks(p.SafeHandle);
+                if (now is null)
                 {
-                    using var p = System.Diagnostics.Process.GetProcessById(pid);
+                    status = "gone";
+                    decision = "gone";
+                }
+                else if (now.Value != startTicks)
+                {
+                    status = "gone";
+                    decision = "pid-reused-not-killed";
+                }
+                else
+                {
                     p.Kill(entireProcessTree: true);
                     await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
                     status = "orphan_killed";
                     decision = "killed";
                 }
-                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or TimeoutException)
-                {
-                    status = "gone";
-                    decision = "gone";
-                }
             }
+            catch (Win32Exception)
+            {
+                // Access denied on an unrelated process reusing the PID: verify read-only and never kill.
+                var probed = ProcessInfo.CreationTimeUtcTicks(pid);
+                status = "gone";
+                decision = probed is not null && probed.Value != startTicks ? "pid-reused-not-killed" : "gone";
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or TimeoutException)
+            {
+                status = "gone";
+                decision = "gone";
+            }
+
             await MarkEndedAsync(id, status, null).ConfigureAwait(false);
             decisions.Add(new OrphanDecision(id, pid, kind, decision));
             if (decision == "killed")

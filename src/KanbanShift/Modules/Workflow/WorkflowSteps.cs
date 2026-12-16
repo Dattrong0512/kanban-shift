@@ -174,6 +174,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
+        if (await VerifyWorkspaceBranchAsync(row).ConfigureAwait(false) is { } preHookBranchProblem)
+        {
+            await CompleteAsync(ticketId, step, revision, null, preHookBranchProblem).ConfigureAwait(false);
+            return;
+        }
+
         if (!await BeforeStepAsync(ticketId, revision, row, step, default).ConfigureAwait(false))
         {
             return;
@@ -194,9 +200,25 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var plan = step switch
         {
             Column.PlanReview => await ReadPlanAsync(ticketId, "draft").ConfigureAwait(false),
-            Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, "approved").ConfigureAwait(false),
+            Column.Implement or Column.CodeReview => await ReadPlanAsync(ticketId, null).ConfigureAwait(false),
             _ => null,
         };
+        if (step is Column.Implement or Column.CodeReview)
+        {
+            if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
+            {
+                await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
+                    "Confirmed acceptance criteria for the current ticket version are required.")).ConfigureAwait(false);
+                return;
+            }
+
+            if (plan is not { Status: "approved" } || plan.TicketVersion != ticket.Version)
+            {
+                await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
+                    "An approved plan for the current ticket version is required.")).ConfigureAwait(false);
+                return;
+            }
+        }
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
             ac?.Items ?? [], ac?.Source == "jira", plan, note)
@@ -228,6 +250,12 @@ internal sealed partial class WorkflowEngine : IEventHandler
             : ApprovalMode.ReadOnly;
 
         var resume = await ResumableAsync(ticketId, step, revision, provider, profile, spec, sections, approvalMode).ConfigureAwait(false);
+
+        if (await VerifyWorkspaceBranchAsync(row).ConfigureAwait(false) is { } branchProblem)
+        {
+            await CompleteAsync(ticketId, step, revision, null, branchProblem).ConfigureAwait(false);
+            return;
+        }
 
         string? fingerprint = null;
         if (step is Column.PlanReview or Column.CodeReview)
@@ -298,11 +326,19 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return;
         }
 
-        SessionDto session;
+        // F-15: pre-allocate and persist session_id BEFORE StartAsync pumps the queue so immediate launch failures are never dropped.
+        var sessionId = Ulid.NewUlid(time.GetUtcNow());
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = @session WHERE id = @id", new
+        {
+            id = runId,
+            session = sessionId,
+        }, tx))).ConfigureAwait(false);
+
         try
         {
-            session = await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile)
+            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile)
             {
+                SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
                 SystemPrompt = brief,
                 OutputJsonSchema = spec.Schema,
@@ -311,16 +347,52 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
         catch (SessionException ex)
         {
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = NULL WHERE id = @id", new
+            {
+                id = runId,
+            }, tx))).ConfigureAwait(false);
             var reason = ex.Code == "ticket_busy" ? WorkflowReasons.TicketBusy : WorkflowReasons.ProviderUnavailable;
             await CompleteAsync(ticketId, step, revision, runId, new StepOutcome(OutcomeKind.Blocked, reason, ex.Message)).ConfigureAwait(false);
             return;
         }
+    }
 
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE step_runs SET session_id = @session WHERE id = @id", new
+    /// <summary>Verifies the workspace belongs to the project's Git repository and still has the ticket's branch checked out.</summary>
+    private async Task<StepOutcome?> VerifyWorkspaceBranchAsync(Row row, CancellationToken ct = default)
+    {
+        if (row.Workspace_Path is not { } path || string.IsNullOrEmpty(row.Branch))
         {
-            id = runId,
-            session = session.Id,
-        }, tx))).ConfigureAwait(false);
+            return null;
+        }
+
+        var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false);
+        if (project is not null)
+        {
+            var expectedGit = ManualChangeWatcher.GitCommonDir(project.RepoPath);
+            var actualGit = ManualChangeWatcher.GitCommonDir(path);
+            if (expectedGit is not null && !string.Equals(expectedGit, actualGit, StringComparison.OrdinalIgnoreCase))
+            {
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.BranchChanged,
+                    "The workspace no longer belongs to this project's Git repository.");
+            }
+        }
+
+        try
+        {
+            var tree = await workspaces.StatusAsync(path, ct).ConfigureAwait(false);
+            if (tree.Detached || !string.Equals(tree.Branch, row.Branch, StringComparison.Ordinal))
+            {
+                var actual = tree.Branch ?? "a detached HEAD";
+                return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.BranchChanged,
+                    $"Workspace is on {actual} instead of the ticket branch {row.Branch}. Check out {row.Branch} and retry.");
+            }
+
+            return null;
+        }
+        catch (WorkspaceException ex)
+        {
+            return new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.BranchChanged, ex.Message);
+        }
     }
 
     /// <summary>

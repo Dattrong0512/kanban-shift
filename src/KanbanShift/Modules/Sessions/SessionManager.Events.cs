@@ -31,7 +31,7 @@ internal sealed partial class SessionManager
                 }, persist: true, default).ConfigureAwait(false);
                 break;
             case AgentEventKind.MessageDelta:
-                await OnDeltaAsync(live, redactor.Redact(e.Text)).ConfigureAwait(false);
+                await OnDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
                 break;
             case AgentEventKind.MessageCompleted:
                 await OnMessageCompletedAsync(live, redactor.Redact(e.Text)).ConfigureAwait(false);
@@ -116,26 +116,50 @@ internal sealed partial class SessionManager
         }
     }
 
-    private async Task OnDeltaAsync(Live live, string text)
+    private async Task OnDeltaAsync(Live live, string rawText)
     {
+        if (string.IsNullOrEmpty(rawText))
+        {
+            return;
+        }
+
         if (live.PartialId is null)
         {
             live.PartialId = Ulid.NewUlid(time.GetUtcNow());
             live.PartialSeqFirst = live.Seq + 1;
             live.PartialCreatedAt = Now();
             live.Partial.Clear();
+            live.StreamRedactor.Reset();
             live.FlushedLength = -1;
         }
 
-        live.Partial.Append(text);
-        await EmitAsync(live, "delta", new
+        live.Partial.Append(rawText);
+        var safeDelta = live.StreamRedactor.Feed(rawText);
+        if (safeDelta.Length > 0)
         {
-            messageId = live.PartialId,
-            text,
-        }, persist: false, default).ConfigureAwait(false);
+            await EmitAsync(live, "delta", new
+            {
+                messageId = live.PartialId,
+                text = safeDelta,
+            }, persist: false, default).ConfigureAwait(false);
+        }
+
         if (live.Partial.Length - Math.Max(live.FlushedLength, 0) >= FlushBytes)
         {
             await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
+        }
+    }
+
+    private async Task FlushStreamingTailAsync(Live live, CancellationToken ct)
+    {
+        var tail = live.StreamRedactor.Flush();
+        if (tail.Length > 0 && live.PartialId is { } id)
+        {
+            await EmitAsync(live, "delta", new
+            {
+                messageId = id,
+                text = tail,
+            }, persist: false, ct).ConfigureAwait(false);
         }
     }
 
@@ -149,7 +173,8 @@ internal sealed partial class SessionManager
             live.FlushedLength = -1;
         }
 
-        // The completed text is authoritative (deltas may have been redacted chunk by chunk).
+        // The completed text is authoritative; drop any buffered streaming tail before finalizing.
+        live.StreamRedactor.Reset();
         live.Partial.Clear();
         live.Partial.Append(text);
         var id = live.PartialId;
@@ -173,7 +198,7 @@ internal sealed partial class SessionManager
             return;
         }
 
-        var content = live.Partial.ToString();
+        var content = redactor.Redact(live.Partial.ToString());
         var now = Now();
         await db.WriteAsync(async (c, tx) =>
         {
@@ -205,6 +230,7 @@ internal sealed partial class SessionManager
         {
             live.PartialId = null;
             live.Partial.Clear();
+            live.StreamRedactor.Reset();
             live.FlushedLength = -1;
         }
     }
@@ -279,65 +305,108 @@ internal sealed partial class SessionManager
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)
     {
+        await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
         live.TurnActive = false;
         var usage = RedactJson(e.Usage);
+        var message = e.IsError == true ? redactor.Redact(e.Text) : null;
+        var structured = RedactJson(e.Structured);
         await EmitAsync(live, "turnCompleted", new
         {
             status = e.Status,
             code = e.Code,
-            message = e.IsError == true ? redactor.Redact(e.Text) : null,
-            structured = RedactJson(e.Structured),
+            message,
+            structured,
             usage,
         }, persist: true, default).ConfigureAwait(false);
-        // Persisted (outbox) so the workflow engine gets the step result even if it is busy or the app restarts.
-        await db.WriteAsync(async (c, tx) =>
-        {
-            if (usage is not null)
-            {
-                await c.ExecuteAsync(new CommandDefinition("UPDATE agent_sessions SET usage_json = @usage WHERE id = @id", new
-                {
-                    id = live.Id,
-                    usage = usage.ToJsonString(),
-                }, tx)).ConfigureAwait(false);
-            }
 
-            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
+        if (usage is not null)
+        {
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("UPDATE agent_sessions SET usage_json = @usage WHERE id = @id", new
             {
-                sessionId = live.Id,
-                status = e.Status,
-                isError = e.IsError == true,
-                code = e.Code,
-                message = e.IsError == true ? redactor.Redact(e.Text) : null,
-                structured = RedactJson(e.Structured),
-            }, live.ProjectId, live.TicketId, live.Id, at: time.GetUtcNow())).ConfigureAwait(false);
-        }).ConfigureAwait(false);
-        outbox.Notify();
+                id = live.Id,
+                usage = usage.ToJsonString(),
+            }, tx))).ConfigureAwait(false);
+        }
 
         if (e.Code == "auth_expired")
         {
+            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
             // D5: stop and ask the user to sign in again with the official command; never retry silently.
             await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
             live.StopDetail = StopDetailFor(live.Kind, "auth_expired");
-            _ = Task.Run(() => DisposeAgentAsync(live));
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
             return;
         }
 
         if (e.Code is "rate_limited" or "provider_policy")
         {
+            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
             // D5: a usage limit or a refusal by the provider stops the session and waits for the user. Never retried,
             // never switched to API billing behind the user's back; queued messages stay queued.
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = e.Code;
             live.StopDetail = StopDetailFor(live.Kind, e.Code);
-            _ = Task.Run(() => DisposeAgentAsync(live));
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
             return;
         }
 
-        await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false);
+        // F-11: if a user queued a follow-up (or Stop & send interrupted the turn with a queued replacement),
+        // dispatch that follow-up BEFORE publishing SessionEventTypes.TurnCompleted so the workflow engine does not
+        // close the session mid-turn.
+        var canDrainQueue = e.Status == "interrupted" || (e.IsError != true && e.Status is "completed" or "success" or null);
+        if (canDrainQueue && await HasQueuedMessagesAsync(live.Id).ConfigureAwait(false))
+        {
+            if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
+            {
+                await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
+                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                    "Could not apply the requested approval mode; queued turns were held back.", default).ConfigureAwait(false);
+                ArmIdleTimer(live);
+                return;
+            }
+
+            await DispatchNextAsync(live, default).ConfigureAwait(false);
+            return;
+        }
+
+        await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
+        if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
+        {
+            await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                "Could not apply the requested approval mode; queued turns were held back.", default).ConfigureAwait(false);
+            ArmIdleTimer(live);
+            return;
+        }
+
         await DispatchNextAsync(live, default).ConfigureAwait(false);
+    }
+
+    private async Task<bool> HasQueuedMessagesAsync(string sessionId)
+    {
+        await using var c = await db.OpenReadAsync().ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT EXISTS(SELECT 1 FROM session_messages WHERE session_id = @id AND status = 'queued')", new
+            {
+                id = sessionId,
+            })).ConfigureAwait(false);
+    }
+
+    private async Task PublishTurnCompletedAsync(Live live, AgentEvent e, string? redactedErrorMessage, JsonNode? redactedStructured)
+    {
+        // Persisted (outbox) so the workflow engine gets the step result even if it is busy or the app restarts.
+        await db.WriteAsync((c, tx) => EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
+        {
+            sessionId = live.Id,
+            status = e.Status,
+            isError = e.IsError == true,
+            code = e.Code,
+            message = redactedErrorMessage,
+            structured = redactedStructured,
+        }, live.ProjectId, live.TicketId, live.Id, at: time.GetUtcNow()))).ConfigureAwait(false);
+        outbox.Notify();
     }
 
     internal static string StopDetailFor(ProviderKind kind, string code)
@@ -370,6 +439,15 @@ internal sealed partial class SessionManager
             return;
         }
 
+        if (live.PendingApprovalMode is not null
+            && !await ApplyPendingApprovalModeAsync(live, ct).ConfigureAwait(false))
+        {
+            await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                "Could not apply the requested approval mode; queued turns were held back.", ct).ConfigureAwait(false);
+            ArmIdleTimer(live);
+            return;
+        }
+
         MessageRow? next;
         await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
         {
@@ -391,6 +469,28 @@ internal sealed partial class SessionManager
         }
 
         live.IdleTimer?.Dispose();
+        live.TurnActive = true;
+        await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
+        try
+        {
+            await agent.SendAsync(next.Content, ct).ConfigureAwait(false);
+        }
+        catch (AgentStartException ex)
+        {
+            live.TurnActive = false;
+            var detail = redactor.Redact(ex.Message);
+            await EmitAsync(live, "error", new
+            {
+                code = ex.Code,
+                message = detail,
+            }, persist: true, ct).ConfigureAwait(false);
+            live.StopStatus = SessionStatus.Failed;
+            live.StopCode = ex.Code;
+            live.StopDetail = detail;
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
+            return;
+        }
+
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "UPDATE session_messages SET status = 'complete', completed_at = @now WHERE id = @id", new
             {
@@ -401,21 +501,6 @@ internal sealed partial class SessionManager
         {
             messageId = next.Id,
         }, persist: false, ct).ConfigureAwait(false);
-        live.TurnActive = true;
-        await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
-        try
-        {
-            await agent.SendAsync(next.Content, ct).ConfigureAwait(false);
-        }
-        catch (AgentStartException ex)
-        {
-            live.TurnActive = false;
-            await EmitAsync(live, "error", new
-            {
-                code = ex.Code,
-                message = ex.Message,
-            }, persist: true, ct).ConfigureAwait(false);
-        }
     }
 
     private void ArmIdleTimer(Live live)
@@ -454,6 +539,15 @@ internal sealed partial class SessionManager
         if (running && delivery == MessageDelivery.Steer && agent!.Capabilities.LiveSteering == SteeringMode.Inject
             && live.Status == SessionStatus.Running)
         {
+            try
+            {
+                await agent.SteerAsync(text, ct).ConfigureAwait(false);
+            }
+            catch (AgentStartException ex)
+            {
+                throw new SessionException(ex.Code, ex.Message);
+            }
+
             var id = Ulid.NewUlid(time.GetUtcNow());
             await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, id, live.Id, live.Seq + 1, "user", text, "complete", Now(), ct), ct)
                 .ConfigureAwait(false);
@@ -464,15 +558,6 @@ internal sealed partial class SessionManager
                 status = "complete",
                 steered = true,
             }, persist: false, ct).ConfigureAwait(false);
-            try
-            {
-                await agent.SteerAsync(text, ct).ConfigureAwait(false);
-            }
-            catch (AgentStartException ex)
-            {
-                throw new SessionException(ex.Code, ex.Message);
-            }
-
             return;
         }
 
@@ -538,7 +623,7 @@ internal sealed partial class SessionManager
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
             queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
-                $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND status_code IS NOT @code LIMIT 50", new
+                $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND status_code IS NOT @code ORDER BY queued_at, id", new
                 {
                     code,
                 })).ConfigureAwait(false)];

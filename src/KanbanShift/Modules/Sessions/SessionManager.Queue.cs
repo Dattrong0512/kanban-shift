@@ -29,44 +29,66 @@ internal sealed partial class SessionManager
                     return;
                 }
 
-                List<SessionRow> queued;
-                await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
-                {
-                    queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
-                        $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' ORDER BY queued_at, id LIMIT 50")).ConfigureAwait(false)];
-                }
-
-                if (queued.Count == 0)
-                {
-                    return;
-                }
-
-                // FIFO, except that a session whose subscription provider is already at its limit waits without blocking the others.
+                // FIFO, scanning across ordered keyset pages so blocked sessions on earlier pages never starve eligible ones behind them.
+                var pageSize = Math.Max(1, options.QueueScanPageSize);
+                long? lastQueuedAt = null;
+                string? lastId = null;
                 var statuses = await providers.ListAsync().ConfigureAwait(false);
                 SessionRow? next = null;
                 var subscription = false;
-                foreach (var candidate in queued)
+                while (next is null)
                 {
-                    var kind = KindOf(candidate.Provider_Kind);
-                    var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
-                    if (isSubscription && _live.Values.Count(l => !l.Finished && l.Kind == kind && l.Subscription) >= options.MaxPerSubscriptionProvider)
+                    List<SessionRow> page;
+                    await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
                     {
-                        await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
-                        continue;
+                        var sql = lastId is null
+                            ? $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' ORDER BY queued_at, id LIMIT @limit"
+                            : $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND (queued_at > @lastQueuedAt OR (queued_at = @lastQueuedAt AND id > @lastId)) ORDER BY queued_at, id LIMIT @limit";
+                        page = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(sql, new
+                        {
+                            lastQueuedAt,
+                            lastId,
+                            limit = pageSize,
+                        })).ConfigureAwait(false)];
                     }
 
-                    // D17: a session that may write needs its workspace's writer lease; while another writer
-                    // (session or verification run) holds it, this one waits without blocking the others.
-                    if (candidate.Mode == "write"
-                        && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
+                    if (page.Count == 0)
                     {
-                        await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy).ConfigureAwait(false);
-                        continue;
+                        break;
                     }
 
-                    next = candidate;
-                    subscription = isSubscription;
-                    break;
+                    foreach (var candidate in page)
+                    {
+                        var kind = KindOf(candidate.Provider_Kind);
+                        var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
+                        if (isSubscription && _live.Values.Count(l => !l.Finished && l.Kind == kind && l.Subscription) >= options.MaxPerSubscriptionProvider)
+                        {
+                            await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        // D17: a session that may write needs its workspace's writer lease; while another writer
+                        // (session or verification run) holds it, this one waits without blocking the others.
+                        if (candidate.Mode == "write"
+                            && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
+                        {
+                            await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        next = candidate;
+                        subscription = isSubscription;
+                        break;
+                    }
+
+                    if (next is not null || page.Count < pageSize)
+                    {
+                        break;
+                    }
+
+                    var tail = page[^1];
+                    lastQueuedAt = tail.Queued_At;
+                    lastId = tail.Id;
                 }
 
                 if (next is null)
@@ -87,7 +109,7 @@ internal sealed partial class SessionManager
 
                     var mode = ModeOf(row.Mode);
                     var approvalMode = mode == AgentMode.Write ? ApprovalPreferences.ModeOf(row.Approval_Mode) : ApprovalMode.ReadOnly;
-                    var live = new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity)
+                    var live = new Live(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), options.RingCapacity, redactor)
                     {
                         Seq = row.Last_Seq,
                         BaseSeq = row.Last_Seq,
@@ -166,7 +188,14 @@ internal sealed partial class SessionManager
             }
 
             await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, CancellationToken.None).ConfigureAwait(false);
-            await ApplyPendingApprovalModeAsync(live, CancellationToken.None).ConfigureAwait(false);
+            if (!await ApplyPendingApprovalModeAsync(live, CancellationToken.None).ConfigureAwait(false))
+            {
+                await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
+                    "Could not apply the requested approval mode; queued turns were held back.", CancellationToken.None).ConfigureAwait(false);
+                ArmIdleTimer(live);
+                return;
+            }
+
             await DispatchNextAsync(live, CancellationToken.None).ConfigureAwait(false);
         }
         finally
@@ -256,6 +285,7 @@ internal sealed partial class SessionManager
     {
         var gate = Gate(live.Id);
         await gate.WaitAsync().ConfigureAwait(false);
+        var shouldCleanup = false;
         try
         {
             if (live.Finished)
@@ -264,7 +294,9 @@ internal sealed partial class SessionManager
             }
 
             live.Finished = true;
+            shouldCleanup = true;
             live.IdleTimer?.Dispose();
+            await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
             await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
             await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                 "UPDATE approval_requests SET status = 'expired', resolved_at = @now WHERE session_id = @id AND status = 'pending'", new
@@ -273,17 +305,20 @@ internal sealed partial class SessionManager
                     now = Now(),
                 }, tx))).ConfigureAwait(false);
             await SetLiveStatusAsync(live, status, code, detail is null ? null : redactor.Redact(detail), default, ended: true).ConfigureAwait(false);
-            mcp.Revoke(live.Id);
-            _live.TryRemove(live.Id, out _);
-            await live.Life.CancelAsync().ConfigureAwait(false);
         }
         catch (SqliteException ex)
         {
             log.LogError(ex, "Session {Session}: could not record the end of the session.", live.Id);
-            _live.TryRemove(live.Id, out _);
         }
         finally
         {
+            if (shouldCleanup)
+            {
+                mcp.Revoke(live.Id);
+                _live.TryRemove(live.Id, out _);
+                await live.Life.CancelAsync().ConfigureAwait(false);
+            }
+
             live.Done.TrySetResult();
             gate.Release();
         }

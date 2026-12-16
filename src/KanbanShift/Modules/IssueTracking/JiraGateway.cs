@@ -209,9 +209,8 @@ internal sealed class JiraGateway : IAsyncDisposable
         {
             var token = _credentials.Read(ApiTokenKind, auth.ConnectionId)
                         ?? throw new JiraException("reauth_required", "The Jira API token is missing. Reconnect Jira with a valid API token.", 401);
-            _redactor.Register(token);
             var basic = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{auth.Email}:{token}"));
-            _redactor.Register(basic);
+            _redactor.RegisterScope("jira-api:" + auth.ConnectionId, token, basic);
             transportOptions.AdditionalHeaders = new Dictionary<string, string>
             {
                 ["Authorization"] = new AuthenticationHeaderValue("Basic", basic).ToString(),
@@ -282,8 +281,14 @@ internal sealed class JiraGateway : IAsyncDisposable
     private async Task DisposeClientAsync()
     {
         var client = _client;
+        var connectionId = _clientConnectionId;
         _client = null;
         _clientConnectionId = null;
+        if (connectionId is not null)
+        {
+            _redactor.UnregisterScope("jira-api:" + connectionId);
+            _redactor.UnregisterScope("jira-oauth:" + connectionId);
+        }
         if (client is not null)
         {
             try

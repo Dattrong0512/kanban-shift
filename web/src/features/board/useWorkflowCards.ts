@@ -4,21 +4,35 @@ import { listWorkflowCards, type WorkflowCard } from '../../lib/workflow'
 
 const EVENTS = ['WorkflowChanged', 'WorkflowDeliveryChanged', 'WorkflowWaitingChanged'] as const
 
+interface WorkflowCardsSnapshot {
+  projectId: string | null
+  cards: Map<string, WorkflowCard>
+}
+
+const EMPTY_CARDS = new Map<string, WorkflowCard>()
+
 /** Workflow summaries of every card in the project, keyed by ticket id; reloaded on WorkflowChanged, WorkflowDeliveryChanged and WorkflowWaitingChanged. */
 export function useWorkflowCards(projectId: string | null, rt: Realtime | null): Map<string, WorkflowCard> {
-  const [cards, setCards] = useState<Map<string, WorkflowCard>>(() => new Map())
+  const [snapshot, setSnapshot] = useState<WorkflowCardsSnapshot>({
+    projectId: null,
+    cards: EMPTY_CARDS,
+  })
   const latest = useRef(0)
 
   const refresh = useCallback(() => {
+    const request = ++latest.current
+
     if (!projectId) {
       return
     }
 
-    const request = ++latest.current
     listWorkflowCards(projectId)
       .then((list) => {
         if (request === latest.current) {
-          setCards(new Map(list.map((c) => [c.ticketId, c])))
+          setSnapshot({
+            projectId,
+            cards: new Map(list.map((c) => [c.ticketId, c])),
+          })
         }
       })
       .catch(() => {
@@ -32,5 +46,5 @@ export function useWorkflowCards(projectId: string | null, rt: Realtime | null):
 
   useRealtimeEvents(rt, EVENTS, projectId, refresh)
 
-  return projectId ? cards : new Map()
+  return projectId !== null && snapshot.projectId === projectId ? snapshot.cards : EMPTY_CARDS
 }
