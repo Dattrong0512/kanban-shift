@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { AlertTriangle, CheckCircle2, CircleAlert, FolderGit2, FolderOpen, Loader2, Plus, Rocket, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleAlert, FolderGit2, FolderOpen, Loader2, Plus, Rocket, Settings, XCircle, type LucideIcon } from 'lucide-react'
 import { ApiError } from '../../lib/api'
 import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../../lib/projects'
+import { listProviders, type ProviderStatus } from '../../lib/providers'
 import type { CheckState, EnvironmentCheck, OnboardingState, Project } from '../../lib/types'
 
 const STATE: Record<CheckState, { icon: LucideIcon; tone: string }> = {
@@ -15,12 +16,77 @@ interface Props {
   projects: Project[]
   onProjectAdded: (p: Project) => void
   onLaunch: () => void
+  onOpenProviders?: () => void
   /** Injected in tests. */
   load?: () => Promise<OnboardingState>
+  loadProviders?: () => Promise<ProviderStatus[]>
 }
 
-export function Onboarding({ projects, onProjectAdded, onLaunch, load = getOnboarding }: Props) {
+function isProviderReady(p: ProviderStatus): boolean {
+  return p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
+}
+
+function summarizeProviders(
+  providers: ProviderStatus[] | null,
+  checks: EnvironmentCheck[] | undefined,
+): { icon: LucideIcon; tone: string; text: string; spin?: boolean } {
+  if (providers !== null) {
+    const ready = providers.filter(isProviderReady)
+
+    if (ready.length > 0) {
+      return {
+        icon: CheckCircle2,
+        tone: 'text-success',
+        text: `Ready: ${ready.map((p) => p.displayName).join(', ')}`,
+      }
+    }
+
+    const installed = providers.filter((p) => p.installed)
+
+    if (installed.length > 0) {
+      return {
+        icon: AlertTriangle,
+        tone: 'text-warning',
+        text: `${installed.map((p) => p.displayName).join(', ')} detected · sign in or configure in Settings → Providers`,
+      }
+    }
+
+    return {
+      icon: CircleAlert,
+      tone: 'text-warning',
+      text: 'No provider CLI detected · configure in Settings → Providers',
+    }
+  }
+
+  if (checks) {
+    const detected = checks.filter((c) => (c.id === 'claude' || c.id === 'codex') && c.state === 'ok')
+
+    if (detected.length > 0) {
+      return {
+        icon: CheckCircle2,
+        tone: 'text-success',
+        text: `${detected.map((c) => c.label).join(', ')} detected · manage in Settings → Providers`,
+      }
+    }
+
+    return {
+      icon: CircleAlert,
+      tone: 'text-warning',
+      text: 'Configure CLI sign-in and profiles in Settings → Providers',
+    }
+  }
+
+  return {
+    icon: Loader2,
+    tone: 'text-muted-foreground',
+    text: 'Checking providers…',
+    spin: true,
+  }
+}
+
+export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders, load = getOnboarding, loadProviders = listProviders }: Props) {
   const [state, setState] = useState<OnboardingState | null>(null)
+  const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState<'add' | 'browse' | null>(null)
@@ -30,15 +96,39 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, load = getOnboa
     let cancelled = false
     load()
       .then((s) => {
-        if (cancelled) return
+        if (cancelled) {
+          return
+        }
+
         setState(s)
-        if (s.pendingProject?.repoRoot && !s.pendingProject.alreadyAdded) setPath(s.pendingProject.repoRoot)
+
+        if (s.pendingProject?.repoRoot && !s.pendingProject.alreadyAdded) {
+          setPath(s.pendingProject.repoRoot)
+        }
       })
-      .catch(() => !cancelled && setLoadError('Could not run the environment check.'))
+      .catch(() => {
+        if (!cancelled) {
+          setLoadError('Could not run the environment check.')
+        }
+      })
     return () => {
       cancelled = true
     }
   }, [load])
+
+  useEffect(() => {
+    let cancelled = false
+    loadProviders()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setProviders(list)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [loadProviders])
 
   const submit = async (value: string) => {
     if (!value.trim()) return
@@ -71,6 +161,8 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, load = getOnboa
 
   const pending = state?.pendingProject
   const showSuggestion = pending && pending.repoRoot && !pending.alreadyAdded
+  const providerBadge = summarizeProviders(providers, state?.checks)
+  const ProviderIcon = providerBadge.icon
 
   return (
     <main className="flex min-h-full items-start justify-center overflow-y-auto p-6 sm:items-center">
@@ -106,11 +198,18 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, load = getOnboa
             {null}
           </ActionRow>
           <ActionRow
-            title="Connect AI Provider"
+            title="AI Providers"
             subtitle="Uses your installed Claude Code / Codex — subscription or API key"
-            note="Sign-in status and profiles in M4"
+            note={
+              <span className={`inline-flex items-center gap-1 ${providerBadge.tone}`}>
+                <ProviderIcon aria-hidden="true" className={`size-3.5 shrink-0 ${providerBadge.spin ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+                <span>{providerBadge.text}</span>
+              </span>
+            }
           >
-            <OutlineButton disabled>Connect</OutlineButton>
+            <OutlineButton icon={Settings} onClick={() => onOpenProviders?.()}>
+              Provider settings
+            </OutlineButton>
           </ActionRow>
 
           <div className="flex flex-col gap-2">
@@ -240,14 +339,14 @@ function CheckRow({ check }: { check: EnvironmentCheck }) {
   )
 }
 
-function ActionRow({ title, subtitle, note, children }: { title: string; subtitle: string; note?: string; children: ReactNode }) {
+function ActionRow({ title, subtitle, note, children }: { title: string; subtitle: string; note?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
         <div className="font-semibold">{title}</div>
-        <div className="text-muted-foreground">
-          {subtitle}
-          {note && <span className="ml-2 rounded-badge bg-muted px-1.5 py-px text-[12px]">{note}</span>}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+          <span>{subtitle}</span>
+          {note && <span className="inline-flex items-center rounded-badge bg-muted px-1.5 py-px text-[12px]">{note}</span>}
         </div>
       </div>
       {children}
