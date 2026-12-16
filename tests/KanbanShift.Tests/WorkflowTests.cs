@@ -143,18 +143,26 @@ public sealed class WorkflowTests
         Assert.All(sessions.EnumerateArray(), s => Assert.Equal("completed", s.GetProperty("status").GetString()));
     }
 
-    [Fact]
-    public async Task Rerun_steps_resume_their_session_with_only_the_changed_brief()
+    [Theory]
+    [InlineData("claudeCode")]
+    [InlineData("codex")]
+    public async Task Rerun_steps_resume_their_session_with_only_the_changed_brief(string provider)
     {
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
-        Script(env.Claude,
+        var agent = provider == "codex" ? env.Codex : env.Claude;
+        Script(agent,
             new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Plan to review v2", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: PlanReview.", structured = Review("changes_requested", ("AC-1", "met"), ("AC-2", "not_met")) },
             new { match = "Current step: Plan.", structured = Plan },
             new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
 
-        await StartAsync(env);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = provider,
+        });
         var w = await WaitAsync(env, "testing/blocked");
         var runs = w.GetProperty("steps").EnumerateArray().Reverse()
             .Select(s => (Step: s.GetProperty("step").GetString(), Session: s.GetProperty("sessionId").GetString()))
@@ -165,7 +173,10 @@ public sealed class WorkflowTests
         Assert.Equal(runs[1].Session, runs[3].Session);
         Assert.Equal(runs[2].Session, runs[4].Session);
         Assert.Equal(4, runs.Select(r => r.Session).Distinct().Count());
-        Assert.Equal(2, env.Claude.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--resume")));
+        if (provider == "claudeCode")
+        {
+            Assert.Equal(2, env.Claude.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--resume")));
+        }
 
         // The resumed Plan session receives only what changed: the review findings, not the ticket again.
         var detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{runs[1].Session}");
