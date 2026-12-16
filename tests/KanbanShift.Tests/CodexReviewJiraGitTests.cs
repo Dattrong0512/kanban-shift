@@ -279,4 +279,48 @@ public sealed class CodexReviewJiraGitTests
         Assert.Contains("R100\tsrc/app.txt\tsrc/renamed.txt", show, StringComparison.Ordinal);
         Assert.Equal("", (await GitTestRepo.RunAsync(workspace, "status", "--porcelain")).Trim());
     }
+
+    [Fact]
+    public async Task F17_Explicit_remote_override_targets_selected_remote_instead_of_upstream()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        using var backup = new TempDir();
+        await GitTestRepo.RunAsync(backup.Path, "init", "--bare", "-q", "-b", "main");
+        await repo.GitAsync("remote", "add", "backup", backup.Path);
+
+        repo.Write("backup-only.txt", "hello backup\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "-q", "-m", "commit for backup");
+
+        var git = new GitService(new SecretRedactor());
+
+        var preview = await git.PreviewPublishAsync(repo.Path, "backup");
+        Assert.Equal("backup", preview.Remote);
+        Assert.False(preview.HasUpstream);
+        Assert.Equal("git push backup main", preview.Command);
+        Assert.Equal(2, preview.CommitsToPush);
+
+        var pushed = await git.PushAsync(repo.Path, "backup", acknowledgeSecrets: false);
+        Assert.Equal("backup", pushed.Remote);
+        Assert.Equal("main", pushed.Branch);
+
+        var backupLog = await GitTestRepo.RunAsync(backup.Path, "log", "--format=%s", "main");
+        Assert.Contains("commit for backup", backupLog, StringComparison.Ordinal);
+
+        // Origin must NOT have received the push, and upstream tracking stays origin/main.
+        var originLog = await GitTestRepo.RunAsync(repo.RemotePath, "log", "--format=%s", "main");
+        Assert.DoesNotContain("commit for backup", originLog, StringComparison.Ordinal);
+        Assert.Equal("origin/main", (await git.GetStatusAsync(repo.Path)).Upstream);
+
+        // After pushing to backup, backup has 0 outgoing commits while default origin still has 1.
+        var backupAfter = await git.PreviewPublishAsync(repo.Path, "backup");
+        Assert.Equal(0, backupAfter.CommitsToPush);
+        Assert.True(backupAfter.RemoteBranchExists);
+
+        var originPreview = await git.PreviewPublishAsync(repo.Path, null);
+        Assert.Equal("origin", originPreview.Remote);
+        Assert.True(originPreview.HasUpstream);
+        Assert.Equal(1, originPreview.CommitsToPush);
+        Assert.Equal("git push", originPreview.Command);
+    }
 }
