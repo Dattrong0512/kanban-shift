@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using KanbanShift.Infrastructure.Credentials;
+using KanbanShift.Infrastructure.Redaction;
 using ModelContextProtocol.Authentication;
 
 namespace KanbanShift.Modules.IssueTracking;
@@ -11,32 +12,49 @@ namespace KanbanShift.Modules.IssueTracking;
 /// OAuth token set (access + refresh token and the DCR client id) kept in Windows Credential Manager (D5).
 /// Token sets exceed one credential blob, so <see cref="CredentialStore"/> splits them into parts.
 /// </summary>
-internal sealed class CredentialTokenCache(CredentialStore store, string connectionId) : ITokenCache
+internal sealed class CredentialTokenCache(CredentialStore store, SecretRedactor redactor, string connectionId) : ITokenCache
 {
     public const string Kind = "jira-oauth";
 
     public ValueTask StoreTokensAsync(TokenContainer tokens, CancellationToken cancellationToken)
     {
+        RegisterSecrets(tokens);
         store.Write(Kind, connectionId, JsonSerializer.Serialize(tokens));
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask<TokenContainer?> GetTokensAsync(CancellationToken cancellationToken)
+    public ValueTask<TokenContainer?> GetTokensAsync(CancellationToken cancellationToken) =>
+        ValueTask.FromResult(TryRead());
+
+    public TokenContainer? TryRead()
     {
         var json = store.Read(Kind, connectionId);
         if (string.IsNullOrEmpty(json))
         {
-            return ValueTask.FromResult<TokenContainer?>(null);
+            return null;
         }
 
         try
         {
-            return ValueTask.FromResult(JsonSerializer.Deserialize<TokenContainer>(json));
+            var tokens = JsonSerializer.Deserialize<TokenContainer>(json);
+            if (tokens is not null)
+            {
+                RegisterSecrets(tokens);
+            }
+
+            return tokens;
         }
         catch (JsonException)
         {
-            return ValueTask.FromResult<TokenContainer?>(null);
+            return null;
         }
+    }
+
+    private void RegisterSecrets(TokenContainer tokens)
+    {
+        redactor.Register(tokens.AccessToken);
+        redactor.Register(tokens.RefreshToken);
+        redactor.Register(tokens.ClientSecret);
     }
 }
 

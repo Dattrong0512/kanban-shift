@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Delivery, WorkflowCard } from '../../lib/workflow'
 import { Board } from '../board/Board'
 import { DeliveryPanel } from './DeliveryPanel'
@@ -134,5 +135,86 @@ describe('Git delivery', () => {
 
     expect(within(screen.getByRole('region', { name: 'Done' })).getByText('Pushed')).toBeInTheDocument()
     expect(screen.getAllByText('Pushed')).toHaveLength(1)
+  })
+
+  it('updates immediately when SignalR emits WorkflowDeliveryChanged for the active ticket', async () => {
+    let current: Delivery = {
+      ...delivery,
+      status: 'committed',
+      files: [],
+      commitsToPush: 2,
+    }
+    const fetchMock = vi.fn(async (path: string) => {
+      expect(path).toBe(url)
+      return Response.json(current)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const listeners = new Set<(batch: EventEnvelope[]) => void>()
+    const subscribedTickets: string[] = []
+    const unsubscribedTickets: string[] = []
+    const realtime = {
+      subscribeTicket(ticketId: string) {
+        subscribedTickets.push(ticketId)
+        return () => {
+          unsubscribedTickets.push(ticketId)
+        }
+      },
+      subscribe(listener: (batch: EventEnvelope[]) => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+    } as unknown as Realtime
+
+    const emit = (batch: EventEnvelope[]) => {
+      act(() => {
+        for (const listener of listeners) {
+          listener(batch)
+        }
+      })
+    }
+
+    const { unmount } = render(<DeliveryPanel ticketId="t1" realtime={realtime} refreshKey="1:done:idle" />)
+    expect(await screen.findByText('Committed')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Publish branch' })).toBeEnabled()
+    expect(subscribedTickets).toEqual(['t1'])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Delivery changes for another ticket must not trigger a reload for this panel.
+    emit([{ id: 'ev-other', type: 'WorkflowDeliveryChanged', at: 1, projectId: 'p1', ticketId: 't2', payload: { ticketId: 't2', delivery: 'pushed' } }])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // External git push updates the open panel to Pushed immediately.
+    current = {
+      ...current,
+      status: 'pushed',
+      upstream: 'origin/PROJ-1-sign-in',
+      commitsToPush: 0,
+      pushCommand: 'git push',
+    }
+    emit([{ id: 'ev-push', type: 'WorkflowDeliveryChanged', at: 2, projectId: 'p1', ticketId: 't1', payload: { ticketId: 't1', delivery: 'pushed' } }])
+    expect(await screen.findByText('Pushed')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Push' })).toBeDisabled()
+    expect(screen.getByText(/Nothing to push/)).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Duplicate delivery of the same event envelope across project + ticket groups does not double-fetch.
+    emit([{ id: 'ev-push', type: 'WorkflowDeliveryChanged', at: 2, projectId: 'p1', ticketId: 't1', payload: { ticketId: 't1', delivery: 'pushed' } }])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // Subsequent external edits transition the open panel back to Uncommitted.
+    current = {
+      ...current,
+      status: 'uncommitted',
+      files: [{ path: 'login.ts', kind: 'unstaged' }],
+    }
+    emit([{ id: 'ev-edit', type: 'WorkflowDeliveryChanged', at: 3, projectId: 'p1', ticketId: 't1', payload: { ticketId: 't1', delivery: 'uncommitted' } }])
+    expect(await screen.findByText('Uncommitted')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /login.ts/ })).toBeChecked()
+
+    unmount()
+    expect(unsubscribedTickets).toEqual(['t1'])
   })
 })

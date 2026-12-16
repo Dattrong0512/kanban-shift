@@ -30,9 +30,20 @@ internal static partial class PermissionPolicy
 {
     public const string ShellTool = "shell";
 
-    private static readonly HashSet<string> ShellTools = new(StringComparer.OrdinalIgnoreCase) { "Bash", "PowerShell", "commandExecution", "shell" };
-    private static readonly HashSet<string> WriteTools = new(StringComparer.OrdinalIgnoreCase) { "Write", "Edit", "MultiEdit", "NotebookEdit" };
-    private static readonly HashSet<string> ReadTools = new(StringComparer.OrdinalIgnoreCase) { "Read", "Grep", "Glob", "LS", "NotebookRead" };
+    private static readonly HashSet<string> ShellTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Bash", "PowerShell", "commandExecution", "shell", "run_shell_command",
+    };
+
+    private static readonly HashSet<string> WriteTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "replace", "patch",
+    };
+
+    private static readonly HashSet<string> ReadTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Read", "Grep", "Glob", "LS", "NotebookRead", "read_file", "grep_search", "list_directory", "list",
+    };
 
     private static readonly HashSet<string> ReadOnlyPrograms = new(StringComparer.Ordinal)
     {
@@ -87,7 +98,7 @@ internal static partial class PermissionPolicy
     public static PolicyDecision Evaluate(string? toolName, JsonNode? input, PolicyContext context)
     {
         var tool = toolName ?? string.Empty;
-        if (tool.StartsWith("mcp__kanbanshift__", StringComparison.OrdinalIgnoreCase))
+        if (IsKanbanShiftMcpTool(tool))
         {
             return new PolicyDecision(PolicyVerdict.Allow, "KanbanShift's read-only MCP tools are always allowed.");
         }
@@ -107,7 +118,7 @@ internal static partial class PermissionPolicy
 
         if (ReadTools.Contains(tool))
         {
-            var path = Str(input?["file_path"]) ?? Str(input?["notebook_path"]) ?? Str(input?["path"]);
+            var path = Str(input?["file_path"]) ?? Str(input?["filePath"]) ?? Str(input?["notebook_path"]) ?? Str(input?["path"]);
             if (path is not null && IsCredentialPath(path))
             {
                 return new PolicyDecision(PolicyVerdict.Deny, "Agents may not read credential folders or files.");
@@ -210,6 +221,15 @@ internal static partial class PermissionPolicy
 
     public static bool IsShellTool(string? toolName) => toolName is not null && ShellTools.Contains(toolName);
 
+    public static bool IsKanbanShiftMcpTool(string? toolName) =>
+        toolName is not null
+        && (toolName.StartsWith("mcp__kanbanshift__", StringComparison.OrdinalIgnoreCase)
+            || toolName.StartsWith("mcp_kanbanshift_", StringComparison.OrdinalIgnoreCase)
+            || toolName.StartsWith("kanbanshift_", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsReadOnlyTool(string? toolName) =>
+        toolName is not null && (ReadTools.Contains(toolName) || IsKanbanShiftMcpTool(toolName));
+
     private static PolicyDecision EvaluateWrite(string tool, JsonNode? input, PolicyContext context)
     {
         var paths = WritePaths(input).ToList();
@@ -239,7 +259,7 @@ internal static partial class PermissionPolicy
 
     private static IEnumerable<string> WritePaths(JsonNode? input)
     {
-        foreach (var key in new[] { "file_path", "notebook_path", "path" })
+        foreach (var key in new[] { "file_path", "filePath", "notebook_path", "path" })
         {
             if (Str(input?[key]) is { } p)
             {
@@ -478,7 +498,7 @@ internal static partial class PermissionPolicy
 
     private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    [GeneratedRegex(@"(^|[\\\s""'=])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config\\gcloud)(\\|$|[\s""'])|\.git-credentials|\.netrc\b|\.npmrc\b|\.pypirc\b|\\\.claude\\\.credentials|\\\.codex\\auth\.json|\\microsoft\\(credentials|protect|vault)\\|\\kanbanshift\\providers\\|id_(rsa|ed25519|ecdsa)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(^|[\\\s""'=])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.config\\gcloud|\.gemini)(\\|$|[\s""'])|\.git-credentials|\.netrc\b|\.npmrc\b|\.pypirc\b|\\\.claude\\\.credentials|\\\.codex\\auth\.json|\\opencode\\auth\.json|\\microsoft\\(credentials|protect|vault)\\|\\kanbanshift\\providers\\|id_(rsa|ed25519|ecdsa)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialPath();
 
     [GeneratedRegex(@"^\s*(cmdkey|vaultcmd)\b|get-storedcredential|credentialmanager|git\s+credential\b|security\s+find-", RegexOptions.IgnoreCase)]

@@ -64,6 +64,29 @@ public class MigrationTests
     }
 
     [Fact]
+    public async Task Upgrading_through_migrations_0022_and_0023_adds_delta_and_waiting_columns()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        var all = MigrationRunner.LoadEmbedded();
+        var through21 = all.Where(m => m.Version <= 21).ToList();
+
+        Assert.Equal(21, (await runner.MigrateAsync(through21)).Count);
+        var upgraded = await runner.MigrateAsync(all);
+        Assert.Contains(22, upgraded);
+        Assert.Contains(23, upgraded);
+        Assert.Empty(await runner.MigrateAsync(all));
+
+        await using var r = await t.Db.OpenReadAsync();
+        var stepRunCols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('step_runs')")).ToHashSet(StringComparer.Ordinal);
+        var workflowCols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('ticket_workflow')")).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("brief_sections_json", stepRunCols);
+        Assert.Contains("brief_delta", stepRunCols);
+        Assert.Contains("waiting", workflowCols);
+        Assert.Contains("waiting_detail", workflowCols);
+    }
+
+    [Fact]
     public async Task Writer_gate_serializes_concurrent_writes()
     {
         await using var t = await TestDb.CreateAsync();

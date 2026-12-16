@@ -18,12 +18,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 
 namespace KanbanShift.Infrastructure.Hosting;
 
 public sealed record KanbanShiftHostOptions(AppPaths Paths, int Port, InstanceIdentity Identity, Action<string>? BrowserOpener = null,
     bool RunPipeServer = true, TimeProvider? Time = null, IReadOnlyList<IAppModule>? Modules = null, LaunchContext? Launch = null,
-    Action<IServiceCollection>? ConfigureServices = null);
+    Action<IServiceCollection>? ConfigureServices = null, IFileProvider? SpaFiles = null);
 
 /// <summary>Composition root shared by Program and integration tests.</summary>
 public static class KanbanShiftHost
@@ -102,7 +103,7 @@ public static class KanbanShiftHost
         app.UseMiddleware<LocalSecurityMiddleware>();
         app.UseWebSockets();
 
-        var spa = EmbeddedSpa();
+        var spa = options.SpaFiles ?? EmbeddedSpa();
         app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = spa });
         app.UseStaticFiles(new StaticFileOptions
         {
@@ -142,7 +143,11 @@ public static class KanbanShiftHost
                 return;
             }
             ctx.Response.ContentType = "text/html; charset=utf-8";
-            ctx.Response.Headers.CacheControl = "no-cache";
+            if (StringValues.IsNullOrEmpty(ctx.Response.Headers.CacheControl))
+            {
+                ctx.Response.Headers.CacheControl = "no-cache";
+            }
+
             await using var stream = index.CreateReadStream();
             await stream.CopyToAsync(ctx.Response.Body).ConfigureAwait(false);
         });

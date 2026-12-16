@@ -32,6 +32,33 @@ $extract = Join-Path $work 'extract'
 $instance = 'perf-' + [guid]::NewGuid().ToString('N').Substring(0, 10)
 New-Item -ItemType Directory $data, $extract | Out-Null
 
+function Stop-ProcessTree($Process)
+{
+    if ($null -eq $Process -or $Process.HasExited)
+    {
+        return
+    }
+
+    if ($PSVersionTable.PSVersion.Major -ge 7)
+    {
+        $Process.Kill($true)
+    }
+    else
+    {
+        & taskkill /PID $Process.Id /T /F 2>$null | Out-Null
+        if (-not $Process.HasExited)
+        {
+            try
+            {
+                $Process.Kill()
+            }
+            catch
+            {
+            }
+        }
+    }
+}
+
 function Start-Server
 {
     $psi = [Diagnostics.ProcessStartInfo]::new($Exe, '--no-browser')
@@ -45,7 +72,21 @@ function Start-Server
     $p = [Diagnostics.Process]::Start($psi)
     while ($true)
     {
-        $line = $p.StandardOutput.ReadLine()
+        $remainingMs = [int](60000 - $clock.ElapsedMilliseconds)
+        if ($remainingMs -le 0)
+        {
+            Stop-ProcessTree $p
+            throw 'kanban-shift did not start within 60 s'
+        }
+
+        $lineTask = $p.StandardOutput.ReadLineAsync()
+        if (-not $lineTask.Wait($remainingMs))
+        {
+            Stop-ProcessTree $p
+            throw 'kanban-shift did not start within 60 s'
+        }
+
+        $line = $lineTask.Result
         if ($null -eq $line)
         {
             throw "kanban-shift exited before listening: $($p.StandardError.ReadToEnd())"
@@ -59,12 +100,6 @@ function Start-Server
             $null = $p.StandardError.ReadToEndAsync()
             return [pscustomobject]@{ Process = $p; StartMs = $clock.ElapsedMilliseconds; Url = $Matches[1] }
         }
-
-        if ($clock.Elapsed.TotalSeconds -gt 60)
-        {
-            $p.Kill($true)
-            throw 'kanban-shift did not start within 60 s'
-        }
     }
 }
 
@@ -76,7 +111,7 @@ function Stop-Server($server)
     & $Exe stop | Out-Null
     if (-not $server.Process.WaitForExit(30000))
     {
-        $server.Process.Kill($true)
+        Stop-ProcessTree $server.Process
         throw 'kanban-shift did not exit within 30 s of stop'
     }
 
@@ -126,14 +161,21 @@ try
     }
 
     $rows | Format-Table -AutoSize | Out-String | Write-Host
-    New-Item -ItemType Directory -Force (Split-Path $Report) | Out-Null
-    [ordered]@{
+    $reportPath = if ([IO.Path]::IsPathRooted($Report)) { $Report } else { Join-Path (Get-Location).Path $Report }
+    $reportDir = Split-Path -Parent $reportPath
+    if ($reportDir -and -not (Test-Path -LiteralPath $reportDir))
+    {
+        New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+    }
+
+    $json = [ordered]@{
         exe = Split-Path $Exe -Leaf
         measuredAt = (Get-Date).ToString('o')
         machine = "$([Environment]::OSVersion.VersionString), $([Environment]::ProcessorCount) CPUs"
         results = $result
         budget = $budget
-    } | ConvertTo-Json | Out-File -Encoding utf8 $Report
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText($reportPath, ($json + "`n"), [Text.UTF8Encoding]::new($false))
 
     $over = @($rows | Where-Object { -not $_.Ok })
     if ($over.Count -gt 0)

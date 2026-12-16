@@ -4,20 +4,21 @@ using System.Security.Principal;
 namespace KanbanShift.Modules.Providers.Agents;
 
 /// <summary>
-/// Short-lived files that carry a secret to a child process (e.g. the MCP proxy bearer token for <c>claude --mcp-config</c>)
-/// so it never appears on a command line. Only the current user can read them; they are deleted when the agent stops,
-/// and leftovers from a crash are removed the next time the directory is used.
+/// Short-lived files that carry a secret to a child process (e.g. the MCP proxy bearer token for <c>claude --mcp-config</c>,
+/// <c>GEMINI_CLI_SYSTEM_SETTINGS_PATH</c>, or <c>OPENCODE_CONFIG</c>) so it never appears on a command line.
+/// Only the current user can read them; they are deleted when the agent stops, and leftovers from a crash are removed
+/// the next time the directory is used.
 /// </summary>
 internal static class PrivateFile
 {
     private static readonly Lock CleanLock = new();
     private static readonly HashSet<string> Cleaned = new(StringComparer.OrdinalIgnoreCase);
 
-    public static string Write(string directory, string prefix, string content)
+    public static string Write(string directory, string prefix, string content, string extension = ".json")
     {
         Directory.CreateDirectory(directory);
         RemoveStale(directory);
-        var path = Path.Combine(directory, $"{prefix}-{Guid.NewGuid():N}.json");
+        var path = Path.Combine(directory, $"{prefix}-{Guid.NewGuid():N}{extension}");
         var security = new FileSecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         var user = WindowsIdentity.GetCurrent().User ?? throw new InvalidOperationException("The current Windows user has no SID.");
@@ -59,8 +60,14 @@ internal static class PrivateFile
             }
         }
 
-        foreach (var file in Directory.EnumerateFiles(directory, "*.json"))
+        foreach (var file in Directory.EnumerateFiles(directory))
         {
+            var ext = Path.GetExtension(file);
+            if (!ext.Equals(".json", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".md", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddMinutes(-1))
             {
                 Delete(file);

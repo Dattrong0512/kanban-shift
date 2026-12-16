@@ -85,9 +85,9 @@ internal static class StepContracts
            "verdict":{"type":"string","enum":["approved","changes_requested"]},
            "summary":{"type":"string"},
            "findings":{"type":"array","items":{"type":"object","additionalProperties":false,
-             "required":["id","severity","title","detail"],
+             "required":["id","severity","file","line","title","detail"],
              "properties":{"id":{"type":"string"},"severity":{"type":"string","enum":["blocker","major","minor","nit","question"]},
-               "file":{"type":"string"},"line":{"type":"integer"},"title":{"type":"string"},"detail":{"type":"string"}}}},
+               "file":{"type":["string","null"]},"line":{"type":["integer","null"]},"title":{"type":"string"},"detail":{"type":"string"}}}},
            "acceptanceCriteria":{"type":"array","items":{"type":"object","additionalProperties":false,
              "required":["criterionId","status","evidence"],
              "properties":{"criterionId":{"type":"string"},"status":{"type":"string","enum":["met","not_met","unclear"]},
@@ -112,10 +112,16 @@ internal static class StepContracts
         var spec = BaseSpec(step);
         var schema = JsonNode.Parse(spec.Schema!)!;
         schema["properties"]!["learnings"] = JsonNode.Parse("""
-            {"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,
+            {"type":"array","items":{"type":"object","additionalProperties":false,
             "required":["type","content","evidence","files"],"properties":{"type":{"type":"string"},
             "content":{"type":"string"},"evidence":{"type":"string"},"files":{"type":"array","items":{"type":"string"}}}}}
             """);
+        var required = schema["required"]!.AsArray();
+        if (!required.Any(r => r?.GetValue<string>() == "learnings"))
+        {
+            required.Add("learnings");
+        }
+
         return spec with { Schema = schema.ToJsonString() };
     }
 

@@ -1,19 +1,88 @@
 'use strict'
-// npm launcher for kanban-shift.exe. No dependencies. The binary is downloaded once per version from GitHub Releases
-// and verified against the SHA-256 shipped *inside this npm package* (checksums.json is written by the release workflow),
-// so a tampered download is rejected even if the release asset were replaced.
+// npm launcher for kanban-shift.exe. No runtime dependencies.
+// The binary is downloaded once per version from GitHub Releases and verified against the SHA-256 shipped inside
+// this npm package (checksums.json is written by the release workflow), so a tampered download is rejected even if
+// the release asset were replaced.
 
+const { spawn, spawnSync } = require('node:child_process')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
+const http = require('node:http')
 const https = require('node:https')
 const os = require('node:os')
 const path = require('node:path')
 
 const REPO = 'Dattrong0512/kanban-shift'
-const ALLOWED_HOSTS = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'])
+const ALLOWED_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+])
+const NON_SERVER_COMMANDS = new Set([
+  'help',
+  '--help',
+  '-h',
+  '/?',
+  '--version',
+  '-v',
+  'version',
+  'doctor',
+  'status',
+  'stop',
+  'update',
+])
 
-function releaseUrl(version, file) {
-  return `https://github.com/${REPO}/releases/download/v${encodeURIComponent(version)}/${encodeURIComponent(file)}`
+function assertSupportedPlatform(platform = process.platform, arch = process.arch) {
+  if (platform !== 'win32' || arch !== 'x64') {
+    throw new Error(
+      `KanbanShift supports Windows x64 only (detected ${platform}/${arch}). Linux, macOS, and ARM64 are not supported yet.`,
+    )
+  }
+}
+
+function isLoopbackHost(hostname) {
+  return (
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]' ||
+    hostname === 'localhost'
+  )
+}
+
+function validateUrl(url, allowLoopbackHttp = false) {
+  const u = new URL(url)
+  if (u.protocol === 'https:' && ALLOWED_HOSTS.has(u.hostname)) {
+    return u
+  }
+  if (allowLoopbackHttp && (u.protocol === 'http:' || u.protocol === 'https:') && isLoopbackHost(u.hostname)) {
+    return u
+  }
+  throw new Error(`Refusing to download from ${u.host}`)
+}
+
+function resolveReleaseBaseUrl(explicitBaseUrl, env = process.env) {
+  const raw = explicitBaseUrl || (env && env.KANBANSHIFT_RELEASE_BASE_URL) || ''
+  if (!raw) {
+    return { baseUrl: null, allowLoopbackHttp: false }
+  }
+  const u = new URL(raw)
+  const loopback = isLoopbackHost(u.hostname)
+  if (loopback && (u.protocol === 'http:' || u.protocol === 'https:')) {
+    return { baseUrl: raw.replace(/\/+$/, ''), allowLoopbackHttp: true }
+  }
+  if (u.protocol === 'https:' && ALLOWED_HOSTS.has(u.hostname)) {
+    return { baseUrl: raw.replace(/\/+$/, ''), allowLoopbackHttp: false }
+  }
+  throw new Error(`Refusing to download from ${u.host}`)
+}
+
+function releaseUrl(version, file, baseUrl = null) {
+  const encodedVersion = encodeURIComponent(version)
+  const encodedFile = encodeURIComponent(file)
+  if (baseUrl) {
+    return `${baseUrl.replace(/\/+$/, '')}/v${encodedVersion}/${encodedFile}`
+  }
+  return `https://github.com/${REPO}/releases/download/v${encodedVersion}/${encodedFile}`
 }
 
 function cacheDir(version, env = process.env) {
@@ -26,72 +95,339 @@ function sha256File(file) {
     const hash = crypto.createHash('sha256')
     fs.createReadStream(file)
       .on('error', reject)
-      .on('data', (d) => hash.update(d))
-      .on('end', () => resolve(hash.digest('hex')))
+      .on('data', (chunk) => {
+        hash.update(chunk)
+      })
+      .on('end', () => {
+        resolve(hash.digest('hex'))
+      })
   })
 }
 
-function download(url, dest, onProgress, redirects = 0) {
+function download(url, dest, onProgress, options = {}) {
+  const redirects = options.redirects || 0
+  const allowLoopbackHttp = Boolean(options.allowLoopbackHttp)
+  const timeoutMs = options.timeoutMs || 60_000
+
   return new Promise((resolve, reject) => {
-    const u = new URL(url)
-    if (u.protocol !== 'https:' || !ALLOWED_HOSTS.has(u.hostname)) return reject(new Error(`Refusing to download from ${u.host}`))
-    const req = https.get(u, { headers: { 'User-Agent': 'kanban-shift-npm' } }, (res) => {
+    let u
+    try {
+      u = validateUrl(url, allowLoopbackHttp)
+    } catch (err) {
+      reject(err)
+      return
+    }
+
+    let settled = false
+    const finish = (err) => {
+      if (settled) {
+        return
+      }
+      settled = true
+      if (err) {
+        reject(err)
+      } else {
+        resolve()
+      }
+    }
+
+    const transport = u.protocol === 'http:' ? http : https
+    const req = transport.get(u, { headers: { 'User-Agent': 'kanban-shift-npm' } }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume()
-        if (redirects > 5) return reject(new Error('Too many redirects'))
-        return resolve(download(new URL(res.headers.location, u).toString(), dest, onProgress, redirects + 1))
+        if (redirects >= 5) {
+          finish(new Error('Too many redirects'))
+          return
+        }
+        const nextUrl = new URL(res.headers.location, u).toString()
+        download(nextUrl, dest, onProgress, {
+          redirects: redirects + 1,
+          allowLoopbackHttp,
+          timeoutMs,
+        }).then(() => finish(), finish)
+        return
       }
       if (res.statusCode !== 200) {
         res.resume()
-        return reject(new Error(`Download failed: HTTP ${res.statusCode} for ${url}`))
+        finish(new Error(`Download failed: HTTP ${res.statusCode} for ${url}`))
+        return
       }
       const total = Number(res.headers['content-length'] || 0)
       let received = 0
       const out = fs.createWriteStream(dest, { mode: 0o755 })
-      res.on('data', (d) => {
-        received += d.length
-        if (onProgress) onProgress(received, total)
+      res.on('data', (chunk) => {
+        received += chunk.length
+        if (onProgress) {
+          onProgress(received, total)
+        }
       })
       res.pipe(out)
-      out.on('finish', () => out.close(() => resolve()))
-      out.on('error', reject)
-      res.on('error', reject)
+      out.on('finish', () => {
+        out.close((closeErr) => {
+          finish(closeErr || null)
+        })
+      })
+      out.on('error', finish)
+      res.on('error', finish)
     })
-    req.setTimeout(60_000, () => req.destroy(new Error('Download timed out')))
-    req.on('error', reject)
+
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('Download timed out'))
+    })
+    req.on('error', finish)
   })
 }
 
-/** Returns the verified path of kanban-shift.exe for this package version, downloading it if needed. */
-async function ensureBinary({ manifest, env = process.env, log = (m) => process.stderr.write(m) }) {
-  if (env.KANBANSHIFT_BINARY) return env.KANBANSHIFT_BINARY // developer override (local build)
-  if (!manifest.file || !manifest.sha256) {
-    throw new Error('This is a development copy of the kanban-shift npm package (no checksums). Install a published version.')
+function replaceFileSync(src, dest) {
+  try {
+    fs.renameSync(src, dest)
+  } catch (err) {
+    if (fs.existsSync(dest)) {
+      fs.rmSync(dest, { force: true })
+      fs.renameSync(src, dest)
+      return
+    }
+    throw err
   }
+}
+
+/** Returns the verified path of kanban-shift.exe for this package version, downloading it if needed. */
+async function ensureBinary({
+  manifest,
+  env = process.env,
+  log = (message) => process.stderr.write(message),
+  platform = process.platform,
+  arch = process.arch,
+  releaseBaseUrl = null,
+}) {
+  assertSupportedPlatform(platform, arch)
+
+  if (env.KANBANSHIFT_BINARY) {
+    return env.KANBANSHIFT_BINARY
+  }
+  if (!manifest || !manifest.file || typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(manifest.sha256)) {
+    const version = manifest && manifest.version ? manifest.version : 'unknown'
+    throw new Error(
+      `This pre-release copy of kanban-shift (${version}) has no bundled release checksum yet. Install a published release from GitHub Releases or wait for the next release.`,
+    )
+  }
+
+  const expected = manifest.sha256.toLowerCase()
   const dir = cacheDir(manifest.version, env)
   const exe = path.join(dir, 'kanban-shift.exe')
-  if (fs.existsSync(exe) && (await sha256File(exe)) === manifest.sha256) return exe
+  if (fs.existsSync(exe) && (await sha256File(exe)) === expected) {
+    return exe
+  }
 
+  const { baseUrl, allowLoopbackHttp } = resolveReleaseBaseUrl(releaseBaseUrl, env)
   fs.mkdirSync(dir, { recursive: true })
-  const tmp = `${exe}.${process.pid}.download`
-  const url = releaseUrl(manifest.version, manifest.file)
+  const tmp = `${exe}.${process.pid}.${Date.now()}.download`
+  const url = releaseUrl(manifest.version, manifest.file, baseUrl)
   log(`Downloading KanbanShift ${manifest.version} (one time)...\n`)
   let last = 0
   try {
-    await download(url, tmp, (got, total) => {
-      const pct = total ? Math.floor((got / total) * 100) : 0
-      if (pct >= last + 10) {
-        last = pct
-        log(`  ${pct}%\n`)
-      }
-    })
-    const actual = await sha256File(tmp)
-    if (actual !== manifest.sha256) throw new Error(`Checksum mismatch for ${manifest.file}: expected ${manifest.sha256}, got ${actual}`)
-    fs.renameSync(tmp, exe)
+    await download(
+      url,
+      tmp,
+      (got, total) => {
+        const pct = total ? Math.floor((got / total) * 100) : 0
+        if (pct >= last + 10) {
+          last = pct
+          log(`  ${pct}%\n`)
+        }
+      },
+      { allowLoopbackHttp },
+    )
+    const actual = (await sha256File(tmp)).toLowerCase()
+    if (actual !== expected) {
+      throw new Error(`Checksum mismatch for ${manifest.file}: expected ${expected}, got ${actual}`)
+    }
+    replaceFileSync(tmp, exe)
   } finally {
     fs.rmSync(tmp, { force: true })
   }
   return exe
 }
 
-module.exports = { ensureBinary, releaseUrl, cacheDir, sha256File, ALLOWED_HOSTS }
+function isServerCommand(argv) {
+  for (const arg of argv) {
+    if (arg.toLowerCase() === '--no-browser') {
+      continue
+    }
+    return !NON_SERVER_COMMANDS.has(arg.toLowerCase())
+  }
+  return true
+}
+
+function killProcessTree(pid, platform = process.platform) {
+  if (!pid) {
+    return
+  }
+  if (platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    return
+  }
+  try {
+    process.kill(pid, 'SIGKILL')
+  } catch {
+    // Process already exited.
+  }
+}
+
+/**
+ * Spawns kanban-shift.exe and forwards Ctrl+C / SIGTERM cleanly, including when launched without an attached console.
+ * Returns the child exit code.
+ */
+function launchBinary(exe, argv = [], options = {}) {
+  const cwd = options.cwd || process.cwd()
+  const env = { ...(options.env || process.env), KANBANSHIFT_LAUNCHER: 'npm' }
+  const stdio = options.stdio || 'inherit'
+  const windowsHide = Boolean(options.windowsHide)
+  const signalTarget = options.signalTarget || process
+  const graceBeforeStopMs = options.graceBeforeStopMs ?? 250
+  const killTimeoutMs = options.killTimeoutMs ?? 8_000
+  const stopServerOnSignal = options.stopServerOnSignal ?? isServerCommand(argv)
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(exe, argv, {
+      cwd,
+      env,
+      stdio,
+      windowsHide,
+    })
+
+    if (options.onSpawn) {
+      options.onSpawn(child)
+    }
+
+    let shuttingDown = false
+    let stopTimer = null
+    let killTimer = null
+    let stopper = null
+
+    const clearTimers = () => {
+      if (stopTimer) {
+        clearTimeout(stopTimer)
+        stopTimer = null
+      }
+      if (killTimer) {
+        clearTimeout(killTimer)
+        killTimer = null
+      }
+    }
+
+    const requestShutdown = (signal) => {
+      if (shuttingDown) {
+        return
+      }
+      shuttingDown = true
+      if (child.exitCode !== null) {
+        return
+      }
+
+      const sharesConsole = signal === 'SIGINT' && stdio === 'inherit' && !windowsHide
+      const delayMs = sharesConsole ? graceBeforeStopMs : 0
+
+      stopTimer = setTimeout(() => {
+        if (child.exitCode !== null) {
+          return
+        }
+        if (stopServerOnSignal) {
+          stopper = spawn(exe, ['stop'], {
+            cwd,
+            env,
+            stdio: 'ignore',
+            windowsHide: true,
+          })
+          stopper.on('error', () => {
+            killProcessTree(child.pid)
+          })
+        } else {
+          killProcessTree(child.pid)
+        }
+      }, delayMs)
+      stopTimer.unref()
+
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null) {
+          killProcessTree(child.pid)
+        }
+      }, delayMs + killTimeoutMs)
+      killTimer.unref()
+    }
+
+    const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK']
+    const handlers = new Map()
+    for (const sig of signals) {
+      const handler = () => {
+        requestShutdown(sig)
+      }
+      handlers.set(sig, handler)
+      signalTarget.on(sig, handler)
+    }
+
+    const cleanup = () => {
+      clearTimers()
+      for (const [sig, handler] of handlers) {
+        signalTarget.removeListener(sig, handler)
+      }
+    }
+
+    const waitForStopper = () => {
+      if (!stopper || stopper.exitCode !== null) {
+        return Promise.resolve()
+      }
+      return new Promise((done) => {
+        const timer = setTimeout(() => {
+          if (stopper && stopper.exitCode === null) {
+            killProcessTree(stopper.pid)
+          }
+          done()
+        }, 3000)
+        timer.unref()
+        stopper.once('exit', () => {
+          clearTimeout(timer)
+          done()
+        })
+      })
+    }
+
+    child.on('error', (err) => {
+      cleanup()
+      reject(err)
+    })
+
+    child.on('exit', (code) => {
+      cleanup()
+      waitForStopper().then(() => {
+        if (code === null) {
+          resolve(shuttingDown ? 0 : 1)
+          return
+        }
+        resolve(code)
+      })
+    })
+  })
+}
+
+async function run(options) {
+  const exe = await ensureBinary(options)
+  return launchBinary(exe, options.argv || [], options)
+}
+
+module.exports = {
+  ALLOWED_HOSTS,
+  assertSupportedPlatform,
+  cacheDir,
+  download,
+  ensureBinary,
+  isServerCommand,
+  killProcessTree,
+  launchBinary,
+  releaseUrl,
+  run,
+  sha256File,
+}

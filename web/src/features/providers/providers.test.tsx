@@ -44,13 +44,79 @@ const codex: ProviderStatus = {
 }
 
 describe('ProvidersSettings', () => {
-  it('keeps experimental CLIs blocked even when the plan flag exists', async () => {
-    const probe = { name: 'Gemini CLI', version: '0.73.0', installed: true, jsonEvents: true, planMode: true, blockedReason: 'Isolation unverified.' }
-    vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(json(url.endsWith('check-additional') ? [probe] : []))))
+  it('renders Ready (Ask only) and Blocked states for additional CLIs without a Sign in button', async () => {
+    const geminiReady = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      installed: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+    }
+    const openCodeBlocked = {
+      kind: 'openCode',
+      name: 'OpenCode',
+      version: '1.19.6',
+      verifiedVersion: '1.19.6',
+      versionVerified: true,
+      installed: true,
+      jsonEvents: true,
+      planMode: false,
+      readyForAsk: false,
+      allowedModes: [],
+      blockedReason: 'Cannot enforce read-only tool permissions.',
+      writeBlockedReason: 'Cannot enforce read-only tool permissions.',
+      capabilities: {
+        streaming: false,
+        resume: false,
+        liveSteering: 'none',
+        interrupt: false,
+        readOnly: false,
+        approvalRequests: false,
+        strictMcp: false,
+        nativeStructuredOutput: false,
+      },
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('check-additional')) {
+          return Promise.resolve(json([geminiReady, openCodeBlocked]))
+        }
+
+        if (url.endsWith('/additional')) {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
     render(<ProvidersSettings />)
     fireEvent.click(await screen.findByRole('button', { name: 'Check additional CLIs' }))
     expect(await screen.findByText('Gemini CLI 0.73.0')).toBeInTheDocument()
-    expect(screen.getByText(/Blocked · Isolation unverified/)).toBeInTheDocument()
+    const geminiCard = screen.getByRole('article', { name: 'Gemini CLI' })
+    expect(within(geminiCard).getByText('Ready: Ask (read-only)')).toBeInTheDocument()
+    expect(within(geminiCard).getByText(/Write & workflow steps — Blocked: The CLI cannot request host approval/)).toBeInTheDocument()
+    expect(within(geminiCard).getByText('Exclusive MCP')).toBeInTheDocument()
+
+    const openCodeCard = screen.getByRole('article', { name: 'OpenCode' })
+    expect(within(openCodeCard).getByText('Blocked: Cannot enforce read-only tool permissions.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 

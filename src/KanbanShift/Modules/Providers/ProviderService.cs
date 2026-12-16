@@ -22,9 +22,11 @@ internal sealed partial class ProviderService(
     SqliteDatabase db,
     OutboxSignal outbox,
     ProcessLauncher launcher,
+    AdditionalCli additional,
     CredentialStore credentials,
     ITerminalLauncher terminal,
     AppPaths paths,
+    ProviderOptions options,
     SecretRedactor redactor,
     TimeProvider time,
     ILogger<ProviderService> log) : IProviderRegistry, IDisposable
@@ -215,7 +217,9 @@ internal sealed partial class ProviderService(
     /// <summary>PoC-Codex F6/F7: notify off and the unelevated Windows sandbox (otherwise sandboxing silently fails open).</summary>
     public string EnsureCodexHome()
     {
-        var home = ProviderCatalog.CodexHome(paths);
+        var home = string.IsNullOrWhiteSpace(options.CodexHomeOverride)
+            ? ProviderCatalog.CodexHome(paths)
+            : options.CodexHomeOverride;
         Directory.CreateDirectory(home);
         var config = Path.Combine(home, "config.toml");
         const string Content = """
@@ -276,6 +280,12 @@ internal sealed partial class ProviderService(
 
     public async Task MarkAuthExpiredAsync(ProviderKind kind, string detail, CancellationToken ct = default)
     {
+        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        {
+            // Headless subscriptions have no stored profile. The session records the failure.
+            return;
+        }
+
         await db.WriteAsync(async (c, tx) =>
         {
             await c.ExecuteAsync(new CommandDefinition(
@@ -295,6 +305,11 @@ internal sealed partial class ProviderService(
 
     public async Task ReportQuotaAsync(ProviderKind kind, ProviderQuotaDto quota, CancellationToken ct = default)
     {
+        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        {
+            return;
+        }
+
         var previous = (await ReadRowAsync(kind, ct).ConfigureAwait(false))?.Quota_Json is { } json
             ? JsonSerializer.Deserialize<ProviderQuotaDto>(json, Json)
             : null;
@@ -497,6 +512,11 @@ internal sealed partial class ProviderService(
 
     public async Task<ResolvedProfile> ResolveAsync(ProviderKind kind, string? profileId, CancellationToken ct = default)
     {
+        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        {
+            return additional.Resolve(kind, profileId);
+        }
+
         await EnsureProfilesAsync(ct).ConfigureAwait(false);
         var status = await GetAsync(kind, ct).ConfigureAwait(false);
         if (status.ExecutablePath is null)

@@ -1,5 +1,5 @@
 # Builds the release artifacts exactly as the release workflow does (D31):
-#   dist/kanban-shift-<v>-win-x64.exe   portable single-file exe (npm launcher and WinGet download this)
+#   dist/kanban-shift-<v>-win-x64.exe   portable single-file exe (the npm launcher downloads this)
 #   dist/kanban-shift-<v>-win-x64.zip   exe + LICENSE + THIRD_PARTY_NOTICES.md + INSTALL.md
 #   dist/SHA256SUMS.txt                 checksums of both
 # Usage: pwsh tools/release/package.ps1 -Version 0.1.0 [-OutDir dist] [-SkipPublish]

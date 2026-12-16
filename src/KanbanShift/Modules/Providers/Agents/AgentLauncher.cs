@@ -6,10 +6,15 @@ using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Providers.Agents;
 
-internal sealed class AgentLauncher(ProcessLauncher launcher, ProviderService providers, SecretRedactor redactor, AppPaths paths, ILoggerFactory logs)
+internal sealed class AgentLauncher(ProcessLauncher launcher, ProviderService providers, AdditionalCli additional, SecretRedactor redactor, AppPaths paths, ILoggerFactory logs)
     : IAgentLauncher
 {
-    public AgentCapabilities CapabilitiesOf(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? ClaudeCodeAgent.Caps : CodexAgent.Caps;
+    public AgentCapabilities CapabilitiesOf(ProviderKind kind) => kind switch
+    {
+        ProviderKind.ClaudeCode => ClaudeCodeAgent.Caps,
+        ProviderKind.Codex => CodexAgent.Caps,
+        _ => additional.CapabilitiesOf(kind),
+    };
 
     public async Task<IAgentSession> StartAsync(AgentSessionSpec spec, CancellationToken ct = default)
     {
@@ -26,6 +31,11 @@ internal sealed class AgentLauncher(ProcessLauncher launcher, ProviderService pr
         if (spec.McpToken is not null)
         {
             redactor.Register(spec.McpToken);
+        }
+
+        if (spec.Profile.Kind != ProviderKind.Codex)
+        {
+            return await additional.StartAsync(spec, paths, ct).ConfigureAwait(false);
         }
 
         var home = spec.Profile.CodexHome ?? providers.EnsureCodexHome();

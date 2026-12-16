@@ -9,6 +9,7 @@ using KanbanShift.Infrastructure.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
 
 namespace KanbanShift.Tests;
 
@@ -26,7 +27,7 @@ public sealed class HostFixture : IAsyncDisposable
     /// <summary>Isolated Credential Manager prefix so tests never touch the user's real KanbanShift secrets.</summary>
     public CredentialStore Credentials { get; } = new("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
 
-    public static async Task<HostFixture> StartAsync(Action<IServiceCollection>? configure = null)
+    public static async Task<HostFixture> StartAsync(Action<IServiceCollection>? configure = null, IFileProvider? spaFiles = null)
     {
         var f = new HostFixture();
         f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) { f.OpenedUrls.Add(url); } }, Time: f.Time,
@@ -34,7 +35,7 @@ public sealed class HostFixture : IAsyncDisposable
             {
                 s.AddSingleton(f.Credentials);
                 configure?.Invoke(s);
-            }));
+            }, SpaFiles: spaFiles));
         f._dir.AppPaths.EnsureCreated();
         await KanbanShiftHost.InitializeAsync(f.App);
         await f.App.StartAsync();
@@ -268,6 +269,24 @@ public class SecurityTests
     }
 
     [Fact]
+    public async Task Auth_fallback_preserves_no_store_cache_control()
+    {
+        using var spaDir = new TempDir();
+        await File.WriteAllTextAsync(Path.Combine(spaDir.Path, "index.html"), "<!doctype html><title>KanbanShift</title>");
+        using var spaFiles = new PhysicalFileProvider(spaDir.Path);
+        await using var f = await HostFixture.StartAsync(spaFiles: spaFiles);
+        using var c = f.Client();
+
+        using var auth = await c.GetAsync("/auth");
+        Assert.Equal(HttpStatusCode.OK, auth.StatusCode);
+        Assert.Equal("no-store", auth.Headers.CacheControl?.ToString());
+
+        using var app = await c.GetAsync("/board");
+        Assert.Equal(HttpStatusCode.OK, app.StatusCode);
+        Assert.Equal("no-cache", app.Headers.CacheControl?.ToString());
+    }
+
+    [Fact]
     public async Task SignalR_requires_cookie_and_exact_origin_then_streams_events()
     {
         await using var f = await HostFixture.StartAsync();
@@ -298,11 +317,11 @@ public class SecurityTests
         await hub.StartAsync();
         await f.App.Services.GetRequiredService<EventStore>().PublishAsync(EventEnvelope.Create("TestPing", new
         {
-            hello = "đăng nhập"
+            hello = "hello — signalr"
         }));
         var batch = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var ping = batch.First(e => e.GetProperty("type").GetString() == "TestPing");
-        Assert.Equal("đăng nhập", ping.GetProperty("payload").GetProperty("hello").GetString());
+        Assert.Equal("hello — signalr", ping.GetProperty("payload").GetProperty("hello").GetString());
     }
 
     [Fact]
