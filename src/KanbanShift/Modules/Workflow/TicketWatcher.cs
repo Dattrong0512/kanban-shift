@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
@@ -26,8 +28,10 @@ internal sealed class WatchStatus
 }
 
 internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, ITickets tickets, IProjectsFacade projects, WorkflowEngine engine,
-    ISessions sessions, IWorkspaceLeases leases, TimeProvider clock, ILogger<TicketWatcher> logger) : BackgroundService
+    ISessions sessions, IWorkspaceLeases leases, TimeProvider clock, ILogger<TicketWatcher> logger) : BackgroundService, IEventHandler
 {
+    private const string ReconnectRequiredOutcome = "Reconnect required";
+
     private const string Select = """
         SELECT ticket_id AS TicketId,mode,minutes,daily_limit AS DailyLimit,next_check AS NextCheck,
           last_check AS LastCheck,outcome,pending_version AS PendingVersion,ready_at AS ReadyAt FROM ticket_watch
@@ -201,8 +205,28 @@ internal sealed class TicketWatcher(SqliteDatabase db, IIssueTracker tracker, IT
         }
     }
 
+    public bool CanHandle(string eventType) => eventType == IssueTrackingEvents.ConnectionChanged;
+
+    public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
+    {
+        if (envelope.Payload.ValueKind != JsonValueKind.Object
+            || !envelope.Payload.TryGetProperty("status", out var status)
+            || status.ValueKind != JsonValueKind.String
+            || !string.Equals(status.GetString(), "connected", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE ticket_watch SET outcome = NULL WHERE outcome = @outcome",
+            new
+            {
+                outcome = ReconnectRequiredOutcome,
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+    }
+
     private static string FailureOutcome(JiraException ex) =>
-        ex.Code == "reauth_required" ? "Reconnect required" : ex.Code;
+        ex.Code == "reauth_required" ? ReconnectRequiredOutcome : ex.Code;
 }
 
 internal sealed partial class WorkflowEngine
