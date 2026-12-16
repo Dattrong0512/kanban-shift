@@ -15,12 +15,18 @@ public sealed record AddProfileRequest(string? Name, ProfileAuthMode? AuthMode, 
 
 public sealed record UpdateProfileRequest(string? DefaultModel, bool? IsDefault);
 
+internal sealed class ProviderOptions
+{
+    public string? CodexHomeOverride { get; init; }
+}
+
 public sealed class ProvidersModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<ProvidersFacade>();
         services.AddSingleton<AdditionalCli>();
+        services.TryAddSingleton(new ProviderOptions());
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
