@@ -520,6 +520,89 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('button', { name: /Continue|Send|Ask/ })).toBeDisabled()
   })
 
+  it('defaults to an older active resumed session and keeps live controls enabled even when selected manually (R2-12)', async () => {
+    const newerCompletedReview = session({ id: 's2-review', status: 'completed', mode: 'review', createdAt: 200 })
+    const olderResumedImplement = session({
+      id: 's1-impl',
+      status: 'running',
+      mode: 'write',
+      approvalMode: 'autoEdits',
+      createdAt: 100,
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([newerCompletedReview, olderResumedImplement]))
+        }
+
+        if (url === '/api/sessions/s1-impl') {
+          return Promise.resolve(
+            json(
+              detail({
+                session: olderResumedImplement,
+                messages: [{ id: 'm-impl', seq: 1, seqLast: 1, role: 'user', content: 'Resumed implement run', status: 'complete', createdAt: 100, completedAt: 100 }],
+              }),
+            ),
+          )
+        }
+
+        if (url === '/api/sessions/s2-review') {
+          return Promise.resolve(
+            json(
+              detail({
+                session: newerCompletedReview,
+                messages: [{ id: 'm-review', seq: 1, seqLast: 1, role: 'user', content: 'Completed review run', status: 'complete', createdAt: 200, completedAt: 200 }],
+              }),
+            ),
+          )
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    // Defaults to the active resumed session, not the newer completed review.
+    expect(await screen.findByText('Resumed implement run')).toBeInTheDocument()
+    expect(screen.getByText('Working')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Interrupt/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /End session/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Approval level' })).toBeEnabled()
+    expect(screen.queryByText(/Viewing an earlier session/)).not.toBeInTheDocument()
+
+    const input = screen.getByLabelText('Message to the agent')
+    fireEvent.change(input, { target: { value: 'Follow-up tweak' } })
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeEnabled()
+
+    // Manually selecting the active resumed session from history keeps controls live.
+    fireEvent.click(screen.getByRole('button', { name: 'Session options' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /#1 · Workflow step/ }))
+    expect(await screen.findByText('Resumed implement run')).toBeInTheDocument()
+    expect(screen.queryByText(/Viewing an earlier session/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Interrupt/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Approval level' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeEnabled()
+
+    // Selecting the completed review session enters read-only view until returning to Latest session.
+    fireEvent.click(screen.getByRole('button', { name: 'Session options' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /#2 · Review/ }))
+    expect(await screen.findByText('Completed review run')).toBeInTheDocument()
+    expect(screen.getAllByText(/Viewing an earlier session/).length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Approval level' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Latest session' }))
+    expect(await screen.findByText('Resumed implement run')).toBeInTheDocument()
+    expect(screen.queryByText(/Viewing an earlier session/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Queue/ })).toBeEnabled()
+  })
+
   it('starts a fresh Ask session instead of resuming an ended review or write workflow session (D8)', async () => {
     for (const endedMode of ['review', 'write'] as const) {
       const posts: { url: string; body: unknown }[] = []

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiErrorMessage } from '../../lib/api'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import { getSession, listTicketSessions, replaySession, type Session, type SessionEvent } from '../../lib/sessions'
+import { getSession, isActive, listTicketSessions, replaySession, type Session, type SessionEvent } from '../../lib/sessions'
 import { applyEvent, fromDetail, type ChatState } from './chatState'
 
 export interface TicketSession {
@@ -14,8 +14,13 @@ export interface TicketSession {
   reload: () => Promise<void>
 }
 
+/** Active session first (even when an older session was resumed), falling back to the newest session. */
+export function selectDefaultSession(list: readonly Session[]): Session | undefined {
+  return list.find((s) => isActive(s.status)) ?? list[0]
+}
+
 /**
- * The ticket's latest agent session: REST snapshot + live `SessionEvent`s from the ticket group, applied in seq order.
+ * The ticket's active or latest agent session: REST snapshot + live `SessionEvent`s from the ticket group, applied in seq order.
  * A seq gap (or a reconnect) replays `afterSeq`; when the server's buffer no longer covers it, the snapshot is reloaded.
  * `pinnedSessionId` shows that session instead of following the latest one.
  */
@@ -46,7 +51,7 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
           setSessions(list)
         }
 
-        const target = (pinnedSessionId ? list.find((s) => s.id === pinnedSessionId) : undefined) ?? list[0]
+        const target = (pinnedSessionId ? list.find((s) => s.id === pinnedSessionId) : undefined) ?? selectDefaultSession(list)
         return target ? getSession(target.id) : null
       })
       .then((detail) => {
@@ -151,8 +156,8 @@ export function useTicketSession(ticketId: string, rt: Realtime | null, pinnedSe
         }
 
         if (envelope.type === 'SessionChanged') {
-          // A different (new) session on this ticket: switch to it.
-          if (!next || envelope.sessionId !== next.detail.session.id) {
+          // A different session or a resumed inactive session on this ticket: reload to follow it.
+          if (!next || envelope.sessionId !== next.detail.session.id || !isActive(next.detail.session.status)) {
             void reload()
           }
 

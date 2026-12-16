@@ -63,7 +63,7 @@ import { columnLabel, getWorkflow, workflowAction, type Workflow } from '../../l
 import { ApprovalMenu } from './ApprovalMenu'
 import { CalmError } from './CalmError'
 import { ChatTimeline } from './ChatTimeline'
-import { useTicketSession } from './useTicketSession'
+import { selectDefaultSession, useTicketSession } from './useTicketSession'
 
 const STATUS: Record<SessionStatus, { icon: LucideIcon; label: string; tone: ChipTone; spin?: boolean }> = {
   queued: { icon: Clock, label: 'Queued', tone: 'neutral' },
@@ -303,9 +303,10 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const rework = mode !== 'ask'
 
   const session = chat?.detail.session ?? null
-  // Viewing an earlier session is read-only: messages always go to the ticket's latest session.
-  const viewingOld = viewSessionId !== null && sessions.length > 0 && sessions[0]!.id !== viewSessionId
+  const defaultSession = selectDefaultSession(sessions)
   const active = session !== null && isActive(session.status)
+  // Viewing a non-active earlier session is read-only: messages go to the active or latest session.
+  const viewingOld = viewSessionId !== null && !active && defaultSession !== undefined && defaultSession.id !== viewSessionId
   const running = session !== null && isTurnRunning(session.status)
 
   const sessionId = session?.id ?? null
