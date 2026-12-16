@@ -581,7 +581,7 @@ internal sealed partial class SessionManager
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
             queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
-                $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND status_code IS NOT @code LIMIT 50", new
+                $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND status_code IS NOT @code ORDER BY queued_at, id", new
                 {
                     code,
                 })).ConfigureAwait(false)];

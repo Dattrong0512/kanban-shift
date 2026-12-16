@@ -29,44 +29,66 @@ internal sealed partial class SessionManager
                     return;
                 }
 
-                List<SessionRow> queued;
-                await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
-                {
-                    queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
-                        $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' ORDER BY queued_at, id LIMIT 50")).ConfigureAwait(false)];
-                }
-
-                if (queued.Count == 0)
-                {
-                    return;
-                }
-
-                // FIFO, except that a session whose subscription provider is already at its limit waits without blocking the others.
+                // FIFO, scanning across ordered keyset pages so blocked sessions on earlier pages never starve eligible ones behind them.
+                var pageSize = Math.Max(1, options.QueueScanPageSize);
+                long? lastQueuedAt = null;
+                string? lastId = null;
                 var statuses = await providers.ListAsync().ConfigureAwait(false);
                 SessionRow? next = null;
                 var subscription = false;
-                foreach (var candidate in queued)
+                while (next is null)
                 {
-                    var kind = KindOf(candidate.Provider_Kind);
-                    var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
-                    if (isSubscription && _live.Values.Count(l => !l.Finished && l.Kind == kind && l.Subscription) >= options.MaxPerSubscriptionProvider)
+                    List<SessionRow> page;
+                    await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
                     {
-                        await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
-                        continue;
+                        var sql = lastId is null
+                            ? $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' ORDER BY queued_at, id LIMIT @limit"
+                            : $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND (queued_at > @lastQueuedAt OR (queued_at = @lastQueuedAt AND id > @lastId)) ORDER BY queued_at, id LIMIT @limit";
+                        page = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(sql, new
+                        {
+                            lastQueuedAt,
+                            lastId,
+                            limit = pageSize,
+                        })).ConfigureAwait(false)];
                     }
 
-                    // D17: a session that may write needs its workspace's writer lease; while another writer
-                    // (session or verification run) holds it, this one waits without blocking the others.
-                    if (candidate.Mode == "write"
-                        && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
+                    if (page.Count == 0)
                     {
-                        await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy).ConfigureAwait(false);
-                        continue;
+                        break;
                     }
 
-                    next = candidate;
-                    subscription = isSubscription;
-                    break;
+                    foreach (var candidate in page)
+                    {
+                        var kind = KindOf(candidate.Provider_Kind);
+                        var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
+                        if (isSubscription && _live.Values.Count(l => !l.Finished && l.Kind == kind && l.Subscription) >= options.MaxPerSubscriptionProvider)
+                        {
+                            await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        // D17: a session that may write needs its workspace's writer lease; while another writer
+                        // (session or verification run) holds it, this one waits without blocking the others.
+                        if (candidate.Mode == "write"
+                            && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
+                        {
+                            await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        next = candidate;
+                        subscription = isSubscription;
+                        break;
+                    }
+
+                    if (next is not null || page.Count < pageSize)
+                    {
+                        break;
+                    }
+
+                    var tail = page[^1];
+                    lastQueuedAt = tail.Queued_At;
+                    lastId = tail.Id;
                 }
 
                 if (next is null)

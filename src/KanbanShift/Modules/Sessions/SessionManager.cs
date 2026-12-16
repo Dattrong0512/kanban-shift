@@ -35,6 +35,9 @@ public sealed class SessionOptions
 
     /// <summary>Subscription policy §3: running sessions per provider on a Subscription profile (API key profiles only use <see cref="MaxConcurrent"/>).</summary>
     public int MaxPerSubscriptionProvider { get; set; } = 1;
+
+    /// <summary>Number of queued rows inspected per keyset page while searching for an eligible session.</summary>
+    internal int QueueScanPageSize { get; set; } = 50;
 }
 
 /// <summary>

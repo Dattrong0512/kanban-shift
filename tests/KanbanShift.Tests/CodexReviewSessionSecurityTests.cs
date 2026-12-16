@@ -723,4 +723,67 @@ public sealed class CodexReviewSessionSecurityTests
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{askId}/stop");
     }
+
+    // ================================================================ F-14
+
+    [Fact]
+    public async Task F14_queue_scan_paginates_past_blocked_sessions_beyond_first_page()
+    {
+        await using var env = await SessionsTests.SetupAsync(
+            options: new SessionOptions
+            {
+                MaxConcurrent = 3,
+                MaxPerSubscriptionProvider = 1,
+                QueueScanPageSize = 2,
+            },
+            tickets: 4);
+
+        // Occupy Claude Code's single subscription slot.
+        var holder = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "[slow] Holding Claude slot",
+        })).GetProperty("id").GetString()!;
+        await WaitSessionAsync(env, holder, d => SessionStatusOf(d) == "running" && SessionEvents(d, "started").Any(), "holder running");
+
+        // Fill the entire first scan page (QueueScanPageSize = 2) with blocked Claude subscription sessions.
+        var blocked1 = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "Blocked Claude 1",
+        })).GetProperty("id").GetString()!;
+        var blocked2 = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[2]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "Blocked Claude 2",
+        })).GetProperty("id").GetString()!;
+
+        // Enqueue an eligible Codex session behind page 1: PumpQueueAsync must paginate past blocked1/blocked2 and start it immediately.
+        var eligible = (await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[3]}/sessions", new
+        {
+            provider = "codex",
+            mode = "ask",
+            text = "Eligible Codex past page 1",
+        })).GetProperty("id").GetString()!;
+
+        var eligibleDetail = await WaitSessionAsync(env, eligible,
+            d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(),
+            "eligible Codex session beyond page 1 started and completed");
+        Assert.Equal("idle", SessionStatusOf(eligibleDetail));
+
+        var b1 = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{blocked1}");
+        var b2 = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{blocked2}");
+        Assert.Equal("queued", SessionStatusOf(b1));
+        Assert.Equal("queued", SessionStatusOf(b2));
+        Assert.Equal(SessionQueueCodes.SubscriptionLimit, b1.GetProperty("session").GetProperty("statusCode").GetString());
+        Assert.Equal(SessionQueueCodes.SubscriptionLimit, b2.GetProperty("session").GetProperty("statusCode").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{blocked1}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{blocked2}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{eligible}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{holder}/stop");
+    }
 }
