@@ -303,6 +303,16 @@ internal sealed class GeminiCliAgent : IAgentSession
     public Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default) =>
         throw new NotSupportedException(AgentCapabilities.NoHostApproval);
 
+    public Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default)
+    {
+        if (mode != ApprovalMode.ReadOnly)
+        {
+            throw new AgentStartException("unsupported_approval_mode", "Gemini CLI only supports Read only mode.");
+        }
+
+        return Task.CompletedTask;
+    }
+
     private async Task ReadTurnAsync(TurnProcess turnProcess)
     {
         var process = turnProcess.Managed;

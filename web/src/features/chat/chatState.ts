@@ -1,3 +1,4 @@
+import type { ApprovalMode } from '../../lib/approvals'
 import type { SessionDetail, SessionEvent, SessionMessage, SessionStatus } from '../../lib/sessions'
 
 /** Chat state of one session: the REST snapshot plus every streamed event applied in `seq` order (D18). */
@@ -93,6 +94,13 @@ export function applyEvent(state: ChatState, e: SessionEvent): ChatState | 'gap'
         statusCode: typeof data.code === 'string' ? data.code : null,
         statusDetail: typeof data.detail === 'string' ? data.detail : null,
         queuePosition: null,
+      }
+      break
+    case 'approvalModeChanged':
+      session = {
+        ...session,
+        approvalMode: typeof data.approvalMode === 'string' ? (data.approvalMode as ApprovalMode) : session.approvalMode,
+        pendingApprovalMode: typeof data.pendingApprovalMode === 'string' ? (data.pendingApprovalMode as ApprovalMode) : null,
       }
       break
     default:

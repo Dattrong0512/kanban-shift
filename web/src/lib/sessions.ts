@@ -1,4 +1,5 @@
 import { api } from './api'
+import type { ApprovalMode } from './approvals'
 import type { ProviderKind } from './providers'
 
 export type SessionStatus =
@@ -34,6 +35,8 @@ export interface Session {
   startedAt: number | null
   endedAt: number | null
   queuePosition: number | null
+  approvalMode?: ApprovalMode
+  pendingApprovalMode?: ApprovalMode | null
 }
 
 export interface SessionMessage {
@@ -74,16 +77,32 @@ export const isActive = (s: SessionStatus) => ACTIVE_STATUSES.includes(s)
 
 export const listTicketSessions = (ticketId: string) => api<Session[]>(`/api/tickets/${encodeURIComponent(ticketId)}/sessions`)
 
-export const startTicketSession = (ticketId: string, body: { provider: ProviderKind; mode: AgentMode; text: string; model?: string }) =>
-  api<Session>(`/api/tickets/${encodeURIComponent(ticketId)}/sessions`, { method: 'POST', body })
+export const startTicketSession = (
+  ticketId: string,
+  body: { provider: ProviderKind; mode: AgentMode; text: string; model?: string; approvalMode?: ApprovalMode; confirmFullAccess?: boolean },
+) => api<Session>(`/api/tickets/${encodeURIComponent(ticketId)}/sessions`, { method: 'POST', body })
 
 export const getSession = (id: string) => api<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`)
 
 export const replaySession = (id: string, afterSeq: number) =>
   api<SessionReplay>(`/api/sessions/${encodeURIComponent(id)}/events?afterSeq=${afterSeq}`)
 
-export const sendSessionMessage = (id: string, text: string, delivery: MessageDelivery) =>
-  api<Session>(`/api/sessions/${encodeURIComponent(id)}/messages`, { method: 'POST', body: { text, delivery } })
+export const sendSessionMessage = (
+  id: string,
+  text: string,
+  delivery: MessageDelivery,
+  options?: { approvalMode?: ApprovalMode; confirmFullAccess?: boolean },
+) =>
+  api<Session>(`/api/sessions/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    body: options?.approvalMode ? { text, delivery, approvalMode: options.approvalMode, confirmFullAccess: options.confirmFullAccess } : { text, delivery },
+  })
+
+export const setSessionApprovalMode = (id: string, approvalMode: ApprovalMode, confirmFullAccess = false) =>
+  api<Session>(`/api/sessions/${encodeURIComponent(id)}/approval-mode`, {
+    method: 'PATCH',
+    body: { approvalMode, confirmFullAccess },
+  })
 
 export const interruptSession = (id: string) => api<void>(`/api/sessions/${encodeURIComponent(id)}/interrupt`, { method: 'POST' })
 

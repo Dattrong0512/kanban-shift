@@ -33,6 +33,9 @@ internal static class FakeCodex
         private readonly Queue<JsonObject> _pending = new();
         private string? _threadId;
         private string? _developerInstructions;
+        private string _approvalPolicy = "untrusted";
+        private string _approvalsReviewer = "user";
+        private string _sandbox = "read-only";
         private int _serverRequest;
 
         public async Task RunAsync()
@@ -99,11 +102,20 @@ internal static class FakeCodex
                 case "thread/resume":
                     _threadId = p?["threadId"]?.GetValue<string>() ?? Guid.NewGuid().ToString();
                     _developerInstructions = p?["developerInstructions"]?.GetValue<string>();
+                    _approvalPolicy = p?["approvalPolicy"]?.GetValue<string>() ?? _approvalPolicy;
+                    _approvalsReviewer = p?["approvalsReviewer"]?.GetValue<string>() ?? "";
+                    _sandbox = p?["sandbox"]?.GetValue<string>() ?? _sandbox;
+                    FakeIo.LogEvent("codex-" + method, new JsonObject
+                    {
+                        ["approvalPolicy"] = _approvalPolicy,
+                        ["approvalsReviewer"] = _approvalsReviewer,
+                        ["sandbox"] = _sandbox,
+                    });
                     Reply(id, new JsonObject
                     {
                         ["thread"] = new JsonObject { ["id"] = _threadId },
                         ["model"] = p?["model"]?.GetValue<string>(),
-                        ["sandbox"] = new JsonObject { ["type"] = p?["sandbox"]?.GetValue<string>() },
+                        ["sandbox"] = new JsonObject { ["type"] = _sandbox },
                     });
                     break;
                 case "turn/start":
@@ -117,6 +129,22 @@ internal static class FakeCodex
 
         private async Task TurnAsync(JsonNode id, JsonObject? p)
         {
+            if (p?["approvalPolicy"]?.GetValue<string>() is { Length: > 0 } turnPolicy)
+            {
+                _approvalPolicy = turnPolicy;
+            }
+
+            if (p?["approvalsReviewer"]?.GetValue<string>() is { Length: > 0 } turnReviewer)
+            {
+                _approvalsReviewer = turnReviewer;
+            }
+
+            FakeIo.LogEvent("codex-turn/start", new JsonObject
+            {
+                ["approvalPolicy"] = _approvalPolicy,
+                ["approvalsReviewer"] = _approvalsReviewer,
+                ["sandboxPolicy"] = p?["sandboxPolicy"]?["type"]?.GetValue<string>(),
+            });
             var prompt = string.Join("\n", (p?["input"] as JsonArray ?? []).OfType<JsonObject>().Select(i => i["text"]?.GetValue<string>() ?? ""));
             var scenario = FakeIo.Scenario((_developerInstructions ?? "") + "\n" + prompt);
             var turnId = Guid.NewGuid().ToString();
@@ -162,55 +190,129 @@ internal static class FakeCodex
             }
 
             var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
+            if (prompt.Contains("[mode-check]", StringComparison.Ordinal))
+            {
+                reply = $"policy={_approvalPolicy};reviewer={_approvalsReviewer};sandbox={_sandbox}";
+            }
+
             if (FakeIo.Directive(prompt, "file-approval") is { } filePath)
             {
-                var decision = await AskFileApprovalAsync(turnId, filePath).ConfigureAwait(false);
-                if (decision is null)
+                if (_approvalPolicy == "never" && _sandbox == "workspace-write")
                 {
-                    Completed(turnId, "interrupted", "");
-                    return;
+                    WriteInsideWorkspace(filePath);
+                    reply = "wrote " + filePath;
                 }
+                else
+                {
+                    var decision = await AskFileApprovalAsync(turnId, filePath).ConfigureAwait(false);
+                    if (decision is null)
+                    {
+                        Completed(turnId, "interrupted", "");
+                        return;
+                    }
 
-                var accepted = decision is "accept" or "acceptForSession";
-                reply = accepted ? "wrote " + filePath : "denied " + filePath;
+                    var accepted = decision is "accept" or "acceptForSession";
+                    if (accepted)
+                    {
+                        WriteInsideWorkspace(filePath);
+                    }
+
+                    reply = accepted ? "wrote " + filePath : "denied " + filePath;
+                }
             }
 
             if (FakeIo.Directive(prompt, "approval") is { } command)
             {
-                var decision = await AskApprovalAsync(turnId, command).ConfigureAwait(false);
-                if (decision is null)
+                if (_approvalPolicy == "never" && _sandbox == "workspace-write")
                 {
-                    Completed(turnId, "interrupted", "");
-                    return;
-                }
-
-                var accepted = decision is "accept" or "acceptForSession";
-                if (accepted)
-                {
-                    var itemId = "exec-" + Guid.NewGuid().ToString("N")[..8];
-                    Notify("item/started", new JsonObject
+                    if (IsForbiddenByCodexRules(command))
                     {
-                        ["threadId"] = _threadId,
-                        ["turnId"] = turnId,
-                        ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = itemId, ["command"] = command, ["status"] = "inProgress" },
-                    });
-                    Notify("item/completed", new JsonObject
-                    {
-                        ["threadId"] = _threadId,
-                        ["turnId"] = turnId,
-                        ["item"] = new JsonObject
+                        var itemId = "exec-" + Guid.NewGuid().ToString("N")[..8];
+                        Notify("item/started", new JsonObject
                         {
-                            ["type"] = "commandExecution",
-                            ["id"] = itemId,
-                            ["command"] = command,
-                            ["status"] = "completed",
-                            ["aggregatedOutput"] = "ok",
-                            ["exitCode"] = 0,
-                        },
-                    });
+                            ["threadId"] = _threadId,
+                            ["turnId"] = turnId,
+                            ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = itemId, ["command"] = command, ["status"] = "inProgress" },
+                        });
+                        Notify("item/completed", new JsonObject
+                        {
+                            ["threadId"] = _threadId,
+                            ["turnId"] = turnId,
+                            ["item"] = new JsonObject
+                            {
+                                ["type"] = "commandExecution",
+                                ["id"] = itemId,
+                                ["command"] = command,
+                                ["status"] = "failed",
+                                ["aggregatedOutput"] = "Command forbidden by execpolicy.",
+                                ["exitCode"] = 1,
+                            },
+                        });
+                        reply = "cli-denied " + command;
+                    }
+                    else
+                    {
+                        var itemId = "exec-" + Guid.NewGuid().ToString("N")[..8];
+                        Notify("item/started", new JsonObject
+                        {
+                            ["threadId"] = _threadId,
+                            ["turnId"] = turnId,
+                            ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = itemId, ["command"] = command, ["status"] = "inProgress" },
+                        });
+                        Notify("item/completed", new JsonObject
+                        {
+                            ["threadId"] = _threadId,
+                            ["turnId"] = turnId,
+                            ["item"] = new JsonObject
+                            {
+                                ["type"] = "commandExecution",
+                                ["id"] = itemId,
+                                ["command"] = command,
+                                ["status"] = "completed",
+                                ["aggregatedOutput"] = "ok",
+                                ["exitCode"] = 0,
+                            },
+                        });
+                        reply = "ran " + command;
+                    }
                 }
+                else
+                {
+                    var decision = await AskApprovalAsync(turnId, command).ConfigureAwait(false);
+                    if (decision is null)
+                    {
+                        Completed(turnId, "interrupted", "");
+                        return;
+                    }
 
-                reply = accepted ? "ran " + command : "denied " + command;
+                    var accepted = decision is "accept" or "acceptForSession";
+                    if (accepted)
+                    {
+                        var itemId = "exec-" + Guid.NewGuid().ToString("N")[..8];
+                        Notify("item/started", new JsonObject
+                        {
+                            ["threadId"] = _threadId,
+                            ["turnId"] = turnId,
+                            ["item"] = new JsonObject { ["type"] = "commandExecution", ["id"] = itemId, ["command"] = command, ["status"] = "inProgress" },
+                        });
+                        Notify("item/completed", new JsonObject
+                        {
+                            ["threadId"] = _threadId,
+                            ["turnId"] = turnId,
+                            ["item"] = new JsonObject
+                            {
+                                ["type"] = "commandExecution",
+                                ["id"] = itemId,
+                                ["command"] = command,
+                                ["status"] = "completed",
+                                ["aggregatedOutput"] = "ok",
+                                ["exitCode"] = 0,
+                            },
+                        });
+                    }
+
+                    reply = accepted ? "ran " + command : "denied " + command;
+                }
             }
 
             FakeIo.WriteFiles(scenario);
@@ -399,6 +501,69 @@ internal static class FakeCodex
                 ["threadId"] = _threadId,
                 ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = status, ["error"] = null },
             });
+        }
+
+        private static void WriteInsideWorkspace(string filePath)
+        {
+            var full = Path.GetFullPath(Path.IsPathRooted(filePath) ? filePath : Path.Combine(Environment.CurrentDirectory, filePath));
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.CurrentDirectory));
+            if (full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllText(full, "edited\n");
+            }
+        }
+
+        private static bool IsForbiddenByCodexRules(string command)
+        {
+            var codexHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+            if (string.IsNullOrWhiteSpace(codexHome))
+            {
+                return false;
+            }
+
+            var rulesPath = Path.Combine(codexHome, "rules", "kanbanshift.rules");
+            if (!File.Exists(rulesPath))
+            {
+                return false;
+            }
+
+            var rules = File.ReadAllText(rulesPath);
+            if (!rules.Contains("decision = \"forbidden\"", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var normalized = command.Trim();
+            string[] forbiddenPrefixes =
+            [
+                "git push",
+                "git commit",
+                "git reset --hard",
+                "git clean",
+                "git switch",
+                "git checkout",
+                "git branch -d",
+                "git branch -D",
+                "git branch --delete",
+                "git branch -m",
+                "git branch -M",
+                "git branch --move",
+                "git branch -f",
+                "git branch --force",
+                "git worktree remove",
+                "git worktree prune",
+                "git worktree move",
+                "git update-ref",
+                "git filter-branch",
+                "git filter-repo",
+                "git credential",
+                "cmdkey",
+                "vaultcmd",
+            ];
+            return forbiddenPrefixes.Any(prefix =>
+                normalized.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                || normalized.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase));
         }
 
         private static void Reply(JsonNode id, JsonObject result) => FakeIo.Send(new JsonObject { ["id"] = id, ["result"] = result });

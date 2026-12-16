@@ -189,4 +189,122 @@ describe('ProvidersSettings', () => {
     expect(bodies[0]).toEqual({ name: 'Work', authMode: 'apiKey', apiKey: 'sk-test' })
     expect(within(card).queryByText('sk-test')).not.toBeInTheDocument()
   })
+
+  it('renders per-project default approval selectors with only supported levels and confirms Full access once per project', async () => {
+    const puts: Array<{ url: string; body: unknown }> = []
+    let confirmed = false
+    let claudeMode = 'ask'
+    let codexMode = 'ask'
+
+    const geminiReady = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      installed: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+      supportedApprovalModes: ['readOnly'],
+    }
+
+    const payload = () => ({
+      projectId: 'proj-1',
+      fullAccessConfirmed: confirmed,
+      fullAccessConfirmedAt: confirmed ? 1234 : null,
+      providers: [
+        { provider: 'claudeCode', approvalMode: claudeMode, supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: 1234 },
+        { provider: 'codex', approvalMode: codexMode, supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+        { provider: 'geminiCli', approvalMode: 'readOnly', supportedModes: ['readOnly'], updatedAt: null },
+      ],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude, codex]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiReady]))
+        }
+
+        if (url === '/api/projects/proj-1/approval-modes') {
+          return Promise.resolve(json(payload()))
+        }
+
+        if (url.startsWith('/api/projects/proj-1/approval-modes/') && init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { approvalMode: string; confirmFullAccess?: boolean }
+          puts.push({ url, body })
+
+          if (url.endsWith('/claudeCode')) {
+            claudeMode = body.approvalMode
+          } else if (url.endsWith('/codex')) {
+            codexMode = body.approvalMode
+          }
+
+          if (body.confirmFullAccess) {
+            confirmed = true
+          }
+
+          return Promise.resolve(json(payload()))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    render(<ProvidersSettings projectId="proj-1" projectName="DemoRepo" />)
+
+    const claudeSelect = await screen.findByRole('combobox', { name: 'Default approval level for Claude Code' })
+    expect(within(claudeSelect).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Ask every time',
+      'Auto-approve edits',
+      'Full access',
+    ])
+
+    const geminiSelect = await screen.findByRole('combobox', { name: 'Default approval level for Gemini CLI' })
+    expect(within(geminiSelect).getAllByRole('option').map((o) => o.textContent)).toEqual(['Read only'])
+    expect(geminiSelect).toBeDisabled()
+
+    // First time choosing Full access on DemoRepo shows confirmation dialog.
+    fireEvent.change(claudeSelect, { target: { value: 'fullAccess' } })
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Enable Full access for DemoRepo?')
+    fireEvent.click(screen.getByRole('button', { name: 'Enable Full access' }))
+
+    await waitFor(() =>
+      expect(puts).toContainEqual({
+        url: '/api/projects/proj-1/approval-modes/claudeCode',
+        body: { approvalMode: 'fullAccess', confirmFullAccess: true },
+      }),
+    )
+    await waitFor(() => expect(claudeSelect).toHaveValue('fullAccess'))
+
+    // Choosing Full access for Codex on the same confirmed project skips the confirmation dialog.
+    const codexSelect = screen.getByRole('combobox', { name: 'Default approval level for Codex' })
+    fireEvent.change(codexSelect, { target: { value: 'fullAccess' } })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(puts).toContainEqual({
+        url: '/api/projects/proj-1/approval-modes/codex',
+        body: { approvalMode: 'fullAccess', confirmFullAccess: false },
+      }),
+    )
+  })
 })

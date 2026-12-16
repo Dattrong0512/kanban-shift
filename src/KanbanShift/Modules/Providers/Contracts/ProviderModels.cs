@@ -37,7 +37,8 @@ public sealed record ProviderStatusDto(
     string InstallHint,
     string? SandboxStatus,
     long? DetectedAt,
-    ProviderQuotaDto? Quota = null);
+    ProviderQuotaDto? Quota = null,
+    IReadOnlyList<ApprovalMode>? SupportedApprovalModes = null);
 
 /// <summary>One usage window of a subscription (e.g. 5h, 7d); <see cref="ResetsAt"/> in Unix ms.</summary>
 public sealed record QuotaWindowDto(string Name, double UsedPercent, long? ResetsAt, bool Limited);

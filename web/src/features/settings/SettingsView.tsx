@@ -208,7 +208,7 @@ export function SettingsView({
                   </div>
                 </CardHeader>
                 <div className="p-4">
-                  <ProvidersSettings realtime={realtime} embedded />
+                  <ProvidersSettings realtime={realtime} embedded projectId={currentProject?.id ?? null} projectName={currentProject?.name ?? null} />
                 </div>
               </Card>
             )}

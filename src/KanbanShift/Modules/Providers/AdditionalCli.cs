@@ -36,7 +36,8 @@ internal sealed record CliReadiness(
     string? WriteBlockedReason,
     CliCapabilitiesDto Capabilities,
     string? ExecutablePath = null,
-    bool PathOverridden = false);
+    bool PathOverridden = false,
+    ApprovalMode[]? SupportedApprovalModes = null);
 
 /// <summary>
 /// Capability-based registry and launcher for Gemini CLI (M11).
@@ -122,7 +123,8 @@ internal sealed partial class AdditionalCli(
             writeBlockedReason,
             capabilities,
             executablePath,
-            pathOverridden);
+            pathOverridden,
+            [ApprovalMode.ReadOnly]);
     }
 
     public static bool TryParseKind(string value, out ProviderKind kind)

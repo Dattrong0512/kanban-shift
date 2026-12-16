@@ -634,6 +634,236 @@ describe('ChatPanel', () => {
     expect(await screen.findByText(/Usage limit reached/)).toBeInTheDocument()
   })
 
+  it('shows active approval level as icon + text in chat header and updates on approvalModeChanged events', async () => {
+    const writeSession = session({ id: 's-write', mode: 'write', status: 'running', approvalMode: 'autoEdits' })
+    const initial = detail({ session: writeSession })
+    const updated = apply(fromDetail(initial), ev(2, 'approvalModeChanged', { approvalMode: 'autoEdits', pendingApprovalMode: 'fullAccess', pending: true }))
+    expect(updated.detail.session.approvalMode).toBe('autoEdits')
+    expect(updated.detail.session.pendingApprovalMode).toBe('fullAccess')
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([writeSession]))
+        }
+
+        if (url === '/api/sessions/s-write') {
+          return Promise.resolve(json(initial))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" realtime={null} />)
+    const header = (await screen.findByText('Working')).closest('header')!
+    expect(header).toHaveTextContent('Auto-approve edits')
+    expect(header.querySelector('svg')).not.toBeNull()
+  })
+
+  it('renders only provider-supported approval levels, updates on provider switch, supports keyboard navigation, and confirms Full access once per project', async () => {
+    const requests: Array<{ method: string; url: string; body: unknown }> = []
+    let fullAccessConfirmed = false
+    let claudeDefault = 'ask'
+
+    const geminiReady: AdditionalCliReadiness = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      installed: true,
+      version: '0.73.0',
+      verifiedVersion: '0.73.0',
+      versionVerified: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask'],
+      blockedReason: null,
+      writeBlockedReason: 'The CLI cannot request host approval before executing tools.',
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: false,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+      supportedApprovalModes: ['readOnly'],
+    }
+
+    const approvalPayload = () => ({
+      projectId: 'p1',
+      fullAccessConfirmed,
+      fullAccessConfirmedAt: fullAccessConfirmed ? 1000 : null,
+      providers: [
+        { provider: 'claudeCode', approvalMode: claudeDefault, supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: 1000 },
+        { provider: 'codex', approvalMode: 'ask', supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+        { provider: 'geminiCli', approvalMode: 'readOnly', supportedModes: ['readOnly'], updatedAt: null },
+      ],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        const body = init?.body ? JSON.parse(String(init.body)) : null
+        requests.push({ method, url, body })
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiReady]))
+        }
+
+        if (url === '/api/projects/p1/approval-modes') {
+          return Promise.resolve(json(approvalPayload()))
+        }
+
+        if (url === '/api/projects/p1/approval-modes/claudeCode' && method === 'PUT') {
+          const next = body as { approvalMode: string; confirmFullAccess?: boolean }
+          claudeDefault = next.approvalMode
+
+          if (next.confirmFullAccess) {
+            fullAccessConfirmed = true
+          }
+
+          return Promise.resolve(json(approvalPayload()))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const agentSelect = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agentSelect).toHaveValue('claudeCode'))
+
+    // Keyboard open with Enter and Arrow navigation + Escape close.
+    const approvalButton = screen.getByRole('button', { name: 'Approval level' })
+    expect(approvalButton).toHaveTextContent('Ask every time')
+    fireEvent.keyDown(approvalButton, { key: 'Enter' })
+
+    const menu = await screen.findByRole('menu', { name: 'Approval level options' })
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+    expect(items.map((el) => el.textContent)).toEqual([
+      expect.stringContaining('Ask every time'),
+      expect.stringContaining('Auto-approve edits'),
+      expect.stringContaining('Full access'),
+    ])
+    items[0]!.focus()
+    fireEvent.keyDown(menu, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[1])
+    fireEvent.keyDown(menu, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[2])
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: 'Approval level options' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(approvalButton)
+
+    // Selecting Full access for the first time on this project opens the risk confirmation dialog.
+    fireEvent.keyDown(approvalButton, { key: ' ' })
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Full access/ }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent(/git commit/)
+    expect(dialog).toHaveTextContent(/git push/)
+
+    // Cancelling does not persist Full access.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(requests.some((r) => r.method === 'PUT')).toBe(false)
+
+    // Confirming persists Full access with confirmFullAccess: true.
+    fireEvent.click(approvalButton)
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Full access/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable Full access' }))
+
+    await waitFor(() =>
+      expect(requests).toContainEqual({
+        method: 'PUT',
+        url: '/api/projects/p1/approval-modes/claudeCode',
+        body: { approvalMode: 'fullAccess', confirmFullAccess: true },
+      }),
+    )
+    await waitFor(() => expect(approvalButton).toHaveTextContent('Full access'))
+
+    // Switching to Auto-approve edits and back to Full access on the SAME project does NOT re-open the confirmation dialog.
+    fireEvent.click(approvalButton)
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Auto-approve edits/ }))
+    await waitFor(() => expect(approvalButton).toHaveTextContent('Auto-approve edits'))
+
+    fireEvent.click(approvalButton)
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Full access/ }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(approvalButton).toHaveTextContent('Full access'))
+
+    // Switching provider to Gemini CLI updates the approval menu to show ONLY Read only.
+    fireEvent.change(agentSelect, { target: { value: 'geminiCli' } })
+    await waitFor(() => expect(approvalButton).toHaveTextContent('Read only'))
+    fireEvent.click(approvalButton)
+    const geminiMenu = await screen.findByRole('menu', { name: 'Approval level options' })
+    const geminiItems = Array.from(geminiMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+    expect(geminiItems).toHaveLength(1)
+    expect(geminiItems[0]).toHaveTextContent('Read only')
+  })
+
+  it('patches an active write session approval level without restarting the running turn', async () => {
+    const patches: Array<{ url: string; body: unknown }> = []
+    let currentSession = session({ id: 's-live', mode: 'write', status: 'running', approvalMode: 'ask', pendingApprovalMode: null })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') {
+          const body = JSON.parse(String(init.body)) as { approvalMode: 'ask' | 'autoEdits' | 'fullAccess' | 'readOnly' }
+          patches.push({ url, body })
+          currentSession = { ...currentSession, pendingApprovalMode: body.approvalMode }
+          return Promise.resolve(json(currentSession))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([currentSession]))
+        }
+
+        if (url === '/api/sessions/s-live') {
+          return Promise.resolve(json(detail({ session: currentSession })))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+    const approvalButton = await screen.findByRole('button', { name: 'Approval level' })
+    expect(approvalButton).toHaveTextContent('Ask every time')
+
+    fireEvent.click(approvalButton)
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Auto-approve edits/ }))
+
+    await waitFor(() =>
+      expect(patches).toContainEqual({
+        url: '/api/sessions/s-live/approval-mode',
+        body: { approvalMode: 'autoEdits', confirmFullAccess: false },
+      }),
+    )
+    await waitFor(() => expect(approvalButton).toHaveTextContent('Auto-approve edits'))
+    expect(approvalButton).toHaveTextContent('(next turn)')
+  })
+
   it('shows Sign-in expired badge and Re-login button invoking official CLI login on auth_expired (D5)', async () => {
     const posts: string[] = []
     const expired = session({ status: 'failed', statusCode: 'auth_expired', statusDetail: 'Your provider sign-in expired.' })
