@@ -11,6 +11,8 @@ const http = require('node:http')
 const https = require('node:https')
 const os = require('node:os')
 const path = require('node:path')
+const { Transform } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
 
 const REPO = 'Dattrong0512/kanban-shift'
 const ALLOWED_HOSTS = new Set([
@@ -119,6 +121,9 @@ function download(url, dest, onProgress, options = {}) {
     }
 
     let settled = false
+    let failing = false
+    let activeOut = null
+    let activeRes = null
     const finish = (err) => {
       if (settled) {
         return
@@ -129,6 +134,26 @@ function download(url, dest, onProgress, options = {}) {
       } else {
         resolve()
       }
+    }
+
+    const failAndClose = (err) => {
+      if (settled || failing) {
+        return
+      }
+      failing = true
+      const out = activeOut
+      const res = activeRes
+      if (res && !res.destroyed) {
+        res.destroy()
+      }
+      if (out && !out.closed) {
+        out.once('close', () => {
+          finish(err)
+        })
+        out.destroy()
+        return
+      }
+      finish(err)
     }
 
     const transport = u.protocol === 'http:' ? http : https
@@ -158,29 +183,40 @@ function download(url, dest, onProgress, options = {}) {
         finish(new Error(`Download failed: HTTP ${res.statusCode} for ${url}`))
         return
       }
+      activeRes = res
       const total = Number(res.headers['content-length'] || 0)
       let received = 0
       const out = fs.createWriteStream(dest, { mode: 0o755 })
-      res.on('data', (chunk) => {
-        received += chunk.length
-        if (onProgress) {
-          onProgress(received, total)
-        }
+      activeOut = out
+      const meter = new Transform({
+        transform(chunk, _encoding, callback) {
+          received += chunk.length
+          if (onProgress) {
+            onProgress(received, total)
+          }
+          callback(null, chunk)
+        },
       })
-      res.pipe(out)
-      out.on('finish', () => {
-        out.close((closeErr) => {
-          finish(closeErr || null)
-        })
-      })
-      out.on('error', finish)
-      res.on('error', finish)
+      pipeline(res, meter, out).then(
+        () => {
+          if (out.closed) {
+            finish(null)
+            return
+          }
+          out.once('close', () => {
+            finish(null)
+          })
+        },
+        (err) => {
+          failAndClose(err)
+        },
+      )
     })
 
     req.setTimeout(timeoutMs, () => {
       req.destroy(new Error('Download timed out'))
     })
-    req.on('error', finish)
+    req.on('error', failAndClose)
   })
 }
 
