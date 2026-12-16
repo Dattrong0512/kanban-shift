@@ -49,7 +49,7 @@ describe('AppShell', () => {
     expect(screen.getByText('v0.1.0')).toBeInTheDocument()
   })
 
-  it('opens the command palette with Ctrl+K and switches between warm paper light, dark, and system themes', () => {
+  it('opens the command palette with Ctrl+K, switches between warm paper light, dark, and system themes, and starts empty when reopened', () => {
     render(<AppShell connection="connected" system={null} />)
 
     expect(document.documentElement).not.toHaveClass('dark')
@@ -65,6 +65,8 @@ describe('AppShell', () => {
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const secondInput = screen.getByRole('combobox', { name: /command or ticket key/ })
+    expect(secondInput).toHaveValue('')
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(1)
     fireEvent.change(secondInput, { target: { value: 'system theme' } })
     fireEvent.keyDown(secondInput, { key: 'Enter' })
 
@@ -102,7 +104,17 @@ describe('AppShell', () => {
     expect(indicator).toHaveTextContent('Reconnecting…')
     expect(indicator.querySelector('svg')).not.toBeNull()
   })
+
+  it('opens directly on Settings when initialView is settings', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([])))
+    render(<AppShell connection="connected" system={null} initialView="settings" />)
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+    vi.unstubAllGlobals()
+  })
 })
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('StatusBadge', () => {
   it('always renders text next to the icon inside a pill chip', () => {

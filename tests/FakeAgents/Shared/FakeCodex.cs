@@ -141,7 +141,7 @@ internal static class FakeCodex
                         ["primary"] = new JsonObject { ["usedPercent"] = limited ? 100 : 6, ["windowDurationMins"] = 300, ["resetsAt"] = resets },
                         ["secondary"] = new JsonObject { ["usedPercent"] = 17, ["windowDurationMins"] = 10080, ["resetsAt"] = resets + 86400 },
                         ["planType"] = "plus",
-                        ["rateLimitReachedType"] = limited ? "primary" : null,
+                        ["rateLimitReachedType"] = limited ? "rate_limit_reached" : null,
                     },
                 });
             }
@@ -162,6 +162,19 @@ internal static class FakeCodex
             }
 
             var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
+            if (FakeIo.Directive(prompt, "file-approval") is { } filePath)
+            {
+                var decision = await AskFileApprovalAsync(turnId, filePath).ConfigureAwait(false);
+                if (decision is null)
+                {
+                    Completed(turnId, "interrupted", "");
+                    return;
+                }
+
+                var accepted = decision is "accept" or "acceptForSession";
+                reply = accepted ? "wrote " + filePath : "denied " + filePath;
+            }
+
             if (FakeIo.Directive(prompt, "approval") is { } command)
             {
                 var decision = await AskApprovalAsync(turnId, command).ConfigureAwait(false);
@@ -264,6 +277,63 @@ internal static class FakeCodex
                     Reply(id, new JsonObject { ["turnId"] = turnId });
                     var text = string.Join("\n", (msg["params"]?["input"] as JsonArray ?? []).OfType<JsonObject>().Select(i => i["text"]?.GetValue<string>() ?? ""));
                     return "steer:" + text;
+                }
+
+                _pending.Enqueue(msg);
+            }
+
+            return null;
+        }
+
+        private async Task<string?> AskFileApprovalAsync(string turnId, string filePath)
+        {
+            var requestId = _serverRequest++;
+            var itemId = "patch-" + requestId;
+            Notify("item/started", new JsonObject
+            {
+                ["threadId"] = _threadId,
+                ["turnId"] = turnId,
+                ["item"] = new JsonObject
+                {
+                    ["type"] = "fileChange",
+                    ["id"] = itemId,
+                    ["status"] = "inProgress",
+                    ["changes"] = new JsonArray(new JsonObject
+                    {
+                        ["path"] = filePath,
+                        ["kind"] = new JsonObject
+                        {
+                            ["type"] = "create",
+                        },
+                        ["diff"] = "+hello\n",
+                    }),
+                },
+            });
+
+            // Real Codex 0.175.0 FileChangeRequestApprovalParams omits changes; they arrive on item/started above.
+            FakeIo.Send(new JsonObject
+            {
+                ["method"] = "item/fileChange/requestApproval",
+                ["id"] = requestId,
+                ["params"] = new JsonObject
+                {
+                    ["threadId"] = _threadId,
+                    ["turnId"] = turnId,
+                    ["itemId"] = itemId,
+                    ["startedAtMs"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                },
+            });
+            while (await ReadAsync().ConfigureAwait(false) is { } msg)
+            {
+                if (msg["method"] is null && msg["id"] is JsonValue v && v.TryGetValue<int>(out var rid) && rid == requestId)
+                {
+                    return msg["result"]?["decision"]?.GetValue<string>() ?? "decline";
+                }
+
+                if (msg["method"]?.GetValue<string>() == "turn/interrupt" && msg["id"] is { } iid)
+                {
+                    Reply(iid.DeepClone(), []);
+                    return null;
                 }
 
                 _pending.Enqueue(msg);

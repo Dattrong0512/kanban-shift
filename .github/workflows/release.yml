@@ -1,9 +1,8 @@
 name: release
 # Push a tag like v0.2.0 to publish:
 #   0. Gates: gitleaks over the full history, license checks (npm + NuGet), tests, performance budget
-#   1. GitHub Release with kanban-shift-<version>-win-x64.exe and .zip + SHA256SUMS.txt + winget-manifests.zip
+#   1. GitHub Release with kanban-shift-<version>-win-x64.exe and .zip + SHA256SUMS.txt
 #   2. npm package `kanban-shift` with the checksum baked in (needs the NPM_TOKEN secret; skipped otherwise)
-#   3. WinGet pull request via wingetcreate (needs the WINGET_TOKEN secret; skipped otherwise)
 on:
   push:
     tags: ['v*.*.*']
@@ -28,7 +27,6 @@ jobs:
       CI: "true"
       DOTNET_NOLOGO: "true"
       HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
-      HAS_WINGET_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -71,11 +69,6 @@ jobs:
       - name: Performance budget
         shell: pwsh
         run: ./tools/release/measure.ps1 -Exe "dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Report dist/perf.json
-      - name: WinGet manifests
-        shell: pwsh
-        run: |
-          node packaging/winget/render.mjs "${{ steps.v.outputs.version }}" "$env:SHA256" winget
-          Compress-Archive -Path winget/manifests -DestinationPath dist/winget-manifests.zip
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,11 +89,3 @@ jobs:
           @{ version = $v; file = "kanban-shift-$v-win-x64.exe"; sha256 = $env:SHA256 } | ConvertTo-Json | Out-File -Encoding utf8NoBOM checksums.json
           $tag = if ("${{ steps.v.outputs.prerelease }}" -eq 'true') { 'next' } else { 'latest' }
           npm publish --provenance --access public --tag $tag
-      - name: WinGet pull request
-        if: ${{ env.HAS_WINGET_TOKEN == 'true' && steps.v.outputs.prerelease == 'false' }}
-        env:
-          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        shell: pwsh
-        run: |
-          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
-          ./wingetcreate.exe submit --token $env:WINGET_TOKEN "winget/manifests/d/Dattrong0512/KanbanShift/${{ steps.v.outputs.version }}"
