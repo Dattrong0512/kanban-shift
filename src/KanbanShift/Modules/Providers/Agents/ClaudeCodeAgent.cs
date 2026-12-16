@@ -724,8 +724,6 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         });
     }
 
-    internal static bool LooksLikeAuthFailure(string? text) => ProviderSignals.LooksLikeAuthFailure(text);
-
     private void Emit(AgentEvent e) => _events.Writer.TryWrite(e);
 
     private async Task DrainStderrAsync()

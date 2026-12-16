@@ -14,8 +14,6 @@ internal static class ProviderCatalog
 
     public static string DisplayName(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "Claude Code" : "Codex";
 
-    public static string Command(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "claude" : "codex";
-
     public static string VerifiedVersion(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? ClaudeVerifiedVersion : CodexVerifiedVersion;
 
     public static string InstallHint(ProviderKind kind) =>

@@ -607,7 +607,7 @@ public sealed class WorkflowTests
 
         // D24: the agent reads KanbanShift's artifacts through the proxy, labelled as untrusted data.
         var proxy = env.Ctx.F.App.Services.GetRequiredService<KanbanShift.Modules.McpProxy.Contracts.IAgentMcpProxy>();
-        await using (var client = await McpProxyTests.ConnectAgentAsync(env.Ctx, proxy.Grant("s-plan", env.ProjectId, env.Tickets[0])))
+        await using (var client = await McpProxyTests.ConnectAgentAsync(proxy.Grant("s-plan", env.ProjectId, env.Tickets[0])))
         {
             var names = (await client.ListToolsAsync()).Select(t => t.Name).ToList();
             Assert.Contains("kanbanshift_get_plan", names);
@@ -621,7 +621,7 @@ public sealed class WorkflowTests
             Assert.Contains("has not run", McpProxyTests.Text(await client.CallToolAsync("kanbanshift_get_test_output")), StringComparison.Ordinal);
         }
 
-        await using (var stranger = await McpProxyTests.ConnectAgentAsync(env.Ctx, proxy.Grant("s-other", "another-project", env.Tickets[0])))
+        await using (var stranger = await McpProxyTests.ConnectAgentAsync(proxy.Grant("s-other", "another-project", env.Tickets[0])))
         {
             Assert.True((await stranger.CallToolAsync("kanbanshift_get_plan")).IsError);
         }
