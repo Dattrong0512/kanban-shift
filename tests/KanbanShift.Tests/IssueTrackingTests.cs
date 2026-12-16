@@ -204,7 +204,9 @@ public class IssueTrackingTests
         var defaults = await ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{id}/jira");
         Assert.Equal(JsonValueKind.Null, defaults.GetProperty("jiraProjectKey").ValueKind);
         Assert.Equal("heading", defaults.GetProperty("acSource").GetProperty("kind").GetString());
-        Assert.Contains("Tiêu chí chấp nhận", defaults.GetProperty("acSource").GetProperty("headings").EnumerateArray().Select(h => h.GetString()));
+        var headings = defaults.GetProperty("acSource").GetProperty("headings").EnumerateArray().Select(h => h.GetString()).ToList();
+        Assert.Contains("Acceptance Criteria", headings);
+        Assert.Contains("AC", headings);
 
         var badKey = await ctx.JsonAsync(HttpMethod.Put, $"/api/projects/{id}/jira", new
         {
