@@ -653,4 +653,71 @@ public sealed class WorkflowTests
         Assert.Equal(2, w.GetProperty("plan").GetProperty("acMapping").GetArrayLength());
         Assert.Equal(2, w.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"));
     }
+
+    [Fact]
+    public async Task Change_code_ends_an_idle_ask_session_instead_of_blocking_with_ticket_busy()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "if not exist login.txt exit /b 1",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new
+            {
+                match = "Current step: Implement.",
+                structured = new { summary = "Added login.", filesChanged = new[] { "login.txt" } },
+                writeFiles = new Dictionary<string, string> { ["login.txt"] = "v1" },
+            },
+            new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "How should we handle rate limits?", text = "Add a login rate limiter." });
+
+        await StartAsync(env);
+        var done = await WaitAsync(env, "done/idle");
+        Assert.Equal(1, done.GetProperty("revision").GetInt32());
+
+        // Start a non-step Ask session on the Done ticket and wait until it settles to Idle.
+        var ask = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "How should we handle rate limits?",
+        });
+        var askId = ask.GetProperty("id").GetString()!;
+        var deadline = DateTime.UtcNow + WaitLimit;
+        JsonElement askDetail = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            askDetail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{askId}");
+            if (askDetail.GetProperty("session").GetProperty("status").GetString() == "idle")
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.Equal("idle", askDetail.GetProperty("session").GetProperty("status").GetString());
+
+        // Apply as code change (changeCode) must close the idle Ask session and run revision 2 to Done, not block with ticketBusy.
+        var rework = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
+        {
+            text = "Add a login rate limiter.",
+        });
+        Assert.Equal("implement/running", State(rework));
+        Assert.Equal(2, rework.GetProperty("revision").GetInt32());
+
+        var finished = await WaitAsync(env, "done/idle");
+        Assert.Equal(2, finished.GetProperty("revision").GetInt32());
+
+        var closedAsk = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{askId}");
+        Assert.Equal("completed", closedAsk.GetProperty("session").GetProperty("status").GetString());
+        Assert.Equal("workflow_started", closedAsk.GetProperty("session").GetProperty("statusCode").GetString());
+    }
 }
