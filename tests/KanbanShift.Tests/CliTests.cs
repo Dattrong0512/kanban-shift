@@ -60,9 +60,8 @@ public class CliTests
     [Fact]
     public void Install_method_is_detected()
     {
-        Assert.Equal(InstallKind.Npx, InstallMethod.Detect(@"C:\x\kanban-shift.exe", n => n == "KANBANSHIFT_LAUNCHER" ? "npm" : null));
-        Assert.Equal(InstallKind.WinGet, InstallMethod.Detect(@"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\Dattrong0512.KanbanShift_x\kanban-shift.exe", _ => null));
-        Assert.Equal(InstallKind.Portable, InstallMethod.Detect(@"C:\tools\kanban-shift.exe", _ => null));
+        Assert.Equal(InstallKind.Npx, InstallMethod.Detect(n => n == "KANBANSHIFT_LAUNCHER" ? "npm" : null));
+        Assert.Equal(InstallKind.Portable, InstallMethod.Detect(_ => null));
     }
 
     private sealed class FakeHandler(HttpStatusCode status, string body) : HttpMessageHandler
@@ -80,7 +79,7 @@ public class CliTests
     {
         using var handler = new FakeHandler(HttpStatusCode.OK, """{"tag_name":"v99.0.0"}""");
         var o = new StringWriter();
-        var code = await CliCommands.UpdateAsync(o, handler, @"C:\tools\kanban-shift.exe");
+        var code = await CliCommands.UpdateAsync(o, handler);
         Assert.Equal(0, code);
         Assert.Equal(CliCommands.ReleasesApi, handler.Requested!.ToString());
         Assert.Contains("Latest release:  99.0.0", o.ToString(), StringComparison.Ordinal);

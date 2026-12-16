@@ -86,7 +86,7 @@ export function MemoryView({ projectId }: { projectId: string }) {
   return (
     <section className="h-full overflow-auto p-4 text-[13px]" aria-label="Project memory">
       <div className="mx-auto flex max-w-3xl flex-col gap-3">
-        <h1 className="flex items-center gap-2 text-[18px] font-semibold"><BookOpen size={18} /> Project memory</h1>
+        <h1 className="flex items-center gap-2 font-serif text-[24px] font-medium leading-tight"><BookOpen size={20} /> Project memory</h1>
         <p className="text-muted-foreground">Only verified entries can appear in a workflow brief. Edits require verification again.</p>
         <EmbeddingSettings path={path} refresh={refresh} />
         <label className="flex items-center gap-2"><Search size={16} />

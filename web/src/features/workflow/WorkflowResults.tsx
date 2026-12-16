@@ -36,7 +36,7 @@ export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: P
     <>
       {ac && ac.status === 'confirmed' && (
         <section aria-label="Acceptance criteria" className="border-b border-border p-3">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">
             Acceptance criteria · {ac.source === 'jira' ? 'from Jira' : 'KanbanShift-defined'}
           </h3>
           <ul className="flex flex-col gap-1 text-[13px]">
@@ -52,7 +52,7 @@ export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: P
 
       {workflow.tests.length > 0 && (
         <section aria-label="Test results" className="border-b border-border p-3">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Test results</h3>
+          <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Test results</h3>
           <ol className="flex flex-col gap-2">
             {workflow.tests.map((t) => (
               <TestRun key={t.id} test={t} />
@@ -63,7 +63,7 @@ export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: P
 
       {workflow.reviews.length > 0 && (
         <section aria-label="Reviews" className="border-b border-border p-3">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Reviews</h3>
+          <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Reviews</h3>
           <ol className="flex flex-col gap-2">
             {workflow.reviews.map((r) => {
               const e = r.questions.length > 0 && !r.answers ? NEEDS_ANSWER : EFFECTIVE[r.effective]
@@ -96,7 +96,7 @@ export function WorkflowResults({ workflow, busy = false, onMark = () => {} }: P
 
       {workflow.steps.length > 0 && (
         <section aria-label="Step history" className="p-3">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Step history</h3>
+          <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Step history</h3>
           <ol className="flex flex-col gap-1 text-[12px]">
             {workflow.steps.map((s) => (
               <StepRow key={s.id} step={s} />
@@ -150,7 +150,7 @@ function TestRun({ test }: { test: TestResult }) {
                     <span className="ml-auto shrink-0 font-mono text-muted-foreground">{(c.durationMs / 1000).toFixed(1)} s</span>
                   </summary>
                   <p className="mt-1 truncate font-mono text-muted-foreground">{c.command}</p>
-                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-card bg-muted p-2 font-mono text-[11px]">
+                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-card bg-muted p-2 font-mono text-[12.5px]">
                     {c.output ? <AnsiText text={c.output} /> : '(no output)'}
                   </pre>
                 </details>

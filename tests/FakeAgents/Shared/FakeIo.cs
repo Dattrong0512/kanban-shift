@@ -36,13 +36,23 @@ internal static class FakeIo
     public static void LogInvocation(string[] args)
     {
         var env = Environment.GetEnvironmentVariables().Keys.Cast<string>().Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var geminiSettings = Environment.GetEnvironmentVariable("GEMINI_CLI_SYSTEM_SETTINGS_PATH");
+        var openCodeConfig = Environment.GetEnvironmentVariable("OPENCODE_CONFIG");
         var entry = new JsonObject
         {
             ["args"] = new JsonArray([.. args.Select(a => (JsonNode)JsonValue.Create(a)!)]),
             ["env"] = new JsonArray([.. env.Select(e => (JsonNode)JsonValue.Create(e)!)]),
             ["codexHome"] = Environment.GetEnvironmentVariable("CODEX_HOME"),
+            ["geminiHome"] = Environment.GetEnvironmentVariable("GEMINI_CLI_HOME"),
+            ["geminiSettingsPath"] = geminiSettings,
+            ["geminiMcpServers"] = ServerNamesFromFile(geminiSettings, "mcpServers"),
+            ["xdgConfigHome"] = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"),
+            ["xdgDataHome"] = Environment.GetEnvironmentVariable("XDG_DATA_HOME"),
+            ["opencodeConfigPath"] = openCodeConfig,
+            ["opencodeDisableProjectConfig"] = Environment.GetEnvironmentVariable("OPENCODE_DISABLE_PROJECT_CONFIG"),
+            ["opencodeMcpServers"] = ServerNamesFromFile(openCodeConfig, "mcp"),
             ["cwd"] = Environment.CurrentDirectory,
-            ["mcpServers"] = McpServersFromFile(ArgValue(args, "--mcp-config")),
+            ["mcpServers"] = ServerNamesFromFile(ArgValue(args, "--mcp-config"), "mcpServers"),
         };
         lock (WriteLock)
         {
@@ -50,15 +60,15 @@ internal static class FakeIo
         }
     }
 
-    /// <summary>Server names (never headers) of a <c>--mcp-config</c> FILE; null when absent or not a readable file.</summary>
-    private static JsonArray? McpServersFromFile(string? path)
+    /// <summary>Server names (never headers) from a JSON config file; null when absent or not a readable file.</summary>
+    private static JsonArray? ServerNamesFromFile(string? path, string property)
     {
         if (path is null || !File.Exists(path))
         {
             return null;
         }
 
-        var servers = JsonNode.Parse(File.ReadAllText(path))?["mcpServers"] as JsonObject;
+        var servers = JsonNode.Parse(File.ReadAllText(path))?[property] as JsonObject;
         return servers is null ? null : new JsonArray([.. servers.Select(s => (JsonNode)JsonValue.Create(s.Key)!)]);
     }
 

@@ -1,8 +1,8 @@
 # Clean-machine smoke test (D31, optional)
 
-Optional verification guide (no longer a release gate). When you want to verify a release on a Windows x64 machine that
-has **no .NET and no Node.js**, use this guide to prove that the exe from the GitHub Release starts cleanly and that
-SmartScreen, Defender and native-library failures behave as documented.
+Optional, not a release gate. When you want to verify a release on a Windows x64 machine that has **no .NET and no
+Node.js**, use this guide to prove that the exe from the GitHub Release starts cleanly and that SmartScreen, Defender
+and native-library failures behave as documented.
 
 ## Machine
 

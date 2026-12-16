@@ -1,12 +1,40 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, CircleDot, ExternalLink, Loader2, MinusCircle, PencilLine, PlusCircle, RefreshCw, Trash2, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleDot, ExternalLink, Loader2, MinusCircle, PencilLine, PlusCircle, RefreshCw, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { ApiError } from '../../lib/api'
 import { getTicket, getTicketComments, refreshTicket, removeTicket, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
-import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import { TICKET_EVENTS } from './useTickets'
 import { TicketWatch } from './TicketWatch'
 import { CompareVersions } from './CompareVersions'
 import { Markdown } from '../../components/Markdown'
+
+interface PanelAlert {
+  message: string
+  reauthRequired: boolean
+}
+
+function isJiraConnectedEvent(event: EventEnvelope): boolean {
+  if (event.type !== 'JiraConnectionChanged' || !event.payload || typeof event.payload !== 'object') {
+    return false
+  }
+
+  return (event.payload as { status?: unknown }).status === 'connected'
+}
+
+function TicketAlert({ alert, className = '' }: { alert: PanelAlert; className?: string }) {
+  const classes = `flex items-center gap-1 text-[12px] ${alert.reauthRequired ? 'text-warning' : 'text-danger'}${className ? ` ${className}` : ''}`
+
+  return (
+    <p role="alert" className={classes}>
+      {alert.reauthRequired ? (
+        <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+      ) : (
+        <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+      )}
+      <span>{alert.reauthRequired ? `Reconnect required — ${alert.message}` : alert.message}</span>
+    </p>
+  )
+}
 
 const AC_STATE: Record<AcState, { icon: LucideIcon; label: string; tone: string }> = {
   active: { icon: CircleDot, label: 'Unchanged', tone: 'text-muted-foreground' },
@@ -25,7 +53,7 @@ interface Props {
 /** Ticket tab of the right panel: Jira content, AC with stable ids and their change state, version history. */
 export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props) {
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<PanelAlert | null>(null)
   const [busy, setBusy] = useState<'refresh' | 'remove' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -35,7 +63,12 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
         setTicket(t)
         setError(null)
       })
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the ticket.'))
+      .catch((e: unknown) =>
+        setError({
+          message: e instanceof ApiError ? e.message : 'Could not load the ticket.',
+          reauthRequired: false,
+        }),
+      )
   }, [ticketId])
 
   useEffect(() => {
@@ -43,6 +76,18 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
   }, [load])
 
   useRealtimeEvents(realtime, TICKET_EVENTS, projectId, load)
+
+  useEffect(() => {
+    if (!realtime) {
+      return undefined
+    }
+
+    return realtime.subscribe((batch) => {
+      if (batch.some(isJiraConnectedEvent)) {
+        setError((current) => (current?.reauthRequired ? null : current))
+      }
+    })
+  }, [realtime])
 
   const refresh = async () => {
     setBusy('refresh')
@@ -54,7 +99,10 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
       setNotice(r.outcome === 'updated' ? `Jira changed: version ${r.version} created.` : 'Already up to date with Jira.')
       load()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Refresh failed.')
+      setError({
+        message: e instanceof ApiError ? e.message : 'Refresh failed.',
+        reauthRequired: e instanceof ApiError && e.code === 'reauth_required',
+      })
     } finally {
       setBusy(null)
     }
@@ -71,15 +119,19 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
       await removeTicket(ticketId)
       onRemoved?.()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not remove the ticket.')
+      setError({
+        message: e instanceof ApiError ? e.message : 'Could not remove the ticket.',
+        reauthRequired: false,
+      })
       setBusy(null)
     }
   }
 
   if (!ticket) {
     return error ? (
-      <p role="alert" className="p-3 text-danger">
-        {error}
+      <p role="alert" className="flex items-center gap-1 p-3 text-danger">
+        <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+        <span>{error.message}</span>
       </p>
     ) : (
       <p className="flex items-center gap-2 p-3 text-muted-foreground">
@@ -144,16 +196,12 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
             <CheckCircle2 aria-hidden="true" className="size-3.5" /> {notice}
           </p>
         )}
-        {error && (
-          <p role="alert" className="flex items-center gap-1 text-[12px] text-danger">
-            <XCircle aria-hidden="true" className="size-3.5" /> {error}
-          </p>
-        )}
+        {error && <TicketAlert alert={error} />}
       </header>
 
-      <TicketWatch ticketId={ticket.id} />
+      <TicketWatch ticketId={ticket.id} realtime={realtime} />
       <section aria-label="Acceptance criteria" className="border-b border-border p-3">
-        <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Acceptance criteria ({activeAc})</h3>
+        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Acceptance criteria ({activeAc})</h3>
         {ticket.acceptanceCriteria.length === 0 ? (
           <p className="text-[13px] text-warning">No acceptance criteria found in Jira. The Explain step will propose them for you to confirm.</p>
         ) : (
@@ -177,7 +225,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
       </section>
 
       <section aria-label="Description" className="border-b border-border p-3">
-        <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Description</h3>
+        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Description</h3>
         {ticket.description.trim().length > 0 ? (
           <Markdown text={ticket.description} className="text-[13px]" />
         ) : (
@@ -187,7 +235,7 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
 
       {ticket.links.length > 0 && (
         <section aria-label="Related issues" className="border-b border-border p-3">
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Related issues ({ticket.links.length})</h3>
+          <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Related issues ({ticket.links.length})</h3>
           <ul className="flex flex-col gap-1 text-[13px]">
             {ticket.links.map((l) => (
               <li key={`${l.relation}:${l.key}`} className="flex items-baseline gap-2">
@@ -214,10 +262,10 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
         </section>
       )}
 
-      <Comments ticketId={ticket.id} count={ticket.commentCount} />
+      <Comments ticketId={ticket.id} count={ticket.commentCount} realtime={realtime} />
 
       <section aria-label="Versions" className="p-3">
-        <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Versions</h3>
+        <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Versions</h3>
         {ticket.versions.length > 1 && <CompareVersions key={ticket.version} ticket={ticket} />}
         <ol className="flex flex-col gap-1 text-[12px]">
           {ticket.versions.map((v) => (
@@ -235,10 +283,22 @@ export function TicketPanel({ ticketId, projectId, realtime, onRemoved }: Props)
   )
 }
 
-function Comments({ ticketId, count }: { ticketId: string; count: number }) {
+function Comments({ ticketId, count, realtime }: { ticketId: string; count: number; realtime: Realtime | null }) {
   const [comments, setComments] = useState<JiraComment[] | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<PanelAlert | null>(null)
+
+  useEffect(() => {
+    if (!realtime) {
+      return undefined
+    }
+
+    return realtime.subscribe((batch) => {
+      if (batch.some(isJiraConnectedEvent)) {
+        setError((current) => (current?.reauthRequired ? null : current))
+      }
+    })
+  }, [realtime])
 
   if (count === 0) {
     return null
@@ -251,7 +311,10 @@ function Comments({ ticketId, count }: { ticketId: string; count: number }) {
     try {
       setComments((await getTicketComments(ticketId)).comments)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not load comments.')
+      setError({
+        message: e instanceof ApiError ? e.message : 'Could not load comments.',
+        reauthRequired: e instanceof ApiError && e.code === 'reauth_required',
+      })
     } finally {
       setBusy(false)
     }
@@ -259,7 +322,7 @@ function Comments({ ticketId, count }: { ticketId: string; count: number }) {
 
   return (
     <section aria-label="Comments" className="border-b border-border p-3">
-      <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Comments ({count})</h3>
+      <h3 className="mb-2 text-[13px] font-semibold text-muted-foreground">Comments ({count})</h3>
       {comments === null ? (
         <button
           type="button"
@@ -283,11 +346,7 @@ function Comments({ ticketId, count }: { ticketId: string; count: number }) {
           ))}
         </ol>
       )}
-      {error && (
-        <p role="alert" className="mt-1 text-[12px] text-danger">
-          {error}
-        </p>
-      )}
+      {error && <TicketAlert alert={error} className="mt-1" />}
     </section>
   )
 }

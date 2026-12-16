@@ -206,6 +206,22 @@ internal sealed partial class SessionManager(
 
     public async Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)
     {
+        var caps = launcher.CapabilitiesOf(request.Provider);
+        if (caps.BlockedReason is { } reason)
+        {
+            throw new SessionException("provider_blocked", reason);
+        }
+
+        if (request.Mode == AgentMode.Write && !caps.ApprovalRequests)
+        {
+            throw new SessionException("provider_blocked", AgentCapabilities.NoHostApproval);
+        }
+
+        if (request.Mode == AgentMode.Review && !caps.ReadOnly)
+        {
+            throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
+        }
+
         var text = ValidateText(request.Text);
         var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
                      ?? throw new SessionException("not_found", "Ticket not found.");
@@ -966,11 +982,50 @@ internal sealed partial class SessionManager(
                 await OnMessageCompletedAsync(live, redactor.Redact(e.Text)).ConfigureAwait(false);
                 break;
             case AgentEventKind.ToolStarted:
+                var redactedInput = RedactJson(e.Input);
+                if (live.Agent?.Capabilities.ApprovalRequests == false)
+                {
+                    // Headless tool events are observations, never pending host approvals.
+                    var context = await PolicyContextAsync(live, default).ConfigureAwait(false);
+                    var policy = PermissionPolicy.Evaluate(e.ToolName, e.Input, context);
+                    if (policy.Verdict != PolicyVerdict.Allow || !PermissionPolicy.IsReadOnlyTool(e.ToolName))
+                    {
+                        var policyReason = policy.Verdict == PolicyVerdict.Deny
+                            ? policy.Reason
+                            : "Only read-only tools are permitted without host approval.";
+                        var requestId = e.CallId ?? Ulid.NewUlid(time.GetUtcNow());
+                        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                            """
+                            INSERT OR IGNORE INTO approval_requests(id, session_id, ticket_id, request_id, tool_name, payload_json, status, decided_by,
+                                                                    policy_reason, created_at, resolved_at)
+                            VALUES (@id, @session, @ticket, @requestId, @tool, @payload, 'denied', 'policy', @reason, @now, @now)
+                            """, new
+                            {
+                                id = Ulid.NewUlid(time.GetUtcNow()),
+                                session = live.Id,
+                                ticket = live.TicketId,
+                                requestId,
+                                tool = e.ToolName,
+                                payload = redactedInput?.ToJsonString() ?? "{}",
+                                reason = policyReason,
+                                now = Now(),
+                            }, tx))).ConfigureAwait(false);
+                        await EmitAsync(live, "policyDenied", new
+                        {
+                            requestId,
+                            callId = e.CallId,
+                            toolName = e.ToolName,
+                            input = redactedInput,
+                            reason = redactor.Redact(policyReason),
+                        }, persist: true, default).ConfigureAwait(false);
+                    }
+                }
+
                 await EmitAsync(live, "toolStarted", new
                 {
                     callId = e.CallId,
                     name = e.ToolName,
-                    input = RedactJson(e.Input),
+                    input = redactedInput,
                 }, persist: true, default).ConfigureAwait(false);
                 break;
             case AgentEventKind.ToolCompleted:
@@ -1252,7 +1307,7 @@ internal sealed partial class SessionManager(
             await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
-            live.StopDetail = "The provider sign-in expired. Sign in again from Settings → Providers, then send a message to continue.";
+            live.StopDetail = StopDetailFor(live.Kind, "auth_expired");
             _ = Task.Run(() => DisposeAgentAsync(live));
             return;
         }
@@ -1263,16 +1318,36 @@ internal sealed partial class SessionManager(
             // never switched to API billing behind the user's back; queued messages stay queued.
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = e.Code;
-            live.StopDetail = e.Code == "rate_limited"
-                ? "The provider's usage limit was reached. KanbanShift does not retry on its own: send a message after the limit resets, "
-                  + "or use an API key profile (Settings → Providers) if you prefer."
-                : "The provider refused requests from this account. Check the provider's usage policy. KanbanShift does not switch to "
-                  + "API billing for you; you can choose an API key profile in Settings → Providers.";
+            live.StopDetail = StopDetailFor(live.Kind, e.Code);
             _ = Task.Run(() => DisposeAgentAsync(live));
             return;
         }
 
         await DispatchNextAsync(live, default).ConfigureAwait(false);
+    }
+
+    internal static string StopDetailFor(ProviderKind kind, string code)
+    {
+        if (kind is ProviderKind.GeminiCli or ProviderKind.OpenCode)
+        {
+            return code switch
+            {
+                "auth_expired" => kind == ProviderKind.GeminiCli
+                    ? "Gemini CLI sign-in expired. Re-authenticate using the official gemini CLI in your terminal inside KanbanShift's isolated provider home (GEMINI_CLI_HOME), then send a message to continue."
+                    : "OpenCode sign-in expired. Re-authenticate using the official opencode CLI in your terminal inside KanbanShift's isolated provider home (XDG_CONFIG_HOME / XDG_DATA_HOME), then send a message to continue.",
+                "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: wait for the limit to reset, then send a message to continue.",
+                _ => "The provider refused requests from this account. Check the provider's usage policy; KanbanShift does not switch billing or retry automatically.",
+            };
+        }
+
+        return code switch
+        {
+            "auth_expired" => "The provider sign-in expired. Sign in again from Settings → Providers, then send a message to continue.",
+            "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: send a message after the limit resets, "
+                              + "or use an API key profile (Settings → Providers) if you prefer.",
+            _ => "The provider refused requests from this account. Check the provider's usage policy. KanbanShift does not switch to "
+                 + "API billing for you; you can choose an API key profile in Settings → Providers.",
+        };
     }
 
     /// <summary>Sends the oldest queued user message, or marks the session idle (and arms the idle timeout).</summary>
@@ -1720,9 +1795,9 @@ internal sealed partial class SessionManager(
 
     private static bool IsTerminal(string status) => status is "completed" or "failed" or "cancelled" or "interrupted";
 
-    private static string KindDb(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "claudeCode" : "codex";
+    private static string KindDb(ProviderKind kind) => JsonNamingPolicy.CamelCase.ConvertName(kind.ToString());
 
-    private static ProviderKind KindOf(string value) => value == "codex" ? ProviderKind.Codex : ProviderKind.ClaudeCode;
+    private static ProviderKind KindOf(string value) => Enum.Parse<ProviderKind>(value, ignoreCase: true);
 
     private static string ModeDb(AgentMode mode) => mode switch
     {

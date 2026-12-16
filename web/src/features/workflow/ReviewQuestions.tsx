@@ -28,7 +28,7 @@ export function ReviewQuestions({ review, busy, onAnswer }: Props) {
 
   return (
     <form onSubmit={(e) => void submit(e)} aria-label="Review questions" className="flex flex-col gap-2 border-b border-border p-3">
-      <h3 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <h3 className="text-[13px] font-semibold text-muted-foreground">
         {review.kind === 'plan' ? 'Plan review' : 'Code review'} needs your answer
       </h3>
       {review.questions.map((q) => {
