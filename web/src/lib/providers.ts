@@ -98,6 +98,10 @@ export interface AdditionalCliReadiness {
 
 export const listProviders = () => api<ProviderStatus[]>('/api/providers')
 
+export function isProviderReady(provider: ProviderStatus): boolean {
+  return provider.installed && (provider.auth.state === 'loggedIn' || provider.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
+}
+
 export const refreshProvider = (kind: ProviderKind) => api<ProviderStatus>(`/api/providers/${kind}/refresh`, { method: 'POST' })
 
 export const setProviderPath = (kind: ProviderKind, path: string) =>

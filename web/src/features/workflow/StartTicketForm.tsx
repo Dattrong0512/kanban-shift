@@ -5,11 +5,8 @@ import { Card } from '../../components/Card'
 import { Disclosure } from '../../components/Disclosure'
 import { FIELD_INPUT_CLASS } from '../../components/Field'
 import { gitBranches, gitFetch, type BranchList } from '../../lib/git'
-import { listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
 import { previewStart, type StartPreview, type StartTicketBody, type WorkspaceMode } from '../../lib/workflow'
-
-const usable = (p: ProviderStatus) =>
-  p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
 
 interface Props {
   projectId: string
@@ -91,7 +88,7 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
   useEffect(() => {
     listProviders()
       .then((list) => {
-        const ready = list.filter(usable)
+        const ready = list.filter(isProviderReady)
         setProviders(ready)
         setCode((c) => c || (ready[0]?.kind ?? ''))
       })

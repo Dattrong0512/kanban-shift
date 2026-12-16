@@ -35,6 +35,7 @@ import {
 import { FullAccessConfirmDialog } from '../../components/FullAccessConfirmDialog'
 import { ApiError } from '../../lib/api'
 import {
+  isProviderReady,
   listAdditionalProviders,
   listProviders,
   openProviderLogin,
@@ -115,10 +116,6 @@ function sessionLabel(s: Session, index: number, total: number): string {
 }
 
 const isTurnRunning = (s: SessionStatus) => s === 'starting' || s === 'running' || s === 'awaitingApproval'
-
-function usable(p: ProviderStatus) {
-  return p.installed && (p.auth.state === 'loggedIn' || p.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
-}
 
 /** D17: why a queued session has not launched yet (its status code while queued). */
 const QUEUE_REASON: Record<string, string> = {
@@ -212,10 +209,10 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
         setProviders(primary)
         setAdditional(extraList)
         const readyKinds = new Set<ProviderKind>([
-          ...primary.filter(usable).map((p) => p.kind),
+          ...primary.filter(isProviderReady).map((p) => p.kind),
           ...extraList.filter((a) => a.readyForAsk).map((a) => a.kind),
         ])
-        const firstReady = primary.find(usable)?.kind ?? extraList.find((a) => a.readyForAsk)?.kind ?? ''
+        const firstReady = primary.find(isProviderReady)?.kind ?? extraList.find((a) => a.readyForAsk)?.kind ?? ''
         setProvider((current) => (current && readyKinds.has(current) ? current : firstReady))
       })
       .catch(() => {
@@ -467,7 +464,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
     )
   }
 
-  const usableProviders = (providers ?? []).filter(usable)
+  const usableProviders = (providers ?? []).filter(isProviderReady)
   const readyAdditional = additional.filter((a) => a.readyForAsk)
   const blockedAdditional = additional.filter((a) => !a.readyForAsk && a.installed && a.blockedReason)
   const selectedAdditional = readyAdditional.find((a) => a.kind === provider) ?? null

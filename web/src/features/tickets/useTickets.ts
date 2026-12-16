@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import { listTickets, type TicketCard } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 
@@ -32,7 +32,7 @@ export function useTickets(projectId: string | null, rt: Realtime | null): Ticke
       })
       .catch((e: unknown) => {
         if (request === latest.current) {
-          setError(e instanceof ApiError ? e.message : 'Could not load tickets.')
+          setError(apiErrorMessage(e, 'Could not load tickets.'))
         }
       })
   }, [projectId])

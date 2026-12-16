@@ -17,7 +17,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../components'
-import { api, ApiError } from '../../lib/api'
+import { api, apiErrorMessage } from '../../lib/api'
 import {
   addPermissionRule,
   listPermissionRules,
@@ -94,7 +94,7 @@ function VerificationCard({ projectId }: { projectId: string }) {
   const load = useCallback(() => {
     listVerification(projectId)
       .then((r) => setCommands(r.commands))
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the verification commands.'))
+      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the verification commands.')))
   }, [projectId])
 
   useEffect(() => {
@@ -110,7 +110,7 @@ function VerificationCard({ projectId }: { projectId: string }) {
       load()
       return true
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'The action failed.')
+      setError(apiErrorMessage(e, 'The action failed.'))
       return false
     } finally {
       setBusy(false)
@@ -253,7 +253,7 @@ function PermissionsCard({ projectId }: { projectId: string }) {
           },
         }),
       )
-      .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load the permission rules.'))
+      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the permission rules.')))
   }, [projectId])
 
   useEffect(() => {
@@ -269,7 +269,7 @@ function PermissionsCard({ projectId }: { projectId: string }) {
       load()
       return true
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'The action failed.')
+      setError(apiErrorMessage(e, 'The action failed.'))
       return false
     } finally {
       setBusy(false)

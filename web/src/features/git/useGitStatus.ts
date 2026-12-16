@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError } from '../../lib/api'
+import { apiErrorMessage } from '../../lib/api'
 import { gitStatus, type WorkingTreeStatus } from '../../lib/git'
 import { useGitChanged, type Realtime } from '../../lib/realtime'
 
@@ -41,7 +41,7 @@ export function useGitStatus(projectId: string | null, rt: Realtime | null, tick
           return
         }
 
-        setError(e instanceof ApiError ? e.message : 'Could not read the Git status.')
+        setError(apiErrorMessage(e, 'Could not read the Git status.'))
       })
   }, [projectId, ticketId])
 
