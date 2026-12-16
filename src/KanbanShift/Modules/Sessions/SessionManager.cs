@@ -324,7 +324,15 @@ internal sealed partial class SessionManager(
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var rows = await c.QueryAsync<SessionRow>(new CommandDefinition(
-            $"SELECT {SessionColumns} FROM agent_sessions WHERE ticket_id = @ticketId ORDER BY created_at DESC, id DESC", new
+            $"""
+             SELECT {SessionColumns} FROM agent_sessions
+             WHERE ticket_id = @ticketId
+             ORDER BY
+                 CASE WHEN status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle') THEN 0 ELSE 1 END,
+                 MAX(COALESCE(started_at, 0), queued_at, created_at) DESC,
+                 created_at DESC,
+                 id DESC
+             """, new
             {
                 ticketId,
             }, cancellationToken: ct)).ConfigureAwait(false);

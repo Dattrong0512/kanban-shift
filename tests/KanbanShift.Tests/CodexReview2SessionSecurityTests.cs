@@ -448,6 +448,41 @@ public sealed class CodexReview2SessionSecurityTests
         Assert.Equal("queued", userMsgs[1].GetProperty("status").GetString());
     }
 
+    [Fact]
+    public async Task R2_12_ListForTicket_orders_active_resumed_session_before_newer_completed_session()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+
+        var s1 = (await StartSessionAsync(env, "claudeCode", "Initial work", mode: "write"))
+            .GetProperty("id").GetString()!;
+        await WaitSessionAsync(env, s1, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "s1 idle");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{s1}/stop");
+        await WaitSessionAsync(env, s1, d => SessionStatusOf(d) == "cancelled", "s1 stopped");
+
+        var s2 = (await StartSessionAsync(env, "claudeCode", "Newer review", mode: "ask"))
+            .GetProperty("id").GetString()!;
+        await WaitSessionAsync(env, s2, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Any(), "s2 idle");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{s2}/stop");
+        await WaitSessionAsync(env, s2, d => SessionStatusOf(d) == "cancelled", "s2 stopped");
+
+        var beforeResume = (await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions")).EnumerateArray().ToList();
+        Assert.Equal([s2, s1], beforeResume.Select(s => s.GetProperty("id").GetString()!));
+
+        // Resume older session s1: it becomes active and must appear at index 0.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{s1}/messages", new
+        {
+            text = "Resume s1 after newer session finished",
+            delivery = "queue",
+        });
+        await WaitSessionAsync(env, s1, d => SessionStatusOf(d) == "idle" && SessionMessages(d, "assistant").Count() >= 2, "s1 resumed idle");
+
+        var whileActive = (await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions")).EnumerateArray().ToList();
+        Assert.Equal([s1, s2], whileActive.Select(s => s.GetProperty("id").GetString()!));
+        Assert.Equal("idle", whileActive[0].GetProperty("status").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{s1}/stop");
+    }
+
     [Theory]
     [InlineData("git status")]
     [InlineData("git --no-pager diff --stat")]
