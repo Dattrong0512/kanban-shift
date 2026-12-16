@@ -111,6 +111,12 @@ public static class SessionEventTypes
     public const string ApprovalModesChanged = "ApprovalModesChanged";
 }
 
+/// <summary>Resolves a ticket's active workspace path (such as its dedicated worktree) for standalone ticket chat sessions.</summary>
+public interface ITicketWorkspaceLookup
+{
+    Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default);
+}
+
 /// <summary>Public facade of the Sessions module (M4) used by the workflow engine (M5).</summary>
 public interface ISessions
 {
