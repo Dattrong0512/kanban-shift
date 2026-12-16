@@ -333,8 +333,18 @@ internal sealed partial class WorkflowEngine
         var review = workflow.Reviews.Where(r => r.Kind == "code").MaxBy(r => r.CreatedAt);
         if (workflow.AcceptanceCriteria is { Items.Count: > 0 } ac)
         {
-            var results = review?.AcceptanceCriteria.ToDictionary(a => a.CriterionId, a => a.Status, StringComparer.Ordinal)
-                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            var results = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (review is not null)
+            {
+                foreach (var item in review.AcceptanceCriteria)
+                {
+                    if (!results.TryGetValue(item.CriterionId, out var existing) || existing == "met")
+                    {
+                        results[item.CriterionId] = item.Status;
+                    }
+                }
+            }
+
             sb.Append("### Acceptance criteria\n\n");
             foreach (var item in ac.Items)
             {

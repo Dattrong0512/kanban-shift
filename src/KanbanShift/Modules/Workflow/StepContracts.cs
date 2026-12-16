@@ -414,6 +414,7 @@ internal static class StepContracts
         }
 
         var a = new List<ReviewAcResultDto>();
+        var seenCriteria = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var x in acs)
         {
             if (x is not JsonObject ao || Str(ao["criterionId"]) is not { } id || Str(ao["status"]) is not ("met" or "not_met" or "unclear")
@@ -422,7 +423,13 @@ internal static class StepContracts
                 return null;
             }
 
-            a.Add(new ReviewAcResultDto(id.Trim(), Str(ao["status"])!, evidence));
+            var trimmedId = id.Trim();
+            if (trimmedId.Length == 0 || !seenCriteria.Add(trimmedId))
+            {
+                return null;
+            }
+
+            a.Add(new ReviewAcResultDto(trimmedId, Str(ao["status"])!, evidence));
         }
 
         return new ReviewOutput(Str(o["verdict"])!, summary, f, a);
@@ -450,10 +457,32 @@ internal static class StepContracts
             problems.Add("Confirmed acceptance criteria are required.");
         }
 
+        var byId = new Dictionary<string, ReviewAcResultDto>(StringComparer.OrdinalIgnoreCase);
+        var duplicateIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in r.Ac)
+        {
+            var key = item.CriterionId.Trim();
+            if (key.Length == 0 || !byId.TryAdd(key, item))
+            {
+                duplicateIds.Add(key);
+            }
+        }
+
+        foreach (var dup in duplicateIds)
+        {
+            problems.Add(dup.Length == 0
+                ? "Acceptance criterion assessment has an empty criterionId."
+                : $"{dup} was assessed more than once.");
+        }
+
         foreach (var ac in acs)
         {
-            var result = r.Ac.FirstOrDefault(x => string.Equals(x.CriterionId, ac.Key, StringComparison.OrdinalIgnoreCase));
-            if (result is null)
+            if (duplicateIds.Contains(ac.Key))
+            {
+                continue;
+            }
+
+            if (!byId.TryGetValue(ac.Key, out var result))
             {
                 problems.Add($"{ac.Key} was not assessed.");
             }

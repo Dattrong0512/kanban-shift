@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -195,6 +198,113 @@ public sealed class CodexReview2WorkflowTests
         Assert.Equal("manualChanges", after.GetProperty("reason").GetString());
         Assert.Equal("stale", after.GetProperty("tests")[0].GetProperty("status").GetString());
         Assert.Equal("stale", after.GetProperty("reviews")[0].GetProperty("effective").GetString());
+    }
+
+    [Fact]
+    public void R2_02_Duplicate_acceptance_criterion_assessments_are_rejected_in_parse_gate_and_delivery()
+    {
+        var duplicateJson = JsonNode.Parse("""
+            {
+              "verdict": "approved",
+              "summary": "Looks good.",
+              "findings": [],
+              "acceptanceCriteria": [
+                { "criterionId": "AC-1", "status": "met", "evidence": "Passed" },
+                { "criterionId": "ac-1", "status": "not_met", "evidence": "Missing check" }
+              ],
+              "previousFindings": []
+            }
+            """);
+        Assert.Null(StepContracts.ParseReview(duplicateJson));
+
+        var paddedDuplicateJson = JsonNode.Parse("""
+            {
+              "verdict": "approved",
+              "summary": "Looks good.",
+              "findings": [],
+              "acceptanceCriteria": [
+                { "criterionId": "AC-1", "status": "met", "evidence": "Passed" },
+                { "criterionId": " AC-1 ", "status": "not_met", "evidence": "Missing check" }
+              ],
+              "previousFindings": []
+            }
+            """);
+        Assert.Null(StepContracts.ParseReview(paddedDuplicateJson));
+
+        var emptyCriterionJson = JsonNode.Parse("""
+            {
+              "verdict": "approved",
+              "summary": "Looks good.",
+              "findings": [],
+              "acceptanceCriteria": [
+                { "criterionId": "   ", "status": "met", "evidence": "Passed" }
+              ],
+              "previousFindings": []
+            }
+            """);
+        Assert.Null(StepContracts.ParseReview(emptyCriterionJson));
+
+        // Direct ReviewGate defense-in-depth rejects duplicate criterion IDs even if constructed in memory.
+        var directReview = new StepContracts.ReviewOutput(
+            "approved",
+            "Looks good.",
+            [],
+            [
+                new ReviewAcResultDto("AC-1", "met", "Passed"),
+                new ReviewAcResultDto("ac-1", "not_met", "Contradictory failure"),
+            ]);
+        var problems = StepContracts.ReviewGate(directReview, [new AcItemDto("AC-1", "Sign in works")]);
+        Assert.NotEmpty(problems);
+        Assert.Contains(problems, p => p.Contains("more than once", StringComparison.OrdinalIgnoreCase));
+
+        // Delivery PR description matches criterion IDs case-insensitively and never throws on duplicate rows.
+        var ticket = new TicketDetailDto("t1", "p1", "PROJ-1", "Sign in", "Story", null, [], "In Progress",
+            "https://example.atlassian.net/browse/PROJ-1", "done", "idle", 1, "", true, [], [], null, 0);
+        var legacyReview = new ReviewResultDto("r1", "code", 1, 1, 1, "approved", "passed", "Summary.", [],
+            [
+                new ReviewAcResultDto("AC-1", "met", "ok"),
+                new ReviewAcResultDto("ac-1", "not_met", "contradiction"),
+                new ReviewAcResultDto("ac-2", "met", "ok"),
+            ], [], 10);
+        var workflow = new WorkflowDto("t1", "p1", Column.Done, Substate.Idle, null, null, 1,
+            new RetryBudgetDto(0, 0, 0, 0, new RetryLimits()), "C:/wt", WorkspaceMode.Worktree, "PROJ-1-sign-in",
+            null, null, [], new WorkflowAcDto(1, "jira", "confirmed",
+                [new AcItemDto("AC-1", "First"), new AcItemDto("AC-2", "Second")]), null, [legacyReview], []);
+        var pr = WorkflowEngine.PrDescription(ticket, workflow);
+        Assert.Contains("- [ ] **AC-1** First (not_met)\n", pr, StringComparison.Ordinal);
+        Assert.Contains("- [x] **AC-2** Second\n", pr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task R2_02_Workflow_review_with_duplicate_criterion_is_rejected_as_invalid_structured_output()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            ExplainStep,
+            PlanStep,
+            new
+            {
+                match = "Current step: PlanReview.",
+                structured = new
+                {
+                    verdict = "approved",
+                    summary = "Looks good.",
+                    findings = Array.Empty<object>(),
+                    acceptanceCriteria = new object[]
+                    {
+                        new { criterionId = "AC-1", status = "met", evidence = "Claimed met" },
+                        new { criterionId = "AC-1", status = "not_met", evidence = "Actually missing" },
+                        new { criterionId = "AC-2", status = "met", evidence = "Covered" },
+                    },
+                    previousFindings = Array.Empty<object>(),
+                },
+            });
+
+        await StartAsync(env);
+        var blocked = await WaitAsync(env, "planReview/blocked");
+        Assert.Equal(WorkflowReasons.InvalidStructuredOutput, blocked.GetProperty("reason").GetString());
+        Assert.Equal("invalid", blocked.GetProperty("reviews")[0].GetProperty("effective").GetString());
+        Assert.DoesNotContain(blocked.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "implement");
     }
 
     private static async Task<string> WaitForRunningStepIdAsync(SessionsTests.Env env, string step, string? excludingId = null, int ticket = 0)
