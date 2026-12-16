@@ -160,6 +160,7 @@ public sealed partial class SecretRedactor(TimeProvider? time = null)
         }
 
         s = PrivateKeyBlock().Replace(s, Mask);
+        s = UnclosedPrivateKeyBlock().Replace(s, Mask);
         s = AuthorizationHeader().Replace(s, m => m.Groups[1].Value + Mask);
         s = JsonSecretField().Replace(s, m => m.Groups[1].Value + Mask);
         s = ConnectionStringSecret().Replace(s, m => m.Groups[1].Value + Mask);
@@ -225,6 +226,9 @@ public sealed partial class SecretRedactor(TimeProvider? time = null)
 
     [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")]
     private static partial Regex PrivateKeyBlock();
+
+    [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$")]
+    private static partial Regex UnclosedPrivateKeyBlock();
 
     [GeneratedRegex(@"((?:Authorization|Proxy-Authorization)\s*[:=]\s*""?(?:Bearer|Basic|Token)?\s*)[^\s""',;]+", RegexOptions.IgnoreCase)]
     private static partial Regex AuthorizationHeader();
@@ -312,18 +316,37 @@ public sealed partial class StreamingRedactor(SecretRedactor redactor)
             }
         }
 
-        // Hold back an unclosed PEM private key block across multiple lines.
-        var lastBegin = text.LastIndexOf("-----BEGIN", StringComparison.Ordinal);
+        // Never cut through an unclosed or complete PEM block (e.g. inside spaces of "-----END PRIVATE KEY-----").
+        var search = 0;
         var insidePem = false;
-        if (lastBegin >= 0)
+        while (search < text.Length)
         {
-            var endIdx = text.IndexOf("-----END", lastBegin, StringComparison.Ordinal);
-            var closed = endIdx >= 0 && text.IndexOf("-----", endIdx + 8, StringComparison.Ordinal) >= 0;
-            if (!closed && text.Length - lastBegin <= MaxPemHoldback)
+            var beginIdx = text.IndexOf("-----BEGIN", search, StringComparison.Ordinal);
+            if (beginIdx < 0)
             {
-                insidePem = true;
-                safeCut = Math.Min(safeCut, lastBegin);
+                break;
             }
+
+            var endIdx = text.IndexOf("-----END", beginIdx, StringComparison.Ordinal);
+            var closeIdx = endIdx >= 0 ? text.IndexOf("-----", endIdx + 8, StringComparison.Ordinal) : -1;
+            if (closeIdx < 0)
+            {
+                if (text.Length - beginIdx <= MaxPemHoldback)
+                {
+                    insidePem = true;
+                    safeCut = Math.Min(safeCut, beginIdx);
+                }
+
+                break;
+            }
+
+            var blockEnd = closeIdx + 5;
+            if (safeCut > beginIdx && safeCut < blockEnd)
+            {
+                safeCut = blockEnd;
+            }
+
+            search = blockEnd;
         }
 
         // Hold back incomplete multi-token secret patterns on the trailing line before safeCut
