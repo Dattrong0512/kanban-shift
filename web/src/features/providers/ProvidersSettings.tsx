@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
-import { api, ApiError } from '../../lib/api'
+import { ApiError } from '../../lib/api'
 import {
   addProfile,
+  checkAdditionalProviders,
   deleteProfile,
+  listAdditionalProviders,
   listProviders,
   openProviderLogin,
   refreshProvider,
+  setAdditionalProviderPath,
   setProviderPath,
   updateProfile,
+  type AdditionalCliReadiness,
   type AuthState,
   type ProviderStatus,
 } from '../../lib/providers'
@@ -354,25 +358,30 @@ function Profiles({
   )
 }
 
-interface Readiness {
-  name: string
-  installed: boolean
-  version: string | null
-  jsonEvents: boolean
-  planMode: boolean
-  blockedReason: string
-}
-
 function AdditionalProviders() {
-  const [checks, setChecks] = useState<Readiness[]>([])
+  const [checks, setChecks] = useState<AdditionalCliReadiness[]>([])
   const [checking, setChecking] = useState(false)
   const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    listAdditionalProviders()
+      .then((list) => {
+        if (Array.isArray(list)) {
+          setChecks(list)
+        }
+      })
+      .catch(() => {
+        // Optional probe cache: user can trigger Check additional CLIs explicitly.
+      })
+  }, [])
+
   const check = async () => {
     setChecking(true)
     setFailed(false)
-    setChecks([])
+
     try {
-      setChecks(await api<Readiness[]>('/api/providers/check-additional', { method: 'POST' }))
+      const next = await checkAdditionalProviders()
+      setChecks(Array.isArray(next) ? next : [])
     } catch {
       setFailed(true)
     } finally {
@@ -380,23 +389,143 @@ function AdditionalProviders() {
     }
   }
 
+  const replace = (updated: AdditionalCliReadiness) => {
+    setChecks((list) => list.map((entry) => (entry.kind === updated.kind ? updated : entry)))
+  }
+
   return (
-    <section aria-label="Additional CLI checks" className="flex flex-col gap-2 rounded-card border border-border p-4">
-      <h2 className="font-semibold">Gemini CLI and OpenCode</h2>
-      <p>Check installed versions and command flags. This runs help commands outside the project. Ticket sessions remain blocked.</p>
-      <button className={secondaryButton + ' self-start'} disabled={checking} onClick={() => void check()}>
-        <RefreshCw size={14} /> {checking ? 'Checking…' : 'Check additional CLIs'}
-      </button>
-      {failed && <p role="alert">Could not check additional CLIs.</p>}
-      <div aria-live="polite">
+    <section aria-label="Additional CLI checks" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-[14px] font-semibold">Gemini CLI and OpenCode</h2>
+        <button type="button" className={secondaryButton + ' ml-auto'} disabled={checking} onClick={() => void check()}>
+          {checking ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-4" />}
+          {checking ? 'Checking…' : 'Check additional CLIs'}
+        </button>
+      </div>
+      <p className="text-[12px] text-muted-foreground">
+        Capability-based adapters run in isolated KanbanShift homes. Only verified read-only Ask modes are enabled; write and workflow modes stay blocked without host approval support.
+      </p>
+      {failed && (
+        <p role="alert" className="text-danger">
+          Could not check additional CLIs.
+        </p>
+      )}
+      <div aria-live="polite" className="flex flex-col gap-3">
         {checks.map((entry) => (
-          <div key={entry.name} className="mt-2">
-            <strong>{entry.name} {entry.version}</strong>
-            {entry.installed && <p>JSON events {entry.jsonEvents ? 'detected' : 'unknown'} · Read-only plan flag {entry.planMode ? 'detected' : 'unknown'}</p>}
-            <p><AlertTriangle className="inline text-warning" size={14} /> Blocked · {entry.blockedReason}</p>
-          </div>
+          <AdditionalCliCard key={entry.kind ?? entry.name} entry={entry} onUpdated={replace} />
         ))}
       </div>
     </section>
+  )
+}
+
+function AdditionalCliCard({ entry, onUpdated }: { entry: AdditionalCliReadiness; onUpdated: (next: AdditionalCliReadiness) => void }) {
+  const [path, setPath] = useState(entry.pathOverridden ? (entry.executablePath ?? '') : '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const caps = entry.capabilities
+  const writeReason = entry.writeBlockedReason ?? 'The CLI cannot request host approval before executing tools.'
+
+  const savePath = async (e: FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    setError(null)
+
+    try {
+      onUpdated(await setAdditionalProviderPath(entry.kind, path))
+    } catch (err) {
+      setError(message(err, 'Could not update the executable path.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const verifiedBadges: string[] = []
+  if (caps?.streaming) {
+    verifiedBadges.push('Streaming')
+  }
+  if (caps?.readOnly) {
+    verifiedBadges.push('Read-only')
+  }
+  if (caps?.resume) {
+    verifiedBadges.push('Resume')
+  }
+  if (caps?.strictMcp) {
+    verifiedBadges.push('Exclusive MCP')
+  }
+
+  return (
+    <article aria-label={entry.name} className="flex flex-col gap-2 rounded-card border border-border bg-background p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Bot aria-hidden="true" className="size-4" />
+        <strong className="text-[13px] font-semibold">
+          {entry.name}
+          {entry.version ? ` ${entry.version}` : ''}
+        </strong>
+        {entry.installed && entry.verifiedVersion && !entry.versionVerified && (
+          <span className="inline-flex items-center gap-1 text-[12px] text-warning">
+            <AlertTriangle aria-hidden="true" className="size-3.5" /> Not verified (tested with {entry.verifiedVersion})
+          </span>
+        )}
+      </div>
+
+      {entry.readyForAsk ? (
+        <p className="flex items-center gap-1.5 text-[12px] text-success">
+          <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>Ready: Ask (read-only)</span>
+        </p>
+      ) : (
+        <p className="flex items-center gap-1.5 text-[12px] text-warning">
+          <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>Blocked: {entry.blockedReason ?? 'Verification required.'}</span>
+        </p>
+      )}
+
+      {entry.readyForAsk && (
+        <p className="flex items-center gap-1.5 text-[12px] text-warning">
+          <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>Write &amp; workflow steps — Blocked: {writeReason}</span>
+        </p>
+      )}
+
+      {verifiedBadges.length > 0 && (
+        <ul aria-label={`${entry.name} verified capabilities`} className="flex flex-wrap gap-1.5 text-[12px]">
+          {verifiedBadges.map((cap) => (
+            <li key={cap} className="rounded-badge border border-border bg-surface px-1.5 py-0.5 text-muted-foreground">
+              {cap}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {entry.installed && (
+        <p className="text-[12px] text-muted-foreground">
+          JSON events {entry.jsonEvents ? 'detected' : 'unknown'} · Read-only flag {entry.planMode ? 'detected' : 'unknown'}
+        </p>
+      )}
+
+      {entry.kind && (
+        <form onSubmit={(e) => void savePath(e)} aria-label={`${entry.name} executable`} className="flex flex-wrap items-end gap-2">
+          <label className="flex min-w-56 flex-1 flex-col gap-1 text-[12px] text-muted-foreground">
+            Executable override (leave empty to auto-detect)
+            <input
+              className={input}
+              value={path}
+              placeholder="C:\path\to\cli.exe"
+              onChange={(e) => setPath(e.target.value)}
+            />
+          </label>
+          <button type="submit" className={secondaryButton} disabled={saving}>
+            Save path
+          </button>
+        </form>
+      )}
+
+      {error && (
+        <p role="alert" className="text-[12px] text-danger">
+          {error}
+        </p>
+      )}
+    </article>
   )
 }
