@@ -65,6 +65,7 @@ public static class KanbanShiftHost
         s.AddSingleton<AgentTokens>();
         s.AddHttpContextAccessor();
         s.AddSingleton<SessionStore>();
+        s.AddSingleton<SessionConnections>();
         s.AddSingleton(sp => new BrowserLauncher(sp.GetRequiredService<BootstrapTokens>(), sp.GetRequiredService<LocalEndpoint>(), options.BrowserOpener));
         s.AddSingleton(new ExternalBrowser(options.BrowserOpener));
         s.AddSingleton<AppInfo>();
