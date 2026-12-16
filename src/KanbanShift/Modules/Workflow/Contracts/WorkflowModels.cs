@@ -50,6 +50,7 @@ public static class WorkflowReasons
     public const string ReviewInvalid = "reviewInvalid";
     public const string TicketChanged = "ticketChanged";
     public const string ReviewQuestion = "reviewQuestion";
+    public const string BranchChanged = "branch_changed";
     public const string Cancelled = "cancelled";
     public const string AppRestarted = "appRestarted";
 }

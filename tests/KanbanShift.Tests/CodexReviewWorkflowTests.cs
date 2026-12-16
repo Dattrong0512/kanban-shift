@@ -292,6 +292,111 @@ public sealed class CodexReviewWorkflowTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
     }
 
+    [Fact]
+    public async Task F05_External_branch_switch_on_local_branch_blocks_agent_step_and_verification()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                delayMs = 30_000,
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            });
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+        });
+        var ticketBranch = started.GetProperty("branch").GetString()!;
+        await WaitForRunningStepIdAsync(env, "explain");
+        var spawnDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (DateTime.UtcNow < spawnDeadline && !env.Claude.Log().Any(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--json-schema")))
+        {
+            await Task.Delay(50);
+        }
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+        await WaitAsync(env, "explain/interrupted");
+
+        // Switch the shared local checkout to main: the next agent step must block without spawning the CLI.
+        var spawnsBefore = env.Claude.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--json-schema"));
+        await env.Repo.GitAsync("switch", "-q", "main");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var blockedExplain = await WaitAsync(env, "explain/blocked");
+        Assert.Equal("branch_changed", blockedExplain.GetProperty("reason").GetString());
+        Assert.Single(blockedExplain.GetProperty("steps").EnumerateArray());
+        Assert.Equal(spawnsBefore, env.Claude.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--json-schema")));
+
+        // Switching back to the ticket branch lets the workflow progress to Testing.
+        await env.Repo.GitAsync("switch", "-q", ticketBranch);
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                structured = new
+                {
+                    summary = "Sign in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            },
+            new
+            {
+                match = "Current step: Plan.",
+                structured = Plan,
+            },
+            new
+            {
+                match = "Current step: PlanReview.",
+                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
+            },
+            new
+            {
+                match = "Current step: Implement.",
+                structured = new
+                {
+                    summary = "Done.",
+                    filesChanged = Array.Empty<string>(),
+                },
+            },
+            new
+            {
+                match = "Current step: CodeReview.",
+                structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
+            });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var testingBlocked = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("noVerificationCommands", testingBlocked.GetProperty("reason").GetString());
+
+        // Add an approved verification command, then switch to main again: verification must block without running commands.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{env.ProjectId}/verification", new
+        {
+            name = "check",
+            command = "echo ok",
+            timeoutSeconds = 30,
+            required = true,
+        });
+        await env.Repo.GitAsync("switch", "-q", "main");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var blockedTest = await WaitAsync(env, "testing/blocked");
+        Assert.Equal("branch_changed", blockedTest.GetProperty("reason").GetString());
+        Assert.Empty(blockedTest.GetProperty("tests").EnumerateArray());
+
+        // Returning to the ticket branch allows verification and final review to finish cleanly.
+        await env.Repo.GitAsync("switch", "-q", ticketBranch);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var done = await WaitAsync(env, "done/idle");
+        Assert.Equal("passed", done.GetProperty("tests")[0].GetProperty("status").GetString());
+    }
+
     private static async Task<string> WaitForRunningStepIdAsync(SessionsTests.Env env, string step, string? excludingId = null, int ticket = 0)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);

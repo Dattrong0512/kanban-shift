@@ -60,6 +60,12 @@ internal sealed partial class WorkflowEngine
 
             await SetWaitingAsync(ticketId, revision, null, null).ConfigureAwait(false);
 
+            if (await VerifyWorkspaceBranchAsync(row, cts.Token).ConfigureAwait(false) is { } branchProblem)
+            {
+                await CompleteAsync(ticketId, Column.Testing, revision, null, branchProblem).ConfigureAwait(false);
+                return;
+            }
+
             if (await BeforeStepAsync(ticketId, revision, row, Column.Testing, cts.Token).ConfigureAwait(false))
             {
                 await RunVerificationHeldAsync(ticketId, revision, row, commands, cts).ConfigureAwait(false);
@@ -84,6 +90,12 @@ internal sealed partial class WorkflowEngine
     private async Task RunVerificationHeldAsync(string ticketId, int revision, Row row, IReadOnlyList<VerificationCommandDto> commands,
         CancellationTokenSource cts)
     {
+        if (await VerifyWorkspaceBranchAsync(row, cts.Token).ConfigureAwait(false) is { } branchProblem)
+        {
+            await CompleteAsync(ticketId, Column.Testing, revision, null, branchProblem).ConfigureAwait(false);
+            return;
+        }
+
         var workspacePath = row.Workspace_Path!;
 
         var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
