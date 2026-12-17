@@ -53,32 +53,44 @@ internal static class ProviderCatalog
 /// <summary>Finds the user's own installed CLI (PoC-Claude F1, PoC-Codex F1): override → PATH → well-known locations.</summary>
 internal static class ProviderLocator
 {
-    public static string? Find(ProviderKind kind, string? overridePath)
+    public static string? Find(ProviderKind kind, string? overridePath = null, ProviderOptions? options = null)
     {
         if (!string.IsNullOrWhiteSpace(overridePath))
         {
             return File.Exists(overridePath) ? Path.GetFullPath(overridePath) : null;
         }
 
-        return kind == ProviderKind.ClaudeCode ? FindClaude() : FindCodex();
+        return kind switch
+        {
+            ProviderKind.ClaudeCode => FindClaude(options),
+            ProviderKind.Codex => FindCodex(options),
+            ProviderKind.GeminiCli => CommandProbe.Find("gemini", options?.PathVariableOverride),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported provider."),
+        };
     }
 
-    private static string? FindClaude()
+    private static string? FindClaude(ProviderOptions? options)
     {
-        var onPath = CommandProbe.Find("claude");
+        var onPath = CommandProbe.Find("claude", options?.PathVariableOverride);
         if (onPath is not null)
         {
             return onPath;
         }
 
-        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "claude.exe");
+        var userProfile = options?.UserProfileOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(userProfile))
+        {
+            return null;
+        }
+
+        var local = Path.Combine(userProfile, ".local", "bin", "claude.exe");
         return File.Exists(local) ? local : null;
     }
 
     /// <summary>The npm shim (codex.cmd) is resolved to the native codex.exe so no Node process sits in between.</summary>
-    private static string? FindCodex()
+    private static string? FindCodex(ProviderOptions? options)
     {
-        var onPath = CommandProbe.Find("codex");
+        var onPath = CommandProbe.Find("codex", options?.PathVariableOverride);
         if (onPath is null)
         {
             return null;

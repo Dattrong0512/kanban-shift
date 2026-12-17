@@ -206,10 +206,12 @@ internal sealed class RepositoryManifestService(
 
         var proposed = BuildExportFiles(activeSkills, activeHooks, activeMcp, approvedVerification, activePermissions);
         var diffs = new List<ExportFileDiff>(proposed.Count);
-        var writeTargets = new List<(string RelativePath, string FullPath, string ProposedContent, bool NeedsWrite)>(proposed.Count);
+        var writeTargets = new List<(ProposedExportFile File, string FullPath, bool NeedsWrite)>(proposed.Count);
 
-        foreach (var (relativePath, proposedContent) in proposed)
+        foreach (var proposedFile in proposed)
         {
+            var relativePath = proposedFile.RelativePath;
+            var proposedContent = proposedFile.Content;
             if (Encoding.UTF8.GetByteCount(proposedContent) > RepositoryManifestReader.MaxFileBytes)
             {
                 return Error(StatusCodes.Status400BadRequest, "manifest_too_large",
@@ -242,10 +244,15 @@ internal sealed class RepositoryManifestService(
                 currentContent = null;
             }
             else if (inspection.ReadableText is not null
-                     && string.Equals(
-                         RepositoryManifestReader.NormalizeLineEndings(inspection.ReadableText),
-                         RepositoryManifestReader.NormalizeLineEndings(proposedContent),
-                         StringComparison.Ordinal))
+                     && await IsExistingExportSemanticallyEqualAsync(
+                         repoRoot,
+                         proposedFile,
+                         inspection.ReadableText,
+                         activeHooks,
+                         activeMcp,
+                         approvedVerification,
+                         activePermissions,
+                         ct).ConfigureAwait(false))
             {
                 status = "unchanged";
                 currentContent = redactor.Redact(inspection.ReadableText);
@@ -257,7 +264,7 @@ internal sealed class RepositoryManifestService(
             }
 
             diffs.Add(new ExportFileDiff(relativePath, status, currentContent, proposedContent));
-            writeTargets.Add((relativePath, fullPath, proposedContent, status is "create" or "changed"));
+            writeTargets.Add((proposedFile, fullPath, status is "create" or "changed"));
         }
 
         var conflicts = diffs
@@ -286,13 +293,14 @@ internal sealed class RepositoryManifestService(
         }
 
         var written = new List<string>();
-        foreach (var (relativePath, fullPath, proposedContent, needsWrite) in writeTargets)
+        foreach (var (proposedFile, fullPath, needsWrite) in writeTargets)
         {
             if (!needsWrite)
             {
                 continue;
             }
 
+            var relativePath = proposedFile.RelativePath;
             if (!PathContainment.TryResolveInsideRoot(repoRoot, relativePath, out var verifiedPath, allowRoot: false)
                 || !string.Equals(verifiedPath, fullPath, StringComparison.OrdinalIgnoreCase))
             {
@@ -307,7 +315,17 @@ internal sealed class RepositoryManifestService(
                 return Error(StatusCodes.Status400BadRequest, "unsafe_path", ensureError);
             }
 
-            await WriteAtomicUtf8Async(verifiedPath, proposedContent, ct).ConfigureAwait(false);
+            var writtenBytes = await WriteAtomicUtf8Async(verifiedPath, proposedFile.Content, ct).ConfigureAwait(false);
+            await RepinWrittenManifestHashesAsync(
+                projectId,
+                repoRoot,
+                proposedFile,
+                writtenBytes,
+                activeHooks,
+                activeMcp,
+                approvedVerification,
+                activePermissions,
+                ct).ConfigureAwait(false);
             written.Add(relativePath);
         }
 
@@ -507,10 +525,10 @@ internal sealed class RepositoryManifestService(
                 continue;
             }
 
-            var currentDesc = AutomationStore.ExtractDescription(existing.Rule.Body);
+            var currentDesc = AutomationStore.EffectiveSkillDescription(existing.Rule);
             var currentSteps = RepositoryManifestReader.SplitScopeTokens(existing.Rule.Step);
             var currentProviders = RepositoryManifestReader.SplitScopeTokens(existing.Rule.Provider);
-            var currentBody = RepositoryManifestReader.StripFrontmatter(existing.Rule.Body);
+            var currentBody = AutomationStore.EffectiveSkillBody(existing.Rule);
             var currentRaw = RepositoryManifestReader.RenderSkillMarkdown(currentDesc, currentSteps, currentProviders, currentBody);
             var currentContent = new SkillSuggestionContent(existing.Rule.Name, currentDesc, currentSteps, currentProviders, currentBody, currentRaw);
 
@@ -727,23 +745,29 @@ internal sealed class RepositoryManifestService(
         return items;
     }
 
-    private static List<(string RelativePath, string Content)> BuildExportFiles(
+    private sealed record ProposedExportFile(
+        string RelativePath,
+        string Category,
+        string Content,
+        AutomationStore.ResolvedRule? SkillRule = null);
+
+    private static List<ProposedExportFile> BuildExportFiles(
         List<AutomationStore.ResolvedRule> skills,
         List<AutomationStore.ResolvedRule> hooks,
         List<AutomationStore.ResolvedRule> mcpTools,
         List<VerificationManifestCommand> verificationCommands,
         List<PermissionManifestRule> permissionRules)
     {
-        var files = new List<(string RelativePath, string Content)>();
+        var files = new List<ProposedExportFile>();
 
         foreach (var skill in skills)
         {
-            var description = AutomationStore.ExtractDescription(skill.Rule.Body);
+            var description = AutomationStore.EffectiveSkillDescription(skill.Rule);
             var steps = RepositoryManifestReader.SplitScopeTokens(skill.Rule.Step);
             var providers = RepositoryManifestReader.SplitScopeTokens(skill.Rule.Provider);
-            var instructions = RepositoryManifestReader.StripFrontmatter(skill.Rule.Body);
+            var instructions = AutomationStore.EffectiveSkillBody(skill.Rule);
             var markdown = RepositoryManifestReader.RenderSkillMarkdown(description, steps, providers, instructions);
-            files.Add(($".kanbanshift/skills/{skill.Rule.Name}.md", markdown));
+            files.Add(new ProposedExportFile($".kanbanshift/skills/{skill.Rule.Name}.md", "skills", markdown, skill));
         }
 
         if (hooks.Count > 0)
@@ -759,7 +783,7 @@ internal sealed class RepositoryManifestService(
                 blocking = h.Rule.Blocking,
                 repoRoot = h.Rule.RepoRoot,
             }).ToList();
-            files.Add((".kanbanshift/hooks.json", JsonSerializer.Serialize(hookEntries, PrettyJson) + "\n"));
+            files.Add(new ProposedExportFile(".kanbanshift/hooks.json", "hooks", JsonSerializer.Serialize(hookEntries, PrettyJson) + "\n"));
         }
 
         if (verificationCommands.Count > 0)
@@ -772,7 +796,7 @@ internal sealed class RepositoryManifestService(
                 timeoutSeconds = v.TimeoutSeconds,
                 required = v.Required,
             }).ToList();
-            files.Add((".kanbanshift/verification.json", JsonSerializer.Serialize(new
+            files.Add(new ProposedExportFile(".kanbanshift/verification.json", "verification", JsonSerializer.Serialize(new
             {
                 commands = commandEntries,
             }, PrettyJson) + "\n"));
@@ -786,7 +810,7 @@ internal sealed class RepositoryManifestService(
                 kind = p.Kind == PermissionRuleKind.Command ? "command" : "tool",
                 pattern = p.Pattern,
             }).ToList();
-            files.Add((".kanbanshift/permissions.json", JsonSerializer.Serialize(new
+            files.Add(new ProposedExportFile(".kanbanshift/permissions.json", "permissions", JsonSerializer.Serialize(new
             {
                 rules = ruleEntries,
             }, PrettyJson) + "\n"));
@@ -804,13 +828,289 @@ internal sealed class RepositoryManifestService(
                     timeout = m.Rule.Timeout,
                 },
             }).ToList();
-            files.Add((".kanbanshift/mcp.json", JsonSerializer.Serialize(new
+            files.Add(new ProposedExportFile(".kanbanshift/mcp.json", "mcp", JsonSerializer.Serialize(new
             {
                 tools = toolEntries,
             }, PrettyJson) + "\n"));
         }
 
         return [.. files.OrderBy(f => f.RelativePath, StringComparer.Ordinal)];
+    }
+
+    private async Task<bool> IsExistingExportSemanticallyEqualAsync(
+        string repoRoot,
+        ProposedExportFile proposed,
+        string existingText,
+        List<AutomationStore.ResolvedRule> activeHooks,
+        List<AutomationStore.ResolvedRule> activeMcp,
+        List<VerificationManifestCommand> approvedVerification,
+        List<PermissionManifestRule> activePermissions,
+        CancellationToken ct)
+    {
+        if (string.Equals(
+                RepositoryManifestReader.NormalizeLineEndings(existingText),
+                RepositoryManifestReader.NormalizeLineEndings(proposed.Content),
+                StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (redactor.Redact(existingText) != existingText)
+        {
+            return false;
+        }
+
+        switch (proposed.Category)
+        {
+            case "skills" when proposed.SkillRule is { } skill:
+                {
+                    if (!RepositoryManifestReader.TryParseSkillForComparison(
+                            existingText,
+                            out var diskDesc,
+                            out var diskSteps,
+                            out var diskProviders,
+                            out var diskBody))
+                    {
+                        return false;
+                    }
+
+                    var expectedDesc = AutomationStore.EffectiveSkillDescription(skill.Rule);
+                    var expectedSteps = RepositoryManifestReader.SplitScopeTokens(skill.Rule.Step);
+                    var expectedProviders = RepositoryManifestReader.SplitScopeTokens(skill.Rule.Provider);
+                    var expectedBody = AutomationStore.EffectiveSkillBody(skill.Rule);
+                    return string.Equals(diskDesc, expectedDesc, StringComparison.Ordinal)
+                        && diskSteps.SequenceEqual(expectedSteps, StringComparer.Ordinal)
+                        && diskProviders.SequenceEqual(expectedProviders, StringComparer.Ordinal)
+                        && string.Equals(diskBody, expectedBody, StringComparison.Ordinal);
+                }
+            case "hooks":
+                {
+                    var parsed = await reader.ReadHooksAsync(repoRoot, ct).ConfigureAwait(false);
+                    if (parsed.Count != activeHooks.Count || parsed.Any(h => h.ValidationError is not null || h.Content is null))
+                    {
+                        return false;
+                    }
+
+                    var orderedDisk = parsed
+                        .OrderBy(h => h.Content!.Order)
+                        .ThenBy(h => h.Name, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    for (var i = 0; i < activeHooks.Count; i++)
+                    {
+                        var disk = orderedDisk[i].Content!;
+                        var active = activeHooks[i].Rule;
+                        if (!string.Equals(disk.Name, active.Name, StringComparison.Ordinal)
+                            || !string.Equals(disk.Event, active.Event, StringComparison.Ordinal)
+                            || !string.Equals(disk.Step, active.Step, StringComparison.Ordinal)
+                            || !string.Equals(disk.Command, active.Body, StringComparison.Ordinal)
+                            || disk.Timeout != active.Timeout
+                            || disk.Order != active.Order
+                            || disk.Blocking != active.Blocking
+                            || disk.RepoRoot != active.RepoRoot)
+                        {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                }
+            case "verification":
+                {
+                    var parsed = await reader.ReadVerificationAsync(repoRoot, ct).ConfigureAwait(false);
+                    if (parsed.Count != approvedVerification.Count || parsed.Any(v => v.ValidationError is not null || v.Content is null))
+                    {
+                        return false;
+                    }
+
+                    for (var i = 0; i < approvedVerification.Count; i++)
+                    {
+                        var disk = parsed[i].Content!;
+                        var active = approvedVerification[i];
+                        if (!string.Equals(disk.Name, active.Name, StringComparison.Ordinal)
+                            || !string.Equals(disk.Command, active.Command, StringComparison.Ordinal)
+                            || !string.Equals(disk.Cwd, active.Cwd, StringComparison.Ordinal)
+                            || disk.TimeoutSeconds != active.TimeoutSeconds
+                            || disk.Required != active.Required)
+                        {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                }
+            case "permissions":
+                {
+                    var parsed = await reader.ReadPermissionsAsync(repoRoot, ct).ConfigureAwait(false);
+                    if (parsed.Count != activePermissions.Count || parsed.Any(p => p.ValidationError is not null || p.Content is null))
+                    {
+                        return false;
+                    }
+
+                    var orderedDisk = parsed
+                        .Select(p => p.Content!)
+                        .OrderBy(p => p.Decision, StringComparer.Ordinal)
+                        .ThenBy(p => p.Kind, StringComparer.Ordinal)
+                        .ThenBy(p => p.Pattern, StringComparer.Ordinal)
+                        .ToList();
+                    var orderedActive = activePermissions
+                        .Select(p => new PermissionSuggestionContent(
+                            p.Decision == PermissionRuleDecision.Allow ? "allow" : "deny",
+                            p.Kind == PermissionRuleKind.Command ? "command" : "tool",
+                            p.Pattern))
+                        .OrderBy(p => p.Decision, StringComparer.Ordinal)
+                        .ThenBy(p => p.Kind, StringComparer.Ordinal)
+                        .ThenBy(p => p.Pattern, StringComparer.Ordinal)
+                        .ToList();
+                    return orderedDisk.SequenceEqual(orderedActive);
+                }
+            case "mcp":
+                {
+                    var parsed = await reader.ReadMcpAsync(repoRoot, ct).ConfigureAwait(false);
+                    if (parsed.Count != activeMcp.Count || parsed.Any(m => m.ValidationError is not null || m.Content is null))
+                    {
+                        return false;
+                    }
+
+                    var orderedDisk = parsed
+                        .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    for (var i = 0; i < activeMcp.Count; i++)
+                    {
+                        var disk = orderedDisk[i].Content!;
+                        var active = activeMcp[i].Rule;
+                        var activeDesc = string.IsNullOrWhiteSpace(active.Description) ? string.Empty : active.Description.Trim();
+                        if (!string.Equals(disk.Name, active.Name, StringComparison.Ordinal)
+                            || !string.Equals(disk.Description ?? string.Empty, activeDesc, StringComparison.Ordinal)
+                            || !string.Equals(disk.Definition.Endpoint, active.Body, StringComparison.Ordinal)
+                            || disk.Definition.Timeout != active.Timeout)
+                        {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                }
+            default:
+                return false;
+        }
+    }
+
+    private async Task RepinWrittenManifestHashesAsync(
+        string projectId,
+        string repoRoot,
+        ProposedExportFile writtenFile,
+        byte[] writtenBytes,
+        List<AutomationStore.ResolvedRule> activeHooks,
+        List<AutomationStore.ResolvedRule> activeMcp,
+        List<VerificationManifestCommand> approvedVerification,
+        List<PermissionManifestRule> activePermissions,
+        CancellationToken ct)
+    {
+        switch (writtenFile.Category)
+        {
+            case "skills" when writtenFile.SkillRule is { Rule.SourceHash: not null } skill:
+                {
+                    var exactHash = RepositoryManifestReader.DigestBytes(writtenBytes);
+                    await automation.RepinExportedRuleHashAsync(projectId, skill.Id, exactHash, ct).ConfigureAwait(false);
+                    break;
+                }
+            case "hooks":
+                {
+                    var repoHooks = activeHooks.Where(h => h.Rule.SourceHash is not null).ToList();
+                    if (repoHooks.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var parsed = await reader.ReadHooksAsync(repoRoot, ct).ConfigureAwait(false);
+                    foreach (var hook in repoHooks)
+                    {
+                        var match = parsed.FirstOrDefault(p =>
+                            p.ValidationError is null
+                            && p.Rule is not null
+                            && string.Equals(p.Name, hook.Rule.Name, StringComparison.OrdinalIgnoreCase));
+                        if (match is not null)
+                        {
+                            await automation.RepinExportedRuleHashAsync(projectId, hook.Id, match.SourceHash, ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    break;
+                }
+            case "mcp":
+                {
+                    var repoMcp = activeMcp.Where(m => m.Rule.SourceHash is not null).ToList();
+                    if (repoMcp.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var parsed = await reader.ReadMcpAsync(repoRoot, ct).ConfigureAwait(false);
+                    foreach (var mcp in repoMcp)
+                    {
+                        var match = parsed.FirstOrDefault(p =>
+                            p.ValidationError is null
+                            && p.Rule is not null
+                            && string.Equals(p.Name, mcp.Rule.Name, StringComparison.OrdinalIgnoreCase));
+                        if (match is not null)
+                        {
+                            await automation.RepinExportedRuleHashAsync(projectId, mcp.Id, match.SourceHash, ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    break;
+                }
+            case "verification":
+                {
+                    var repoCommands = approvedVerification.Where(v => v.SourceHash is not null).ToList();
+                    if (repoCommands.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var parsed = await reader.ReadVerificationAsync(repoRoot, ct).ConfigureAwait(false);
+                    foreach (var command in repoCommands)
+                    {
+                        var match = parsed.FirstOrDefault(p =>
+                            p.ValidationError is null
+                            && p.Valid is not null
+                            && string.Equals(p.Valid.Name, command.Name, StringComparison.Ordinal));
+                        if (match is not null)
+                        {
+                            await verification.RepinRepoCommandHashAsync(projectId, command.Id, match.SourceHash, ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    break;
+                }
+            case "permissions":
+                {
+                    var repoRules = activePermissions.Where(p => p.SourceHash is not null).ToList();
+                    if (repoRules.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var parsed = await reader.ReadPermissionsAsync(repoRoot, ct).ConfigureAwait(false);
+                    foreach (var rule in repoRules)
+                    {
+                        var decision = rule.Decision == PermissionRuleDecision.Allow ? "allow" : "deny";
+                        var kind = rule.Kind == PermissionRuleKind.Command ? "command" : "tool";
+                        var match = parsed.FirstOrDefault(p =>
+                            p.ValidationError is null
+                            && p.Valid is not null
+                            && string.Equals(p.Valid.Decision, decision, StringComparison.Ordinal)
+                            && string.Equals(p.Valid.Kind, kind, StringComparison.Ordinal)
+                            && string.Equals(p.Valid.Pattern, rule.Pattern, StringComparison.Ordinal));
+                        if (match is not null)
+                        {
+                            await permissions.RepinRepoRuleHashAsync(projectId, rule.Id, match.SourceHash, ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    break;
+                }
+        }
     }
 
     private static string? InspectSkillsSubdirectoryForExport(string repoRoot)
@@ -932,7 +1232,7 @@ internal sealed class RepositoryManifestService(
             : "Target directory resolution mismatch.";
     }
 
-    private static async Task WriteAtomicUtf8Async(string targetPath, string content, CancellationToken ct)
+    private static async Task<byte[]> WriteAtomicUtf8Async(string targetPath, string content, CancellationToken ct)
     {
         var directory = Path.GetDirectoryName(targetPath)!;
         var tempPath = Path.Combine(directory, $".kanbanshift-export-{Guid.NewGuid():N}.tmp");
@@ -941,6 +1241,7 @@ internal sealed class RepositoryManifestService(
             var bytes = Utf8NoBom.GetBytes(content);
             await File.WriteAllBytesAsync(tempPath, bytes, ct).ConfigureAwait(false);
             File.Move(tempPath, targetPath, overwrite: true);
+            return bytes;
         }
         catch
         {
