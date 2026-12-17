@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CirclePause,
+  Copy,
   FolderGit2,
   GitBranch,
   Globe,
@@ -10,16 +11,26 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Button, Chip } from '../../../components'
-import { formatSkillProvider, formatWorkflowStep, type AutomationEntry } from './automationApi'
+import {
+  formatSkillProvider,
+  formatWorkflowStep,
+  type AutomationEntry,
+  type GlobalRuleProjectRef,
+} from './automationApi'
 
 export interface AgentItemRowProps {
   entry: AutomationEntry
   overridesGlobalName: string | null
+  usedBy?: readonly GlobalRuleProjectRef[]
+  overriddenBy?: readonly GlobalRuleProjectRef[]
+  readOnlyNotice?: string
   busy: boolean
-  onTrust: () => void
-  onDisable: () => void
+  onTrust?: () => void
+  onDisable?: () => void
   onEdit?: () => void
-  onDelete: () => void
+  onCopy?: () => void
+  onPromote?: () => void
+  onDelete?: () => void
 }
 
 function scopeBadge(entry: AutomationEntry) {
@@ -66,11 +77,30 @@ function appliesToSummary(entry: AutomationEntry): string {
  * Shared Warm Paper item row for Skills, Hooks, and Project MCP read tools.
  * Shows name, scope chip, trust/enabled state chip, version, override indicator, applies-to metadata, and actions.
  */
-export function AgentItemRow({ entry, overridesGlobalName, busy, onTrust, onDisable, onEdit, onDelete }: AgentItemRowProps) {
+export function AgentItemRow({
+  entry,
+  overridesGlobalName,
+  usedBy,
+  overriddenBy,
+  readOnlyNotice,
+  busy,
+  onTrust,
+  onDisable,
+  onEdit,
+  onCopy,
+  onPromote,
+  onDelete,
+}: AgentItemRowProps) {
   const scope = scopeBadge(entry)
   const status = statusBadge(entry)
   const canEdit = entry.rule.sourceHash === null && Boolean(onEdit)
   const isActive = entry.enabled && entry.trusted
+  const usageCount = usedBy?.length ?? 0
+  const usageLabel = `Used by ${usageCount} ${usageCount === 1 ? 'project' : 'projects'}`
+  const usedByNames = usedBy && usedBy.length > 0 ? usedBy.map((project) => project.projectName).join(', ') : ''
+  const overriddenByNames = overriddenBy && overriddenBy.length > 0 ? overriddenBy.map((project) => project.projectName).join(', ') : ''
+  const hasUsageRow = usedBy !== undefined || overriddenByNames.length > 0
+  const hasActions = Boolean((isActive ? onDisable : onTrust) || canEdit || onCopy || onPromote || onDelete)
 
   return (
     <article
@@ -93,7 +123,29 @@ export function AgentItemRow({ entry, overridesGlobalName, busy, onTrust, onDisa
         )}
       </div>
 
+      {hasUsageRow && (
+        <div className="flex flex-wrap items-center gap-2">
+          {usedBy !== undefined && (
+            <Chip
+              tone="neutral"
+              icon={FolderGit2}
+              title={usedByNames ? `Active in: ${usedByNames}` : 'Not active in any project'}
+            >
+              {usageLabel}
+            </Chip>
+          )}
+          {usedByNames.length > 0 && <span className="text-[13px] text-muted-foreground">{usedByNames}</span>}
+          {overriddenByNames.length > 0 && (
+            <Chip tone="warning" icon={Layers}>
+              {`Overridden in ${overriddenByNames}`}
+            </Chip>
+          )}
+        </div>
+      )}
+
       <p className="text-[13px] text-muted-foreground">{appliesToSummary(entry)}</p>
+
+      {readOnlyNotice && <p className="text-[13px] text-muted-foreground">{readOnlyNotice}</p>}
 
       {entry.rule.sourceHash && (
         <p className="break-all font-mono text-[12px] text-muted-foreground">Repository SHA-256 {entry.rule.sourceHash}</p>
@@ -103,29 +155,46 @@ export function AgentItemRow({ entry, overridesGlobalName, busy, onTrust, onDisa
         {entry.rule.body}
       </pre>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {isActive ? (
-          <Button variant="secondary" disabled={busy} onClick={onDisable}>
-            <CirclePause aria-hidden="true" className="size-4" />
-            Disable
-          </Button>
-        ) : (
-          <Button variant="secondary" disabled={busy} onClick={onTrust}>
-            <ShieldCheck aria-hidden="true" className="size-4 text-success" />
-            Trust and enable
-          </Button>
-        )}
-        {canEdit && onEdit && (
-          <Button variant="secondary" disabled={busy} onClick={onEdit}>
-            <PencilLine aria-hidden="true" className="size-4" />
-            Edit
-          </Button>
-        )}
-        <Button variant="secondary" disabled={busy} onClick={onDelete} className="hover:text-danger">
-          <Trash2 aria-hidden="true" className="size-4" />
-          Delete
-        </Button>
-      </div>
+      {hasActions && (
+        <div className="flex flex-wrap items-center gap-2">
+          {isActive && onDisable && (
+            <Button variant="secondary" disabled={busy} onClick={onDisable}>
+              <CirclePause aria-hidden="true" className="size-4" />
+              Disable
+            </Button>
+          )}
+          {!isActive && onTrust && (
+            <Button variant="secondary" disabled={busy} onClick={onTrust}>
+              <ShieldCheck aria-hidden="true" className="size-4 text-success" />
+              Trust and enable
+            </Button>
+          )}
+          {canEdit && onEdit && (
+            <Button variant="secondary" disabled={busy} onClick={onEdit}>
+              <PencilLine aria-hidden="true" className="size-4" />
+              Edit
+            </Button>
+          )}
+          {onCopy && (
+            <Button variant="secondary" disabled={busy} onClick={onCopy}>
+              <Copy aria-hidden="true" className="size-4" />
+              Copy to projects…
+            </Button>
+          )}
+          {onPromote && (
+            <Button variant="secondary" disabled={busy} onClick={onPromote}>
+              <Globe aria-hidden="true" className="size-4" />
+              Promote to global
+            </Button>
+          )}
+          {onDelete && (
+            <Button variant="secondary" disabled={busy} onClick={onDelete} className="hover:text-danger">
+              <Trash2 aria-hidden="true" className="size-4" />
+              Delete
+            </Button>
+          )}
+        </div>
+      )}
     </article>
   )
 }

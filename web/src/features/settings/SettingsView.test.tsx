@@ -29,7 +29,7 @@ describe('SettingsView', () => {
 
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveClass('font-serif', 'font-medium')
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
-    for (const label of ['General', 'Providers', 'Jira', 'AI agent', 'Diagnostics']) {
+    for (const label of ['General', 'Providers', 'Jira', 'Global defaults', 'AI agent', 'Diagnostics']) {
       expect(within(nav).getByRole('button', { name: label })).toBeInTheDocument()
     }
     expect(within(nav).queryByRole('button', { name: 'Project' })).not.toBeInTheDocument()
@@ -231,6 +231,10 @@ describe('SettingsView', () => {
           return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules: [], runs: [] }))
         }
 
+        if (url.includes('/agent-config/global')) {
+          return Promise.resolve(Response.json({ projects: [], events: ['BeforeStepStart'], skills: [], hooks: [] }))
+        }
+
         return Promise.resolve(Response.json([]))
       }),
     )
@@ -257,6 +261,11 @@ describe('SettingsView', () => {
     expect(await screen.findByDisplayValue('PROJ')).toBeInTheDocument()
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
+    fireEvent.click(within(nav).getByRole('button', { name: 'Global defaults' }))
+    expect(screen.getByRole('heading', { name: 'Global defaults' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(await screen.findByText('No global skills configured yet.')).toBeInTheDocument()
+    expect(screen.getByText('No global hooks configured yet.')).toBeInTheDocument()
+
     fireEvent.click(within(nav).getByRole('button', { name: 'AI agent' }))
     expect(screen.getByRole('heading', { name: 'Overview' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
 

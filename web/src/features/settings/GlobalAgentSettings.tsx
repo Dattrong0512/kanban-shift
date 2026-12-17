@@ -1,0 +1,512 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { BookMarked, CheckCircle2, FolderGit2, RefreshCw, Webhook, XCircle } from 'lucide-react'
+import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../components'
+import { apiErrorMessage } from '../../lib/api'
+import { AgentItemRow } from './agent/AgentItemRow'
+import { CopyRuleDialog } from './agent/CopyRuleDialog'
+import {
+  DEFAULT_HOOK_EVENTS,
+  SKILL_PROVIDERS,
+  WORKFLOW_STEPS,
+  actGlobalRule,
+  createInitialRule,
+  fetchGlobalAgentConfig,
+  saveGlobalRule,
+  type AutomationRule,
+  type CopyRuleResponse,
+  type GlobalAgentConfigResponse,
+  type GlobalRuleEntry,
+} from './agent/automationApi'
+
+function createGlobalDraft(kind: 'skill' | 'hook'): AutomationRule {
+  return {
+    ...createInitialRule(kind),
+    global: true,
+  }
+}
+
+/**
+ * Settings -> Global defaults: manages global skills and lifecycle hooks inherited by every project,
+ * shows live cross-project usage and override indicators, and supports untrusted copy to specific projects.
+ */
+export function GlobalAgentSettings() {
+  const [data, setData] = useState<GlobalAgentConfigResponse | null>(null)
+  const [skillDraft, setSkillDraft] = useState<AutomationRule>(() => createGlobalDraft('skill'))
+  const [editingSkill, setEditingSkill] = useState(false)
+  const [hookDraft, setHookDraft] = useState<AutomationRule>(() => createGlobalDraft('hook'))
+  const [editingHook, setEditingHook] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [copyTarget, setCopyTarget] = useState<GlobalRuleEntry | null>(null)
+
+  const load = useCallback(
+    () =>
+      fetchGlobalAgentConfig()
+        .then((next) => {
+          setData(next)
+          setError(null)
+        })
+        .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load global defaults.'))),
+    [],
+  )
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const eventOptions = useMemo(() => {
+    const base = data?.events.length ? data.events : [...DEFAULT_HOOK_EVENTS]
+
+    if (!base.includes(hookDraft.event)) {
+      return [hookDraft.event, ...base]
+    }
+
+    return base
+  }, [data, hookDraft.event])
+
+  const canBlock = hookDraft.event.startsWith('Before')
+
+  const updateSkillDraft = (change: Partial<AutomationRule>) => setSkillDraft((prev) => ({ ...prev, ...change, global: true }))
+
+  const resetSkillDraft = () => {
+    setSkillDraft(createGlobalDraft('skill'))
+    setEditingSkill(false)
+  }
+
+  const updateHookDraft = (change: Partial<AutomationRule>) => setHookDraft((prev) => ({ ...prev, ...change, global: true }))
+
+  const resetHookDraft = () => {
+    setHookDraft(createGlobalDraft('hook'))
+    setEditingHook(false)
+  }
+
+  const submitSkill = async (event: FormEvent) => {
+    event.preventDefault()
+
+    if (!skillDraft.name.trim() || !skillDraft.body.trim()) {
+      return
+    }
+
+    setBusy(true)
+    setError(null)
+    setStatus(null)
+
+    try {
+      await saveGlobalRule({
+        ...skillDraft,
+        kind: 'skill',
+        name: skillDraft.name.trim(),
+        global: true,
+      })
+      resetSkillDraft()
+      setData(await fetchGlobalAgentConfig())
+      setStatus('Saved global skill for review (disabled until trusted).')
+    } catch (e) {
+      setError(apiErrorMessage(e, 'Could not save the global skill.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitHook = async (event: FormEvent) => {
+    event.preventDefault()
+
+    if (!hookDraft.name.trim() || !hookDraft.body.trim()) {
+      return
+    }
+
+    setBusy(true)
+    setError(null)
+    setStatus(null)
+
+    try {
+      await saveGlobalRule({
+        ...hookDraft,
+        kind: 'hook',
+        name: hookDraft.name.trim(),
+        global: true,
+        blocking: hookDraft.event.startsWith('Before') ? hookDraft.blocking : false,
+      })
+      resetHookDraft()
+      setData(await fetchGlobalAgentConfig())
+      setStatus('Saved global hook for review (disabled until trusted).')
+    } catch (e) {
+      setError(apiErrorMessage(e, 'Could not save the global hook.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runAction = async (entry: GlobalRuleEntry, action: 'trust' | 'disable' | 'delete') => {
+    if (action === 'delete' && !window.confirm(`Delete global ${entry.rule.kind} ${entry.rule.name}?`)) {
+      return
+    }
+
+    setBusy(true)
+    setError(null)
+    setStatus(null)
+
+    try {
+      const updated = await actGlobalRule(entry, action)
+      setData(updated)
+    } catch (e) {
+      setError(apiErrorMessage(e, `Could not update global ${entry.rule.kind}.`))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCopied = (result: CopyRuleResponse, targetProjectNames: string[]) => {
+    const count = result.copied.length > 0 ? result.copied.length : targetProjectNames.length
+    setError(null)
+    setStatus(`Copied to ${count} ${count === 1 ? 'project' : 'projects'} as disabled and untrusted.`)
+    void load()
+  }
+
+  const projectCount = data?.projects.length ?? 0
+  const skillCount = data?.skills.length ?? 0
+  const hookCount = data?.hooks.length ?? 0
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Card as="section" aria-label="Global defaults" padding="none">
+        <CardHeader>
+          <div className="flex flex-col gap-0.5">
+            <CardTitle serif>Global defaults</CardTitle>
+            <p className="text-[13px] text-muted-foreground">
+              Manage default skills and lifecycle hooks inherited by all projects. Project rules with the same name override global defaults.
+            </p>
+          </div>
+          <Button variant="secondary" disabled={busy} onClick={() => void load()}>
+            <RefreshCw aria-hidden="true" className="size-4" />
+            Refresh
+          </Button>
+        </CardHeader>
+
+        <div className="flex flex-col gap-3 p-4">
+          {data && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Chip icon={FolderGit2}>
+                {projectCount} {projectCount === 1 ? 'project' : 'projects'}
+              </Chip>
+              <Chip icon={BookMarked}>
+                {skillCount} global {skillCount === 1 ? 'skill' : 'skills'}
+              </Chip>
+              <Chip icon={Webhook}>
+                {hookCount} global {hookCount === 1 ? 'hook' : 'hooks'}
+              </Chip>
+            </div>
+          )}
+
+          {data && data.projects.length === 0 && (
+            <p className="text-[13px] text-muted-foreground">
+              No projects configured yet. Trusted global defaults will apply automatically once you add a project.
+            </p>
+          )}
+
+          {status && (
+            <p role="status" className="flex items-center gap-1.5 text-[13px] text-foreground">
+              <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
+              <span>{status}</span>
+            </p>
+          )}
+
+          {error && (
+            <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+              <XCircle aria-hidden="true" className="size-4 shrink-0" />
+              <span>{error}</span>
+            </p>
+          )}
+        </div>
+      </Card>
+
+      <Card as="section" aria-label="Global skills" padding="none">
+        <CardHeader>
+          <div className="flex flex-col gap-0.5">
+            <CardTitle serif>Global skills</CardTitle>
+            <p className="text-[13px] text-muted-foreground">
+              Shared SKILL.md instructions exposed to agents across every project unless overridden locally.
+            </p>
+          </div>
+        </CardHeader>
+
+        <div className="@container flex flex-col gap-4 p-4">
+          <form
+            onSubmit={(e) => void submitSkill(e)}
+            aria-label="Global skill form"
+            className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5"
+          >
+            <div className="grid gap-3 @[480px]:grid-cols-3">
+              <Field id="global-skill-name" label="Name" className="min-w-0">
+                <input
+                  value={skillDraft.name}
+                  placeholder="my-skill"
+                  disabled={busy}
+                  onChange={(e) => updateSkillDraft({ name: e.target.value })}
+                  className={FIELD_INPUT_CLASS}
+                />
+              </Field>
+              <Field id="global-skill-step" label="Step" className="min-w-0">
+                <select
+                  value={skillDraft.step}
+                  disabled={busy}
+                  onChange={(e) => updateSkillDraft({ step: e.target.value })}
+                  className={FIELD_INPUT_CLASS}
+                >
+                  <option value="*">All steps</option>
+                  {WORKFLOW_STEPS.map((step) => (
+                    <option key={step} value={step}>
+                      {step}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="global-skill-provider" label="Provider" className="min-w-0">
+                <select
+                  value={skillDraft.provider}
+                  disabled={busy}
+                  onChange={(e) => updateSkillDraft({ provider: e.target.value })}
+                  className={FIELD_INPUT_CLASS}
+                >
+                  {SKILL_PROVIDERS.map((provider) => (
+                    <option key={provider.value} value={provider.value}>
+                      {provider.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+                <span>Import SKILL.md</span>
+                <input
+                  type="file"
+                  accept=".md"
+                  disabled={busy}
+                  className="max-w-full text-[13px]"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+
+                    if (file && file.size <= 64000) {
+                      updateSkillDraft({ body: await file.text() })
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            <Field id="global-skill-body" label="Skill instructions / SKILL.md">
+              <textarea
+                rows={5}
+                disabled={busy}
+                placeholder="# Skill instructions"
+                value={skillDraft.body}
+                onChange={(e) => updateSkillDraft({ body: e.target.value })}
+                className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              />
+            </Field>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" variant="primary" disabled={busy || !skillDraft.name.trim() || !skillDraft.body.trim()}>
+                Save for review
+              </Button>
+              {editingSkill && (
+                <Button variant="secondary" disabled={busy} onClick={resetSkillDraft}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+
+          {data && data.skills.length === 0 && <p className="text-[14px] text-muted-foreground">No global skills configured yet.</p>}
+
+          {data && data.skills.length > 0 && (
+            <div aria-label="Configured global skills" className="flex flex-col gap-2.5">
+              {data.skills.map((entry) => (
+                <AgentItemRow
+                  key={`${entry.id}-${entry.version}`}
+                  entry={entry}
+                  overridesGlobalName={null}
+                  usedBy={entry.usedBy}
+                  overriddenBy={entry.overriddenBy}
+                  busy={busy}
+                  onTrust={() => void runAction(entry, 'trust')}
+                  onDisable={() => void runAction(entry, 'disable')}
+                  onEdit={() => {
+                    setSkillDraft({ ...entry.rule, global: true })
+                    setEditingSkill(true)
+                  }}
+                  onCopy={() => setCopyTarget(entry)}
+                  onDelete={() => void runAction(entry, 'delete')}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card as="section" aria-label="Global hooks" padding="none">
+        <CardHeader>
+          <div className="flex flex-col gap-0.5">
+            <CardTitle serif>Global hooks</CardTitle>
+            <p className="text-[13px] text-muted-foreground">
+              Provider-agnostic lifecycle commands inherited by all projects. Every global hook requires review and trust before running.
+            </p>
+          </div>
+        </CardHeader>
+
+        <div className="@container flex flex-col gap-4 p-4 text-[13px]">
+          <form
+            onSubmit={(e) => void submitHook(e)}
+            aria-label="Global hook form"
+            className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5"
+          >
+            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
+              <div className="grid gap-3 @[480px]:grid-cols-3">
+                <Field id="global-hook-name" label="Name" className="min-w-0">
+                  <input
+                    value={hookDraft.name}
+                    placeholder="check-status"
+                    onChange={(e) => updateHookDraft({ name: e.target.value })}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </Field>
+                <Field id="global-hook-event" label="Event" className="min-w-0">
+                  <select
+                    value={hookDraft.event}
+                    onChange={(e) => {
+                      const nextEvent = e.target.value
+                      updateHookDraft({
+                        event: nextEvent,
+                        blocking: nextEvent.startsWith('Before') ? hookDraft.blocking : false,
+                      })
+                    }}
+                    className={FIELD_INPUT_CLASS}
+                  >
+                    {eventOptions.map((eventName) => (
+                      <option key={eventName} value={eventName}>
+                        {eventName}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field id="global-hook-step" label="Step" className="min-w-0">
+                  <select value={hookDraft.step} onChange={(e) => updateHookDraft({ step: e.target.value })} className={FIELD_INPUT_CLASS}>
+                    <option value="*">All steps</option>
+                    {WORKFLOW_STEPS.map((step) => (
+                      <option key={step} value={step}>
+                        {step}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+
+              <div className="grid gap-3 @[480px]:grid-cols-2">
+                <Field id="global-hook-order" label="Order" className="min-w-0">
+                  <input
+                    type="number"
+                    min={0}
+                    max={999}
+                    value={hookDraft.order}
+                    onChange={(e) => updateHookDraft({ order: Number(e.target.value) })}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </Field>
+                <Field id="global-hook-timeout" label="Timeout (s)" className="min-w-0">
+                  <input
+                    type="number"
+                    min={1}
+                    max={300}
+                    value={hookDraft.timeout}
+                    onChange={(e) => updateHookDraft({ timeout: Number(e.target.value) })}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </Field>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                <label className={`inline-flex items-center gap-2 text-[13px] ${canBlock ? 'text-foreground' : 'text-muted-foreground'}`}>
+                  <input
+                    type="checkbox"
+                    checked={canBlock ? hookDraft.blocking : false}
+                    disabled={!canBlock}
+                    onChange={(e) => updateHookDraft({ blocking: e.target.checked })}
+                  />
+                  <span>Blocking</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-[13px] text-foreground">
+                  <input type="checkbox" checked={hookDraft.repoRoot} onChange={(e) => updateHookDraft({ repoRoot: e.target.checked })} />
+                  <span>Run from repository root</span>
+                </label>
+              </div>
+
+              <Field
+                id="global-hook-body"
+                label="Command / script"
+                hint="Single command only: echo, dir, ver, Git status/diff/log/rev-parse, and dotnet build/test/format."
+              >
+                <textarea
+                  rows={2}
+                  placeholder="git status --short"
+                  value={hookDraft.body}
+                  onChange={(e) => updateHookDraft({ body: e.target.value })}
+                  className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                />
+              </Field>
+            </fieldset>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" variant="primary" disabled={busy || !hookDraft.name.trim() || !hookDraft.body.trim()}>
+                Save for review
+              </Button>
+              {editingHook && (
+                <Button variant="secondary" disabled={busy} onClick={resetHookDraft}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+
+          {data && data.hooks.length === 0 && <p className="text-[14px] text-muted-foreground">No global hooks configured yet.</p>}
+
+          {data && data.hooks.length > 0 && (
+            <div aria-label="Configured global hooks" className="flex flex-col gap-2.5">
+              {data.hooks.map((entry) => (
+                <AgentItemRow
+                  key={`${entry.id}-${entry.version}`}
+                  entry={entry}
+                  overridesGlobalName={null}
+                  usedBy={entry.usedBy}
+                  overriddenBy={entry.overriddenBy}
+                  busy={busy}
+                  onTrust={() => void runAction(entry, 'trust')}
+                  onDisable={() => void runAction(entry, 'disable')}
+                  onEdit={() => {
+                    setHookDraft({ ...entry.rule, global: true })
+                    setEditingHook(true)
+                  }}
+                  onCopy={() => setCopyTarget(entry)}
+                  onDelete={() => void runAction(entry, 'delete')}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <CopyRuleDialog
+        open={copyTarget !== null}
+        ruleId={copyTarget?.id ?? ''}
+        ruleName={copyTarget?.rule.name ?? ''}
+        ruleKind={copyTarget?.rule.kind === 'hook' ? 'hook' : 'skill'}
+        projects={data?.projects ?? []}
+        onClose={() => setCopyTarget(null)}
+        onCopied={handleCopied}
+      />
+    </div>
+  )
+}
