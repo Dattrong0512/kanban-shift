@@ -37,7 +37,7 @@ public sealed class VectorTest
     public async Task Local_embedding_matches_reference_tokens_and_recalls_a_verified_fact()
     {
         var folder = Environment.GetEnvironmentVariable("KANBANSHIFT_POTION_TEST");
-        if (folder is null)
+        if (string.IsNullOrWhiteSpace(folder))
         {
             Assert.Skip("Opt in with the path to the pinned model and tokenizer.");
         }
