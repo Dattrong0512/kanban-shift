@@ -4,6 +4,7 @@ import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '.
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
+import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
   SKILL_PROVIDERS,
   WORKFLOW_STEPS,
@@ -21,14 +22,18 @@ import {
   type AutomationRule,
   type SkillsJson,
 } from './automationApi'
+import { validateSkillsEditorWithSchema } from './manifestSchema'
+
+const SKILL_SUGGESTION_CATEGORIES = ['skills'] as const
 
 /** Settings -> AI agent -> Skills: project and global SKILL.md rules with live Skills JSON editor. */
-export function SkillsTab({ projectId }: { projectId: string }) {
+export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: string; externalRefreshKey?: number }) {
   const [data, setData] = useState<AutomationOverview | null>(null)
   const [draft, setDraft] = useState<AutomationRule>(() => createInitialRule('skill'))
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
 
   const load = useCallback(
     () =>
@@ -124,6 +129,11 @@ export function SkillsTab({ projectId }: { projectId: string }) {
     }
   }
 
+  const handleRefresh = () => {
+    void load()
+    setSuggestionsRefreshKey((value) => value + 1)
+  }
+
   return (
     <ProjectSettingsSplit
       editor={
@@ -133,6 +143,8 @@ export function SkillsTab({ projectId }: { projectId: string }) {
           hint="New or updated skills stay disabled until you review and trust them. Hooks and MCP tools are preserved."
           value={jsonValue}
           busy={busy}
+          schemaDef="skillFrontmatter"
+          validateWithSchema={validateSkillsEditorWithSchema}
           validate={validateSkillsJson}
           onApply={applyJson}
         />
@@ -146,13 +158,20 @@ export function SkillsTab({ projectId }: { projectId: string }) {
               Manage reusable SKILL.md instructions exposed to agents via step briefs and the MCP skill catalog.
             </p>
           </div>
-          <Button variant="secondary" disabled={busy} onClick={() => void load()}>
+          <Button variant="secondary" disabled={busy} onClick={handleRefresh}>
             <RefreshCw aria-hidden="true" className="size-4" />
             Refresh
           </Button>
         </CardHeader>
 
         <div className="@container flex flex-col gap-4 p-4">
+          <RepositorySuggestionsSection
+            projectId={projectId}
+            categories={SKILL_SUGGESTION_CATEGORIES}
+            refreshKey={suggestionsRefreshKey + externalRefreshKey}
+            onTrusted={load}
+          />
+
           <form onSubmit={(e) => void submit(e)} aria-label="Skill form" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
             <div className="grid gap-3 @[480px]:grid-cols-3">
               <Field id="settings-skill-name" label="Name" className="min-w-0">

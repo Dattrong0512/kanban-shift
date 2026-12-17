@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../lib/types'
 import { ProjectJsonEditor } from './ProjectJsonEditor'
 import { ProjectSettings } from './ProjectSettings'
+import { resetManifestSchemaCache } from './agent/manifestSchema'
 
 const sampleProject: Project = {
   id: 'p1',
@@ -15,6 +16,7 @@ const sampleProject: Project = {
 }
 
 afterEach(() => {
+  resetManifestSchemaCache()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })

@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { FolderGit2, Plus } from 'lucide-react'
+import { FileOutput, FolderGit2, Plus } from 'lucide-react'
 import { Button, Card, Chip } from '../../components'
 import type { Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { MemoryCard } from './ProjectMemoryCard'
 import { AgentOverviewSlot } from './agent/AgentOverviewSlot'
 import { AgentTabPanel, AgentTabs } from './agent/AgentTabs'
+import { ExportConfigDialog } from './agent/ExportConfigDialog'
 import { HooksTab } from './agent/HooksTab'
 import { SkillsTab } from './agent/SkillsTab'
 import { ToolsPermissionsTab } from './agent/ToolsPermissionsTab'
@@ -37,6 +38,8 @@ interface Props {
  */
 export function ProjectSettings({ project, section, realtime = null, onSectionChange, onAddProject }: Props) {
   const [localSelection, setLocalSelection] = useState<{ fromSection: ProjectSubSection; tab: AgentTabId } | null>(null)
+  const [exportOpenForProjectId, setExportOpenForProjectId] = useState<string | null>(null)
+  const [exportRefreshKey, setExportRefreshKey] = useState(0)
 
   if (!project) {
     return (
@@ -59,6 +62,7 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
 
   const propTab = sectionToAgentTab(section)
   const activeTab = onSectionChange ? propTab : localSelection && localSelection.fromSection === section ? localSelection.tab : propTab
+  const exportOpen = exportOpenForProjectId === project.id
 
   const handleSelectTab = (tab: AgentTabId) => {
     if (onSectionChange) {
@@ -70,9 +74,15 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-        <span>Active project</span>
-        <Chip icon={FolderGit2}>{project.name}</Chip>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>Active project</span>
+          <Chip icon={FolderGit2}>{project.name}</Chip>
+        </div>
+        <Button variant="secondary" onClick={() => setExportOpenForProjectId(project.id)}>
+          <FileOutput aria-hidden="true" className="size-4" />
+          Export to repository
+        </Button>
       </div>
 
       <AgentTabs label="AI agent sections" items={AGENT_TABS} value={activeTab} onChange={handleSelectTab} />
@@ -81,12 +91,30 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
         {activeTab === 'overview' && (
           <AgentOverviewSlot key={project.id} projectId={project.id} projectName={project.name} onSelectTab={handleSelectTab} />
         )}
-        {activeTab === 'skills' && <SkillsTab key={project.id} projectId={project.id} />}
-        {activeTab === 'hooks' && <HooksTab key={project.id} projectId={project.id} />}
-        {activeTab === 'tools' && <ToolsPermissionsTab key={project.id} projectId={project.id} projectName={project.name} realtime={realtime} />}
-        {activeTab === 'verification' && <VerificationTab key={project.id} projectId={project.id} />}
+        {activeTab === 'skills' && <SkillsTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}
+        {activeTab === 'hooks' && <HooksTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}
+        {activeTab === 'tools' && (
+          <ToolsPermissionsTab
+            key={project.id}
+            projectId={project.id}
+            projectName={project.name}
+            realtime={realtime}
+            externalRefreshKey={exportRefreshKey}
+          />
+        )}
+        {activeTab === 'verification' && (
+          <VerificationTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />
+        )}
         {activeTab === 'memory' && <MemoryCard key={project.id} projectId={project.id} />}
       </AgentTabPanel>
+
+      <ExportConfigDialog
+        open={exportOpen}
+        projectId={project.id}
+        projectName={project.name}
+        onClose={() => setExportOpenForProjectId(null)}
+        onExported={() => setExportRefreshKey((value) => value + 1)}
+      />
     </div>
   )
 }

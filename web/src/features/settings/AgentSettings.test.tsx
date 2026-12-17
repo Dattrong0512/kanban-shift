@@ -467,6 +467,53 @@ describe('Hooks tab', () => {
           )
         }
 
+        if (url.endsWith('/api/projects/p1/agent-config/suggestions')) {
+          return Promise.resolve(
+            Response.json({
+              projectId: 'p1',
+              manifestRoot: '.kanbanshift',
+              skills: [],
+              hooks: [
+                {
+                  category: 'hooks',
+                  name: 'repo-check',
+                  sourcePath: '.kanbanshift/hooks.json',
+                  sourceHash: 'abc123def456',
+                  content: {
+                    name: 'repo-check',
+                    event: 'BeforeTesting',
+                    step: '*',
+                    command: 'git status --short',
+                    script: false,
+                    scriptPath: null,
+                    timeout: 30,
+                    order: 5,
+                    blocking: true,
+                    repoRoot: true,
+                  },
+                  currentContent: {
+                    name: 'repo-check',
+                    event: 'BeforeTesting',
+                    step: '*',
+                    command: 'git status --short',
+                    script: false,
+                    scriptPath: null,
+                    timeout: 30,
+                    order: 5,
+                    blocking: true,
+                    repoRoot: true,
+                  },
+                  status: 'matching',
+                  validationError: null,
+                },
+              ],
+              mcp: [],
+              verification: [],
+              permissions: [],
+            }),
+          )
+        }
+
         return Promise.resolve(Response.json({}))
       }),
     )
@@ -504,10 +551,14 @@ describe('Hooks tab', () => {
     expect(within(repoHookRow).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
     expect(screen.queryByText('ignored-skill')).not.toBeInTheDocument()
 
-    // Repository suggestions banner & recent hook runs remain available.
-    expect(screen.getByText(/Repository suggests 1 hooks/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Review repo-check' }))
-    expect(screen.getByRole('status')).toHaveTextContent('.kanbanshift/hooks.json')
+    // Repository suggestions section & recent hook runs remain available.
+    const fromRepoSection = await screen.findByRole('region', { name: 'From repository' })
+    expect(within(fromRepoSection).getByText('.kanbanshift/hooks.json')).toBeInTheDocument()
+    const reviewBtn = within(fromRepoSection).getByRole('button', { name: 'Review' })
+    expect(reviewBtn).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(reviewBtn)
+    expect(reviewBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(within(fromRepoSection).getByLabelText('Proposed manifest for repo-check')).toHaveTextContent('git status --short')
 
     const runsSection = screen.getByRole('region', { name: 'Hook runs' })
     expect(within(runsSection).getByText(/repo-check · BeforeTesting · passed/)).toBeInTheDocument()

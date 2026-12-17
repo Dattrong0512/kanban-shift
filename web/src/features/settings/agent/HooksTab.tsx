@@ -4,6 +4,7 @@ import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '.
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
+import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
   DEFAULT_HOOK_EVENTS,
   WORKFLOW_STEPS,
@@ -21,14 +22,18 @@ import {
   type AutomationRule,
   type HooksJson,
 } from './automationApi'
+import { validateHooksEditorWithSchema } from './manifestSchema'
+
+const HOOK_SUGGESTION_CATEGORIES = ['hooks'] as const
 
 /** Settings -> AI agent -> Hooks: provider-agnostic lifecycle hooks, repository suggestions, and recent runs. */
-export function HooksTab({ projectId }: { projectId: string }) {
+export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: string; externalRefreshKey?: number }) {
   const [data, setData] = useState<AutomationOverview | null>(null)
   const [draft, setDraft] = useState<AutomationRule>(() => createInitialRule('hook'))
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
 
   const load = useCallback(
     () =>
@@ -57,7 +62,6 @@ export function HooksTab({ projectId }: { projectId: string }) {
   }, [data, draft.event])
 
   const canBlock = draft.event.startsWith('Before')
-  const reviewingRepoSuggestion = draft.sourceHash !== null
 
   const updateDraft = (change: Partial<AutomationRule>) => setDraft((prev) => ({ ...prev, ...change }))
 
@@ -137,6 +141,11 @@ export function HooksTab({ projectId }: { projectId: string }) {
     }
   }
 
+  const handleRefresh = () => {
+    void load()
+    setSuggestionsRefreshKey((value) => value + 1)
+  }
+
   return (
     <ProjectSettingsSplit
       editor={
@@ -146,6 +155,8 @@ export function HooksTab({ projectId }: { projectId: string }) {
           hint="New or updated hooks stay disabled until you review and trust them. Skills and MCP tools are preserved."
           value={jsonValue}
           busy={busy}
+          schemaDef="hooksManifest"
+          validateWithSchema={validateHooksEditorWithSchema}
           validate={validateHooksJson}
           onApply={applyJson}
         />
@@ -159,48 +170,22 @@ export function HooksTab({ projectId }: { projectId: string }) {
               Run provider-agnostic lifecycle commands across workflow events. Every hook requires review and trust before running.
             </p>
           </div>
-          <Button variant="secondary" disabled={busy} onClick={() => void load()}>
+          <Button variant="secondary" disabled={busy} onClick={handleRefresh}>
             <RefreshCw aria-hidden="true" className="size-4" />
             Refresh
           </Button>
         </CardHeader>
 
         <div className="@container flex flex-col gap-4 p-4 text-[13px]">
-          {!!data?.suggestions.length && (
-            <details className="rounded-card border border-border bg-surface p-3">
-              <summary className="cursor-pointer font-semibold text-muted-foreground">
-                Repository suggests {data.suggestions.length} hooks · Review
-              </summary>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {data.suggestions.map((rule) => (
-                  <Button
-                    key={rule.name}
-                    variant="secondary"
-                    onClick={() => {
-                      setDraft({ ...rule, kind: 'hook' })
-                      setEditing(true)
-                    }}
-                  >
-                    Review {rule.name}
-                  </Button>
-                ))}
-              </div>
-            </details>
-          )}
-
-          {reviewingRepoSuggestion && (
-            <p role="status" className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-muted px-3 py-2 text-[13px]">
-              <span>
-                Repository suggestion from .kanbanshift/hooks.json. Saving replaces the project hook of the same name and disables it until reviewed.
-              </span>
-              <Button variant="secondary" onClick={resetDraft}>
-                Cancel
-              </Button>
-            </p>
-          )}
+          <RepositorySuggestionsSection
+            projectId={projectId}
+            categories={HOOK_SUGGESTION_CATEGORIES}
+            refreshKey={suggestionsRefreshKey + externalRefreshKey}
+            onTrusted={load}
+          />
 
           <form onSubmit={(e) => void submit(e)} aria-label="Hook form" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
-            <fieldset disabled={busy || reviewingRepoSuggestion} className="flex min-w-0 flex-col gap-3">
+            <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
               <div className="grid gap-3 @[480px]:grid-cols-3">
                 <Field id="settings-hook-name" label="Name" className="min-w-0">
                   <input
@@ -305,7 +290,7 @@ export function HooksTab({ projectId }: { projectId: string }) {
               <Button type="submit" variant="primary" disabled={busy || !draft.name.trim() || !draft.body.trim()}>
                 Save for review
               </Button>
-              {editing && !reviewingRepoSuggestion && (
+              {editing && (
                 <Button variant="secondary" disabled={busy} onClick={resetDraft}>
                   Cancel
                 </Button>
