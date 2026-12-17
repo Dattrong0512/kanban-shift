@@ -177,7 +177,7 @@ jobs:
         if: env.FULL_TESTS == 'true'
         env:
           KANBANSHIFT_E2E: "1"
-        run: dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 30 -- --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+        run: dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 30 -- --max-threads 2.0x --report-xunit-xml --report-xunit-xml-filename test-timing.xml
       - name: Upload test timing
         if: always() && env.FULL_TESTS == 'true'
         uses: actions/upload-artifact@v7
