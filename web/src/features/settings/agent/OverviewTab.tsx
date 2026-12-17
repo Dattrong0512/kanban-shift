@@ -31,7 +31,12 @@ interface PreviewState {
  * (skill catalog + budget, hooks, approval & permissions, MCP tools, and memory count)
  * resolved for a chosen workflow step and provider.
  */
-export function OverviewTab({ projectId, projectName, onSelectTab }: AgentOverviewTabProps) {
+export interface OverviewTabProps extends AgentOverviewTabProps {
+  repositoryRuleIds?: ReadonlySet<string>
+  onRefreshRepositoryRules?: () => void
+}
+
+export function OverviewTab({ projectId, projectName, onSelectTab, repositoryRuleIds, onRefreshRepositoryRules }: OverviewTabProps) {
   const [step, setStep] = useState<WorkflowStepId>('plan')
   const [provider, setProvider] = useState<ProviderKind>('codex')
   const [reloadToken, setReloadToken] = useState(0)
@@ -78,6 +83,7 @@ export function OverviewTab({ projectId, projectName, onSelectTab }: AgentOvervi
 
   const handleRefresh = () => {
     setReloadToken((value) => value + 1)
+    onRefreshRepositoryRules?.()
   }
 
   return (
@@ -160,8 +166,8 @@ export function OverviewTab({ projectId, projectName, onSelectTab }: AgentOvervi
 
       {!error && preview && (
         <>
-          <SkillCatalogSection skills={preview.skills} onSelectTab={onSelectTab} />
-          <HooksSection hooks={preview.hooks} onSelectTab={onSelectTab} />
+          <SkillCatalogSection skills={preview.skills} repositoryRuleIds={repositoryRuleIds} onSelectTab={onSelectTab} />
+          <HooksSection hooks={preview.hooks} repositoryRuleIds={repositoryRuleIds} onSelectTab={onSelectTab} />
           <PermissionsSection permissions={preview.permissions} provider={preview.provider} onSelectTab={onSelectTab} />
           <McpToolsSection mcpTools={preview.mcpTools} onSelectTab={onSelectTab} />
           <MemorySection memory={preview.memory} onSelectTab={onSelectTab} />

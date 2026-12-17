@@ -98,6 +98,10 @@ export interface AdditionalCliReadiness {
 
 export const listProviders = () => api<ProviderStatus[]>('/api/providers')
 
+export function isProviderChecking(provider: ProviderStatus): boolean {
+  return provider.detectedAt === null
+}
+
 export function isProviderReady(provider: ProviderStatus): boolean {
   return provider.installed && (provider.auth.state === 'loggedIn' || provider.profiles.some((f) => f.isDefault && f.authMode === 'apiKey'))
 }

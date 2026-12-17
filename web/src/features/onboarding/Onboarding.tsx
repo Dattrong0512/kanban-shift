@@ -22,6 +22,7 @@ import { apiErrorMessage } from '../../lib/api'
 import { getJiraConnection, type JiraConnection } from '../../lib/jira'
 import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../../lib/projects'
 import {
+  isProviderChecking,
   isProviderReady,
   listAdditionalProviders,
   listProviders,
@@ -105,7 +106,9 @@ function summarizeProviders(
     }
   }
 
-  if (!allLoaded) {
+  const anyChecking = providers !== null && providers.some(isProviderChecking)
+
+  if (!allLoaded || anyChecking) {
     return {
       icon: Loader2,
       tone: 'neutral',

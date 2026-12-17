@@ -245,4 +245,22 @@ public class GitServiceTests
 
         Assert.Equal("invalid_path", ex.Code);
     }
+
+    [Fact]
+    public async Task Status_reports_whether_repository_has_a_remote()
+    {
+        using var localOnly = await GitTestRepo.CreateAsync(withRemote: false);
+        var git = Service();
+
+        var withoutRemote = await git.GetStatusAsync(localOnly.Path);
+        Assert.False(withoutRemote.HasRemote);
+
+        using var withRemoteRepo = await GitTestRepo.CreateAsync(withRemote: true);
+        var withRemote = await git.GetStatusAsync(withRemoteRepo.Path);
+        Assert.True(withRemote.HasRemote);
+
+        await localOnly.GitAsync("remote", "add", "origin", withRemoteRepo.RemotePath);
+        var afterAddingRemote = await git.GetStatusAsync(localOnly.Path);
+        Assert.True(afterAddingRemote.HasRemote);
+    }
 }

@@ -3,4 +3,5 @@ export { Card, CardHeader, CardTitle, type CardHeaderProps, type CardPadding, ty
 export { Chip, type ChipProps, type ChipTone } from './Chip'
 export { Disclosure, type DisclosureProps } from './Disclosure'
 export { FIELD_INPUT_CLASS, Field, type FieldControlProps, type FieldProps } from './Field'
+export { InlineCodeText, type InlineCodeTextProps } from './InlineCodeText'
 export { TabPanel, Tabs, type MaxThreeTabs, type TabItem, type TabPanelProps, type TabsProps } from './Tabs'

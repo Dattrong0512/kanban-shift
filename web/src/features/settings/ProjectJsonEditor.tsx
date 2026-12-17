@@ -15,18 +15,22 @@ export interface ProjectJsonEditorProps {
   hint?: string
   value: unknown
   busy?: boolean
+  /** Incremented by parent tabs after form/row/suggestion mutations so the editor discards stale drafts and shows fresh server JSON. */
+  syncToken?: number
   onApply: (parsed: unknown) => Promise<void>
   validate?: (parsed: unknown) => string | null
   schemaDef?: ManifestSchemaDefName
   validateWithSchema?: (parsed: unknown, schema: JsonSchemaDocument) => string | null
 }
 
-/** Side-by-side container pairing a Project settings card with its sticky live JSON editor. */
+/** Side-by-side container pairing a Project settings card with its sticky live JSON editor on wide viewports, stacking comfortably below @[1060px]. */
 export function ProjectSettingsSplit({ children, editor }: { children: ReactNode; editor: ReactNode }) {
   return (
-    <div className="flex flex-col gap-4 @[1020px]:flex-row @[1020px]:items-start">
-      <div className="min-w-0 max-w-[720px] flex-1">{children}</div>
-      <div className="w-full shrink-0 @[1020px]:sticky @[1020px]:top-0 @[1020px]:w-[420px]">{editor}</div>
+    <div data-settings-split="" className="@container">
+      <div className="flex flex-col gap-4 @[1060px]:flex-row @[1060px]:items-start">
+        <div className="min-w-0 max-w-[760px] flex-1">{children}</div>
+        <div className="w-full max-w-[760px] shrink-0 @[1060px]:sticky @[1060px]:top-0 @[1060px]:w-[420px] @[1060px]:max-w-none">{editor}</div>
+      </div>
     </div>
   )
 }
@@ -41,6 +45,7 @@ export function ProjectJsonEditor({
   hint,
   value,
   busy = false,
+  syncToken,
   onApply,
   validate,
   schemaDef,
@@ -48,6 +53,7 @@ export function ProjectJsonEditor({
 }: ProjectJsonEditorProps) {
   const serverText = useMemo(() => JSON.stringify(value, null, 2), [value])
   const [draft, setDraft] = useState<string | null>(null)
+  const [seenSyncToken, setSeenSyncToken] = useState<number | undefined>(syncToken)
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
@@ -56,6 +62,32 @@ export function ProjectJsonEditor({
     schemaDef || validateWithSchema ? getCachedManifestSchema() : null,
   )
   const copyTimerRef = useRef<number | null>(null)
+  const applyAlertRef = useRef<HTMLParagraphElement>(null)
+
+  if (syncToken !== seenSyncToken) {
+    setSeenSyncToken(syncToken)
+    setDraft(null)
+    setApplyError(null)
+    setStatusMessage(null)
+  }
+
+  useEffect(() => {
+    if (!applyError) {
+      return
+    }
+
+    const el = applyAlertRef.current
+
+    if (!el) {
+      return
+    }
+
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' })
+    }
+
+    el.focus({ preventScroll: true })
+  }, [applyError])
 
   useEffect(() => {
     if (!schemaDef && !validateWithSchema) {
@@ -241,7 +273,7 @@ export function ProjectJsonEditor({
         )}
 
         {validation.ok && applyError && (
-          <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+          <p ref={applyAlertRef} tabIndex={-1} role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
             <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span>{applyError}</span>
           </p>

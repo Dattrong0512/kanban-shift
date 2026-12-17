@@ -241,6 +241,9 @@ describe('AppShell', () => {
     render(<AppShell connection="connected" system={null} />)
     expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
 
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open right panel' }))
+
     const sep = screen.getByRole('separator', { name: 'Resize right panel' })
     expect(sep).toHaveAttribute('aria-valuenow', String(PANEL.initial))
     fireEvent.keyDown(sep, { key: 'ArrowLeft' })

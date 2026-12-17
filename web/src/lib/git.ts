@@ -18,6 +18,7 @@ export interface WorkingTreeStatus {
   ahead: number
   behind: number
   hasCommits: boolean
+  hasRemote?: boolean
   files: FileChange[]
   lastFetchedAt: number | null
   hasTrackedChanges: boolean

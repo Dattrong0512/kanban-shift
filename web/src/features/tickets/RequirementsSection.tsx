@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import { Markdown } from '../../components/Markdown'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicketComments, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
@@ -46,7 +47,9 @@ export function TicketAlert({ alert, className = '' }: { alert: PanelAlert; clas
       ) : (
         <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
       )}
-      <span>{alert.reauthRequired ? `Reconnect required — ${alert.message}` : alert.message}</span>
+      <span>
+        <InlineCodeText text={alert.reauthRequired ? `Reconnect required — ${alert.message}` : alert.message} />
+      </span>
     </p>
   )
 }

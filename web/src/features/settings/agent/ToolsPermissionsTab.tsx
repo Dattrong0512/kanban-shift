@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Bot, Plus, RefreshCw, ShieldCheck, ShieldX, Trash2, XCircle } from 'lucide-react'
+import { Bot, Plus, RefreshCw, ShieldCheck, ShieldX, Trash2 } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../../components'
 import { FullAccessConfirmDialog } from '../../../components/FullAccessConfirmDialog'
+import { PROVIDER_OPTIONS } from '../../../lib/agentLabels'
 import { apiErrorMessage } from '../../../lib/api'
 import {
   APPROVAL_MODES,
@@ -24,6 +25,7 @@ import type { ProviderKind } from '../../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../../lib/realtime'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
+import { FormFeedback } from './FormFeedback'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
   actAutomationRule,
@@ -45,12 +47,6 @@ import { validateToolsPermissionsEditorWithSchema } from './manifestSchema'
 const APPROVAL_EVENTS = ['ApprovalModesChanged'] as const
 const PROVIDER_EVENTS = ['ProviderChanged'] as const
 const TOOLS_SUGGESTION_CATEGORIES = ['mcp', 'permissions'] as const
-
-const APPROVAL_PROVIDERS: readonly { kind: ProviderKind; label: string }[] = [
-  { kind: 'claudeCode', label: 'Claude Code' },
-  { kind: 'codex', label: 'Codex' },
-  { kind: 'geminiCli', label: 'Gemini CLI' },
-]
 
 interface PermissionJsonRule {
   decision: PermissionRuleDecision
@@ -129,6 +125,7 @@ export function ToolsPermissionsTab({
   externalRefreshKey = 0,
 }: ToolsPermissionsTabProps) {
   const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
+  const [syncToken, setSyncToken] = useState(0)
   const [approvals, setApprovals] = useState<ProjectApprovalModes | null>(null)
   const [savingApproval, setSavingApproval] = useState<ProviderKind | null>(null)
   const [pendingFullAccess, setPendingFullAccess] = useState<ProviderKind | null>(null)
@@ -138,11 +135,15 @@ export function ToolsPermissionsTab({
   const [mcpDraft, setMcpDraft] = useState<AutomationRule>(() => createInitialRule('mcp'))
   const [editingMcp, setEditingMcp] = useState(false)
   const [mcpBusy, setMcpBusy] = useState(false)
-  const [mcpError, setMcpError] = useState<string | null>(null)
+  const [mcpFormError, setMcpFormError] = useState<string | null>(null)
+  const [mcpFormStatus, setMcpFormStatus] = useState<string | null>(null)
+  const [mcpListError, setMcpListError] = useState<string | null>(null)
 
   const [permissions, setPermissions] = useState<PermissionRules | null>(null)
   const [permBusy, setPermBusy] = useState(false)
-  const [permError, setPermError] = useState<string | null>(null)
+  const [permFormError, setPermFormError] = useState<string | null>(null)
+  const [permFormStatus, setPermFormStatus] = useState<string | null>(null)
+  const [permListError, setPermListError] = useState<string | null>(null)
   const [ruleKind, setRuleKind] = useState<PermissionRuleKind>('command')
   const [rulePattern, setRulePattern] = useState('')
   const [ruleDecision, setRuleDecision] = useState<PermissionRuleDecision>('allow')
@@ -164,9 +165,9 @@ export function ToolsPermissionsTab({
       fetchAutomation(projectId)
         .then((next) => {
           setAutomation(next)
-          setMcpError(null)
+          setMcpListError(null)
         })
-        .catch((e: unknown) => setMcpError(apiErrorMessage(e, 'Could not load project MCP tools.'))),
+        .catch((e: unknown) => setMcpListError(apiErrorMessage(e, 'Could not load project MCP tools.'))),
     [projectId],
   )
 
@@ -175,23 +176,23 @@ export function ToolsPermissionsTab({
       listPermissionRules(projectId)
         .then((next) => {
           setPermissions(normalizePermissionRules(next))
-          setPermError(null)
+          setPermListError(null)
         })
-        .catch((e: unknown) => setPermError(apiErrorMessage(e, 'Could not load the permission rules.'))),
+        .catch((e: unknown) => setPermListError(apiErrorMessage(e, 'Could not load the permission rules.'))),
     [projectId],
   )
 
   useEffect(() => {
     loadApprovals()
-  }, [loadApprovals])
+  }, [loadApprovals, externalRefreshKey])
 
   useEffect(() => {
     void loadAutomation()
-  }, [loadAutomation])
+  }, [loadAutomation, externalRefreshKey])
 
   useEffect(() => {
     void loadPermissions()
-  }, [loadPermissions])
+  }, [loadPermissions, externalRefreshKey])
 
   useRealtimeEvents(realtime, APPROVAL_EVENTS, projectId, loadApprovals)
   useRealtimeEvents(realtime, PROVIDER_EVENTS, null, loadApprovals)
@@ -236,7 +237,9 @@ export function ToolsPermissionsTab({
     }
 
     setMcpBusy(true)
-    setMcpError(null)
+    setMcpFormError(null)
+    setMcpFormStatus(null)
+    setMcpListError(null)
 
     try {
       await saveAutomationRule(projectId, {
@@ -247,8 +250,11 @@ export function ToolsPermissionsTab({
       })
       resetMcpDraft()
       setAutomation(await fetchAutomation(projectId))
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
+      setMcpFormStatus('Saved MCP read tool for review (disabled until trusted).')
     } catch (e) {
-      setMcpError(apiErrorMessage(e, 'Could not save the MCP read tool.'))
+      setMcpFormError(apiErrorMessage(e, 'Could not save the MCP read tool.'))
     } finally {
       setMcpBusy(false)
     }
@@ -260,29 +266,36 @@ export function ToolsPermissionsTab({
     }
 
     setMcpBusy(true)
-    setMcpError(null)
+    setMcpFormError(null)
+    setMcpFormStatus(null)
+    setMcpListError(null)
 
     try {
       await actAutomationRule(projectId, entry, action)
       setAutomation(await fetchAutomation(projectId))
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
     } catch (e) {
-      setMcpError(apiErrorMessage(e, 'Could not update the MCP read tool.'))
+      setMcpListError(apiErrorMessage(e, 'Could not update the MCP read tool.'))
     } finally {
       setMcpBusy(false)
     }
   }
 
-  const runPermissionAction = async (action: () => Promise<unknown>) => {
+  const removeRule = async (ruleId: string) => {
     setPermBusy(true)
-    setPermError(null)
+    setPermFormError(null)
+    setPermFormStatus(null)
+    setPermListError(null)
 
     try {
-      await action()
-      await loadPermissions()
-      return true
+      await removePermissionRule(projectId, ruleId)
+      const fresh = await listPermissionRules(projectId)
+      setPermissions(normalizePermissionRules(fresh))
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
     } catch (e) {
-      setPermError(apiErrorMessage(e, 'The action failed.'))
-      return false
+      setPermListError(apiErrorMessage(e, 'Could not remove the permission rule.'))
     } finally {
       setPermBusy(false)
     }
@@ -291,8 +304,27 @@ export function ToolsPermissionsTab({
   const submitPermissionRule = async (event: FormEvent) => {
     event.preventDefault()
 
-    if (await runPermissionAction(() => addPermissionRule(projectId, { kind: ruleKind, pattern: rulePattern.trim(), decision: ruleDecision }))) {
+    if (!rulePattern.trim()) {
+      return
+    }
+
+    setPermBusy(true)
+    setPermFormError(null)
+    setPermFormStatus(null)
+    setPermListError(null)
+
+    try {
+      await addPermissionRule(projectId, { kind: ruleKind, pattern: rulePattern.trim(), decision: ruleDecision })
       setRulePattern('')
+      const fresh = await listPermissionRules(projectId)
+      setPermissions(normalizePermissionRules(fresh))
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
+      setPermFormStatus('Added permission rule.')
+    } catch (e) {
+      setPermFormError(apiErrorMessage(e, 'Could not add the permission rule.'))
+    } finally {
+      setPermBusy(false)
     }
   }
 
@@ -343,8 +375,12 @@ export function ToolsPermissionsTab({
 
     setPermBusy(true)
     setMcpBusy(true)
-    setPermError(null)
-    setMcpError(null)
+    setPermFormError(null)
+    setPermFormStatus(null)
+    setPermListError(null)
+    setMcpFormError(null)
+    setMcpFormStatus(null)
+    setMcpListError(null)
 
     try {
       for (const existing of rulesToRemove) {
@@ -360,6 +396,8 @@ export function ToolsPermissionsTab({
       const [freshPermissions, freshAutomation] = await Promise.all([listPermissionRules(projectId), fetchAutomation(projectId)])
       setPermissions(normalizePermissionRules(freshPermissions))
       setAutomation(freshAutomation)
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
     } catch (e) {
       await Promise.all([
         listPermissionRules(projectId)
@@ -369,6 +407,7 @@ export function ToolsPermissionsTab({
           .then(setAutomation)
           .catch(() => undefined),
       ])
+      setSuggestionsRefreshKey((value) => value + 1)
       throw e
     } finally {
       setPermBusy(false)
@@ -381,10 +420,13 @@ export function ToolsPermissionsTab({
     void loadAutomation()
     void loadPermissions()
     setSuggestionsRefreshKey((value) => value + 1)
+    setSyncToken((value) => value + 1)
   }
 
   const handleSuggestionTrusted = useCallback(async () => {
     await Promise.all([loadAutomation(), loadPermissions()])
+    setSuggestionsRefreshKey((value) => value + 1)
+    setSyncToken((value) => value + 1)
   }, [loadAutomation, loadPermissions])
 
   return (
@@ -397,6 +439,7 @@ export function ToolsPermissionsTab({
             hint="Built-in D15 rules are always enforced. New or updated MCP tools stay disabled until you review and trust them."
             value={jsonValue}
             busy={permBusy || mcpBusy}
+            syncToken={syncToken + externalRefreshKey}
             schemaDef="permissionsManifest"
             validateWithSchema={validateToolsPermissionsEditorWithSchema}
             validate={validateToolsPermissionsJson}
@@ -436,7 +479,7 @@ export function ToolsPermissionsTab({
               </div>
 
               <ul aria-label="Provider approval defaults" className="flex flex-col gap-2.5">
-                {APPROVAL_PROVIDERS.map(({ kind, label }) => {
+                {PROVIDER_OPTIONS.map(({ value: kind, label }) => {
                   const supportedModes = supportedApprovalModesFor(kind, activeApprovals)
                   const currentApproval = defaultApprovalModeFor(kind, activeApprovals, supportedModes)
                   const approvalMeta = APPROVAL_MODES[currentApproval] ?? APPROVAL_MODES.ask
@@ -473,12 +516,7 @@ export function ToolsPermissionsTab({
                 })}
               </ul>
 
-              {approvalError && (
-                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-                  <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                  <span>{approvalError}</span>
-                </p>
-              )}
+              <FormFeedback error={approvalError} />
             </section>
 
             {/* 2. Project MCP read tools */}
@@ -526,14 +564,11 @@ export function ToolsPermissionsTab({
                     </Button>
                   )}
                 </div>
+
+                <FormFeedback error={mcpFormError} status={mcpFormStatus} />
               </form>
 
-              {mcpError && (
-                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-                  <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                  <span>{mcpError}</span>
-                </p>
-              )}
+              <FormFeedback error={mcpListError} />
 
               {automation && mcpTools.length === 0 && <p className="text-[14px] text-muted-foreground">No project MCP read tools configured yet.</p>}
 
@@ -550,6 +585,8 @@ export function ToolsPermissionsTab({
                       onEdit={() => {
                         setMcpDraft({ ...entry.rule })
                         setEditingMcp(true)
+                        setMcpFormError(null)
+                        setMcpFormStatus(null)
                       }}
                       onDelete={() => void runMcpAction(entry, 'delete')}
                     />
@@ -592,7 +629,11 @@ export function ToolsPermissionsTab({
                 </div>
               )}
 
-              <p className="text-[13px] text-muted-foreground">Anything else asks you in chat. Custom rules apply first and deny wins.</p>
+              <p className="text-[13px] text-muted-foreground">
+                Built-in denials always win, then custom deny rules, then allow rules; anything else asks you in chat.
+              </p>
+
+              <FormFeedback error={permListError} />
 
               {permissions && permissions.rules.length === 0 && <p className="text-[14px] text-muted-foreground">No custom rules yet.</p>}
               {permissions && permissions.rules.length > 0 && (
@@ -616,7 +657,7 @@ export function ToolsPermissionsTab({
                       <Button
                         variant="icon"
                         disabled={permBusy}
-                        onClick={() => void runPermissionAction(() => removePermissionRule(projectId, rule.id))}
+                        onClick={() => void removeRule(rule.id)}
                         aria-label={`Remove rule ${rule.pattern}`}
                         title="Remove"
                         className="hover:text-danger"
@@ -670,14 +711,8 @@ export function ToolsPermissionsTab({
                 <p id="settings-rule-pattern-hint" className="text-[13px] text-muted-foreground">
                   A trailing * matches any command starting with the prefix.
                 </p>
+                <FormFeedback error={permFormError} status={permFormStatus} />
               </form>
-
-              {permError && (
-                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-                  <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                  <span>{permError}</span>
-                </p>
-              )}
             </section>
           </div>
         </Card>

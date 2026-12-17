@@ -1,6 +1,7 @@
 import { XCircle, type LucideIcon } from 'lucide-react'
 import { AnsiText } from '../../components/AnsiText'
 import { Disclosure } from '../../components/Disclosure'
+import { InlineCodeText } from '../../components/InlineCodeText'
 
 interface ParsedError {
   summary: string
@@ -75,7 +76,9 @@ export function CalmError({
     <div role="alert" className="flex flex-col gap-2 rounded-card border border-danger/35 bg-danger/10 px-3 py-2 text-[13px] text-foreground">
       <div className="flex items-center gap-2">
         <XCircle aria-hidden="true" className="size-4 shrink-0 text-danger" />
-        <p className="min-w-0 flex-1 break-words leading-snug text-foreground">{summary}</p>
+        <p className="min-w-0 flex-1 break-words leading-snug text-foreground">
+          <InlineCodeText text={summary} />
+        </p>
         {actionLabel && onAction && (
           <button
             type="button"

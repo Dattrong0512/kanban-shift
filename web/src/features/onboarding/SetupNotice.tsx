@@ -3,6 +3,7 @@ import { AlertTriangle, Bot, Plug, X } from 'lucide-react'
 import { Button } from '../../components'
 import { getJiraConnection, type JiraConnection } from '../../lib/jira'
 import {
+  isProviderChecking,
   isProviderReady,
   listAdditionalProviders,
   listProviders,
@@ -124,8 +125,17 @@ export function SetupNotice({
           additionalResult.value.some((entry) => entry?.readyForAsk === true)
 
         if (providersResult.status === 'fulfilled' && Array.isArray(providersResult.value)) {
-          const primaryReady = providersResult.value.some((entry) => isPrimaryProviderRecord(entry) && isProviderReady(entry))
-          providerReady = primaryReady || additionalReady
+          const primaryProviders = providersResult.value.filter(isPrimaryProviderRecord)
+          const primaryReady = primaryProviders.some(isProviderReady)
+          const anyChecking = primaryProviders.some(isProviderChecking)
+
+          if (primaryReady || additionalReady) {
+            providerReady = true
+          } else if (anyChecking) {
+            providerReady = null
+          } else {
+            providerReady = false
+          }
         } else if (additionalReady) {
           providerReady = true
         }

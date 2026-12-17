@@ -7,10 +7,10 @@ import {
   CheckCircle2,
   CirclePause,
   FolderGit2,
+  GitBranch,
   Globe,
   Layers,
   Lock,
-  PlugZap,
   ShieldAlert,
   ShieldCheck,
   ShieldX,
@@ -33,9 +33,23 @@ import {
 } from './OverviewPreviewApi'
 import type { AgentTabId } from './types'
 
-function scopeBadge(scope: string) {
-  if (scope.toLowerCase() === 'global') {
+function scopeBadge(
+  item: { scope: string; sourceHash?: string | null; repoRoot?: boolean },
+  isRepositoryRule: boolean,
+) {
+  const normalized = item.scope.toLowerCase()
+
+  if (normalized === 'global') {
     return { label: 'Global', icon: Globe, tone: 'primary' as const }
+  }
+
+  if (
+    isRepositoryRule ||
+    normalized === 'repository' ||
+    (item.sourceHash !== undefined && item.sourceHash !== null) ||
+    item.repoRoot === true
+  ) {
+    return { label: 'Repository', icon: GitBranch, tone: 'neutral' as const }
   }
 
   return { label: 'Project', icon: FolderGit2, tone: 'neutral' as const }
@@ -55,9 +69,11 @@ function hookStatusBadge(hook: AgentConfigPreviewHook) {
 
 export function SkillCatalogSection({
   skills,
+  repositoryRuleIds,
   onSelectTab,
 }: {
   skills: AgentConfigPreviewSkills
+  repositoryRuleIds?: ReadonlySet<string>
   onSelectTab: (tab: AgentTabId) => void
 }) {
   const usedChars = Math.max(0, skills.usedChars)
@@ -137,7 +153,7 @@ export function SkillCatalogSection({
         ) : (
           <ul aria-label="Active skills in catalog" className="flex flex-col gap-2">
             {skills.entries.map((entry) => {
-              const scope = scopeBadge(entry.scope)
+              const scope = scopeBadge(entry, Boolean(repositoryRuleIds?.has(entry.id)))
 
               return (
                 <li key={`${entry.id}-${entry.version}`} className="flex flex-col gap-1 rounded-card border border-border bg-surface p-3">
@@ -168,9 +184,11 @@ export function SkillCatalogSection({
 
 export function HooksSection({
   hooks,
+  repositoryRuleIds,
   onSelectTab,
 }: {
   hooks: readonly AgentConfigPreviewHook[]
+  repositoryRuleIds?: ReadonlySet<string>
   onSelectTab: (tab: AgentTabId) => void
 }) {
   const activeCount = hooks.filter((hook) => hook.active || (hook.enabled && hook.trusted)).length
@@ -197,7 +215,7 @@ export function HooksSection({
         ) : (
           <ul aria-label="Hooks for this step" className="flex flex-col gap-2">
             {hooks.map((hook) => {
-              const scope = scopeBadge(hook.scope)
+              const scope = scopeBadge(hook, Boolean(repositoryRuleIds?.has(hook.id)))
               const status = hookStatusBadge(hook)
 
               return (
@@ -223,7 +241,7 @@ export function HooksSection({
                   </div>
                   <p className="text-[13px] text-muted-foreground">
                     Event: <span className="font-mono text-[12.5px] text-foreground">{hook.event}</span> · Step:{' '}
-                    <span>{formatWorkflowStepLabel(hook.step)}</span>
+                    <span>{formatWorkflowStepLabel(hook.step, hook.steps)}</span>
                   </p>
                 </li>
               )
@@ -399,7 +417,8 @@ export function McpToolsSection({
   mcpTools: AgentConfigPreviewMcpTools
   onSelectTab: (tab: AgentTabId) => void
 }) {
-  const totalCount = mcpTools.kanbanshift.length + mcpTools.jira.length + mcpTools.project.length
+  const availableJiraTools = mcpTools.jiraConnected ? mcpTools.jira : []
+  const totalCount = mcpTools.kanbanshift.length + availableJiraTools.length + mcpTools.project.length
 
   return (
     <Card as="section" aria-label="MCP tools" padding="none">
@@ -407,7 +426,9 @@ export function McpToolsSection({
         <div className="flex flex-wrap items-center gap-2">
           <Wrench aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <CardTitle as="h3">MCP tools</CardTitle>
-          <span className="text-[13px] text-muted-foreground">{totalCount} read-only tools</span>
+          <span className="text-[13px] text-muted-foreground">
+            {totalCount} {totalCount === 1 ? 'read-only tool' : 'read-only tools'}
+          </span>
         </div>
         <Button variant="secondary" onClick={() => onSelectTab('tools')}>
           <span>Manage MCP tools</span>
@@ -424,11 +445,11 @@ export function McpToolsSection({
 
         <McpToolGroup
           title="Jira tools"
-          tools={mcpTools.jira}
+          tools={availableJiraTools}
           emptyText={
             mcpTools.jiraConnected
               ? 'No allowlisted Jira read tools available.'
-              : 'Jira is not connected. Connect Jira in Settings to enable read-only Jira tools.'
+              : 'Jira is unavailable because Atlassian is not connected. Connect Jira in Settings to enable read-only Jira tools.'
           }
           statusChip={
             mcpTools.jiraConnected ? (
@@ -436,8 +457,8 @@ export function McpToolsSection({
                 Connected
               </Chip>
             ) : (
-              <Chip tone="neutral" icon={PlugZap}>
-                Not connected
+              <Chip tone="warning" icon={AlertTriangle}>
+                Unavailable
               </Chip>
             )
           }

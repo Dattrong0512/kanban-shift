@@ -12,8 +12,8 @@ import {
 } from 'lucide-react'
 import { Button, Chip } from '../../../components'
 import {
-  formatSkillProvider,
-  formatWorkflowStep,
+  formatProviderScope,
+  formatStepScope,
   type AutomationEntry,
   type GlobalRuleProjectRef,
 } from './automationApi'
@@ -61,13 +61,13 @@ function appliesToSummary(entry: AutomationEntry): string {
   const { rule } = entry
 
   if (rule.kind === 'skill') {
-    return `Step: ${formatWorkflowStep(rule.step)} · Provider: ${formatSkillProvider(rule.provider)}`
+    return `Step: ${formatStepScope(rule.steps, rule.step)} · Provider: ${formatProviderScope(rule.providers, rule.provider)}`
   }
 
   if (rule.kind === 'hook') {
     const mode = rule.blocking ? 'Blocking' : 'Non-blocking'
     const workingDir = rule.repoRoot ? 'Repository root' : 'Ticket workspace'
-    return `Event: ${rule.event} · Step: ${formatWorkflowStep(rule.step)} · ${mode} · ${workingDir} · ${rule.timeout}s · order ${rule.order}`
+    return `Event: ${rule.event} · Step: ${formatStepScope(rule.steps, rule.step)} · ${mode} · ${workingDir} · ${rule.timeout}s · order ${rule.order}`
   }
 
   return 'Project read-only MCP tool'

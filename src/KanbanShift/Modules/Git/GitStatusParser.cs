@@ -5,7 +5,7 @@ namespace KanbanShift.Modules.Git;
 /// <summary>Parses <c>git status --porcelain=v2 -z --branch</c> (stable, NUL-separated machine format).</summary>
 internal static class GitStatusParser
 {
-    public static WorkingTreeStatus Parse(string output, long? lastFetchedAt)
+    public static WorkingTreeStatus Parse(string output, long? lastFetchedAt, bool hasRemote = true)
     {
         string? branch = null;
         string? head = null;
@@ -75,7 +75,8 @@ internal static class GitStatusParser
             behind,
             hasCommits,
             files,
-            lastFetchedAt);
+            lastFetchedAt,
+            hasRemote);
     }
 
     private static void ParseHeader(string record, ref string? branch, ref string? head, ref string? upstream, ref int ahead, ref int behind)
