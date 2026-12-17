@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AppShell, type View } from './AppShell'
+import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
 import { Onboarding } from '../features/onboarding/Onboarding'
-import type { SettingsSection } from '../features/settings/SettingsView'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
 import { getOnboarding, listProjects, markProjectOpened, removeProject } from '../lib/projects'
 import { Realtime, useConnectionStatus, useSystemStatus } from '../lib/realtime'
@@ -23,8 +22,7 @@ export function App() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [initial, setInitial] = useState<OnboardingState | null>(null)
   const [screen, setScreen] = useState<'onboarding' | 'workspace'>('workspace')
-  const [initialView, setInitialView] = useState<View>('board')
-  const [initialSettingsSection, setInitialSettingsSection] = useState<SettingsSection>('general')
+  const [addingFromWorkspace, setAddingFromWorkspace] = useState(false)
   const [currentId, setCurrentId] = useState<string | null>(readCurrent)
 
   useEffect(() => {
@@ -133,21 +131,25 @@ export function App() {
     return (
       <Onboarding
         projects={projects ?? []}
+        realtime={rt}
+        fromWorkspace={addingFromWorkspace}
         load={loadInitial}
         onProjectAdded={(p) => {
           setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
           setCurrentId(p.id)
         }}
         onLaunch={() => {
-          setInitialView('board')
-          setInitialSettingsSection('general')
+          setAddingFromWorkspace(false)
           setScreen('workspace')
         }}
-        onOpenProviders={() => {
-          setInitialView('settings')
-          setInitialSettingsSection('providers')
-          setScreen('workspace')
-        }}
+        onCancel={
+          addingFromWorkspace
+            ? () => {
+                setAddingFromWorkspace(false)
+                setScreen('workspace')
+              }
+            : undefined
+        }
       />
     )
   }
@@ -156,13 +158,12 @@ export function App() {
     <AppShell
       connection={connection}
       system={system}
-      initialView={initialView}
-      initialSettingsSection={initialSettingsSection}
       projects={projects ?? []}
       currentProject={current}
       onSelectProject={selectProject}
       onAddProject={() => {
         setInitial(null)
+        setAddingFromWorkspace(true)
         setScreen('onboarding')
       }}
       onRemoveProject={async (id) => {
@@ -173,7 +174,10 @@ export function App() {
           setCurrentId(null)
         }
       }}
-      onLogout={() => void logout().finally(() => setAuth('unauthenticated'))}
+      onLogout={() => {
+        setAddingFromWorkspace(false)
+        void logout().finally(() => setAuth('unauthenticated'))
+      }}
       realtime={rt}
     />
   )
