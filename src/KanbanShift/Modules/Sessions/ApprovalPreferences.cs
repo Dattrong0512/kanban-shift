@@ -8,7 +8,7 @@ namespace KanbanShift.Modules.Sessions;
 
 /// <summary>
 /// Store for per-project provider default approval levels (<c>project_provider_approvals</c>, owned by Sessions).
-/// Enforces provider capability restrictions (e.g. Gemini CLI is Read only) and per-project Full access confirmation.
+/// Enforces live provider capabilities (only offering levels the CLI can enforce) and per-project Full access confirmation.
 /// </summary>
 internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox, IAgentLauncher launcher, TimeProvider time) : IApprovalPreferences
 {
@@ -48,12 +48,12 @@ internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox
             if (rows.TryGetValue(key, out var row))
             {
                 var parsed = ModeOf(row.Approval_Mode);
-                var effective = supported.Contains(parsed) ? parsed : DefaultModeOf(provider);
+                var effective = supported.Contains(parsed) ? parsed : DefaultModeFor(supported);
                 items.Add(new ProviderApprovalDefaultDto(provider, effective, supported, row.Updated_At));
             }
             else
             {
-                items.Add(new ProviderApprovalDefaultDto(provider, DefaultModeOf(provider), supported, null));
+                items.Add(new ProviderApprovalDefaultDto(provider, DefaultModeFor(supported), supported, null));
             }
         }
 
@@ -81,11 +81,11 @@ internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox
 
         if (stored is null)
         {
-            return DefaultModeOf(provider);
+            return DefaultModeFor(supported);
         }
 
         var parsed = ModeOf(stored);
-        return supported.Contains(parsed) ? parsed : DefaultModeOf(provider);
+        return supported.Contains(parsed) ? parsed : DefaultModeFor(supported);
     }
 
     public async Task<bool> IsFullAccessConfirmedAsync(string projectId, CancellationToken ct = default)
@@ -107,7 +107,7 @@ internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox
     {
         ValidateProvider(provider);
         var now = time.GetUtcNow().ToUnixTimeMilliseconds();
-        var defaultMode = ModeDb(DefaultModeOf(provider));
+        var defaultMode = ModeDb(DefaultModeFor(SupportedModesOf(provider)));
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             """
             INSERT INTO project_provider_approvals(project_id, provider_kind, approval_mode, full_access_confirmed_at, updated_at)
@@ -176,8 +176,7 @@ internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox
 
     public IReadOnlyList<ApprovalMode> SupportedModesOf(ProviderKind provider) => provider switch
     {
-        ProviderKind.ClaudeCode or ProviderKind.Codex => launcher.CapabilitiesOf(provider).SupportedApprovalModes,
-        ProviderKind.GeminiCli => AgentCapabilities.ReadOnlyApprovalModes,
+        ProviderKind.ClaudeCode or ProviderKind.Codex or ProviderKind.GeminiCli => launcher.CapabilitiesOf(provider).SupportedApprovalModes,
         _ => AgentCapabilities.ReadOnlyApprovalModes,
     };
 
@@ -206,8 +205,8 @@ internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox
         return false;
     }
 
-    internal static ApprovalMode DefaultModeOf(ProviderKind provider) =>
-        provider == ProviderKind.GeminiCli ? ApprovalMode.ReadOnly : ApprovalMode.Ask;
+    internal static ApprovalMode DefaultModeFor(IReadOnlyList<ApprovalMode> supported) =>
+        supported.Contains(ApprovalMode.Ask) ? ApprovalMode.Ask : ApprovalMode.ReadOnly;
 
     internal static string ModeDb(ApprovalMode mode) => mode switch
     {

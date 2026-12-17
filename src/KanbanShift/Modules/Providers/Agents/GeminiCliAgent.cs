@@ -1,30 +1,39 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Providers.Gemini;
 using Microsoft.Extensions.Logging;
 using static KanbanShift.Modules.Providers.Agents.AgentJson;
 
 namespace KanbanShift.Modules.Providers.Agents;
 
 /// <summary>
-/// Gemini CLI (0.73.0) headless read-only adapter over <c>--output-format stream-json</c>.
-/// Each turn spawns one process inside its own session Job Object with <c>--approval-mode plan</c>, an isolated
-/// <c>GEMINI_CLI_HOME</c>, and a user-only <c>GEMINI_CLI_SYSTEM_SETTINGS_PATH</c> restricting MCP to KanbanShift's proxy
-/// and excluding write/shell tools. Write mode stays blocked because headless stream-json has no host approval protocol.
+/// Gemini CLI (0.74.0) adapter supporting persistent Agent Client Protocol (<c>--acp</c>) sessions over JSON-RPC 2.0
+/// stdio with host-mediated <c>session/request_permission</c>, live <c>session/set_mode</c>, <c>session/cancel</c>,
+/// <c>session/load</c> resume, D15/D26 Layer 1 TOML policy rules (<c>--policy</c>/<c>--admin-policy</c>), isolated
+/// <c>GEMINI_CLI_HOME</c>, exclusive MCP proxy, and D11 structured JSON fallback extraction.
+/// Retains headless <c>stream-json</c> read-only fallback when an older Gemini CLI without <c>--acp</c> is probed.
 /// </summary>
-internal sealed class GeminiCliAgent : IAgentSession
+internal sealed partial class GeminiCliAgent : IAgentSession
 {
-    public const string VerifiedVersion = "0.73.0";
+    public const string VerifiedVersion = "0.74.0";
+
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ControlTimeout = TimeSpan.FromSeconds(15);
 
     private readonly ProcessLauncher _launcher;
     private readonly AgentSessionSpec _spec;
     private readonly AgentCapabilities _capabilities;
     private readonly string _geminiHome;
     private readonly string _settingsPath;
+    private readonly string? _policyPath;
     private readonly string? _systemPromptPath;
     private readonly SecretRedactor _redactor;
     private readonly ILogger _log;
@@ -33,8 +42,20 @@ internal sealed class GeminiCliAgent : IAgentSession
         SingleReader = true,
     });
     private readonly SemaphoreSlim _turnLock = new(1, 1);
+
+    // ACP persistent state (when _rpc is non-null).
+    private readonly GeminiAcpRpc? _rpc;
+    private readonly ConcurrentDictionary<string, JsonNode> _pendingApprovals = new(StringComparer.Ordinal);
+    private readonly StringBuilder _acpTurnText = new();
+    private readonly Lock _acpTextLock = new();
+    private Task? _activeAcpTurn;
+    private string? _acpMessageId;
+    private int _acpTurnActive;
+
+    // Legacy headless fallback state (only used when _rpc is null).
     private TurnProcess? _activeProcess;
     private Task? _activeRead;
+
     private volatile bool _turnInterrupted;
     private int _disposedState;
     private int? _lastExitCode;
@@ -47,7 +68,10 @@ internal sealed class GeminiCliAgent : IAgentSession
         AgentCapabilities capabilities,
         string geminiHome,
         string settingsPath,
+        string? policyPath,
         string? systemPromptPath,
+        GeminiAcpRpc? rpc,
+        string? cliSessionId,
         SecretRedactor redactor,
         ILogger log)
     {
@@ -56,10 +80,12 @@ internal sealed class GeminiCliAgent : IAgentSession
         _capabilities = capabilities;
         _geminiHome = geminiHome;
         _settingsPath = settingsPath;
+        _policyPath = policyPath;
         _systemPromptPath = systemPromptPath;
+        _rpc = rpc;
         _redactor = redactor;
         _log = log;
-        CliSessionId = spec.ResumeCliSessionId;
+        CliSessionId = cliSessionId;
     }
 
     public AgentCapabilities Capabilities => _capabilities;
@@ -68,19 +94,51 @@ internal sealed class GeminiCliAgent : IAgentSession
 
     public ChannelReader<AgentEvent> Events => _events.Reader;
 
-    public static AgentCapabilities CreateCapabilities(bool ready, bool resume, bool strictMcp, string? blockedReason) =>
+    public static AgentCapabilities CreateCapabilities(
+        bool ready,
+        bool resume,
+        bool strictMcp,
+        string? blockedReason,
+        bool acp = false) =>
         new(
             SteeringMode.None,
-            Resume: ready && resume,
+            Resume: ready && (acp || resume),
             Interrupt: ready,
             NativeStructuredOutput: false,
-            ApprovalRequests: false,
+            ApprovalRequests: ready && acp,
             Streaming: ready,
             ReadOnly: ready,
             StrictMcp: ready && strictMcp,
-            BlockedReason: ready ? null : blockedReason);
+            BlockedReason: ready ? null : blockedReason,
+            StructuredOutputFallback: ready && acp);
 
-    public static Task<GeminiCliAgent> StartAsync(
+    internal static ApprovalMode EffectiveApprovalMode(AgentSessionSpec spec)
+    {
+        if (spec.Mode != AgentMode.Write)
+        {
+            return ApprovalMode.ReadOnly;
+        }
+
+        return spec.ApprovalMode == ApprovalMode.ReadOnly ? ApprovalMode.Ask : spec.ApprovalMode;
+    }
+
+    internal static string ApprovalModeCliArg(ApprovalMode mode) => mode switch
+    {
+        ApprovalMode.ReadOnly => "plan",
+        ApprovalMode.AutoEdits => "auto_edit",
+        ApprovalMode.FullAccess => "yolo",
+        _ => "default",
+    };
+
+    internal static string ApprovalModeAcpId(ApprovalMode mode) => mode switch
+    {
+        ApprovalMode.ReadOnly => "plan",
+        ApprovalMode.AutoEdits => "autoEdit",
+        ApprovalMode.FullAccess => "yolo",
+        _ => "default",
+    };
+
+    public static async Task<GeminiCliAgent> StartAsync(
         ProcessLauncher launcher,
         AgentSessionSpec spec,
         AgentCapabilities capabilities,
@@ -88,7 +146,8 @@ internal sealed class GeminiCliAgent : IAgentSession
         string privateDirectory,
         SecretRedactor redactor,
         ILogger log,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool supportsAdminPolicy = true)
     {
         ct.ThrowIfCancellationRequested();
         if (capabilities.BlockedReason is { } reason)
@@ -96,7 +155,7 @@ internal sealed class GeminiCliAgent : IAgentSession
             throw new AgentStartException("provider_blocked", reason);
         }
 
-        if (spec.Mode == AgentMode.Write)
+        if (spec.Mode == AgentMode.Write && !capabilities.ApprovalRequests)
         {
             throw new AgentStartException("provider_blocked", AgentCapabilities.NoHostApproval);
         }
@@ -113,26 +172,128 @@ internal sealed class GeminiCliAgent : IAgentSession
         }
 
         var settingsPath = PrivateFile.Write(privateDirectory, "gemini-" + spec.SessionId, BuildSystemSettings(spec).ToJsonString());
+        string? policyPath = null;
         string? systemPromptPath = null;
+        GeminiAcpRpc? rpc = null;
         try
         {
-            if (!string.IsNullOrWhiteSpace(spec.SystemPrompt))
+            var effectiveSystemPrompt = BuildSystemPrompt(spec);
+            if (!string.IsNullOrWhiteSpace(effectiveSystemPrompt))
             {
-                systemPromptPath = PrivateFile.Write(privateDirectory, "gemini-sys-" + spec.SessionId, spec.SystemPrompt, ".md");
+                systemPromptPath = PrivateFile.Write(privateDirectory, "gemini-sys-" + spec.SessionId, effectiveSystemPrompt, ".md");
             }
+
+            if (!capabilities.ApprovalRequests)
+            {
+                return new GeminiCliAgent(launcher, spec, capabilities, geminiHome, settingsPath, null, systemPromptPath, null,
+                    spec.ResumeCliSessionId, redactor, log);
+            }
+
+            policyPath = PrivateFile.Write(privateDirectory, "gemini-policy-" + spec.SessionId, GeminiPolicy.BuildToml(spec.Mode), ".toml");
+            var args = BuildAcpArguments(spec, policyPath, capabilities.StrictMcp, supportsAdminPolicy);
+            var env = BuildEnvironment(geminiHome, settingsPath, systemPromptPath);
+
+            rpc = await GeminiAcpRpc.StartAsync(
+                launcher,
+                spec.Profile.ExecutablePath,
+                args,
+                spec.WorkspacePath,
+                spec.SessionId,
+                env,
+                redactor,
+                log,
+                ct).ConfigureAwait(false);
+
+            var agent = new GeminiCliAgent(launcher, spec, capabilities, geminiHome, settingsPath, policyPath, systemPromptPath, rpc,
+                spec.ResumeCliSessionId, redactor, log);
+            agent.StartIncomingPump();
+
+            await rpc.InitializeAsync(HandshakeTimeout, ct).ConfigureAwait(false);
+
+            var mcpServers = BuildAcpMcpServers(spec);
+            string sessionId;
+            string? model = spec.Model;
+            if (!string.IsNullOrWhiteSpace(spec.ResumeCliSessionId))
+            {
+                var loadResult = await rpc.RequestAsync("session/load", new JsonObject
+                {
+                    ["sessionId"] = spec.ResumeCliSessionId,
+                    ["cwd"] = spec.WorkspacePath,
+                    ["mcpServers"] = mcpServers,
+                }, HandshakeTimeout, ct).ConfigureAwait(false) as JsonObject;
+                sessionId = Str(loadResult?["sessionId"]) ?? spec.ResumeCliSessionId;
+                model = Str(loadResult?["models"]?["currentModelId"]) ?? model;
+            }
+            else
+            {
+                var newResult = await rpc.RequestAsync("session/new", new JsonObject
+                {
+                    ["cwd"] = spec.WorkspacePath,
+                    ["mcpServers"] = mcpServers,
+                }, HandshakeTimeout, ct).ConfigureAwait(false) as JsonObject;
+                sessionId = Str(newResult?["sessionId"])
+                            ?? throw new AgentStartException("start_failed", "Gemini CLI ACP did not return a sessionId.");
+                model = Str(newResult?["models"]?["currentModelId"]) ?? model;
+            }
+
+            agent.CliSessionId = sessionId;
+            agent.Emit(new AgentEvent(AgentEventKind.Started)
+            {
+                CliSessionId = sessionId,
+                Model = model,
+            });
+            return agent;
         }
-        catch
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            if (rpc is not null)
+            {
+                await rpc.DisposeAsync().ConfigureAwait(false);
+            }
+
             PrivateFile.Delete(settingsPath);
-            throw;
+            PrivateFile.Delete(policyPath);
+            PrivateFile.Delete(systemPromptPath);
+            redactor.UnregisterScope("mcp:" + spec.SessionId);
+
+            if (ex is AgentStartException or OperationCanceledException)
+            {
+                throw;
+            }
+
+            if (ex is TimeoutException)
+            {
+                throw new AgentStartException("start_timeout", "Gemini CLI ACP did not respond in time while starting.");
+            }
+
+            if (ex is GeminiAcpRpcException rpcEx)
+            {
+                var code = ClassifyAcpError(rpcEx.Code, rpcEx.Detail);
+                throw new AgentStartException(code, redactor.Redact(rpcEx.Detail));
+            }
+
+            throw new AgentStartException("start_failed", "Gemini CLI ACP could not start: " + redactor.Redact(ex.Message));
+        }
+    }
+
+    internal static Dictionary<string, string> BuildEnvironment(string geminiHome, string settingsPath, string? systemPromptPath)
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["GEMINI_CLI_HOME"] = geminiHome,
+            ["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = settingsPath,
+        };
+        if (systemPromptPath is not null)
+        {
+            env["GEMINI_SYSTEM_MD"] = systemPromptPath;
         }
 
-        return Task.FromResult(new GeminiCliAgent(launcher, spec, capabilities, geminiHome, settingsPath, systemPromptPath, redactor, log));
+        return env;
     }
 
     /// <summary>
-    /// D14 &amp; read-only defense in depth: system settings override exposes only KanbanShift's MCP proxy,
-    /// disables repository/git extensions, and excludes write/shell tools on top of <c>--approval-mode plan</c>.
+    /// D14 &amp; defense in depth: system settings override exposes only KanbanShift's MCP proxy, disables repository/git
+    /// extensions and permanent tool approvals, and excludes write/shell tools for read-only sessions.
     /// </summary>
     internal static JsonObject BuildSystemSettings(AgentSessionSpec spec)
     {
@@ -152,25 +313,88 @@ internal sealed class GeminiCliAgent : IAgentSession
             allowedMcp.Add("kanbanshift");
         }
 
-        return new JsonObject
+        var root = new JsonObject
         {
             ["mcpServers"] = servers,
             ["mcp"] = new JsonObject
             {
                 ["allowed"] = allowedMcp,
             },
-            ["tools"] = new JsonObject
-            {
-                ["exclude"] = new JsonArray("write_file", "replace", "run_shell_command"),
-            },
             ["security"] = new JsonObject
             {
                 ["blockGitExtensions"] = true,
                 ["allowedExtensions"] = new JsonArray(),
+                ["enablePermanentToolApproval"] = false,
+                ["disableAlwaysAllow"] = true,
             },
         };
+
+        if (spec.Mode != AgentMode.Write)
+        {
+            root["tools"] = new JsonObject
+            {
+                ["exclude"] = new JsonArray("write_file", "replace", "run_shell_command"),
+            };
+        }
+
+        return root;
     }
 
+    internal static JsonArray BuildAcpMcpServers(AgentSessionSpec spec)
+    {
+        var list = new JsonArray();
+        if (spec.McpEndpoint is not null && spec.McpToken is not null)
+        {
+            list.Add(new JsonObject
+            {
+                ["type"] = "http",
+                ["name"] = "kanbanshift",
+                ["url"] = spec.McpEndpoint.ToString(),
+                ["headers"] = new JsonArray(new JsonObject
+                {
+                    ["name"] = "Authorization",
+                    ["value"] = "Bearer " + spec.McpToken,
+                }),
+            });
+        }
+
+        return list;
+    }
+
+    internal static List<string> BuildAcpArguments(
+        AgentSessionSpec spec,
+        string policyPath,
+        bool strictMcp,
+        bool supportsAdminPolicy = true)
+    {
+        var effectiveMode = EffectiveApprovalMode(spec);
+        var args = new List<string>
+        {
+            "--acp",
+            "--approval-mode",
+            ApprovalModeCliArg(effectiveMode),
+            "--policy",
+            policyPath,
+        };
+        if (supportsAdminPolicy)
+        {
+            args.AddRange(["--admin-policy", policyPath]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(spec.Model))
+        {
+            args.AddRange(["--model", spec.Model]);
+        }
+
+        if (strictMcp && spec.McpEndpoint is not null && spec.McpToken is not null)
+        {
+            args.AddRange(["--allowed-mcp-server-names", "kanbanshift"]);
+        }
+
+        return args;
+    }
+
+    /// <summary>Legacy headless arguments (used only when an older Gemini CLI without <c>--acp</c> is probed).</summary>
     internal static List<string> BuildArguments(AgentSessionSpec spec, string prompt, string? resumeSessionId, bool canResume, bool strictMcp)
     {
         if (spec.Mode == AgentMode.Write)
@@ -205,7 +429,721 @@ internal sealed class GeminiCliAgent : IAgentSession
         return args;
     }
 
-    public async Task SendAsync(string text, CancellationToken ct = default)
+    internal static string? BuildSystemPrompt(AgentSessionSpec spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec.OutputJsonSchema))
+        {
+            return spec.SystemPrompt;
+        }
+
+        var contract =
+            "## Required structured output (D11)\n"
+            + "Your final response MUST be ONLY a single valid JSON object conforming strictly to this JSON Schema "
+            + "(no extra commentary before or after the JSON object):\n"
+            + "```json\n"
+            + spec.OutputJsonSchema.Trim()
+            + "\n```";
+        return string.IsNullOrWhiteSpace(spec.SystemPrompt)
+            ? contract
+            : spec.SystemPrompt.TrimEnd() + "\n\n" + contract;
+    }
+
+    /// <summary>
+    /// D11 strict structured-output extraction for non-native-schema providers: accepts either a raw JSON object
+    /// or a fenced JSON code block containing a single JSON object. Never infers verdicts from free-text prose.
+    /// </summary>
+    internal static JsonNode? TryExtractStructuredOutput(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var trimmed = text.Trim();
+        if (trimmed.StartsWith('{'))
+        {
+            try
+            {
+                if (JsonNode.Parse(trimmed) is JsonObject direct)
+                {
+                    return direct;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall through to fenced block check.
+            }
+        }
+
+        var matches = FencedJsonBlock().Matches(trimmed);
+        for (var i = matches.Count - 1; i >= 0; i--)
+        {
+            var body = matches[i].Groups[1].Value.Trim();
+            if (!body.StartsWith('{'))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (JsonNode.Parse(body) is JsonObject fenced)
+                {
+                    return fenced;
+                }
+            }
+            catch (JsonException)
+            {
+                // Try earlier block if any.
+            }
+        }
+
+        return null;
+    }
+
+    [GeneratedRegex(@"```(?:json)?\s*([\s\S]*?)```", RegexOptions.IgnoreCase)]
+    private static partial Regex FencedJsonBlock();
+
+    public Task SendAsync(string text, CancellationToken ct = default) =>
+        _rpc is not null ? SendAcpAsync(text, ct) : SendHeadlessAsync(text, ct);
+
+    public Task SteerAsync(string text, CancellationToken ct = default) =>
+        throw new NotSupportedException("Gemini CLI does not support mid-turn steering.");
+
+    public async Task InterruptAsync(CancellationToken ct = default)
+    {
+        _turnInterrupted = true;
+        if (_rpc is not null)
+        {
+            await CancelPendingApprovalsAsync().ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(CliSessionId))
+            {
+                try
+                {
+                    await _rpc.NotifyAsync("session/cancel", new JsonObject
+                    {
+                        ["sessionId"] = CliSessionId,
+                    }).ConfigureAwait(false);
+                }
+                catch (GeminiAcpRpcException)
+                {
+                    // Process already exiting.
+                }
+            }
+
+            return;
+        }
+
+        await KillActiveProcessAsync().ConfigureAwait(false);
+    }
+
+    public async Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default)
+    {
+        if (_rpc is null)
+        {
+            throw new NotSupportedException(AgentCapabilities.NoHostApproval);
+        }
+
+        if (!_pendingApprovals.TryRemove(requestId, out var rpcId))
+        {
+            throw new InvalidOperationException($"Unknown Gemini approval request: {requestId}");
+        }
+
+        // Always use proceed_once / cancel so Gemini CLI never persists bypass rules outside KanbanShift's PermissionPolicy.
+        var optionId = decision == ApprovalDecision.Deny ? "cancel" : "proceed_once";
+        await _rpc.RespondAsync(rpcId, new JsonObject
+        {
+            ["outcome"] = new JsonObject
+            {
+                ["outcome"] = "selected",
+                ["optionId"] = optionId,
+            },
+        }).ConfigureAwait(false);
+    }
+
+    public async Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default)
+    {
+        if (_spec.Mode != AgentMode.Write || _rpc is null)
+        {
+            if (mode != ApprovalMode.ReadOnly)
+            {
+                throw new AgentStartException("unsupported_approval_mode", "Read-only Gemini CLI sessions only support Read only mode.");
+            }
+
+            return;
+        }
+
+        if (mode == ApprovalMode.ReadOnly)
+        {
+            throw new AgentStartException("unsupported_approval_mode", "Write sessions must use Ask, Auto-approve edits, or Full access.");
+        }
+
+        if (string.IsNullOrWhiteSpace(CliSessionId))
+        {
+            throw new AgentStartException("process_exited", "Gemini CLI session is not initialized.");
+        }
+
+        try
+        {
+            await _rpc.RequestAsync("session/set_mode", new JsonObject
+            {
+                ["sessionId"] = CliSessionId,
+                ["modeId"] = ApprovalModeAcpId(mode),
+            }, ControlTimeout, ct).ConfigureAwait(false);
+        }
+        catch (GeminiAcpRpcException ex)
+        {
+            throw new AgentStartException("approval_mode_failed", _redactor.Redact(ex.Detail));
+        }
+        catch (TimeoutException)
+        {
+            throw new AgentStartException("approval_mode_failed", "Gemini CLI did not acknowledge the approval level change in time.");
+        }
+    }
+
+    // ================================================================ ACP turn & incoming handler
+
+    private void StartIncomingPump()
+    {
+        _rpc?.StartReading(HandleAcpIncoming, code =>
+        {
+            if (code is not null)
+            {
+                _lastExitCode = code;
+            }
+        });
+    }
+
+    private async Task SendAcpAsync(string text, CancellationToken ct)
+    {
+        try
+        {
+            await _turnLock.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new AgentStartException("process_exited", "Gemini CLI session is already closed.");
+        }
+
+        try
+        {
+            if (IsDisposed || _rpc is null || string.IsNullOrWhiteSpace(CliSessionId))
+            {
+                throw new AgentStartException("process_exited", "Gemini CLI session is already closed.");
+            }
+
+            var previousTurn = Volatile.Read(ref _activeAcpTurn);
+            if (previousTurn is not null)
+            {
+                await previousTurn.ConfigureAwait(false);
+                Volatile.Write(ref _activeAcpTurn, null);
+            }
+
+            if (IsDisposed)
+            {
+                throw new AgentStartException("process_exited", "Gemini CLI session is already closed.");
+            }
+
+            _turnInterrupted = false;
+            ResetTurnText();
+            Volatile.Write(ref _acpTurnActive, 1);
+            Volatile.Write(ref _activeAcpTurn, Task.Run(() => RunAcpPromptAsync(_rpc, CliSessionId, text), CancellationToken.None));
+        }
+        finally
+        {
+            _turnLock.Release();
+        }
+    }
+
+    private async Task RunAcpPromptAsync(GeminiAcpRpc rpc, string sessionId, string text)
+    {
+        try
+        {
+            var result = await rpc.RequestAsync("session/prompt", new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["prompt"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = text,
+                }),
+            }, Timeout.InfiniteTimeSpan, CancellationToken.None).ConfigureAwait(false) as JsonObject;
+
+            Volatile.Write(ref _acpTurnActive, 0);
+            var finalText = FlushAcpMessage();
+            var usage = result?["usage"]?.DeepClone();
+            if (usage is not null)
+            {
+                Emit(new AgentEvent(AgentEventKind.Usage)
+                {
+                    Usage = usage.DeepClone(),
+                });
+            }
+
+            var stopReason = Str(result?["stopReason"]) ?? "end_turn";
+            if (_turnInterrupted || string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                Emit(new AgentEvent(AgentEventKind.TurnCompleted)
+                {
+                    Status = "interrupted",
+                    IsError = false,
+                    Usage = usage,
+                });
+                return;
+            }
+
+            JsonNode? structured = null;
+            if (!string.IsNullOrWhiteSpace(_spec.OutputJsonSchema))
+            {
+                structured = TryExtractStructuredOutput(finalText);
+            }
+
+            Emit(new AgentEvent(AgentEventKind.TurnCompleted)
+            {
+                Status = "completed",
+                IsError = false,
+                Usage = usage,
+                Structured = structured,
+            });
+        }
+        catch (GeminiAcpRpcException ex)
+        {
+            Volatile.Write(ref _acpTurnActive, 0);
+            FlushAcpMessage();
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (_turnInterrupted)
+            {
+                Emit(new AgentEvent(AgentEventKind.TurnCompleted)
+                {
+                    Status = "interrupted",
+                    IsError = false,
+                });
+                return;
+            }
+
+            var clean = _redactor.Redact(ex.Detail);
+            var code = ClassifyAcpError(ex.Code, clean);
+            Emit(new AgentEvent(AgentEventKind.TurnCompleted)
+            {
+                Status = "failed",
+                IsError = true,
+                Code = code,
+                Text = clean,
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Volatile.Write(ref _acpTurnActive, 0);
+            FlushAcpMessage();
+            if (!IsDisposed)
+            {
+                var clean = _redactor.Redact(ex.Message);
+                Emit(new AgentEvent(AgentEventKind.TurnCompleted)
+                {
+                    Status = "failed",
+                    IsError = true,
+                    Code = ProviderSignals.Classify(clean, null),
+                    Text = clean,
+                });
+            }
+        }
+    }
+
+    private void HandleAcpIncoming(JsonObject msg)
+    {
+        var method = Str(msg["method"]);
+        var parameters = msg["params"] as JsonObject;
+        if (string.Equals(method, "session/update", StringComparison.Ordinal))
+        {
+            HandleAcpUpdate(parameters?["update"] as JsonObject);
+        }
+        else if (string.Equals(method, "session/request_permission", StringComparison.Ordinal) && msg["id"] is { } id)
+        {
+            HandleAcpPermissionRequest(id, parameters);
+        }
+    }
+
+    private void HandleAcpUpdate(JsonObject? update)
+    {
+        if (update is null || Volatile.Read(ref _acpTurnActive) == 0)
+        {
+            return;
+        }
+
+        switch (Str(update["sessionUpdate"]))
+        {
+            case "agent_message_chunk":
+                {
+                    var text = Str(update["content"]?["text"]);
+                    if (string.IsNullOrEmpty(text) || text.StartsWith("[MODE_UPDATE] ", StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    if (update["_meta"]?["reset"] is JsonValue rv && rv.TryGetValue<bool>(out var reset) && reset)
+                    {
+                        ResetTurnText();
+                    }
+
+                    string msgId;
+                    lock (_acpTextLock)
+                    {
+                        _acpMessageId ??= Guid.NewGuid().ToString("N")[..12];
+                        msgId = _acpMessageId;
+                        _acpTurnText.Append(text);
+                    }
+
+                    Emit(new AgentEvent(AgentEventKind.MessageDelta)
+                    {
+                        MessageId = msgId,
+                        Text = text,
+                    });
+                    break;
+                }
+            case "tool_call":
+                {
+                    FlushAcpMessage();
+                    var (toolName, input, _) = MapAcpToolCall(update);
+                    Emit(new AgentEvent(AgentEventKind.ToolStarted)
+                    {
+                        CallId = Str(update["toolCallId"]) ?? Guid.NewGuid().ToString("N")[..10],
+                        ToolName = toolName,
+                        Input = input,
+                    });
+                    break;
+                }
+            case "tool_call_update":
+                {
+                    var status = Str(update["status"]);
+                    if (!string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+
+                    Emit(new AgentEvent(AgentEventKind.ToolCompleted)
+                    {
+                        CallId = Str(update["toolCallId"]),
+                        Text = ExtractToolUpdateText(update["content"] as JsonArray),
+                        IsError = string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase),
+                    });
+                    break;
+                }
+            case "usage_update":
+                {
+                    var used = update["used"]?.DeepClone();
+                    var size = update["size"]?.DeepClone();
+                    if (used is not null)
+                    {
+                        Emit(new AgentEvent(AgentEventKind.Usage)
+                        {
+                            Usage = new JsonObject
+                            {
+                                ["total_tokens"] = used,
+                                ["context_window"] = size,
+                            },
+                        });
+                    }
+
+                    break;
+                }
+            default:
+                break;
+        }
+    }
+
+    private void HandleAcpPermissionRequest(JsonNode rpcId, JsonObject? parameters)
+    {
+        var toolCall = parameters?["toolCall"] as JsonObject;
+        var (toolName, input, description) = MapAcpToolCall(toolCall);
+        var requestId = "gemini-" + Ulid.NewUlid();
+        _pendingApprovals[requestId] = rpcId.DeepClone();
+        Emit(new AgentEvent(AgentEventKind.ApprovalRequested)
+        {
+            RequestId = requestId,
+            CallId = Str(toolCall?["toolCallId"]),
+            ToolName = toolName,
+            Input = input,
+            Description = description,
+        });
+    }
+
+    /// <summary>
+    /// Maps an ACP <c>toolCall</c> object into KanbanShift's normalized <c>(ToolName, Input, Description)</c>
+    /// so Layer 2 <c>PermissionPolicy</c> evaluates shell commands, file writes, reads, and MCP tools identically
+    /// to Claude Code and Codex.
+    /// </summary>
+    internal static (string ToolName, JsonNode Input, string Description) MapAcpToolCall(JsonObject? toolCall)
+    {
+        var title = Str(toolCall?["title"]) ?? string.Empty;
+        var kind = Str(toolCall?["kind"]) ?? string.Empty;
+
+        if (toolCall?["_meta"]?["gemini-cli"]?["mcp"] is JsonObject mcpMeta)
+        {
+            var server = Str(mcpMeta["server_name"]) ?? "mcp";
+            var tool = Str(mcpMeta["tool_name"]) ?? "tool";
+            var mcpName = $"mcp__{server}__{tool}";
+            return (mcpName, new JsonObject
+            {
+                ["server"] = server,
+                ["tool"] = tool,
+                ["title"] = title,
+            }, string.IsNullOrWhiteSpace(title) ? mcpName : title);
+        }
+
+        if (string.Equals(kind, "execute", StringComparison.OrdinalIgnoreCase))
+        {
+            var command = ExtractShellCommand(toolCall, title);
+            return ("run_shell_command", new JsonObject
+            {
+                ["command"] = command,
+            }, string.IsNullOrWhiteSpace(command) ? "Run shell command" : command);
+        }
+
+        var paths = ExtractToolPaths(toolCall);
+        if (string.Equals(kind, "edit", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "delete", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "move", StringComparison.OrdinalIgnoreCase))
+        {
+            JsonObject input;
+            string toolName;
+            if (paths.Count > 1)
+            {
+                toolName = "fileChange";
+                var changes = new JsonArray();
+                foreach (var p in paths)
+                {
+                    changes.Add(new JsonObject
+                    {
+                        ["path"] = p,
+                    });
+                }
+
+                input = new JsonObject
+                {
+                    ["changes"] = changes,
+                };
+            }
+            else if (paths.Count == 1)
+            {
+                toolName = "write_file";
+                input = new JsonObject
+                {
+                    ["file_path"] = paths[0],
+                };
+            }
+            else
+            {
+                toolName = "write_file";
+                input = new JsonObject
+                {
+                    ["title"] = title,
+                };
+            }
+
+            var desc = string.IsNullOrWhiteSpace(title)
+                ? (paths.Count > 0 ? $"Edit {paths[0]}" : "Edit workspace file")
+                : title;
+            return (toolName, input, desc);
+        }
+
+        if (string.Equals(kind, "read", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "search", StringComparison.OrdinalIgnoreCase))
+        {
+            var input = new JsonObject();
+            if (paths.Count > 0)
+            {
+                input["file_path"] = paths[0];
+            }
+            else
+            {
+                input["title"] = title;
+            }
+
+            return ("read_file", input, string.IsNullOrWhiteSpace(title) ? "Read file" : title);
+        }
+
+        var fallbackName = string.IsNullOrWhiteSpace(kind) ? "tool" : kind;
+        return (fallbackName, new JsonObject
+        {
+            ["title"] = title,
+        }, string.IsNullOrWhiteSpace(title) ? fallbackName : title);
+    }
+
+    private static string ExtractShellCommand(JsonObject? toolCall, string title)
+    {
+        if (toolCall?["rawInput"]?["command"] is JsonValue rawCmd && rawCmd.TryGetValue<string>(out var cmd) && !string.IsNullOrWhiteSpace(cmd))
+        {
+            return cmd;
+        }
+
+        // In Gemini CLI 0.74.0, ShellToolInvocation.getDisplayTitle() returns this.params.command verbatim.
+        return title;
+    }
+
+    private static List<string> ExtractToolPaths(JsonObject? toolCall)
+    {
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && seen.Add(value))
+            {
+                paths.Add(value);
+            }
+        }
+
+        if (toolCall?["locations"] is JsonArray locations)
+        {
+            foreach (var loc in locations.OfType<JsonObject>())
+            {
+                Add(Str(loc["path"]));
+            }
+        }
+
+        if (toolCall?["content"] is JsonArray content)
+        {
+            foreach (var item in content.OfType<JsonObject>())
+            {
+                if (string.Equals(Str(item["type"]), "diff", StringComparison.OrdinalIgnoreCase))
+                {
+                    Add(Str(item["path"]));
+                }
+            }
+        }
+
+        return paths;
+    }
+
+    private static string? ExtractToolUpdateText(JsonArray? content)
+    {
+        if (content is null || content.Count == 0)
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder();
+        foreach (var item in content.OfType<JsonObject>())
+        {
+            var type = Str(item["type"]);
+            if (string.Equals(type, "content", StringComparison.OrdinalIgnoreCase))
+            {
+                var text = Str(item["content"]?["text"]);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    if (sb.Length > 0)
+                    {
+                        sb.AppendLine();
+                    }
+
+                    sb.Append(text);
+                }
+            }
+            else if (string.Equals(type, "diff", StringComparison.OrdinalIgnoreCase))
+            {
+                var path = Str(item["path"]);
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    if (sb.Length > 0)
+                    {
+                        sb.AppendLine();
+                    }
+
+                    sb.Append("Updated ").Append(path);
+                }
+            }
+        }
+
+        return sb.Length > 0 ? sb.ToString() : null;
+    }
+
+    internal static string ClassifyAcpError(int code, string? message)
+    {
+        if (code == -32000)
+        {
+            return "auth_expired";
+        }
+
+        if (code == 429)
+        {
+            return "rate_limited";
+        }
+
+        return ProviderSignals.Classify(message, code != 0 ? code.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+    }
+
+    private async Task CancelPendingApprovalsAsync()
+    {
+        if (_rpc is null)
+        {
+            return;
+        }
+
+        foreach (var requestId in _pendingApprovals.Keys.ToArray())
+        {
+            if (!_pendingApprovals.TryRemove(requestId, out var rpcId))
+            {
+                continue;
+            }
+
+            try
+            {
+                await _rpc.RespondAsync(rpcId, new JsonObject
+                {
+                    ["outcome"] = new JsonObject
+                    {
+                        ["outcome"] = "cancelled",
+                    },
+                }).ConfigureAwait(false);
+            }
+            catch (GeminiAcpRpcException)
+            {
+                // Process already closing.
+            }
+        }
+    }
+
+    private void ResetTurnText()
+    {
+        lock (_acpTextLock)
+        {
+            _acpTurnText.Clear();
+            _acpMessageId = null;
+        }
+    }
+
+    private string? FlushAcpMessage()
+    {
+        string? text;
+        string? msgId;
+        lock (_acpTextLock)
+        {
+            if (_acpTurnText.Length == 0)
+            {
+                return null;
+            }
+
+            text = _acpTurnText.ToString();
+            msgId = _acpMessageId ?? Guid.NewGuid().ToString("N")[..12];
+            _acpTurnText.Clear();
+            _acpMessageId = null;
+        }
+
+        Emit(new AgentEvent(AgentEventKind.MessageCompleted)
+        {
+            MessageId = msgId,
+            Text = text,
+        });
+        return text;
+    }
+
+    // ================================================================ Legacy headless fallback (non-ACP CLIs)
+
+    private async Task SendHeadlessAsync(string text, CancellationToken ct)
     {
         try
         {
@@ -237,15 +1175,7 @@ internal sealed class GeminiCliAgent : IAgentSession
 
             _turnInterrupted = false;
             var args = BuildArguments(_spec, text, CliSessionId, _capabilities.Resume, _capabilities.StrictMcp);
-            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["GEMINI_CLI_HOME"] = _geminiHome,
-                ["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = _settingsPath,
-            };
-            if (_systemPromptPath is not null)
-            {
-                env["GEMINI_SYSTEM_MD"] = _systemPromptPath;
-            }
+            var env = BuildEnvironment(_geminiHome, _settingsPath, _systemPromptPath);
 
             ManagedProcess process;
             try
@@ -290,28 +1220,6 @@ internal sealed class GeminiCliAgent : IAgentSession
         {
             _turnLock.Release();
         }
-    }
-
-    public Task SteerAsync(string text, CancellationToken ct = default) =>
-        throw new NotSupportedException("Gemini CLI headless mode does not support mid-turn steering.");
-
-    public async Task InterruptAsync(CancellationToken ct = default)
-    {
-        _turnInterrupted = true;
-        await KillActiveProcessAsync().ConfigureAwait(false);
-    }
-
-    public Task ResolveApprovalAsync(string requestId, ApprovalDecision decision, string? reason, CancellationToken ct = default) =>
-        throw new NotSupportedException(AgentCapabilities.NoHostApproval);
-
-    public Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default)
-    {
-        if (mode != ApprovalMode.ReadOnly)
-        {
-            throw new AgentStartException("unsupported_approval_mode", "Gemini CLI only supports Read only mode.");
-        }
-
-        return Task.CompletedTask;
     }
 
     private async Task ReadTurnAsync(TurnProcess turnProcess)
@@ -442,34 +1350,56 @@ internal sealed class GeminiCliAgent : IAgentSession
         var lockAcquired = false;
         try
         {
-            await KillActiveProcessAsync().ConfigureAwait(false);
-            var read = Volatile.Read(ref _activeRead);
-            if (read is not null)
+            if (_rpc is not null)
             {
-                try
-                {
-                    await read.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is TimeoutException or ObjectDisposedException or InvalidOperationException or IOException)
-                {
-                    // Process kill already terminated the Job Object.
-                }
-            }
-
-            lockAcquired = await _turnLock.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            if (lockAcquired)
-            {
-                await KillActiveProcessAsync().ConfigureAwait(false);
-                var trailingRead = Volatile.Read(ref _activeRead);
-                if (trailingRead is not null && !ReferenceEquals(trailingRead, read))
+                await CancelPendingApprovalsAsync().ConfigureAwait(false);
+                await _rpc.DisposeAsync().ConfigureAwait(false);
+                var acpTurn = Volatile.Read(ref _activeAcpTurn);
+                if (acpTurn is not null)
                 {
                     try
                     {
-                        await trailingRead.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                        await acpTurn.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is TimeoutException or ObjectDisposedException or InvalidOperationException or IOException)
+                    {
+                        // Transport already closed.
+                    }
+                }
+
+                lockAcquired = await _turnLock.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            else
+            {
+                await KillActiveProcessAsync().ConfigureAwait(false);
+                var read = Volatile.Read(ref _activeRead);
+                if (read is not null)
+                {
+                    try
+                    {
+                        await read.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is TimeoutException or ObjectDisposedException or InvalidOperationException or IOException)
                     {
                         // Process kill already terminated the Job Object.
+                    }
+                }
+
+                lockAcquired = await _turnLock.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                if (lockAcquired)
+                {
+                    await KillActiveProcessAsync().ConfigureAwait(false);
+                    var trailingRead = Volatile.Read(ref _activeRead);
+                    if (trailingRead is not null && !ReferenceEquals(trailingRead, read))
+                    {
+                        try
+                        {
+                            await trailingRead.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is TimeoutException or ObjectDisposedException or InvalidOperationException or IOException)
+                        {
+                            // Process kill already terminated the Job Object.
+                        }
                     }
                 }
             }
@@ -482,7 +1412,9 @@ internal sealed class GeminiCliAgent : IAgentSession
             });
             _events.Writer.TryComplete();
             PrivateFile.Delete(_settingsPath);
+            PrivateFile.Delete(_policyPath);
             PrivateFile.Delete(_systemPromptPath);
+            _redactor.UnregisterScope("mcp:" + _spec.SessionId);
             if (lockAcquired)
             {
                 _turnLock.Dispose();
@@ -490,7 +1422,7 @@ internal sealed class GeminiCliAgent : IAgentSession
         }
     }
 
-    /// <summary>Pure JSONL parser for Gemini CLI <c>stream-json</c> events (unit-testable without spawning processes).</summary>
+    /// <summary>Pure JSONL parser for legacy Gemini CLI headless <c>stream-json</c> events (unit-testable without spawning processes).</summary>
     internal sealed class StreamParser(string? initialSessionId = null)
     {
         private readonly StringBuilder _bufferedText = new();

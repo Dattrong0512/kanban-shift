@@ -1,18 +1,24 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace FakeAgents;
 
 /// <summary>
-/// Gemini CLI double: <c>--version</c>, <c>--help</c>, and headless <c>--prompt --output-format stream-json --approval-mode plan</c>.
+/// Gemini CLI double supporting both Agent Client Protocol (<c>--acp</c>, JSON-RPC 2.0 NDJSON) and legacy headless
+/// <c>--prompt --output-format stream-json --approval-mode plan</c>.
 /// Prompt directives: [slow], [tool], [approval:command], [write:path], [auth-expired], [quota], [rate-limited].
 /// </summary>
 internal static class FakeGemini
 {
     private const string DefaultHelp = """
         Usage: gemini [options]
+          --acp                                Starts the agent in ACP mode
           --prompt <text>                      Run non-interactively
           --output-format <text|json|stream-json>
-          --approval-mode <default|auto_edit|yolo|plan>  plan (read-only)
+          --approval-mode <default|auto_edit|yolo|plan>  Approval mode
+          --policy <path>                      Additional policy files
+          --admin-policy <path>                Additional admin policy files
           --resume <session-id>                Resume a previous session
           --allowed-mcp-server-names <names>   Restrict MCP servers
           --model <model>                      Model name
@@ -22,7 +28,7 @@ internal static class FakeGemini
     {
         if (args.Contains("--version"))
         {
-            Console.WriteLine(FakeIo.Setting("version") ?? "0.73.0");
+            Console.WriteLine(FakeIo.Setting("version") ?? "0.74.0");
             return 0;
         }
 
@@ -32,6 +38,764 @@ internal static class FakeGemini
             return 0;
         }
 
+        if (args.Contains("--acp"))
+        {
+            return await RunAcpAsync(args).ConfigureAwait(false);
+        }
+
+        return await RunHeadlessAsync(args).ConfigureAwait(false);
+    }
+
+    // ================================================================ ACP JSON-RPC 2.0 server
+
+    private static async Task<int> RunAcpAsync(string[] args)
+    {
+        var reader = FakeIo.StartReader();
+        var pendingClientReplies = new ConcurrentDictionary<long, TaskCompletionSource<JsonObject>>();
+        long nextServerId = 0;
+
+        var mode = ToAcpMode(FakeIo.ArgValue(args, "--approval-mode"));
+        var model = FakeIo.ArgValue(args, "--model") ?? "gemini-2.5-pro";
+        var policyPath = FakeIo.ArgValue(args, "--policy");
+        var policyText = policyPath is not null && File.Exists(policyPath) ? File.ReadAllText(policyPath) : string.Empty;
+        var systemPath = Environment.GetEnvironmentVariable("GEMINI_SYSTEM_MD");
+        var systemPrompt = systemPath is not null && File.Exists(systemPath) ? File.ReadAllText(systemPath) : string.Empty;
+
+        string? sessionId = null;
+        CancellationTokenSource? promptCts = null;
+        Task? activePrompt = null;
+
+        await foreach (var msg in reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            var method = msg["method"]?.GetValue<string>();
+            var id = msg["id"];
+
+            // Client response to one of our session/request_permission server requests.
+            if (method is null && id is JsonValue idVal && idVal.TryGetValue<long>(out var replyId)
+                && pendingClientReplies.TryRemove(replyId, out var tcs))
+            {
+                tcs.TrySetResult(msg["result"] as JsonObject ?? []);
+                continue;
+            }
+
+            var parameters = msg["params"] as JsonObject;
+            switch (method)
+            {
+                case "initialize":
+                    SendResult(id, new JsonObject
+                    {
+                        ["protocolVersion"] = 1,
+                        ["agentInfo"] = new JsonObject
+                        {
+                            ["name"] = "gemini-cli",
+                            ["title"] = "Gemini CLI",
+                            ["version"] = FakeIo.Setting("version") ?? "0.74.0",
+                        },
+                        ["agentCapabilities"] = new JsonObject
+                        {
+                            ["loadSession"] = true,
+                            ["mcpCapabilities"] = new JsonObject
+                            {
+                                ["http"] = true,
+                                ["sse"] = true,
+                            },
+                        },
+                    });
+                    break;
+
+                case "session/new":
+                    if (FakeIo.Flag("authExpiredOnStart", false))
+                    {
+                        SendError(id, -32000, "Authentication required.");
+                        break;
+                    }
+
+                    sessionId = "gem_" + Guid.NewGuid().ToString("N")[..12];
+                    FakeIo.LogEvent("session/new", new JsonObject
+                    {
+                        ["sessionId"] = sessionId,
+                        ["mode"] = mode,
+                        ["mcpServers"] = ExtractMcpNames(parameters?["mcpServers"] as JsonArray),
+                    });
+                    SendResult(id, new JsonObject
+                    {
+                        ["sessionId"] = sessionId,
+                        ["modes"] = new JsonObject
+                        {
+                            ["currentModeId"] = mode,
+                        },
+                        ["models"] = new JsonObject
+                        {
+                            ["currentModelId"] = model,
+                        },
+                    });
+                    break;
+
+                case "session/load":
+                    if (FakeIo.Flag("authExpiredOnStart", false))
+                    {
+                        SendError(id, -32000, "Authentication required.");
+                        break;
+                    }
+
+                    sessionId = parameters?["sessionId"]?.GetValue<string>() ?? ("gem_" + Guid.NewGuid().ToString("N")[..12]);
+                    FakeIo.LogEvent("session/load", new JsonObject
+                    {
+                        ["sessionId"] = sessionId,
+                        ["mode"] = mode,
+                    });
+                    // Mirror real Gemini CLI streamHistory() replay so tests confirm the adapter suppresses history duplicates.
+                    SendUpdate(sessionId, new JsonObject
+                    {
+                        ["sessionUpdate"] = "agent_message_chunk",
+                        ["content"] = new JsonObject
+                        {
+                            ["type"] = "text",
+                            ["text"] = "HISTORICAL_REPLAY_IGNORED",
+                        },
+                    });
+                    SendResult(id, new JsonObject
+                    {
+                        ["sessionId"] = sessionId,
+                        ["modes"] = new JsonObject
+                        {
+                            ["currentModeId"] = mode,
+                        },
+                        ["models"] = new JsonObject
+                        {
+                            ["currentModelId"] = model,
+                        },
+                    });
+                    break;
+
+                case "session/set_mode":
+                    var nextMode = parameters?["modeId"]?.GetValue<string>() ?? string.Empty;
+                    FakeIo.LogEvent("session/set_mode", new JsonObject
+                    {
+                        ["modeId"] = nextMode,
+                    });
+                    if (FakeIo.Flag("rejectModeSwitch", false))
+                    {
+                        SendError(id, -32602, "Approval mode switch rejected by CLI.");
+                        break;
+                    }
+
+                    mode = nextMode;
+                    if (sessionId is not null)
+                    {
+                        // Mirror real Gemini CLI handleApprovalModeChanged() chunk so tests confirm the adapter filters it.
+                        SendUpdate(sessionId, new JsonObject
+                        {
+                            ["sessionUpdate"] = "agent_message_chunk",
+                            ["content"] = new JsonObject
+                            {
+                                ["type"] = "text",
+                                ["text"] = "[MODE_UPDATE] " + mode,
+                            },
+                        });
+                    }
+
+                    SendResult(id, new JsonObject());
+                    break;
+
+                case "session/cancel":
+                    FakeIo.LogEvent("session/cancel", new JsonObject
+                    {
+                        ["sessionId"] = sessionId ?? string.Empty,
+                    });
+                    promptCts?.Cancel();
+                    foreach (var (_, pending) in pendingClientReplies)
+                    {
+                        pending.TrySetResult(new JsonObject
+                        {
+                            ["outcome"] = new JsonObject
+                            {
+                                ["outcome"] = "cancelled",
+                            },
+                        });
+                    }
+
+                    break;
+
+                case "session/prompt":
+                    if (activePrompt is not null)
+                    {
+                        await activePrompt.ConfigureAwait(false);
+                    }
+
+                    promptCts?.Dispose();
+                    promptCts = new CancellationTokenSource();
+                    var turnId = id?.DeepClone();
+                    var turnSession = sessionId ?? parameters?["sessionId"]?.GetValue<string>() ?? "gem_unknown";
+                    var turnMode = mode;
+                    var promptText = ExtractPromptText(parameters?["prompt"] as JsonArray);
+                    var cts = promptCts;
+                    activePrompt = Task.Run(() => HandleAcpPromptAsync(
+                        turnId,
+                        turnSession,
+                        turnMode,
+                        promptText,
+                        systemPrompt,
+                        policyText,
+                        pendingClientReplies,
+                        () => Interlocked.Increment(ref nextServerId),
+                        cts.Token));
+                    break;
+
+                default:
+                    if (id is not null)
+                    {
+                        SendError(id, -32601, "Method not found: " + method);
+                    }
+
+                    break;
+            }
+        }
+
+        if (activePrompt is not null)
+        {
+            promptCts?.Cancel();
+            try
+            {
+                await activePrompt.ConfigureAwait(false);
+            }
+            catch
+            {
+                // Exiting.
+            }
+        }
+
+        promptCts?.Dispose();
+        return 0;
+    }
+
+    private static async Task HandleAcpPromptAsync(
+        JsonNode? requestId,
+        string sessionId,
+        string mode,
+        string prompt,
+        string systemPrompt,
+        string policyText,
+        ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> pendingClientReplies,
+        Func<long> nextServerId,
+        CancellationToken ct)
+    {
+        var scenario = FakeIo.Scenario(systemPrompt + "\n" + prompt);
+
+        if (prompt.Contains("[auth-expired]", StringComparison.Ordinal))
+        {
+            SendError(requestId, -32000, "OAuth credentials expired. Please login again.");
+            return;
+        }
+
+        if ((systemPrompt + prompt).Contains("[rate-limited]", StringComparison.Ordinal))
+        {
+            SendError(requestId, 429, "429 RESOURCE_EXHAUSTED: Quota exceeded for Gemini CLI.");
+            return;
+        }
+
+        if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
+        {
+            try
+            {
+                await Task.Delay(ms, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                SendPromptCancelled(requestId);
+                return;
+            }
+        }
+
+        var isPlan = string.Equals(mode, "plan", StringComparison.OrdinalIgnoreCase);
+        var isAutoEdit = string.Equals(mode, "autoEdit", StringComparison.OrdinalIgnoreCase);
+        var isYolo = string.Equals(mode, "yolo", StringComparison.OrdinalIgnoreCase);
+        var reply = BuildReply(prompt, scenario);
+
+        // Shell command directive: [approval:<command>]
+        if (FakeIo.Directive(prompt, "approval") is { } command)
+        {
+            var toolId = "tool_" + Guid.NewGuid().ToString("N")[..8];
+            if (isPlan || IsCommandDeniedByPolicy(policyText, command))
+            {
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "in_progress",
+                    ["title"] = command,
+                    ["kind"] = "execute",
+                });
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "failed",
+                    ["kind"] = "execute",
+                    ["content"] = new JsonArray(TextContent(isPlan
+                        ? "Tool execution denied in read-only plan mode."
+                        : "Blocked by KanbanShift D15/D26 safety policy.")),
+                });
+                reply = "denied " + command;
+            }
+            else if (isYolo)
+            {
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "in_progress",
+                    ["title"] = command,
+                    ["kind"] = "execute",
+                });
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "completed",
+                    ["kind"] = "execute",
+                    ["content"] = new JsonArray(TextContent("ran " + command)),
+                });
+                reply = "allowed " + command;
+            }
+            else
+            {
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "pending",
+                    ["title"] = command,
+                    ["kind"] = "execute",
+                });
+                var decision = await RequestPermissionAsync(
+                    sessionId,
+                    new JsonObject
+                    {
+                        ["toolCallId"] = toolId,
+                        ["status"] = "pending",
+                        ["title"] = command,
+                        ["kind"] = "execute",
+                    },
+                    pendingClientReplies,
+                    nextServerId,
+                    ct).ConfigureAwait(false);
+                if (decision == "cancelled")
+                {
+                    SendPromptCancelled(requestId);
+                    return;
+                }
+
+                var allowed = decision == "proceed_once";
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update",
+                    ["toolCallId"] = toolId,
+                    ["status"] = allowed ? "completed" : "failed",
+                    ["kind"] = "execute",
+                    ["content"] = new JsonArray(TextContent(allowed ? "ran " + command : "Tool canceled by user.")),
+                });
+                reply = (allowed ? "allowed " : "denied ") + command;
+            }
+        }
+
+        // Write directive: [write:<path>] or scenario writeFiles.
+        var targetPath = FakeIo.Directive(prompt, "write");
+        if (targetPath is not null || scenario?["writeFiles"] is JsonObject)
+        {
+            var relPath = targetPath ?? (scenario?["writeFiles"] as JsonObject)?.Select(p => p.Key).FirstOrDefault() ?? "blocked.txt";
+            var fullPath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, relPath));
+            var toolId = "tool_" + Guid.NewGuid().ToString("N")[..8];
+            if (isPlan || IsPathDeniedByPolicy(policyText, fullPath))
+            {
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "in_progress",
+                    ["title"] = "Write " + relPath,
+                    ["kind"] = "edit",
+                    ["locations"] = new JsonArray(new JsonObject { ["path"] = fullPath }),
+                });
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "failed",
+                    ["kind"] = "edit",
+                    ["content"] = new JsonArray(TextContent(isPlan
+                        ? "Write tools are disabled in read-only plan mode."
+                        : "Blocked by KanbanShift D15 policy.")),
+                });
+                reply = "read-only refused write to " + relPath;
+            }
+            else if (isAutoEdit || isYolo)
+            {
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "in_progress",
+                    ["title"] = "Write " + relPath,
+                    ["kind"] = "edit",
+                    ["locations"] = new JsonArray(new JsonObject { ["path"] = fullPath }),
+                });
+                ApplyWrite(scenario, relPath, fullPath);
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "completed",
+                    ["kind"] = "edit",
+                    ["content"] = new JsonArray(new JsonObject
+                    {
+                        ["type"] = "diff",
+                        ["path"] = fullPath,
+                        ["oldText"] = string.Empty,
+                        ["newText"] = "written\n",
+                    }),
+                });
+                if (scenario is null)
+                {
+                    reply = "wrote " + relPath;
+                }
+            }
+            else
+            {
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call",
+                    ["toolCallId"] = toolId,
+                    ["status"] = "pending",
+                    ["title"] = "Write " + relPath,
+                    ["kind"] = "edit",
+                    ["locations"] = new JsonArray(new JsonObject { ["path"] = fullPath }),
+                });
+                var decision = await RequestPermissionAsync(
+                    sessionId,
+                    new JsonObject
+                    {
+                        ["toolCallId"] = toolId,
+                        ["status"] = "pending",
+                        ["title"] = "Write " + relPath,
+                        ["kind"] = "edit",
+                        ["locations"] = new JsonArray(new JsonObject { ["path"] = fullPath }),
+                        ["content"] = new JsonArray(new JsonObject
+                        {
+                            ["type"] = "diff",
+                            ["path"] = fullPath,
+                            ["oldText"] = string.Empty,
+                            ["newText"] = "written\n",
+                        }),
+                    },
+                    pendingClientReplies,
+                    nextServerId,
+                    ct).ConfigureAwait(false);
+                if (decision == "cancelled")
+                {
+                    SendPromptCancelled(requestId);
+                    return;
+                }
+
+                var allowed = decision == "proceed_once";
+                if (allowed)
+                {
+                    ApplyWrite(scenario, relPath, fullPath);
+                }
+
+                SendUpdate(sessionId, new JsonObject
+                {
+                    ["sessionUpdate"] = "tool_call_update",
+                    ["toolCallId"] = toolId,
+                    ["status"] = allowed ? "completed" : "failed",
+                    ["kind"] = "edit",
+                    ["content"] = new JsonArray(TextContent(allowed ? "wrote " + relPath : "Edit canceled by user.")),
+                });
+                if (scenario is null)
+                {
+                    reply = (allowed ? "wrote " : "denied ") + relPath;
+                }
+            }
+        }
+
+        if (prompt.Contains("[tool]", StringComparison.Ordinal))
+        {
+            var toolId = "tool_" + Guid.NewGuid().ToString("N")[..8];
+            var readmePath = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "README.md"));
+            SendUpdate(sessionId, new JsonObject
+            {
+                ["sessionUpdate"] = "tool_call",
+                ["toolCallId"] = toolId,
+                ["status"] = "in_progress",
+                ["title"] = "Read README.md",
+                ["kind"] = "read",
+                ["locations"] = new JsonArray(new JsonObject { ["path"] = readmePath }),
+            });
+            SendUpdate(sessionId, new JsonObject
+            {
+                ["sessionUpdate"] = "tool_call_update",
+                ["toolCallId"] = toolId,
+                ["status"] = "completed",
+                ["kind"] = "read",
+                ["content"] = new JsonArray(TextContent("# readme")),
+            });
+        }
+
+        var slow = prompt.Contains("[slow]", StringComparison.Ordinal);
+        var payload = slow ? string.Concat(Enumerable.Repeat(reply + " ", 30)) : reply;
+        foreach (var chunk in FakeIo.Chunks(payload, slow ? 8 : 16))
+        {
+            if (ct.IsCancellationRequested)
+            {
+                SendPromptCancelled(requestId);
+                return;
+            }
+
+            if (slow)
+            {
+                try
+                {
+                    await Task.Delay(100, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    SendPromptCancelled(requestId);
+                    return;
+                }
+            }
+
+            SendUpdate(sessionId, new JsonObject
+            {
+                ["sessionUpdate"] = "agent_message_chunk",
+                ["content"] = new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = chunk,
+                },
+            });
+        }
+
+        var outputTokens = Math.Max(1, payload.Length / 4);
+        if (prompt.Contains("[quota]", StringComparison.Ordinal))
+        {
+            SendUpdate(sessionId, new JsonObject
+            {
+                ["sessionUpdate"] = "usage_update",
+                ["used"] = 100 + outputTokens,
+                ["size"] = 1_000_000,
+            });
+        }
+
+        SendResult(requestId, new JsonObject
+        {
+            ["stopReason"] = "end_turn",
+            ["usage"] = new JsonObject
+            {
+                ["inputTokens"] = 100,
+                ["outputTokens"] = outputTokens,
+                ["totalTokens"] = 100 + outputTokens,
+            },
+        });
+    }
+
+    private static async Task<string> RequestPermissionAsync(
+        string sessionId,
+        JsonObject toolCall,
+        ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> pendingClientReplies,
+        Func<long> nextServerId,
+        CancellationToken ct)
+    {
+        var serverId = nextServerId();
+        var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pendingClientReplies[serverId] = tcs;
+        FakeIo.LogEvent("session/request_permission", new JsonObject
+        {
+            ["kind"] = toolCall["kind"]?.GetValue<string>(),
+            ["title"] = toolCall["title"]?.GetValue<string>(),
+        });
+        FakeIo.Send(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = serverId,
+            ["method"] = "session/request_permission",
+            ["params"] = new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["options"] = new JsonArray(
+                    new JsonObject { ["optionId"] = "proceed_once", ["name"] = "Allow once", ["kind"] = "allow_once" },
+                    new JsonObject { ["optionId"] = "cancel", ["name"] = "Deny", ["kind"] = "reject_once" }),
+                ["toolCall"] = toolCall,
+            },
+        });
+
+        try
+        {
+            var result = await tcs.Task.WaitAsync(ct).ConfigureAwait(false);
+            var outcome = result["outcome"] as JsonObject;
+            var outcomeType = outcome?["outcome"]?.GetValue<string>();
+            if (string.Equals(outcomeType, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return "cancelled";
+            }
+
+            return outcome?["optionId"]?.GetValue<string>() ?? "cancel";
+        }
+        catch (OperationCanceledException)
+        {
+            pendingClientReplies.TryRemove(serverId, out _);
+            return "cancelled";
+        }
+    }
+
+    private static void ApplyWrite(JsonObject? scenario, string relPath, string fullPath)
+    {
+        if (scenario?["writeFiles"] is JsonObject)
+        {
+            FakeIo.WriteFiles(scenario);
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllText(fullPath, "written\n");
+    }
+
+    private static string BuildReply(string prompt, JsonObject? scenario)
+    {
+        if (scenario?["structured"] is { } structured)
+        {
+            var json = structured.ToJsonString();
+            if (scenario["fenced"] is JsonValue fv && fv.TryGetValue<bool>(out var fenced) && fenced)
+            {
+                return "```json\n" + json + "\n```";
+            }
+
+            return json;
+        }
+
+        return scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
+    }
+
+    private static bool IsCommandDeniedByPolicy(string policyText, string command)
+    {
+        if (string.IsNullOrWhiteSpace(policyText))
+        {
+            return false;
+        }
+
+        var trimmed = command.Trim();
+        foreach (Match match in Regex.Matches(policyText, "\"(git [^\"]+|cmdkey|vaultcmd)\""))
+        {
+            var prefix = match.Groups[1].Value;
+            if (trimmed.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsPathDeniedByPolicy(string policyText, string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(policyText))
+        {
+            return false;
+        }
+
+        return fullPath.Contains(@"\.git\", StringComparison.OrdinalIgnoreCase)
+               || fullPath.EndsWith(@"\.git", StringComparison.OrdinalIgnoreCase)
+               || fullPath.Contains(@"\.ssh\", StringComparison.OrdinalIgnoreCase)
+               || fullPath.Contains(@"\.gemini\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ToAcpMode(string? cliArg) => cliArg switch
+    {
+        "plan" => "plan",
+        "auto_edit" or "autoEdit" => "autoEdit",
+        "yolo" => "yolo",
+        _ => "default",
+    };
+
+    private static string ExtractPromptText(JsonArray? blocks)
+    {
+        if (blocks is null)
+        {
+            return string.Empty;
+        }
+
+        return string.Concat(blocks.OfType<JsonObject>().Select(b => b["text"]?.GetValue<string>() ?? string.Empty));
+    }
+
+    private static JsonArray ExtractMcpNames(JsonArray? servers)
+    {
+        var arr = new JsonArray();
+        if (servers is not null)
+        {
+            foreach (var s in servers.OfType<JsonObject>())
+            {
+                if (s["name"]?.GetValue<string>() is { } name)
+                {
+                    arr.Add(name);
+                }
+            }
+        }
+
+        return arr;
+    }
+
+    private static JsonObject TextContent(string text) => new()
+    {
+        ["type"] = "content",
+        ["content"] = new JsonObject
+        {
+            ["type"] = "text",
+            ["text"] = text,
+        },
+    };
+
+    private static void SendUpdate(string sessionId, JsonObject update) =>
+        FakeIo.Send(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["update"] = update,
+            },
+        });
+
+    private static void SendResult(JsonNode? id, JsonNode result) =>
+        FakeIo.Send(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id?.DeepClone(),
+            ["result"] = result,
+        });
+
+    private static void SendError(JsonNode? id, int code, string message) =>
+        FakeIo.Send(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id?.DeepClone(),
+            ["error"] = new JsonObject
+            {
+                ["code"] = code,
+                ["message"] = message,
+            },
+        });
+
+    private static void SendPromptCancelled(JsonNode? id) =>
+        SendResult(id, new JsonObject
+        {
+            ["stopReason"] = "cancelled",
+        });
+
+    // ================================================================ Legacy headless stream-json fallback
+
+    private static async Task<int> RunHeadlessAsync(string[] args)
+    {
         var prompt = FakeIo.ArgValue(args, "--prompt");
         if (prompt is null || FakeIo.ArgValue(args, "--output-format") != "stream-json")
         {
@@ -89,25 +853,8 @@ internal static class FakeGemini
             return 42;
         }
 
-        if (prompt.Contains("[quota]", StringComparison.Ordinal))
-        {
-            FakeIo.Send(new JsonObject
-            {
-                ["type"] = "error",
-                ["severity"] = "warning",
-                ["message"] = "Approaching subscription usage quota.",
-                ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
-            });
-        }
-
-        if (scenario?["delayMs"] is JsonValue delay && delay.TryGetValue<int>(out var ms))
-        {
-            await Task.Delay(ms).ConfigureAwait(false);
-        }
-
         var readOnly = IsReadOnly(args);
         var reply = scenario?["text"]?.GetValue<string>() ?? "Echo: " + (prompt.Length > 200 ? prompt[..200] : prompt);
-
         if (FakeIo.Directive(prompt, "approval") is { } command)
         {
             var toolId = "tool_" + Guid.NewGuid().ToString("N")[..8];
@@ -116,11 +863,7 @@ internal static class FakeGemini
                 ["type"] = "tool_use",
                 ["tool_id"] = toolId,
                 ["tool_name"] = "run_shell_command",
-                ["parameters"] = new JsonObject
-                {
-                    ["command"] = command,
-                },
-                ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
+                ["parameters"] = new JsonObject { ["command"] = command },
             });
             FakeIo.Send(new JsonObject
             {
@@ -128,85 +871,38 @@ internal static class FakeGemini
                 ["tool_id"] = toolId,
                 ["status"] = "error",
                 ["output"] = "Tool execution denied in read-only plan mode.",
-                ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
             });
             reply = "denied " + command;
         }
 
-        var targetPath = FakeIo.Directive(prompt, "write");
-        if (targetPath is not null || scenario?["writeFiles"] is JsonObject)
-        {
-            var path = targetPath ?? (scenario?["writeFiles"] as JsonObject)?.Select(p => p.Key).FirstOrDefault() ?? "blocked.txt";
-            if (readOnly)
-            {
-                var toolId = "tool_" + Guid.NewGuid().ToString("N")[..8];
-                FakeIo.Send(new JsonObject
-                {
-                    ["type"] = "tool_use",
-                    ["tool_id"] = toolId,
-                    ["tool_name"] = "write_file",
-                    ["parameters"] = new JsonObject
-                    {
-                        ["file_path"] = path,
-                    },
-                    ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
-                });
-                FakeIo.Send(new JsonObject
-                {
-                    ["type"] = "tool_result",
-                    ["tool_id"] = toolId,
-                    ["status"] = "error",
-                    ["output"] = "Write tools are disabled in read-only plan mode.",
-                    ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
-                });
-                reply = "read-only refused write to " + path;
-            }
-            else
-            {
-                FakeIo.WriteFiles(scenario);
-            }
-        }
-
-        if (prompt.Contains("[tool]", StringComparison.Ordinal))
+        if (FakeIo.Directive(prompt, "write") is { } path && readOnly)
         {
             var toolId = "tool_" + Guid.NewGuid().ToString("N")[..8];
             FakeIo.Send(new JsonObject
             {
                 ["type"] = "tool_use",
                 ["tool_id"] = toolId,
-                ["tool_name"] = "read_file",
-                ["parameters"] = new JsonObject
-                {
-                    ["file_path"] = "README.md",
-                },
-                ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
+                ["tool_name"] = "write_file",
+                ["parameters"] = new JsonObject { ["file_path"] = path },
             });
             FakeIo.Send(new JsonObject
             {
                 ["type"] = "tool_result",
                 ["tool_id"] = toolId,
-                ["status"] = "success",
-                ["output"] = "# readme",
-                ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
+                ["status"] = "error",
+                ["output"] = "Write tools are disabled in read-only plan mode.",
             });
+            reply = "read-only refused write to " + path;
         }
 
-        var slow = prompt.Contains("[slow]", StringComparison.Ordinal);
-        var payload = slow ? string.Concat(Enumerable.Repeat(reply + " ", 30)) : reply;
-        foreach (var chunk in FakeIo.Chunks(payload, slow ? 8 : 16))
+        foreach (var chunk in FakeIo.Chunks(reply, 16))
         {
-            if (slow)
-            {
-                await Task.Delay(100).ConfigureAwait(false);
-            }
-
             FakeIo.Send(new JsonObject
             {
                 ["type"] = "message",
                 ["role"] = "assistant",
                 ["content"] = chunk,
                 ["delta"] = true,
-                ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
             });
         }
 
@@ -216,12 +912,8 @@ internal static class FakeGemini
             ["status"] = "success",
             ["stats"] = new JsonObject
             {
-                ["total_tokens"] = 100 + payload.Length / 4,
-                ["input_tokens"] = 100,
-                ["output_tokens"] = payload.Length / 4,
-                ["duration_ms"] = 12,
+                ["total_tokens"] = 100 + reply.Length / 4,
             },
-            ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
         });
         return 0;
     }

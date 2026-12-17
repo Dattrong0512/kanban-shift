@@ -29,12 +29,12 @@ actually tested. KanbanShift puts a workflow around the agent:
   follow your chosen approval level (default: Ask every time).
 - **Done means verified.** A ticket reaches Done only when required verification checks pass, the review approves and
   the code still matches what was reviewed.
-- **Your agent, your account.** KanbanShift runs the Claude Code or Codex CLI you have signed in to. No cloud
+- **Your agent, your account.** KanbanShift runs the Claude Code, Codex, or Gemini CLI you have signed in to. No cloud
   backend, no proxying of your credentials.
 
 ## Quick start
 
-Requirements: Windows 10/11 x64, Git, and Claude Code or Codex installed (Codex signs in once for KanbanShift's isolated home in Settings → Providers).
+Requirements: Windows 10/11 x64, Git, and Claude Code, Codex, or Gemini CLI installed (Codex and Gemini CLI sign in once inside KanbanShift's isolated provider home).
 
 ```powershell
 npx kanban-shift
@@ -61,7 +61,7 @@ The dashboard opens in your browser on `127.0.0.1`. Run `kanban-shift doctor` if
 
 **Agents**
 - Streaming chat per ticket in three modes: Ask, Change code and Change scope.
-- Three approval levels for Claude Code and Codex: Ask every time, Auto-approve edits, or Full access inside the ticket workspace (Gemini CLI stays Read only).
+- Three approval levels for Claude Code, Codex, and Gemini CLI (ACP): Ask every time, Auto-approve edits, or Full access inside the ticket workspace (older Gemini CLI versions without `--acp` stay Read only).
 - `git commit`, `git push`, `git merge` and `git reset --hard` are blocked for agents via direct CLI deny rules and, in host-approved modes (`Ask every time`, `Auto-approve edits`), host policy checks (see [docs/cli-compatibility.md](docs/cli-compatibility.md#approval-modes-and-d15-two-layer-enforcement) for per-CLI enforcement details).
 
 **Jira**
@@ -121,7 +121,7 @@ The dashboard opens in your browser on `127.0.0.1`. Run `kanban-shift doctor` if
 | --- | --- | --- | --- |
 | Claude Code | ✅ | ✅ | Ask every time · Auto-approve edits · Full access |
 | Codex | ✅ | ✅ | Ask every time · Auto-approve edits · Full access |
-| Gemini CLI | Read-only Ask | — | Read only |
+| Gemini CLI (ACP) | ✅ | ✅ | Ask every time · Auto-approve edits · Full access |
 
 Tested versions and live checks: [docs/cli-compatibility.md](docs/cli-compatibility.md).
 

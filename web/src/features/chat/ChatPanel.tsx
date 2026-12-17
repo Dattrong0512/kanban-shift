@@ -471,7 +471,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const selectedAdditional = readyAdditional.find((a) => a.kind === provider) ?? null
   const selectableAskAgents: Array<{ kind: ProviderKind; label: string }> = [
     ...usableProviders.map((p) => ({ kind: p.kind, label: p.displayName })),
-    ...readyAdditional.map((a) => ({ kind: a.kind, label: `${a.name} (Ask only)` })),
+    ...readyAdditional.map((a) => ({ kind: a.kind, label: a.allowedModes.includes('write') ? a.name : `${a.name} (Ask only)` })),
   ]
   // D5: use whichever quota report is fresher — the latest streamed event or the provider record updated via ProviderChanged.
   const liveQuota = chat?.detail.events.findLast((e) => e.type === 'quota')?.data.quota as ProviderQuota | undefined
@@ -522,15 +522,17 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
         ? provider
         : session?.provider ?? provider
   const currentProjectApprovals = projectId && projectApprovals?.projectId === projectId ? projectApprovals : null
-  const supportedApprovalModes = supportedApprovalModesFor(composerProvider, currentProjectApprovals)
+  const composerAdditional = additional.find((a) => a.kind === composerProvider) ?? null
+  const supportedApprovalModes = supportedApprovalModesFor(composerProvider, currentProjectApprovals, composerAdditional?.supportedApprovalModes)
   const isReadOnlyProvider = supportedApprovalModes.length === 1 && supportedApprovalModes[0] === 'readOnly'
   const composerApprovalMode: ApprovalMode = isReadOnlyProvider
     ? 'readOnly'
     : activeWriteSession
       ? (session.approvalMode ?? 'ask')
       : currentProjectApprovals
-        ? defaultApprovalModeFor(composerProvider, currentProjectApprovals)
-        : (composerProvider ? localApprovals[composerProvider] : undefined) ?? defaultApprovalModeFor(composerProvider, null)
+        ? defaultApprovalModeFor(composerProvider, currentProjectApprovals, composerAdditional?.supportedApprovalModes)
+        : (composerProvider ? localApprovals[composerProvider] : undefined) ??
+          defaultApprovalModeFor(composerProvider, null, composerAdditional?.supportedApprovalModes)
   const composerPendingApproval: ApprovalMode | null = activeWriteSession ? (session.pendingApprovalMode ?? null) : null
   const fullAccessConfirmed = currentProjectApprovals?.fullAccessConfirmed ?? localFullAccessConfirmed
   const approvalMenuNote = isReadOnlyProvider
@@ -991,7 +993,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
           </div>
         </div>
 
-        {!active && !rework && selectedAdditional && (
+        {!active && !rework && selectedAdditional && !selectedAdditional.allowedModes.includes('write') && (
           <p className="flex items-center gap-1.5 px-1 text-[12px] text-foreground">
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
             <span>Write mode — Blocked: {selectedAdditional.writeBlockedReason ?? 'The CLI cannot request host approval before executing tools.'}</span>

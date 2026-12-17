@@ -193,11 +193,11 @@ Phase chỉ xác định thứ tự triển khai, không loại bỏ tính năng
 
 ### D15. Agent permission policy (3 tầng + mức duyệt theo project/session)
 
-- **3 mức duyệt cho provider hỗ trợ ghi (Claude Code, Codex) + `Read only`:**
+- **3 mức duyệt cho các provider hỗ trợ ghi (Claude Code, Codex, Gemini CLI ACP) + `Read only`:**
   - **`Ask every time` (`ask`, mặc định):** agent phải hỏi app trước khi sửa file hoặc chạy lệnh ngoài danh sách tự cho phép; người dùng duyệt hoặc từ chối trên approval card.
   - **`Auto-approve edits` (`autoEdits`):** tự động duyệt sửa file trong workspace của ticket (vẫn chặn `.git`, credential và ngoài workspace); lệnh ngoài allow rule vẫn hỏi.
   - **`Full access` (`fullAccess`):** không hiện prompt duyệt trong workspace của ticket; lần đầu bật trên mỗi project phải qua hộp thoại xác nhận rủi ro (`project_provider_approvals.full_access_confirmed_at`).
-  - **`Read only` (`readOnly`):** chỉ đọc/tìm kiếm file; luôn bắt buộc cho chế độ chat `Ask`, các bước workflow chỉ đọc (`Explain`, `Plan`, `PlanReview`, `CodeReview`) bất kể bộ chọn mức duyệt, và cho **Gemini CLI** (chỉ cung cấp `Read only` cho tới khi kiểm chứng live `--acp` trên Windows x64).
+  - **`Read only` (`readOnly`):** chỉ đọc/tìm kiếm file; luôn bắt buộc cho chế độ chat `Ask`, các bước workflow chỉ đọc (`Explain`, `Plan`, `PlanReview`, `CodeReview`) bất kể bộ chọn mức duyệt, và làm fallback an toàn nếu phát hiện bản Gemini CLI cũ không có `--acp`.
 - **Cấu hình & chuyển mức giữa session:** mặc định theo `(project, provider)` trong Settings → Providers (dùng cho bước workflow ghi như `Implement`); có thể chọn/đổi trong Chat Composer và áp dụng từ turn kế tiếp mà không khởi động lại turn đang chạy; header chat hiển thị mức duyệt đang hoạt động kèm icon + text.
 - **Ghi file:** theo mức duyệt đang chọn trong workspace của ticket (`Ask every time` hỏi, `Auto-approve edits`/`Full access` tự cho phép); ghi vào `.git`, đường dẫn credential hoặc ngoài workspace → **luôn từ chối** ở mọi mức.
 - **Shell — tự động cho phép:** lệnh read-only (`ls`, `cat`, `rg`, `git status/diff/log/show`), verification commands đã duyệt (D10), danh sách build/test mặc định theo stack.

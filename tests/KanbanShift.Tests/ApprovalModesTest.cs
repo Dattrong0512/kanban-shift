@@ -5,6 +5,7 @@ using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Codex;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Providers.Gemini;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Sessions.Contracts;
 using static KanbanShift.Tests.WorkflowTests;
@@ -176,20 +177,43 @@ public sealed class ApprovalModesTest
         }
     }
 
-    [Fact]
-    public void Gemini_supports_only_read_only_and_blocks_write_mode()
+    [Theory]
+    [InlineData(AgentMode.Write, ApprovalMode.Ask, "default", "default")]
+    [InlineData(AgentMode.Write, ApprovalMode.AutoEdits, "auto_edit", "autoEdit")]
+    [InlineData(AgentMode.Write, ApprovalMode.FullAccess, "yolo", "yolo")]
+    [InlineData(AgentMode.Ask, ApprovalMode.FullAccess, "plan", "plan")]
+    [InlineData(AgentMode.Review, ApprovalMode.FullAccess, "plan", "plan")]
+    public void Gemini_acp_args_and_policy_map_every_approval_level_and_keep_read_only_strict(
+        AgentMode mode,
+        ApprovalMode approvalMode,
+        string expectedCliArg,
+        string expectedAcpMode)
     {
-        var readiness = AdditionalCli.Evaluate("gemini", "0.73.0",
+        var readiness = AdditionalCli.Evaluate("gemini", "0.74.0",
+            "--acp --approval-mode <default|auto_edit|yolo|plan> --policy --admin-policy --resume --allowed-mcp-server-names", true);
+        Assert.Equal([ApprovalMode.Ask, ApprovalMode.AutoEdits, ApprovalMode.FullAccess], readiness.SupportedApprovalModes);
+
+        var spec = new AgentSessionSpec("s1", Workspace, mode, Profile(ProviderKind.GeminiCli), null, null, null,
+            new Uri("http://127.0.0.1:7420/mcp/agent"), "tok-secret", null, approvalMode);
+        var args = GeminiCliAgent.BuildAcpArguments(spec, @"C:\ks\policy.toml", strictMcp: true, supportsAdminPolicy: true);
+        Assert.Contains("--acp", args);
+        Assert.Equal(expectedCliArg, args[args.IndexOf("--approval-mode") + 1]);
+        Assert.Equal(expectedAcpMode, GeminiCliAgent.ApprovalModeAcpId(GeminiCliAgent.EffectiveApprovalMode(spec)));
+        Assert.Equal(@"C:\ks\policy.toml", args[args.IndexOf("--policy") + 1]);
+        Assert.Equal(@"C:\ks\policy.toml", args[args.IndexOf("--admin-policy") + 1]);
+        Assert.DoesNotContain(args, a => a.Contains("tok-secret", StringComparison.Ordinal));
+
+        var policy = GeminiPolicy.BuildToml(mode);
+        foreach (var forbidden in new[] { "\"git push\"", "\"git commit\"", "\"git merge\"", "\"git rebase\"", "\"git cherry-pick\"", "\"git reset --hard\"", "\"cmdkey\"", "\"vaultcmd\"" })
+        {
+            Assert.Contains(forbidden, policy, StringComparison.Ordinal);
+        }
+
+        // Legacy Gemini CLI without --acp stays strictly Read only and blocks write mode.
+        var legacyReadiness = AdditionalCli.Evaluate("gemini", "0.73.0",
             "--prompt --output-format stream-json --approval-mode plan --resume --allowed-mcp-server-names", true);
-        Assert.Equal([ApprovalMode.ReadOnly], readiness.SupportedApprovalModes);
-
-        var askSpec = new AgentSessionSpec("s1", Workspace, AgentMode.Ask, Profile(ProviderKind.GeminiCli), null, null, null, null, null, null,
-            ApprovalMode.FullAccess);
-        var args = GeminiCliAgent.BuildArguments(askSpec, "hi", null, true, true);
-        Assert.Equal("plan", args[args.IndexOf("--approval-mode") + 1]);
-
-        var writeSpec = askSpec with { Mode = AgentMode.Write };
-        var ex = Assert.Throws<AgentStartException>(() => GeminiCliAgent.BuildArguments(writeSpec, "hi", null, true, true));
+        Assert.Equal([ApprovalMode.ReadOnly], legacyReadiness.SupportedApprovalModes);
+        var ex = Assert.Throws<AgentStartException>(() => GeminiCliAgent.BuildArguments(spec with { Mode = AgentMode.Write }, "hi", null, true, true));
         Assert.Equal("provider_blocked", ex.Code);
     }
 
