@@ -104,19 +104,79 @@ Tested versions and live checks: [docs/cli-compatibility.md](docs/cli-compatibil
 ## Architecture
 
 ```mermaid
-flowchart LR
-    UI["Web UI (React 19 + Vite)"] <-->|"REST + SignalR (127.0.0.1)"| API["Local Host (ASP.NET Core)"]
-    API --> MOD["Modules (src/KanbanShift/Modules/*)<br/>Projects · Git · IssueTracking · Tickets · Providers<br/>Sessions · Workflow · McpProxy · Memory · Automation · Onboarding"]
-    MOD --> DB[("SQLite + FTS5 + sqlite-vec")]
-    MOD -->|"stdio (JSON-RPC / stream-json)"| CLI["Agent CLIs<br/>Claude Code · Codex · Gemini CLI"]
-    CLI <-->|"Loopback bearer token"| PROXY["KanbanShift MCP Proxy<br/>(/mcp/agent, read-only)"]
-    PROXY --> MOD
-    MOD -->|"OAuth 2.1 / API token (read-only)"| JIRA["Atlassian Remote MCP<br/>(Jira & Confluence)"]
+flowchart TB
+    UI["Web UI<br/>React 19 · Vite · TypeScript"]
+
+    subgraph HOST["kanban-shift.exe — Local Host (127.0.0.1 · ASP.NET Core Modular Monolith)"]
+        WF["Board &amp; Workflow<br/>Workflow · Tickets · Projects · Onboarding"]
+        RT["Agent Runtime &amp; Git<br/>Sessions · Providers · Git · Automation"]
+        PROXY["MCP Proxy &amp; Knowledge<br/>/mcp/agent · Memory · IssueTracking"]
+        DB[("SQLite (WAL)<br/>Dapper · FTS5 + VietFold · sqlite-vec")]
+    end
+
+    GIT["Git Workspaces<br/>Worktree or branch per ticket"]
+    CLI["Agent CLIs (Job Object)<br/>Claude Code · Codex · Gemini CLI"]
+    JIRA["Atlassian Remote MCP<br/>Jira &amp; Confluence (read-only)"]
+    CRED["Windows Credential Manager<br/>OAuth tokens · API keys"]
+
+    UI <-->|"REST + SignalR"| WF
+    WF -->|"Step runs &amp; leases"| RT
+    WF --> DB
+    WF -->|"Jira · memory"| PROXY
+
+    DB ~~~ GIT
+    DB ~~~ CLI
+    DB ~~~ JIRA
+    DB ~~~ CRED
+
+    RT -->|"Diff · fingerprint<br/>user commit / push"| GIT
+    RT -->|"stdio (JSON-RPC / ACP)<br/>D4 env allowlist"| CLI
+    RT --> DB
+    PROXY --> DB
+    PROXY <-->|"Loopback MCP<br/>per-session bearer token"| CLI
+    CLI -->|"Edits &amp; shell<br/>D15 policy"| GIT
+    PROXY -->|"OAuth 2.1 / API token<br/>(read-only)"| JIRA
+    PROXY -.->|"Secrets"| CRED
+
+    classDef ui fill:#EEF0FF,stroke:#4B4FC0,stroke-width:2px,color:#1C1B18
+    classDef mod fill:#F7F5EF,stroke:#8F8A7E,stroke-width:1.5px,color:#1C1B18
+    classDef proxy fill:#E6F4F7,stroke:#1F6F86,stroke-width:1.5px,color:#1C1B18
+    classDef store fill:#E9F5EE,stroke:#2A7044,stroke-width:1.5px,color:#1C1B18
+    classDef ext fill:#FDF4E3,stroke:#8C5810,stroke-width:1.5px,color:#1C1B18
+
+    class UI ui
+    class WF,RT mod
+    class PROXY,CLI proxy
+    class DB,GIT store
+    class JIRA,CRED ext
+    style HOST fill:transparent,stroke:#4B4FC0,stroke-width:1.5px,stroke-dasharray:5 3
 ```
 
 ### Ticket flow
 
-`Backlog` → `Explain` → `Plan` → `Plan Review` → `Implement` → `Testing` → `Code Review` → `Done`
+```mermaid
+flowchart LR
+    B(["Backlog"]) --> E["1. Explain"]
+    E -->|"Confirmed AC"| P["2. Plan"]
+    P --> PR{{"3. Plan Review<br/>gate"}}
+    PR -->|"Rework"| P
+    PR -->|"Approved"| I["4. Implement<br/>workspace"]
+    I --> T{{"5. Testing<br/>approved checks"}}
+    T -->|"Failed"| I
+    T -->|"Passed"| CR{{"6. Code Review<br/>gate"}}
+    CR -->|"Findings"| I
+    CR -->|"Verified"| D(["7. Done<br/>Commit &amp; Push"])
+    D -.->|"Manual edit"| T
+    D -.->|"Jira changed"| P
+
+    classDef stage fill:#F7F5EF,stroke:#8F8A7E,stroke-width:1.5px,color:#1C1B18
+    classDef gate fill:#EEF0FF,stroke:#4B4FC0,stroke-width:2px,color:#1C1B18
+    classDef startend fill:#E9F5EE,stroke:#2A7044,stroke-width:2px,color:#1C1B18
+
+    class E,P,I stage
+    class PR,T,CR gate
+    class B,D startend
+```
 
 - **Gates:** `Plan Review` requires an approved structured verdict, zero blocker/major findings and every acceptance criterion addressed before `Implement` starts. `Testing` runs user-approved commands on a fingerprinted workspace, and `Code Review` reaches `Done` only when the verdict is approved, all criteria are met and the workspace fingerprint, ticket version, workflow revision, plan version and verification config still match.
 - **Human pauses (`AwaitingUser` / approvals):** the pipeline pauses when a Jira ticket has no acceptance criteria to confirm, a reviewer raises a `question` finding or unresolved disagreement, an agent requests command/edit approval, manual workspace edits invalidate test/review evidence, or a Jira update requires review.
