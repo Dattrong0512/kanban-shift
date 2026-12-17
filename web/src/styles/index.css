@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Design tokens — SPEC D3 / plan §17.1. Warm paper light is the default (:root); `.dark` on <html> switches to warm charcoal. */
+/* Design tokens — D3, UI guidelines. Warm paper light is the default (:root); `.dark` on <html> switches to warm charcoal. */
 
 :root {
   --background: #F7F5EF;
@@ -117,7 +117,7 @@
     border-color: var(--border);
   }
 
-  /* §17.4: visible indigo focus ring, never removed. */
+  /* UI guidelines: visible indigo focus ring, never removed. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;

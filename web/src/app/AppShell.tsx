@@ -186,7 +186,7 @@ export function AppShell({
 
   const [paletteOpen, setPaletteOpen] = useState(false)
 
-  // §17.4: Ctrl+K opens the command palette from anywhere, including text fields.
+  // UI guidelines: Ctrl+K opens the command palette from anywhere, including text fields.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -268,7 +268,7 @@ export function AppShell({
     return list
   }, [theme, panelOpen, selectedTicketId, board.tickets, openSettingsSection, openTicketTab, openTicket])
 
-  // §17.4: `[` collapses, `]` expands the sidebar.
+  // UI guidelines: `[` collapses, `]` expands the sidebar.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) {

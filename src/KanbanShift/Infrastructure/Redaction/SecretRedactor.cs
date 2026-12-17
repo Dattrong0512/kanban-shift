@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace KanbanShift.Infrastructure.Redaction;
 
 /// <summary>
-/// Secret redaction applied to logs, chat, tool output, artifacts and memory (plan §16).
+/// Secret redaction applied to logs, chat, tool output, artifacts and memory.
 /// Pattern-based (known key formats) + exact values registered at runtime (API keys, tokens just read
 /// from Credential Manager, bootstrap tokens). Maintains a cached length-sorted snapshot rebuilt only on mutation
 /// or expiry sweep, and supports scoped and expiring registrations so revoked/rotated secrets do not accumulate.

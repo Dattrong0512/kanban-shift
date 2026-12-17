@@ -27,7 +27,7 @@ function ago(ms: number | null): string {
   return `${Math.round(minutes / 60)} h ago`
 }
 
-/** Top-bar branch selector (plan §13, §17.2): pill trigger with ahead/behind, on-demand fetch, and branch switching. */
+/** Top-bar branch selector (UI guidelines): pill trigger with ahead/behind, on-demand fetch, and branch switching. */
 export function BranchMenu({ projectId, git }: Props) {
   const { status, setStatus } = git
   const [open, setOpen] = useState(false)

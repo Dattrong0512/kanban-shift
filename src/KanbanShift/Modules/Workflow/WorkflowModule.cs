@@ -17,7 +17,7 @@ public sealed record WorkflowActionRequest(string? Text, Column? Column);
 
 public sealed record EditPlanRequest(string? Markdown);
 
-/// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface (plan §7, §11).</summary>
+/// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface.</summary>
 public sealed class WorkflowModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)

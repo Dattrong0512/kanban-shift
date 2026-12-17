@@ -20,7 +20,7 @@ const ICON_TONE: Record<ChipTone, string> = {
 }
 
 /**
- * Shared Warm Paper status/metadata chip (plan §17.3, D3).
+ * Shared Warm Paper status/metadata chip (UI guidelines, D3).
  * Status colour sits on the icon while the label stays ink-coloured for calm readability.
  */
 export function Chip({ tone = 'neutral', icon: Icon, spin = false, className, children, ...rest }: ChipProps) {

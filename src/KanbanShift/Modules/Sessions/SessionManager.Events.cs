@@ -645,7 +645,7 @@ internal sealed partial class SessionManager
         }
     }
 
-    /// <summary>A finished session continues: its CLI session is resumed (plan §8) with the new message queued.</summary>
+    /// <summary>A finished session continues: its CLI session is resumed with the new message queued.</summary>
     private async Task RequeueAsync(SessionRow row, string text, CancellationToken ct)
     {
         await db.WriteAsync(async (c, tx) =>

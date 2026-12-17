@@ -261,7 +261,7 @@ export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ti
 
 export const dragTicket = (ticketId: string, column: Column) => api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: { column } })
 
-/** §17.3: the workflow part of a board card. */
+/** UI guidelines: the workflow part of a board card. */
 export interface WorkflowCard {
   ticketId: string
   column: Column

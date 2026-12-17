@@ -122,7 +122,7 @@ internal sealed record Decision(WorkflowState State, IReadOnlyList<WorkflowEffec
 internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false, string? ActiveRunId = null);
 
 /// <summary>
-/// Plan §7.2: the workflow state machine as a pure function. No I/O: the engine loads the state and context, applies the decision
+/// The workflow state machine as a pure function. No I/O: the engine loads the state and context, applies the decision
 /// in one write transaction and runs the effects afterwards.
 /// </summary>
 internal static class WorkflowDecider

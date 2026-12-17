@@ -28,13 +28,13 @@ public sealed class SessionOptions
     /// <summary>An idle process is stopped after this long; the next message resumes the CLI session.</summary>
     public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(15);
 
-    /// <summary>Plan §10: in-memory events per session for <c>afterSeq</c> replay.</summary>
+    /// <summary>In-memory events per session for <c>afterSeq</c> replay.</summary>
     public int RingCapacity { get; set; } = 2000;
 
-    /// <summary>Plan §10: partial assistant text is written at most this often (or every 4 KB).</summary>
+    /// <summary>Partial assistant text is written at most this often (or every 4 KB).</summary>
     public TimeSpan FlushInterval { get; set; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Subscription policy §3: running sessions per provider on a Subscription profile (API key profiles only use <see cref="MaxConcurrent"/>).</summary>
+    /// <summary>Subscription safeguard (D5): running sessions per provider on a Subscription profile (API key profiles only use <see cref="MaxConcurrent"/>).</summary>
     public int MaxPerSubscriptionProvider { get; set; } = 1;
 
     /// <summary>Number of queued rows inspected per keyset page while searching for an eligible session.</summary>
@@ -42,7 +42,7 @@ public sealed class SessionOptions
 }
 
 /// <summary>
-/// Session lifecycle, queue and event pipeline (plan §9, §10): agent events get a per-session <c>seq</c>, are redacted,
+/// Session lifecycle, queue and event pipeline: agent events get a per-session <c>seq</c>, are redacted,
 /// kept in a ring buffer for replay, streamed to the ticket group and persisted (deltas only as flushed message text).
 /// </summary>
 internal sealed partial class SessionManager(

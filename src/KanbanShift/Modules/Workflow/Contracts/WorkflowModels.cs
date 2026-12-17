@@ -3,7 +3,7 @@ using KanbanShift.Modules.Providers.Contracts;
 
 namespace KanbanShift.Modules.Workflow.Contracts;
 
-/// <summary>Board columns (plan §7.1). Serialized camelCase: backlog, explain, plan, planReview, implement, testing, codeReview, done.</summary>
+/// <summary>Board columns. Serialized camelCase: backlog, explain, plan, planReview, implement, testing, codeReview, done.</summary>
 public enum Column
 {
     Backlog,
@@ -26,7 +26,7 @@ public enum Substate
     Interrupted,
 }
 
-/// <summary>Stable reason codes for AwaitingUser / Blocked / Interrupted (plan §7.1).</summary>
+/// <summary>Stable reason codes for AwaitingUser / Blocked / Interrupted.</summary>
 public static class WorkflowReasons
 {
     public const string ConfirmAc = "confirmAc";
@@ -179,7 +179,7 @@ public sealed record WorkflowDto(
     public string? WaitingDetail { get; init; }
 }
 
-/// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot, plan §8).</summary>
+/// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot).</summary>
 /// <summary>What the Start form would create (BeforeTicketStart preview); nothing is created.</summary>
 public sealed record StartPreviewRequest(WorkspaceMode WorkspaceMode, string? BaseBranch, bool ReuseExisting);
 
@@ -222,7 +222,7 @@ public static class WorkflowWaiting
 }
 
 /// <summary>Public facade of the Workflow module (M5).</summary>
-/// <summary>§17.3: what a board card shows about the ticket's workflow (one query per project, not per card).</summary>
+/// <summary>UI guidelines: what a board card shows about the ticket's workflow (one query per project, not per card).</summary>
 public sealed record WorkflowCardDto(
     string TicketId,
     Column Column,

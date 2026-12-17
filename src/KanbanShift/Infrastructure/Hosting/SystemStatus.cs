@@ -7,7 +7,7 @@ namespace KanbanShift.Infrastructure.Hosting;
 
 public sealed record SystemStatusPayload(string Version, long StartedAt, double WorkingSetMb, int ActiveAgents, int QueueLength);
 
-/// <summary>Pushes a realtime-only SystemStatus heartbeat (plan §12.2) every 5 s; the UI status bar shows it.</summary>
+/// <summary>Pushes a realtime-only SystemStatus heartbeat every 5 s; the UI status bar shows it.</summary>
 public sealed class SystemStatusPublisher(RealtimeBatcher batcher, AppInfo info) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

@@ -5,7 +5,7 @@ using System.Text;
 namespace KanbanShift.Infrastructure.Credentials;
 
 /// <summary>
-/// Windows Credential Manager (P-7, plan §16): CRED_TYPE_GENERIC, target "KanbanShift/&lt;kind&gt;/&lt;id&gt;",
+/// Windows Credential Manager (P-7): CRED_TYPE_GENERIC, target "KanbanShift/&lt;kind&gt;/&lt;id&gt;",
 /// persisted per user on this machine (not roamed). SQLite stores only the reference (target name), never the secret.
 /// </summary>
 public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
