@@ -74,6 +74,64 @@ export interface McpToolJsonItem {
   body: string
 }
 
+export type ManifestSuggestionCategory = 'skills' | 'hooks' | 'mcp' | 'verification' | 'permissions'
+export type ManifestSuggestionStatus = 'new' | 'changed' | 'matching'
+
+export interface ManifestSuggestionItem {
+  category: ManifestSuggestionCategory
+  name: string
+  sourcePath: string
+  sourceHash: string
+  content: unknown
+  currentContent: unknown
+  status: ManifestSuggestionStatus
+  validationError: string | null
+}
+
+export interface RepositorySuggestionsResponse {
+  projectId: string
+  manifestRoot: string
+  skills: ManifestSuggestionItem[]
+  hooks: ManifestSuggestionItem[]
+  mcp: ManifestSuggestionItem[]
+  verification: ManifestSuggestionItem[]
+  permissions: ManifestSuggestionItem[]
+}
+
+export interface TrustSuggestionRequest {
+  category: ManifestSuggestionCategory
+  name: string
+  sourceHash: string
+}
+
+export interface TrustSuggestionResponse {
+  category: ManifestSuggestionCategory
+  name: string
+  sourcePath: string
+  sourceHash: string
+  trusted: boolean
+}
+
+export type ExportFileStatus = 'create' | 'unchanged' | 'changed'
+
+export interface ExportFileDiff {
+  path: string
+  status: ExportFileStatus
+  currentContent: string | null
+  proposedContent: string
+}
+
+export interface ExportAgentConfigRequest {
+  overwrite?: boolean
+  dryRun?: boolean
+}
+
+export interface ExportAgentConfigResponse {
+  written: string[]
+  conflicts: string[]
+  files: ExportFileDiff[]
+}
+
 export const WORKFLOW_STEPS = ['backlog', 'explain', 'plan', 'planReview', 'implement', 'testing', 'codeReview', 'done'] as const
 
 export const SKILL_PROVIDERS = [
@@ -148,6 +206,71 @@ export async function actAutomationRule(projectId: string, entry: AutomationEntr
     method: 'POST',
     body: { action, hash: entry.hash, version: entry.version },
   })
+}
+
+export function agentConfigBasePath(projectId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/agent-config`
+}
+
+export function normalizeRepositorySuggestions(raw: unknown): RepositorySuggestionsResponse {
+  if (!isPlainObject(raw)) {
+    return {
+      projectId: '',
+      manifestRoot: '.kanbanshift',
+      skills: [],
+      hooks: [],
+      mcp: [],
+      verification: [],
+      permissions: [],
+    }
+  }
+
+  return {
+    projectId: typeof raw.projectId === 'string' ? raw.projectId : '',
+    manifestRoot: typeof raw.manifestRoot === 'string' ? raw.manifestRoot : '.kanbanshift',
+    skills: Array.isArray(raw.skills) ? (raw.skills as ManifestSuggestionItem[]) : [],
+    hooks: Array.isArray(raw.hooks) ? (raw.hooks as ManifestSuggestionItem[]) : [],
+    mcp: Array.isArray(raw.mcp) ? (raw.mcp as ManifestSuggestionItem[]) : [],
+    verification: Array.isArray(raw.verification) ? (raw.verification as ManifestSuggestionItem[]) : [],
+    permissions: Array.isArray(raw.permissions) ? (raw.permissions as ManifestSuggestionItem[]) : [],
+  }
+}
+
+export async function fetchRepositorySuggestions(projectId: string, signal?: AbortSignal): Promise<RepositorySuggestionsResponse> {
+  const data = await api<unknown>(`${agentConfigBasePath(projectId)}/suggestions`, { signal })
+  return normalizeRepositorySuggestions(data)
+}
+
+export async function trustRepositorySuggestion(projectId: string, request: TrustSuggestionRequest): Promise<TrustSuggestionResponse> {
+  return api<TrustSuggestionResponse>(`${agentConfigBasePath(projectId)}/suggestions/trust`, {
+    method: 'POST',
+    body: request,
+  })
+}
+
+export function normalizeExportResponse(raw: unknown): ExportAgentConfigResponse {
+  if (!isPlainObject(raw)) {
+    return { written: [], conflicts: [], files: [] }
+  }
+
+  return {
+    written: Array.isArray(raw.written) ? (raw.written as string[]) : [],
+    conflicts: Array.isArray(raw.conflicts) ? (raw.conflicts as string[]) : [],
+    files: Array.isArray(raw.files) ? (raw.files as ExportFileDiff[]) : [],
+  }
+}
+
+export async function exportAgentConfig(
+  projectId: string,
+  request: ExportAgentConfigRequest,
+  signal?: AbortSignal,
+): Promise<ExportAgentConfigResponse> {
+  const data = await api<unknown>(`${agentConfigBasePath(projectId)}/export`, {
+    method: 'POST',
+    body: request,
+    signal,
+  })
+  return normalizeExportResponse(data)
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {

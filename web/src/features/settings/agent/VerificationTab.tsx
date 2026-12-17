@@ -11,7 +11,11 @@ import {
   type VerificationCommand,
 } from '../../../lib/workflow'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
+import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import { isPlainObject } from './automationApi'
+import { validateVerificationEditorWithSchema } from './manifestSchema'
+
+const VERIFICATION_SUGGESTION_CATEGORIES = ['verification'] as const
 
 interface VerificationJsonCommand {
   name: string
@@ -91,10 +95,11 @@ function validateVerificationJson(parsed: unknown): string | null {
 }
 
 /** Settings -> AI agent -> Verification: approved test/build commands with live Verification JSON editor. */
-export function VerificationTab({ projectId }: { projectId: string }) {
+export function VerificationTab({ projectId, externalRefreshKey = 0 }: { projectId: string; externalRefreshKey?: number }) {
   const [commands, setCommands] = useState<VerificationCommand[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
   const [name, setName] = useState('')
   const [command, setCommand] = useState('')
   const [cwd, setCwd] = useState('')
@@ -253,6 +258,8 @@ export function VerificationTab({ projectId }: { projectId: string }) {
           description="Edit JSON directly and apply to update this project."
           value={jsonValue}
           busy={busy}
+          schemaDef="verificationManifest"
+          validateWithSchema={validateVerificationEditorWithSchema}
           validate={validateVerificationJson}
           onApply={applyJson}
         />
@@ -264,13 +271,27 @@ export function VerificationTab({ projectId }: { projectId: string }) {
             <CardTitle serif>Verification</CardTitle>
             <p className="text-[13px] text-muted-foreground">Approve commands KanbanShift runs in ticket workspaces before code review.</p>
           </div>
-          <Button variant="secondary" disabled={busy} onClick={() => void act(() => detectVerification(projectId))}>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => {
+              void act(() => detectVerification(projectId))
+              setSuggestionsRefreshKey((value) => value + 1)
+            }}
+          >
             <Search aria-hidden="true" className="size-4" />
             Detect from repository
           </Button>
         </CardHeader>
 
         <div className="@container flex flex-col gap-4 p-4">
+          <RepositorySuggestionsSection
+            projectId={projectId}
+            categories={VERIFICATION_SUGGESTION_CATEGORIES}
+            refreshKey={suggestionsRefreshKey + externalRefreshKey}
+            onTrusted={load}
+          />
+
           {commands && commands.length === 0 && <p className="text-[14px] text-muted-foreground">No commands yet. Detect from the repository or add one below.</p>}
           {commands && commands.length > 0 && (
             <ul aria-label="Verification commands" className="flex flex-col gap-2">
