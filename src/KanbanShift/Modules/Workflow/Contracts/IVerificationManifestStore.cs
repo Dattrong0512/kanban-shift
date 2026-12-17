@@ -27,4 +27,6 @@ public interface IVerificationManifestStore
     Task<IReadOnlyList<VerificationManifestCommand>> ListForManifestAsync(string projectId, CancellationToken ct = default);
 
     Task<VerificationCommandDto> TrustRepoCommandAsync(string projectId, TrustRepoVerificationRequest request, CancellationToken ct = default);
+
+    Task RepinRepoCommandHashAsync(string projectId, string commandId, string newSourceHash, CancellationToken ct = default);
 }

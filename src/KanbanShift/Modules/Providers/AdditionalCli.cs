@@ -50,13 +50,18 @@ internal sealed partial class AdditionalCli(
     SecretRedactor redactor,
     EventStore events,
     TimeProvider time,
-    ILoggerFactory logs) : IDisposable
+    ILoggerFactory logs,
+    ProviderOptions? options = null) : IDisposable
 {
     public const string UncheckedReason = "Run Check additional CLIs in Settings → Providers to verify flags.";
 
     private readonly ConcurrentDictionary<ProviderKind, CliReadiness> _state = new();
     private readonly ConcurrentDictionary<ProviderKind, string> _overrides = new();
     private readonly SemaphoreSlim _probeLock = new(1, 1);
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly Lock _startupProbeSync = new();
+    private CancellationTokenSource? _startupProbeCts;
+    private int _explicitWaiters;
 
     [GeneratedRegex(@"(?m)^\s*v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)\s*$")]
     private static partial Regex VersionPattern();
@@ -146,6 +151,52 @@ internal sealed partial class AdditionalCli(
         return false;
     }
 
+    internal string? GetPathOverride(ProviderKind kind) => _overrides.TryGetValue(kind, out var path) ? path : null;
+
+    internal void CancelPendingProbes()
+    {
+        try
+        {
+            _shutdown.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    internal async Task DetectOnStartupAsync(CancellationToken ct)
+    {
+        if (_state.ContainsKey(ProviderKind.GeminiCli))
+        {
+            return;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+        lock (_startupProbeSync)
+        {
+            _startupProbeCts = linked;
+        }
+
+        try
+        {
+            await CheckInternalAsync(publish: false, isStartup: true, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_shutdown.IsCancellationRequested)
+        {
+            // Superseded by an explicit path override.
+        }
+        finally
+        {
+            lock (_startupProbeSync)
+            {
+                if (ReferenceEquals(_startupProbeCts, linked))
+                {
+                    _startupProbeCts = null;
+                }
+            }
+        }
+    }
+
     public async Task<CliReadiness[]> ListAsync(CancellationToken ct = default)
     {
         if (_state.TryGetValue(ProviderKind.GeminiCli, out var gemini))
@@ -153,29 +204,50 @@ internal sealed partial class AdditionalCli(
             return [gemini];
         }
 
-        return await CheckInternalAsync(publish: false, ct).ConfigureAwait(false);
+        return await CheckInternalAsync(publish: false, isStartup: false, ct).ConfigureAwait(false);
     }
 
-    public Task<CliReadiness[]> CheckAsync(CancellationToken ct = default) => CheckInternalAsync(publish: true, ct);
+    public Task<CliReadiness[]> CheckAsync(CancellationToken ct = default) => CheckInternalAsync(publish: true, isStartup: false, ct);
 
-    private async Task<CliReadiness[]> CheckInternalAsync(bool publish, CancellationToken ct)
+    private async Task<CliReadiness[]> CheckInternalAsync(bool publish, bool isStartup, CancellationToken ct)
     {
-        await _probeLock.WaitAsync(ct).ConfigureAwait(false);
+        if (!isStartup)
+        {
+            Interlocked.Increment(ref _explicitWaiters);
+        }
+
         try
         {
-            var result = await CheckOneAsync(ProviderKind.GeminiCli, ct).ConfigureAwait(false);
-            _state[result.Kind] = result;
-
-            if (publish)
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+            await _probeLock.WaitAsync(linked.Token).ConfigureAwait(false);
+            try
             {
-                await PublishChangedAsync(result.Kind, ct).ConfigureAwait(false);
-            }
+                if (!publish && _state.TryGetValue(ProviderKind.GeminiCli, out var existing))
+                {
+                    return [existing];
+                }
 
-            return [result];
+                var result = await CheckOneAsync(ProviderKind.GeminiCli, linked.Token).ConfigureAwait(false);
+                _state[result.Kind] = result;
+
+                if (publish)
+                {
+                    await PublishChangedAsync(result.Kind, linked.Token).ConfigureAwait(false);
+                }
+
+                return [result];
+            }
+            finally
+            {
+                _probeLock.Release();
+            }
         }
         finally
         {
-            _probeLock.Release();
+            if (!isStartup)
+            {
+                Interlocked.Decrement(ref _explicitWaiters);
+            }
         }
     }
 
@@ -212,6 +284,20 @@ internal sealed partial class AdditionalCli(
             }
 
             _overrides[kind] = normalized;
+        }
+
+        lock (_startupProbeSync)
+        {
+            if (Volatile.Read(ref _explicitWaiters) == 0 && _startupProbeCts is { } startupCts)
+            {
+                try
+                {
+                    startupCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
 
         await _probeLock.WaitAsync(ct).ConfigureAwait(false);
@@ -312,7 +398,12 @@ internal sealed partial class AdditionalCli(
         };
     }
 
-    public void Dispose() => _probeLock.Dispose();
+    public void Dispose()
+    {
+        CancelPendingProbes();
+        _shutdown.Dispose();
+        _probeLock.Dispose();
+    }
 
     private Task PublishChangedAsync(ProviderKind kind, CancellationToken ct) =>
         events.PublishAsync(EventEnvelope.Create(ProviderEvents.Changed, new
@@ -332,7 +423,7 @@ internal sealed partial class AdditionalCli(
     {
         var command = CommandOf(kind);
         var overridden = _overrides.TryGetValue(kind, out var customPath);
-        var exe = overridden ? (File.Exists(customPath) ? customPath : null) : CommandProbe.Find(command);
+        var exe = ProviderLocator.Find(kind, overridden ? customPath : null, options);
         if (exe is null)
         {
             return Evaluate(command, null, string.Empty, found: false, null, overridden);

@@ -14,7 +14,11 @@ internal sealed record AgentConfigPreviewSkillEntry(
     string Scope,
     string Description,
     string Line,
-    bool OverridesGlobal);
+    bool OverridesGlobal,
+    string Step,
+    IReadOnlyList<string> Steps,
+    string Provider,
+    IReadOnlyList<string> Providers);
 
 internal sealed record AgentConfigPreviewSkills(
     IReadOnlyList<AgentConfigPreviewSkillEntry> Entries,
@@ -28,6 +32,7 @@ internal sealed record AgentConfigPreviewHook(
     string Name,
     string Event,
     string Step,
+    IReadOnlyList<string> Steps,
     bool Blocking,
     string Scope,
     bool Trusted,
@@ -83,6 +88,8 @@ internal sealed class AgentConfigPreviewService(
         for (var i = 0; i < layout.IncludedCount; i++)
         {
             var (rule, entry) = resolvedSkills[i];
+            var steps = RepositoryManifestReader.SplitScopeTokens(rule.Rule.Step);
+            var providers = RepositoryManifestReader.SplitScopeTokens(rule.Rule.Provider);
             previewSkillEntries.Add(new AgentConfigPreviewSkillEntry(
                 rule.Id,
                 entry.Name,
@@ -90,7 +97,11 @@ internal sealed class AgentConfigPreviewService(
                 rule.Scope,
                 entry.Description,
                 layout.IncludedLines[i],
-                rule.OverridesGlobal));
+                rule.OverridesGlobal,
+                RepositoryManifestReader.JoinScopeTokens(steps),
+                steps,
+                RepositoryManifestReader.JoinScopeTokens(providers),
+                providers));
         }
 
         var skillsPreview = new AgentConfigPreviewSkills(
@@ -107,6 +118,7 @@ internal sealed class AgentConfigPreviewService(
                 h.Rule.Name,
                 h.Rule.Event,
                 h.Rule.Step,
+                RepositoryManifestReader.SplitScopeTokens(h.Rule.Step),
                 h.Rule.Blocking,
                 h.Scope,
                 h.Trusted,

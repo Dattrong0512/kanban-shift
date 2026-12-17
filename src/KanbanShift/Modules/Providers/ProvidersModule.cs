@@ -1,11 +1,14 @@
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Providers;
 
@@ -18,19 +21,62 @@ public sealed record UpdateProfileRequest(string? DefaultModel, bool? IsDefault)
 internal sealed class ProviderOptions
 {
     public string? CodexHomeOverride { get; init; }
+
+    public string? PathVariableOverride { get; init; }
+
+    public string? UserProfileOverride { get; init; }
+}
+
+internal sealed class ProviderStartupDetector(
+    ProviderService providers,
+    AdditionalCli additional,
+    ILogger<ProviderStartupDetector> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await Task.Yield();
+        try
+        {
+            await providers.DetectOnStartupAsync(stoppingToken).ConfigureAwait(false);
+            await additional.DetectOnStartupAsync(stoppingToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Expected during host shutdown while initial background probe is in flight.
+        }
+        catch (ObjectDisposedException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Expected during rapid test host teardown.
+        }
+        catch (Exception ex)
+        {
+            log.LogDebug(ex, "Initial background provider detection did not complete.");
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        additional.CancelPendingProbes();
+        await providers.StopPendingProbesAsync().ConfigureAwait(false);
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
 }
 
 public sealed class ProvidersModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)
     {
-        services.AddSingleton<ProvidersFacade>();
-        services.AddSingleton<AdditionalCli>();
         services.TryAddSingleton(new ProviderOptions());
+        services.AddSingleton<AdditionalCli>();
+        services.AddSingleton<ProvidersFacade>(sp => new ProvidersFacade(
+            sp.GetService<SqliteDatabase>(),
+            sp.GetService<AdditionalCli>(),
+            sp.GetService<ProviderOptions>()));
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IAgentLauncher, Agents.AgentLauncher>();
+        services.AddHostedService<ProviderStartupDetector>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)

@@ -680,6 +680,50 @@ internal static partial class PermissionPolicy
 
     public static string NormalizePattern(string pattern) => string.Join(' ', pattern.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
+    internal static string? ForbiddenAllowPatternReason(string pattern, string? workspace)
+    {
+        var normalized = NormalizePattern(pattern);
+        if (normalized.Length == 0)
+        {
+            return null;
+        }
+
+        var effectiveWorkspace = string.IsNullOrWhiteSpace(workspace)
+            ? Path.Combine(Path.GetTempPath(), "kanbanshift-policy-workspace")
+            : workspace;
+
+        var direct = Forbidden(ShellCommand.Unwrap(normalized), effectiveWorkspace);
+        if (direct is not null)
+        {
+            return direct;
+        }
+
+        if (normalized.EndsWith('*'))
+        {
+            var withoutTrailingStar = normalized[..^1].TrimEnd();
+            if (withoutTrailingStar.Length > 0)
+            {
+                var prefixReason = Forbidden(ShellCommand.Unwrap(withoutTrailingStar), effectiveWorkspace);
+                if (prefixReason is not null)
+                {
+                    return prefixReason;
+                }
+            }
+        }
+
+        if (normalized.Contains('*', StringComparison.Ordinal))
+        {
+            var expandedWildcard = normalized.Replace("*", "wildcard", StringComparison.Ordinal);
+            var expandedReason = Forbidden(ShellCommand.Unwrap(expandedWildcard), effectiveWorkspace);
+            if (expandedReason is not null)
+            {
+                return expandedReason;
+            }
+        }
+
+        return null;
+    }
+
     private static bool Same(string a, string b) => NormalizePattern(ShellCommand.Unwrap(a)) == NormalizePattern(b);
 
     private static string Scope(PermissionRuleDto rule) => rule.TicketId is null ? "project" : "ticket";
