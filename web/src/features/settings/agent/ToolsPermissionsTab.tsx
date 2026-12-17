@@ -1,0 +1,679 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Bot, Plus, RefreshCw, ShieldCheck, ShieldX, Trash2, XCircle } from 'lucide-react'
+import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../../components'
+import { FullAccessConfirmDialog } from '../../../components/FullAccessConfirmDialog'
+import { apiErrorMessage } from '../../../lib/api'
+import {
+  APPROVAL_MODES,
+  defaultApprovalModeFor,
+  listProjectApprovalModes,
+  setProjectApprovalMode,
+  supportedApprovalModesFor,
+  type ApprovalMode,
+  type ProjectApprovalModes,
+} from '../../../lib/approvals'
+import {
+  addPermissionRule,
+  listPermissionRules,
+  removePermissionRule,
+  type PermissionRuleDecision,
+  type PermissionRuleKind,
+  type PermissionRules,
+} from '../../../lib/permissions'
+import type { ProviderKind } from '../../../lib/providers'
+import { useRealtimeEvents, type Realtime } from '../../../lib/realtime'
+import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
+import { AgentItemRow } from './AgentItemRow'
+import {
+  actAutomationRule,
+  applyScopedAutomationRules,
+  createInitialRule,
+  fetchAutomation,
+  isPlainObject,
+  mcpToolFromJson,
+  saveAutomationRule,
+  serializeMcpTool,
+  validateMcpToolsList,
+  type AutomationEntry,
+  type AutomationOverview,
+  type AutomationRule,
+  type McpToolJsonItem,
+} from './automationApi'
+
+const APPROVAL_EVENTS = ['ApprovalModesChanged'] as const
+const PROVIDER_EVENTS = ['ProviderChanged'] as const
+
+const APPROVAL_PROVIDERS: readonly { kind: ProviderKind; label: string }[] = [
+  { kind: 'claudeCode', label: 'Claude Code' },
+  { kind: 'codex', label: 'Codex' },
+  { kind: 'geminiCli', label: 'Gemini CLI' },
+]
+
+interface PermissionJsonRule {
+  decision: PermissionRuleDecision
+  kind: PermissionRuleKind
+  pattern: string
+}
+
+interface ToolsPermissionsJson {
+  rules: PermissionJsonRule[]
+  mcpTools: McpToolJsonItem[]
+}
+
+function normalizePermissionRules(r: PermissionRules | null | undefined): PermissionRules {
+  return {
+    rules: Array.isArray(r?.rules) ? r.rules : [],
+    builtIn: {
+      alwaysDenied: Array.isArray(r?.builtIn?.alwaysDenied) ? r.builtIn.alwaysDenied : [],
+      alwaysAllowed: Array.isArray(r?.builtIn?.alwaysAllowed) ? r.builtIn.alwaysAllowed : [],
+    },
+  }
+}
+
+function permissionRuleKey(rule: PermissionJsonRule): string {
+  return `${rule.decision}\0${rule.kind}\0${rule.pattern.trim()}`
+}
+
+function validateToolsPermissionsJson(parsed: unknown): string | null {
+  if (!isPlainObject(parsed)) {
+    return 'Root value must be a JSON object with "rules" and "mcpTools" arrays.'
+  }
+
+  if (!Array.isArray(parsed.rules)) {
+    return '"rules" must be an array.'
+  }
+
+  for (let i = 0; i < parsed.rules.length; i += 1) {
+    const item = parsed.rules[i]
+
+    if (!isPlainObject(item)) {
+      return `rules[${i}] must be an object.`
+    }
+
+    if (item.decision !== 'allow' && item.decision !== 'deny') {
+      return `rules[${i}].decision must be "allow" or "deny".`
+    }
+
+    if (item.kind !== 'command' && item.kind !== 'tool') {
+      return `rules[${i}].kind must be "command" or "tool".`
+    }
+
+    if (typeof item.pattern !== 'string' || item.pattern.trim().length === 0) {
+      return `rules[${i}].pattern must be a non-empty string.`
+    }
+  }
+
+  return validateMcpToolsList(parsed.mcpTools, 'mcpTools')
+}
+
+interface ToolsPermissionsTabProps {
+  projectId: string
+  projectName: string
+  realtime?: Realtime | null
+}
+
+/**
+ * Settings -> AI agent -> Tools & permissions:
+ * 1. Per-project approval defaults per provider (D15, moved from Settings -> Providers)
+ * 2. Project read-only MCP tools (D14/D25)
+ * 3. Permission rules (D15 built-ins + custom project rules)
+ */
+export function ToolsPermissionsTab({ projectId, projectName, realtime = null }: ToolsPermissionsTabProps) {
+  const [approvals, setApprovals] = useState<ProjectApprovalModes | null>(null)
+  const [savingApproval, setSavingApproval] = useState<ProviderKind | null>(null)
+  const [pendingFullAccess, setPendingFullAccess] = useState<ProviderKind | null>(null)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
+
+  const [automation, setAutomation] = useState<AutomationOverview | null>(null)
+  const [mcpDraft, setMcpDraft] = useState<AutomationRule>(() => createInitialRule('mcp'))
+  const [editingMcp, setEditingMcp] = useState(false)
+  const [mcpBusy, setMcpBusy] = useState(false)
+  const [mcpError, setMcpError] = useState<string | null>(null)
+
+  const [permissions, setPermissions] = useState<PermissionRules | null>(null)
+  const [permBusy, setPermBusy] = useState(false)
+  const [permError, setPermError] = useState<string | null>(null)
+  const [ruleKind, setRuleKind] = useState<PermissionRuleKind>('command')
+  const [rulePattern, setRulePattern] = useState('')
+  const [ruleDecision, setRuleDecision] = useState<PermissionRuleDecision>('allow')
+
+  const loadApprovals = useCallback(() => {
+    listProjectApprovalModes(projectId)
+      .then((res) => {
+        if (res && Array.isArray(res.providers)) {
+          setApprovals(res)
+        }
+      })
+      .catch(() => {
+        // Ignore when endpoint is unavailable in isolated unit tests.
+      })
+  }, [projectId])
+
+  const loadAutomation = useCallback(
+    () =>
+      fetchAutomation(projectId)
+        .then((next) => {
+          setAutomation(next)
+          setMcpError(null)
+        })
+        .catch((e: unknown) => setMcpError(apiErrorMessage(e, 'Could not load project MCP tools.'))),
+    [projectId],
+  )
+
+  const loadPermissions = useCallback(
+    () =>
+      listPermissionRules(projectId)
+        .then((next) => {
+          setPermissions(normalizePermissionRules(next))
+          setPermError(null)
+        })
+        .catch((e: unknown) => setPermError(apiErrorMessage(e, 'Could not load the permission rules.'))),
+    [projectId],
+  )
+
+  useEffect(() => {
+    loadApprovals()
+  }, [loadApprovals])
+
+  useEffect(() => {
+    void loadAutomation()
+  }, [loadAutomation])
+
+  useEffect(() => {
+    void loadPermissions()
+  }, [loadPermissions])
+
+  useRealtimeEvents(realtime, APPROVAL_EVENTS, projectId, loadApprovals)
+  useRealtimeEvents(realtime, PROVIDER_EVENTS, null, loadApprovals)
+
+  const activeApprovals = approvals?.projectId === projectId ? approvals : null
+
+  const commitApproval = async (kind: ProviderKind, nextMode: ApprovalMode, confirmFullAccess: boolean) => {
+    setSavingApproval(kind)
+    setApprovalError(null)
+
+    try {
+      const updated = await setProjectApprovalMode(projectId, kind, nextMode, confirmFullAccess)
+      setApprovals(updated)
+    } catch (e) {
+      setApprovalError(apiErrorMessage(e, 'Could not update the default approval level.'))
+    } finally {
+      setSavingApproval(null)
+    }
+  }
+
+  const handleSelectApproval = (kind: ProviderKind, nextMode: ApprovalMode) => {
+    if (nextMode === 'fullAccess' && !activeApprovals?.fullAccessConfirmed) {
+      setPendingFullAccess(kind)
+      return
+    }
+
+    void commitApproval(kind, nextMode, false)
+  }
+
+  const mcpTools = useMemo(() => (automation?.rules ?? []).filter((entry) => entry.rule.kind === 'mcp'), [automation])
+
+  const resetMcpDraft = () => {
+    setMcpDraft(createInitialRule('mcp'))
+    setEditingMcp(false)
+  }
+
+  const submitMcp = async (event: FormEvent) => {
+    event.preventDefault()
+
+    if (!mcpDraft.name.trim() || !mcpDraft.body.trim()) {
+      return
+    }
+
+    setMcpBusy(true)
+    setMcpError(null)
+
+    try {
+      await saveAutomationRule(projectId, {
+        ...createInitialRule('mcp'),
+        name: mcpDraft.name.trim(),
+        body: mcpDraft.body.trim(),
+        global: false,
+      })
+      resetMcpDraft()
+      setAutomation(await fetchAutomation(projectId))
+    } catch (e) {
+      setMcpError(apiErrorMessage(e, 'Could not save the MCP read tool.'))
+    } finally {
+      setMcpBusy(false)
+    }
+  }
+
+  const runMcpAction = async (entry: AutomationEntry, action: 'trust' | 'disable' | 'delete') => {
+    if (action === 'delete' && !window.confirm(`Delete ${entry.rule.name}?`)) {
+      return
+    }
+
+    setMcpBusy(true)
+    setMcpError(null)
+
+    try {
+      await actAutomationRule(projectId, entry, action)
+      setAutomation(await fetchAutomation(projectId))
+    } catch (e) {
+      setMcpError(apiErrorMessage(e, 'Could not update the MCP read tool.'))
+    } finally {
+      setMcpBusy(false)
+    }
+  }
+
+  const runPermissionAction = async (action: () => Promise<unknown>) => {
+    setPermBusy(true)
+    setPermError(null)
+
+    try {
+      await action()
+      await loadPermissions()
+      return true
+    } catch (e) {
+      setPermError(apiErrorMessage(e, 'The action failed.'))
+      return false
+    } finally {
+      setPermBusy(false)
+    }
+  }
+
+  const submitPermissionRule = async (event: FormEvent) => {
+    event.preventDefault()
+
+    if (await runPermissionAction(() => addPermissionRule(projectId, { kind: ruleKind, pattern: rulePattern.trim(), decision: ruleDecision }))) {
+      setRulePattern('')
+    }
+  }
+
+  const jsonValue = useMemo<ToolsPermissionsJson>(
+    () => ({
+      rules: (permissions?.rules ?? [])
+        .filter((rule) => !rule.ticketId)
+        .map((rule) => ({
+          decision: rule.decision,
+          kind: rule.kind,
+          pattern: rule.pattern,
+        })),
+      mcpTools: mcpTools.map((entry) => serializeMcpTool(entry.rule)),
+    }),
+    [permissions, mcpTools],
+  )
+
+  const applyJson = async (parsed: unknown) => {
+    const payload = parsed as ToolsPermissionsJson
+
+    const desiredRuleMap = new Map<string, PermissionJsonRule>()
+
+    for (const item of payload.rules) {
+      const normalized: PermissionJsonRule = {
+        decision: item.decision,
+        kind: item.kind,
+        pattern: item.pattern.trim(),
+      }
+      desiredRuleMap.set(permissionRuleKey(normalized), normalized)
+    }
+
+    const currentProjectRules = (permissions?.rules ?? []).filter((rule) => !rule.ticketId)
+    const existingRuleKeys = new Set<string>()
+    const rulesToRemove = []
+
+    for (const existing of currentProjectRules) {
+      const key = permissionRuleKey(existing)
+
+      if (desiredRuleMap.has(key)) {
+        existingRuleKeys.add(key)
+      } else {
+        rulesToRemove.push(existing)
+      }
+    }
+
+    const rulesToAdd = [...desiredRuleMap.entries()].filter(([key]) => !existingRuleKeys.has(key)).map(([, rule]) => rule)
+    const desiredMcpRules = payload.mcpTools.map(mcpToolFromJson)
+
+    setPermBusy(true)
+    setMcpBusy(true)
+    setPermError(null)
+    setMcpError(null)
+
+    try {
+      for (const existing of rulesToRemove) {
+        await removePermissionRule(projectId, existing.id)
+      }
+
+      for (const rule of rulesToAdd) {
+        await addPermissionRule(projectId, rule)
+      }
+
+      await applyScopedAutomationRules(projectId, 'mcp', automation?.rules ?? [], desiredMcpRules)
+
+      const [freshPermissions, freshAutomation] = await Promise.all([listPermissionRules(projectId), fetchAutomation(projectId)])
+      setPermissions(normalizePermissionRules(freshPermissions))
+      setAutomation(freshAutomation)
+    } catch (e) {
+      await Promise.all([
+        listPermissionRules(projectId)
+          .then((r) => setPermissions(normalizePermissionRules(r)))
+          .catch(() => undefined),
+        fetchAutomation(projectId)
+          .then(setAutomation)
+          .catch(() => undefined),
+      ])
+      throw e
+    } finally {
+      setPermBusy(false)
+      setMcpBusy(false)
+    }
+  }
+
+  const refreshAll = () => {
+    loadApprovals()
+    void loadAutomation()
+    void loadPermissions()
+  }
+
+  return (
+    <>
+      <ProjectSettingsSplit
+        editor={
+          <ProjectJsonEditor
+            title="Tools & permissions JSON"
+            description="Edit custom project permission rules and read-only MCP tools directly."
+            hint="Built-in D15 rules are always enforced. New or updated MCP tools stay disabled until you review and trust them."
+            value={jsonValue}
+            busy={permBusy || mcpBusy}
+            validate={validateToolsPermissionsJson}
+            onApply={applyJson}
+          />
+        }
+      >
+        <Card as="section" aria-label="Tools & permissions" padding="none">
+          <CardHeader>
+            <div className="flex flex-col gap-0.5">
+              <CardTitle serif>Tools &amp; permissions</CardTitle>
+              <p className="text-[13px] text-muted-foreground">
+                Configure per-project approval defaults, project MCP read tools, and custom command or tool rules.
+              </p>
+            </div>
+            <Button variant="secondary" disabled={permBusy || mcpBusy} onClick={refreshAll}>
+              <RefreshCw aria-hidden="true" className="size-4" />
+              Refresh
+            </Button>
+          </CardHeader>
+
+          <div className="@container flex flex-col gap-6 p-4">
+            {/* 1. Per-project approval defaults (moved from Settings -> Providers) */}
+            <section aria-label="Approval defaults" className="flex flex-col gap-3">
+              <div className="flex flex-col gap-0.5">
+                <h3 className="text-[15px] font-semibold text-foreground">Default approval levels</h3>
+                <p className="text-[13px] text-muted-foreground">
+                  Choose the starting approval level for each provider in {projectName}. Always-denied Git and credential guardrails stay active at every level.
+                </p>
+              </div>
+
+              <ul aria-label="Provider approval defaults" className="flex flex-col gap-2.5">
+                {APPROVAL_PROVIDERS.map(({ kind, label }) => {
+                  const supportedModes = supportedApprovalModesFor(kind, activeApprovals)
+                  const currentApproval = defaultApprovalModeFor(kind, activeApprovals, supportedModes)
+                  const approvalMeta = APPROVAL_MODES[currentApproval] ?? APPROVAL_MODES.ask
+                  const ApprovalIcon = approvalMeta.icon
+                  const isReadOnlyOnly = supportedModes.length === 1 && supportedModes[0] === 'readOnly'
+
+                  return (
+                    <li key={kind} className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-foreground">
+                          <Bot aria-hidden="true" className="size-4 text-muted-foreground" />
+                          <span>{label}</span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <ApprovalIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                          <select
+                            aria-label={`Default approval level for ${label}`}
+                            value={currentApproval}
+                            disabled={savingApproval === kind || isReadOnlyOnly}
+                            onChange={(e) => handleSelectApproval(kind, e.target.value as ApprovalMode)}
+                            className={`${FIELD_INPUT_CLASS} w-52 max-w-full`}
+                          >
+                            {supportedModes.map((mode) => (
+                              <option key={mode} value={mode}>
+                                {APPROVAL_MODES[mode].label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <p className="text-[13px] text-muted-foreground">{approvalMeta.help}</p>
+                    </li>
+                  )
+                })}
+              </ul>
+
+              {approvalError && (
+                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+                  <XCircle aria-hidden="true" className="size-4 shrink-0" />
+                  <span>{approvalError}</span>
+                </p>
+              )}
+            </section>
+
+            {/* 2. Project MCP read tools */}
+            <section aria-label="Project MCP read tools" className="flex flex-col gap-3 border-t border-border pt-5">
+              <div className="flex flex-col gap-0.5">
+                <h3 className="text-[15px] font-semibold text-foreground">Project MCP read tools</h3>
+                <p className="text-[13px] text-muted-foreground">
+                  Register project-scoped read-only MCP tools exposed through the KanbanShift proxy. Each tool requires review before agents can call it.
+                </p>
+              </div>
+
+              <form onSubmit={(e) => void submitMcp(e)} aria-label="MCP read tool form" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
+                <Field id="settings-mcp-name" label="Exact tool name">
+                  <input
+                    value={mcpDraft.name}
+                    placeholder="get_build_status"
+                    disabled={mcpBusy}
+                    onChange={(e) => setMcpDraft((prev) => ({ ...prev, name: e.target.value }))}
+                    className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
+                  />
+                </Field>
+
+                <Field
+                  id="settings-mcp-body"
+                  label="Description / configuration"
+                  hint="Use an HTTPS or loopback URL without credentials; only explicitly read-only tools are accepted."
+                >
+                  <textarea
+                    rows={2}
+                    disabled={mcpBusy}
+                    placeholder="https://127.0.0.1:8080/mcp"
+                    value={mcpDraft.body}
+                    onChange={(e) => setMcpDraft((prev) => ({ ...prev, body: e.target.value }))}
+                    className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  />
+                </Field>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="submit" variant="primary" disabled={mcpBusy || !mcpDraft.name.trim() || !mcpDraft.body.trim()}>
+                    Save for review
+                  </Button>
+                  {editingMcp && (
+                    <Button variant="secondary" disabled={mcpBusy} onClick={resetMcpDraft}>
+                      Cancel
+                    </Button>
+                  )}
+                </div>
+              </form>
+
+              {mcpError && (
+                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+                  <XCircle aria-hidden="true" className="size-4 shrink-0" />
+                  <span>{mcpError}</span>
+                </p>
+              )}
+
+              {automation && mcpTools.length === 0 && <p className="text-[14px] text-muted-foreground">No project MCP read tools configured yet.</p>}
+
+              {mcpTools.length > 0 && (
+                <div aria-label="Configured MCP read tools" className="flex flex-col gap-2.5">
+                  {mcpTools.map((entry) => (
+                    <AgentItemRow
+                      key={`${entry.id}-${entry.version}`}
+                      entry={entry}
+                      overridesGlobalName={null}
+                      busy={mcpBusy}
+                      onTrust={() => void runMcpAction(entry, 'trust')}
+                      onDisable={() => void runMcpAction(entry, 'disable')}
+                      onEdit={() => {
+                        setMcpDraft({ ...entry.rule })
+                        setEditingMcp(true)
+                      }}
+                      onDelete={() => void runMcpAction(entry, 'delete')}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* 3. Permission rules (D15) */}
+            <section aria-label="Permission rules" className="flex flex-col gap-3 border-t border-border pt-5">
+              <div className="flex flex-col gap-0.5">
+                <h3 className="text-[15px] font-semibold text-foreground">Permission rules</h3>
+                <p className="text-[13px] text-muted-foreground">Control which tools and commands agents can run without asking in chat.</p>
+              </div>
+
+              {permissions && (
+                <div className="grid gap-3 @[480px]:grid-cols-2">
+                  <section aria-label="Always denied" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
+                    <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-danger">
+                      <ShieldX aria-hidden="true" className="size-4 shrink-0" />
+                      <span>Always denied</span>
+                    </h4>
+                    <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+                      {permissions.builtIn.alwaysDenied.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </section>
+                  <section aria-label="Allowed without asking" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
+                    <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-success">
+                      <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />
+                      <span>Allowed without asking</span>
+                    </h4>
+                    <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+                      {permissions.builtIn.alwaysAllowed.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </section>
+                </div>
+              )}
+
+              <p className="text-[13px] text-muted-foreground">Anything else asks you in chat. Custom rules apply first and deny wins.</p>
+
+              {permissions && permissions.rules.length === 0 && <p className="text-[14px] text-muted-foreground">No custom rules yet.</p>}
+              {permissions && permissions.rules.length > 0 && (
+                <ul aria-label="Custom permission rules" className="flex flex-col gap-2">
+                  {permissions.rules.map((rule) => (
+                    <li key={rule.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[13px]">
+                      {rule.decision === 'allow' ? (
+                        <Chip tone="success" icon={ShieldCheck}>
+                          Allow
+                        </Chip>
+                      ) : (
+                        <Chip tone="danger" icon={ShieldX}>
+                          Deny
+                        </Chip>
+                      )}
+                      <span className="text-muted-foreground">{rule.kind === 'command' ? 'command' : 'tool'}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground" title={rule.pattern}>
+                        {rule.pattern}
+                      </span>
+                      <span className="text-[12px] text-muted-foreground">{rule.ticketId ? 'this ticket only' : 'project'}</span>
+                      <Button
+                        variant="icon"
+                        disabled={permBusy}
+                        onClick={() => void runPermissionAction(() => removePermissionRule(projectId, rule.id))}
+                        aria-label={`Remove rule ${rule.pattern}`}
+                        title="Remove"
+                        className="hover:text-danger"
+                      >
+                        <Trash2 aria-hidden="true" className="size-4" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <form onSubmit={(e) => void submitPermissionRule(e)} aria-label="Add permission rule" className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3.5">
+                <div className="flex flex-wrap items-end gap-2.5">
+                  <Field id="settings-rule-decision" label="Decision" className="w-28">
+                    <select
+                      value={ruleDecision}
+                      disabled={permBusy}
+                      onChange={(e) => setRuleDecision(e.target.value as PermissionRuleDecision)}
+                      className={FIELD_INPUT_CLASS}
+                    >
+                      <option value="allow">Allow</option>
+                      <option value="deny">Deny</option>
+                    </select>
+                  </Field>
+                  <Field id="settings-rule-kind" label="Kind" className="w-32">
+                    <select
+                      value={ruleKind}
+                      disabled={permBusy}
+                      onChange={(e) => setRuleKind(e.target.value as PermissionRuleKind)}
+                      className={FIELD_INPUT_CLASS}
+                    >
+                      <option value="command">Command</option>
+                      <option value="tool">Tool</option>
+                    </select>
+                  </Field>
+                  <Field id="settings-rule-pattern" label="Pattern" className="min-w-0 basis-48 flex-1">
+                    <input
+                      value={rulePattern}
+                      disabled={permBusy}
+                      onChange={(e) => setRulePattern(e.target.value)}
+                      placeholder={ruleKind === 'command' ? 'npm install *' : 'WebFetch'}
+                      aria-describedby="settings-rule-pattern-hint"
+                      className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
+                    />
+                  </Field>
+                  <Button type="submit" variant="primary" disabled={permBusy || !rulePattern.trim()}>
+                    <Plus aria-hidden="true" className="size-4" />
+                    Add rule
+                  </Button>
+                </div>
+                <p id="settings-rule-pattern-hint" className="text-[13px] text-muted-foreground">
+                  A trailing * matches any command starting with the prefix.
+                </p>
+              </form>
+
+              {permError && (
+                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+                  <XCircle aria-hidden="true" className="size-4 shrink-0" />
+                  <span>{permError}</span>
+                </p>
+              )}
+            </section>
+          </div>
+        </Card>
+      </ProjectSettingsSplit>
+
+      <FullAccessConfirmDialog
+        open={pendingFullAccess !== null}
+        projectName={projectName}
+        busy={savingApproval !== null}
+        onCancel={() => setPendingFullAccess(null)}
+        onConfirm={() => {
+          if (!pendingFullAccess) {
+            return
+          }
+
+          const target = pendingFullAccess
+          setPendingFullAccess(null)
+          void commitApproval(target, 'fullAccess', true)
+        }}
+      />
+    </>
+  )
+}
