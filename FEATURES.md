@@ -1,0 +1,66 @@
+# Features
+
+KanbanShift feature history and upcoming work.
+
+Legend: `[x]` shipped · `[ ]` planned.
+
+## Releases
+
+| Release | Date | Highlights |
+| --- | --- | --- |
+| `v0.1.0` | TBD | Full 7-step Kanban workflow, Claude Code, Codex, and Gemini CLI (ACP) support with three approval levels, read-only Jira/Confluence MCP integration, Git worktrees and delivery tracking, project memory, Ticket Watcher, automation rules, Warm Paper UI, single-file `kanban-shift.exe`, and `npx kanban-shift` launcher. |
+| `v0.1.0-rc.1` | 2026-12-15 | First pre-release candidate covering the core workflow, Git delivery, Jira MCP import, Claude Code and Codex sessions, and single-file packaging. |
+
+## Planned
+
+- [ ] **Import skills from a Git repository**: browse and import reviewed `SKILL.md` snapshots directly from a Git URL.
+- [ ] **On-demand `kanbanshift_get_skill` MCP tool**: keep only a compact skill catalog (name and one-line description) in the step brief and let agents fetch full skill bodies via MCP when needed ([D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
+- [ ] **Dedicated "Reopened by Jira change" badge**: distinguish Done tickets reopened by a Jira requirement update from other requirement changes (currently shown as "Requirement changed").
+- [ ] **Additional platforms**: Linux, macOS, and Windows ARM64 are deferred while the app focuses on Windows x64 ([D2](docs/decisions.md#d2-windows-x64-only)).
+
+## Unreleased
+
+<!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
+
+## v0.1.0
+
+### Board & workflow
+- [x] **7-step Kanban pipeline**: Backlog → Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, advancing automatically through review and verification gates and pausing when human input is needed.
+- [x] **Review and verification gates**: required user-approved verification commands and structured Plan/Code Review gates must pass on the exact current workspace fingerprint before Done ([D10](docs/decisions.md#d10-verification-testing), [D11](docs/decisions.md#d11-structured-review-output-and-approval-gates)).
+- [x] **Structured review dialogue**: tracks stable finding IDs (`F-n`), producer responses, reviewer re-checks, and user review questions without burning retry budgets.
+- [x] **Plan artifacts and editor**: stores versioned, immutable approved plans in SQLite with inline editing, acceptance criteria mapping, and optional manual export to the repository ([D16](docs/decisions.md#d16-explain-and-plan-as-sqlite-artifacts)).
+- [x] **Clear waiting reasons and durable queue**: queues excess sessions and verification runs in SQLite with "Run next" and explicit waiting badges for verification slot, busy workspace, subscription limit, or agent slot ([D17](docs/decisions.md#d17-concurrency-and-workspace-locking)).
+- [x] **Delta resume on reruns**: compatible reruns within the same revision continue the prior agent session and send only the brief sections that changed ([D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
+- [x] **Manual edit detection**: workspace edits outside an active agent run invalidate stale test and review results, pause at Testing for confirmation, and restore prior evidence if reverted ([D7](docs/decisions.md#d7-manual-user-edits)).
+- [x] **Keyboard and drag-and-drop board control**: drag cards through the workflow engine or use `J`/`K`, `Enter`, and the `"Move to…"` menu.
+
+### Agents
+- [x] **Claude Code, Codex, and Gemini CLI (ACP)**: supports Ask, Write, and full workflow steps across Claude Code, Codex, and Gemini CLI `0.74.0+` over `--acp`, with legacy Gemini CLI builds falling back safely to Read only ([docs](docs/cli-compatibility.md)).
+- [x] **Ticket streaming chat**: live token streaming, collapsible tool calls, ANSI output, safe Markdown rendering, scroll-position memory, and three explicit composer modes — Ask, Change code, and Change scope ([D8](docs/decisions.md#d8-explicit-chat-intent-modes)).
+- [x] **Three workspace approval levels**: choose Ask every time (default), Auto-approve edits, or Full access (with a first-time per-project risk confirmation) per project or mid-session without restarting an active turn ([D15](docs/decisions.md#d15-two-layer-agent-permission-policy-and-approval-modes)).
+- [x] **Two-layer Git and credential guardrails**: blocks `git commit`, `git push`, `git merge`, `git rebase`, `git reset --hard`, branch/worktree mutations, credential access, and out-of-workspace writes at both the CLI rule layer and the host permission policy ([docs](docs/cli-compatibility.md#approval-modes-and-d15-two-layer-enforcement)).
+- [x] **Subscription safeguards and quota tracking**: runs your locally installed CLIs via official login commands, shows subscription quota meters, limits subscription concurrency, and stops on rate limits instead of auto-retrying or falling back to API billing ([D5](docs/decisions.md#d5-subscription-authentication-and-safeguards)).
+- [x] **Isolated provider homes and environment scrubbing**: spawns agents with a strict environment allowlist and isolated homes for Codex and Gemini CLI so user-global MCP servers, hooks, or ambient API keys never leak into sessions ([D4](docs/decisions.md#d4-official-agent-cli-integration-over-structured-stdio)).
+- [x] **Read-only KanbanShift MCP Proxy**: gives agents per-session bearer-authenticated read access to ticket context, plans, findings, test output, verified memory, allowlisted Jira/Confluence tools, and approved project read tools ([D14](docs/decisions.md#d14-read-only-kanbanshift-mcp-proxy-for-agents)).
+
+### Jira
+- [x] **Atlassian Remote MCP connection**: connects via OAuth 2.1 (with automatic token refresh) or an API token stored in Windows Credential Manager, with clear reconnect prompts when credentials expire ([D13](docs/decisions.md#d13-jira-and-confluence-via-atlassian-remote-mcp)).
+- [x] **JQL import and read-only enforcement**: imports tickets with pagination and `evidence` views, reads linked issues, comments, and Confluence pages, and never comments on, transitions, or edits Jira.
+- [x] **Acceptance criteria tracking**: extracts acceptance criteria from a configured custom field or heading with stable `AC-<n>` IDs across versions, or lets Explain propose criteria for local confirmation ([D30](docs/decisions.md#d30-deterministic-acceptance-criteria-extraction-and-stable-ids)).
+- [x] **Ticket Watcher**: opt-in per-ticket polling (`Notify Only` or `Auto Update`) that classifies changes by field, debounces updates, enforces daily limits, and stops after Plan Review for explicit human approval ([D23](docs/decisions.md#d23-ticket-watcher-and-auto-update-guardrails)).
+
+### Git
+- [x] **Multi-project Git workspaces**: add, switch, and remove local Git repositories with OneDrive/Dropbox sync warnings and per-ticket worktree or local branch creation from local or remote bases ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
+- [x] **Changes diff and user-controlled delivery**: inspect staged, unstaged, untracked, and base-branch diffs, pick files to commit (honoring pre-commit hooks), copy a Markdown PR summary, push without force, and safely remove worktrees ([D26](docs/decisions.md#d26-done-means-verified-git-delivery-is-always-user-initiated)).
+- [x] **Live delivery status badges**: Done cards track Uncommitted, Committed, and Pushed state even when you commit or push from an external terminal.
+- [x] **Fast workspace fingerprinting**: tracks workspace content via a temporary Git index copy to detect modifications across testing, review, and manual edits ([D6](docs/decisions.md#d6-workspace-content-fingerprint)).
+
+### Project knowledge
+- [x] **Verified project memory**: captures step learnings without extra LLM calls, checks for duplicates, and supports offline keyword search across English and Vietnamese (with or without diacritics) plus opt-in local Model2Vec or OpenAI-compatible hybrid search ([D22](docs/decisions.md#d22-project-memory-and-optional-local-embeddings)).
+- [x] **Project skills, hooks, and MCP read tools**: review and trust project or global skills, 14-event lifecycle hooks (including repository `.kanbanshift/hooks.json` suggestions), and read-only project MCP tools before they run ([docs](docs/automation.md)).
+- [x] **Ticket version history**: compares requirements, acceptance criteria, plans, and reviewed code/doc diffs across ticket versions.
+
+### App
+- [x] **Single `kanban-shift.exe` and `npx kanban-shift` launcher**: self-contained Windows x64 binary with embedded React UI, self-hosted fonts, SQLite on disk (~77 MB idle RAM), SHA-256 verification, and CLI commands (`doctor`, `status`, `stop`, `update`, `.`) ([install](docs/release/INSTALL.md), [performance](docs/release/performance.md)).
+- [x] **Warm Paper UI and accessibility**: light and dark themes with WCAG AA contrast checks, `Ctrl+K` command palette, Settings hub with Diagnostics, and full keyboard navigation ([guidelines](docs/ui-guidelines.md)).
+- [x] **Local-only security and crash recovery**: loopback-only `127.0.0.1` server, single-use auth cookie, single-instance lock, Windows Job Objects for zero orphan child processes, and safe crash recovery ([security](SECURITY.md), [D9](docs/decisions.md#d9-process-management-and-crash-recovery)).
