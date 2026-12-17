@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { CheckCircle2, RefreshCw, XCircle } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../components'
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
 import { CopyRuleDialog } from './CopyRuleDialog'
+import { FormFeedback } from './FormFeedback'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
+  AGENT_WORKFLOW_STEP_OPTIONS,
   SKILL_PROVIDERS,
-  WORKFLOW_STEPS,
   actAutomationRule,
   applyScopedAutomationRules,
   createInitialRule,
   fetchAutomation,
   findGlobalOverrideName,
+  formatProviderScope,
+  formatStepScope,
   promoteAgentRule,
   saveAutomationRule,
   serializeSkill,
@@ -53,25 +56,42 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
   const [draft, setDraft] = useState<AutomationRule>(() => createInitialRule('skill'))
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [formStatus, setFormStatus] = useState<string | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
+  const [listStatus, setListStatus] = useState<string | null>(null)
   const [copyTarget, setCopyTarget] = useState<AutomationEntry | null>(null)
   const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
+  const [syncToken, setSyncToken] = useState(0)
+
+  const clearFeedback = () => {
+    setFormError(null)
+    setFormStatus(null)
+    setListError(null)
+    setListStatus(null)
+  }
 
   const load = useCallback(
     () =>
       fetchAutomation(projectId)
         .then((next) => {
           setData(next)
-          setError(null)
+          setListError(null)
         })
-        .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load skills.'))),
+        .catch((e: unknown) => setListError(apiErrorMessage(e, 'Could not load skills.'))),
     [projectId],
   )
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, externalRefreshKey])
+
+  const refreshAfterMutation = useCallback(async () => {
+    const next = await fetchAutomation(projectId)
+    setData(next)
+    setSuggestionsRefreshKey((value) => value + 1)
+    setSyncToken((value) => value + 1)
+  }, [projectId])
 
   const skills = useMemo(() => (data?.rules ?? []).filter((entry) => entry.rule.kind === 'skill'), [data])
   const projectSkills = useMemo(() => skills.filter((entry) => !entry.rule.global), [skills])
@@ -91,8 +111,7 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
     }
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await saveAutomationRule(projectId, {
@@ -102,9 +121,10 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
         global: false,
       })
       resetDraft()
-      setData(await fetchAutomation(projectId))
+      await refreshAfterMutation()
+      setFormStatus('Saved skill for review (disabled until trusted).')
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not save the skill.'))
+      setFormError(apiErrorMessage(e, 'Could not save the skill.'))
     } finally {
       setBusy(false)
     }
@@ -116,14 +136,13 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
     }
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await actAutomationRule(projectId, entry, action)
-      setData(await fetchAutomation(projectId))
+      await refreshAfterMutation()
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not update the skill.'))
+      setListError(apiErrorMessage(e, 'Could not update the skill.'))
     } finally {
       setBusy(false)
     }
@@ -131,15 +150,14 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
 
   const handlePromote = async (entry: AutomationEntry) => {
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await promoteAgentRule(entry.id)
-      setData(await fetchAutomation(projectId))
-      setStatus('Promoted to Global defaults (disabled until reviewed and trusted).')
+      await refreshAfterMutation()
+      setListStatus('Promoted to Global defaults (disabled until reviewed and trusted).')
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not promote the skill to Global defaults.'))
+      setListError(apiErrorMessage(e, 'Could not promote the skill to Global defaults.'))
     } finally {
       setBusy(false)
     }
@@ -147,13 +165,14 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
 
   const handleCopied = (result: CopyRuleResponse, targetProjectNames: string[]) => {
     const count = result.copied.length > 0 ? result.copied.length : targetProjectNames.length
-    setError(null)
-    setStatus(`Copied to ${count} ${count === 1 ? 'project' : 'projects'} as disabled and untrusted.`)
-
-    if (copyTarget?.rule.global) {
-      void load()
-    }
+    clearFeedback()
+    setListStatus(`Copied to ${count} ${count === 1 ? 'project' : 'projects'} as disabled and untrusted.`)
+    void refreshAfterMutation().catch(() => undefined)
   }
+
+  const handleSuggestionTrusted = useCallback(async () => {
+    await refreshAfterMutation()
+  }, [refreshAfterMutation])
 
   const jsonValue = useMemo<SkillsJson>(
     () => ({
@@ -167,15 +186,17 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
     const desired = payload.skills.map((item) => ({ ...skillFromJson(item), global: false }))
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await applyScopedAutomationRules(projectId, 'skill', projectSkills, desired)
-      setData(await fetchAutomation(projectId))
+      await refreshAfterMutation()
     } catch (e) {
       await fetchAutomation(projectId)
-        .then(setData)
+        .then((next) => {
+          setData(next)
+          setSuggestionsRefreshKey((value) => value + 1)
+        })
         .catch(() => undefined)
       throw e
     } finally {
@@ -186,7 +207,12 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
   const handleRefresh = () => {
     void load()
     setSuggestionsRefreshKey((value) => value + 1)
+    setSyncToken((value) => value + 1)
   }
+
+  const hasCustomStep =
+    draft.step !== '*' && !AGENT_WORKFLOW_STEP_OPTIONS.some((option) => option.value === draft.step)
+  const hasCustomProvider = !SKILL_PROVIDERS.some((option) => option.value === draft.provider)
 
   return (
     <>
@@ -198,6 +224,7 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
             hint="New or updated skills stay disabled until you review and trust them. Global defaults, hooks, and MCP tools are preserved."
             value={jsonValue}
             busy={busy}
+            syncToken={syncToken + externalRefreshKey}
             schemaDef="skillFrontmatter"
             validateWithSchema={validateSkillsEditorWithSchema}
             validate={validateProjectSkillsJson}
@@ -224,7 +251,7 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
               projectId={projectId}
               categories={SKILL_SUGGESTION_CATEGORIES}
               refreshKey={suggestionsRefreshKey + externalRefreshKey}
-              onTrusted={load}
+              onTrusted={handleSuggestionTrusted}
             />
 
             <form onSubmit={(e) => void submit(e)} aria-label="Skill form" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
@@ -242,13 +269,16 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                   <select
                     value={draft.step}
                     disabled={busy}
-                    onChange={(e) => updateDraft({ step: e.target.value })}
+                    onChange={(e) => updateDraft({ step: e.target.value, steps: [e.target.value] })}
                     className={FIELD_INPUT_CLASS}
                   >
                     <option value="*">All steps</option>
-                    {WORKFLOW_STEPS.map((step) => (
-                      <option key={step} value={step}>
-                        {step}
+                    {hasCustomStep && (
+                      <option value={draft.step}>{formatStepScope(draft.steps, draft.step)}</option>
+                    )}
+                    {AGENT_WORKFLOW_STEP_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
                       </option>
                     ))}
                   </select>
@@ -257,9 +287,12 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                   <select
                     value={draft.provider}
                     disabled={busy}
-                    onChange={(e) => updateDraft({ provider: e.target.value })}
+                    onChange={(e) => updateDraft({ provider: e.target.value, providers: [e.target.value] })}
                     className={FIELD_INPUT_CLASS}
                   >
+                    {hasCustomProvider && (
+                      <option value={draft.provider}>{formatProviderScope(draft.providers, draft.provider)}</option>
+                    )}
                     {SKILL_PROVIDERS.map((provider) => (
                       <option key={provider.value} value={provider.value}>
                         {provider.label}
@@ -309,21 +342,11 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                   </Button>
                 )}
               </div>
+
+              <FormFeedback error={formError} status={formStatus} />
             </form>
 
-            {status && (
-              <p role="status" className="flex items-center gap-1.5 text-[13px] text-foreground">
-                <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-                <span>{status}</span>
-              </p>
-            )}
-
-            {error && (
-              <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-                <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                <span>{error}</span>
-              </p>
-            )}
+            <FormFeedback error={listError} status={listStatus} />
 
             {data && skills.length === 0 && <p className="text-[14px] text-muted-foreground">No skills configured yet.</p>}
 
@@ -347,6 +370,8 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
                           : () => {
                               setDraft({ ...entry.rule, global: false })
                               setEditing(true)
+                              setFormError(null)
+                              setFormStatus(null)
                             }
                       }
                       onCopy={() => setCopyTarget(entry)}
@@ -366,6 +391,8 @@ export function SkillsTab({ projectId, externalRefreshKey = 0 }: { projectId: st
         ruleId={copyTarget?.id ?? ''}
         ruleName={copyTarget?.rule.name ?? ''}
         ruleKind="skill"
+        ruleSteps={copyTarget?.rule.steps ?? copyTarget?.rule.step}
+        ruleProviders={copyTarget?.rule.providers ?? copyTarget?.rule.provider}
         excludeProjectId={copyTarget?.rule.global ? undefined : projectId}
         onClose={() => setCopyTarget(null)}
         onCopied={handleCopied}

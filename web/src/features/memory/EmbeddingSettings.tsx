@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 import { Button, FIELD_INPUT_CLASS } from '../../components'
 import { api } from '../../lib/api'
+import { FormFeedback } from '../settings/agent/FormFeedback'
 
 interface Profile {
   provider: string
@@ -112,18 +113,9 @@ export function EmbeddingSettings({ path, refresh }: { path: string; refresh: ()
           </Button>
         </fieldset>
       )}
-      {status?.kind === 'saved' && (
-        <p role="status" className="mt-2.5 flex items-center gap-1.5 text-[13px] text-success">
-          <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
-          <span>{status.text}</span>
-        </p>
-      )}
-      {status?.kind === 'error' && (
-        <p role="alert" className="mt-2.5 flex items-center gap-1.5 text-[13px] text-danger">
-          <XCircle aria-hidden="true" className="size-4 shrink-0" />
-          <span>{status.text}</span>
-        </p>
-      )}
+      <div className="mt-2.5">
+        <FormFeedback error={status?.kind === 'error' ? status.text : null} status={status?.kind === 'saved' ? status.text : null} />
+      </div>
     </details>
   )
 }

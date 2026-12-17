@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Check, CheckCircle2, Plus, Search, Trash2, XCircle } from 'lucide-react'
+import { Check, CheckCircle2, Plus, Search, Trash2 } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../../components'
 import { apiErrorMessage } from '../../../lib/api'
 import {
@@ -11,6 +11,7 @@ import {
   type VerificationCommand,
 } from '../../../lib/workflow'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
+import { FormFeedback } from './FormFeedback'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import { isPlainObject } from './automationApi'
 import { validateVerificationEditorWithSchema } from './manifestSchema'
@@ -97,9 +98,12 @@ function validateVerificationJson(parsed: unknown): string | null {
 /** Settings -> AI agent -> Verification: approved test/build commands with live Verification JSON editor. */
 export function VerificationTab({ projectId, externalRefreshKey = 0 }: { projectId: string; externalRefreshKey?: number }) {
   const [commands, setCommands] = useState<VerificationCommand[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [formStatus, setFormStatus] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
+  const [syncToken, setSyncToken] = useState(0)
   const [name, setName] = useState('')
   const [command, setCommand] = useState('')
   const [cwd, setCwd] = useState('')
@@ -109,25 +113,32 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
   const load = useCallback(
     () =>
       listVerification(projectId)
-        .then((r) => setCommands(r.commands))
-        .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the verification commands.'))),
+        .then((r) => {
+          setCommands(r.commands)
+          setListError(null)
+        })
+        .catch((e: unknown) => setListError(apiErrorMessage(e, 'Could not load the verification commands.'))),
     [projectId],
   )
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, externalRefreshKey])
 
-  const act = async (action: () => Promise<unknown>) => {
+  const actList = async (action: () => Promise<unknown>) => {
     setBusy(true)
-    setError(null)
+    setListError(null)
+    setFormError(null)
+    setFormStatus(null)
 
     try {
       await action()
       await load()
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
       return true
     } catch (e) {
-      setError(apiErrorMessage(e, 'The action failed.'))
+      setListError(apiErrorMessage(e, 'The action failed.'))
       return false
     } finally {
       setBusy(false)
@@ -136,22 +147,38 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
 
   const add = async (e: FormEvent) => {
     e.preventDefault()
-    const ok = await act(() =>
-      addVerification(projectId, {
+    setBusy(true)
+    setFormError(null)
+    setFormStatus(null)
+    setListError(null)
+
+    try {
+      await addVerification(projectId, {
         name: name.trim(),
         command: command.trim(),
         cwd: cwd.trim() || undefined,
         timeoutSeconds: Number(timeout) || 600,
         required,
-      }),
-    )
-
-    if (ok) {
+      })
       setName('')
       setCommand('')
       setCwd('')
+      await load()
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
+      setFormStatus('Added verification command.')
+    } catch (err) {
+      setFormError(apiErrorMessage(err, 'The action failed.'))
+    } finally {
+      setBusy(false)
     }
   }
+
+  const handleSuggestionTrusted = useCallback(async () => {
+    await load()
+    setSuggestionsRefreshKey((value) => value + 1)
+    setSyncToken((value) => value + 1)
+  }, [load])
 
   const jsonValue = useMemo<VerificationJson>(
     () => ({
@@ -213,7 +240,9 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
     const toAdd = desired.filter((item) => !keptKeys.has(verificationKey(item.command, item.cwd)))
 
     setBusy(true)
-    setError(null)
+    setListError(null)
+    setFormError(null)
+    setFormStatus(null)
 
     try {
       for (const existing of toRemove) {
@@ -240,10 +269,13 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
 
       const fresh = await listVerification(projectId)
       setCommands(fresh.commands)
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
     } catch (e) {
       await listVerification(projectId)
         .then((r) => setCommands(r.commands))
         .catch(() => undefined)
+      setSuggestionsRefreshKey((value) => value + 1)
       throw e
     } finally {
       setBusy(false)
@@ -258,6 +290,7 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
           description="Edit JSON directly and apply to update this project."
           value={jsonValue}
           busy={busy}
+          syncToken={syncToken + externalRefreshKey}
           schemaDef="verificationManifest"
           validateWithSchema={validateVerificationEditorWithSchema}
           validate={validateVerificationJson}
@@ -275,8 +308,7 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
             variant="secondary"
             disabled={busy}
             onClick={() => {
-              void act(() => detectVerification(projectId))
-              setSuggestionsRefreshKey((value) => value + 1)
+              void actList(() => detectVerification(projectId))
             }}
           >
             <Search aria-hidden="true" className="size-4" />
@@ -289,8 +321,10 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
             projectId={projectId}
             categories={VERIFICATION_SUGGESTION_CATEGORIES}
             refreshKey={suggestionsRefreshKey + externalRefreshKey}
-            onTrusted={load}
+            onTrusted={handleSuggestionTrusted}
           />
+
+          <FormFeedback error={listError} />
 
           {commands && commands.length === 0 && <p className="text-[14px] text-muted-foreground">No commands yet. Detect from the repository or add one below.</p>}
           {commands && commands.length > 0 && (
@@ -313,7 +347,7 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
                   </span>
                   {!c.required && <span className="text-[12px] text-muted-foreground">optional</span>}
                   {c.status === 'proposed' && (
-                    <Button variant="secondary" disabled={busy} onClick={() => void act(() => approveVerification(c.id))}>
+                    <Button variant="secondary" disabled={busy} onClick={() => void actList(() => approveVerification(c.id))}>
                       <Check aria-hidden="true" className="size-4" />
                       Approve
                     </Button>
@@ -321,7 +355,7 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
                   <Button
                     variant="icon"
                     disabled={busy}
-                    onClick={() => void act(() => removeVerification(c.id))}
+                    onClick={() => void actList(() => removeVerification(c.id))}
                     aria-label={`Remove ${c.name}`}
                     title="Remove"
                     className="hover:text-danger"
@@ -357,20 +391,16 @@ export function VerificationTab({ projectId, externalRefreshKey = 0 }: { project
               <input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} />
               <span>Required (a failure sends the ticket back to Implement)</span>
             </label>
-            <div className="@[480px]:col-span-2">
-              <Button type="submit" variant="primary" disabled={busy || !name.trim() || !command.trim()}>
-                <Plus aria-hidden="true" className="size-4" />
-                Add command
-              </Button>
+            <div className="flex flex-col gap-2 @[480px]:col-span-2">
+              <div>
+                <Button type="submit" variant="primary" disabled={busy || !name.trim() || !command.trim()}>
+                  <Plus aria-hidden="true" className="size-4" />
+                  Add command
+                </Button>
+              </div>
+              <FormFeedback error={formError} status={formStatus} />
             </div>
           </form>
-
-          {error && (
-            <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-              <XCircle aria-hidden="true" className="size-4 shrink-0" />
-              <span>{error}</span>
-            </p>
-          )}
         </div>
       </Card>
     </ProjectSettingsSplit>

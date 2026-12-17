@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
@@ -6,6 +7,7 @@ import {
   addProfile,
   checkAdditionalProviders,
   deleteProfile,
+  isProviderChecking,
   listAdditionalProviders,
   listProviders,
   openProviderLogin,
@@ -88,10 +90,15 @@ export function ProvidersSettings({
       {!isEmbedded && <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>}
       {failure && (
         <p role="alert" className="text-danger">
-          {failure}
+          <InlineCodeText text={failure} />
         </p>
       )}
-      {!providers && !failure && <p className="text-muted-foreground">Loading providers…</p>}
+      {!providers && !failure && (
+        <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+          <span>Checking…</span>
+        </p>
+      )}
       {providers?.map((p) => (
         <ProviderCard key={p.kind} provider={p} compact={compact} onChange={replace} onReload={load} />
       ))}
@@ -127,6 +134,7 @@ function ProviderCard({
   const [path, setPath] = useState(p.pathOverridden ? (p.executablePath ?? '') : '')
   const auth = AUTH[p.auth.state]
   const AuthIcon = auth.icon
+  const isChecking = isProviderChecking(p)
 
   const run = async (name: string, action: () => Promise<unknown>) => {
     setBusy(name)
@@ -171,7 +179,12 @@ function ProviderCard({
         </span>
       </h2>
       <div className="flex flex-col gap-3 p-3">
-        {!p.installed ? (
+        {isChecking ? (
+          <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+            <span>Checking…</span>
+          </p>
+        ) : !p.installed ? (
           <p>
             Not detected.{' '}
             <span className="text-muted-foreground">
@@ -250,7 +263,7 @@ function ProviderCard({
         {note && <p role="status">{note}</p>}
         {failure && (
           <p role="alert" className="text-danger">
-            {failure}
+            <InlineCodeText text={failure} />
           </p>
         )}
       </div>
@@ -408,6 +421,7 @@ function Profiles({
 
 function AdditionalProviders({ compact }: { compact: boolean }) {
   const [checks, setChecks] = useState<AdditionalCliReadiness[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [checking, setChecking] = useState(false)
   const [failed, setFailed] = useState(false)
 
@@ -420,6 +434,9 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
       })
       .catch(() => {
         // Optional probe cache: user can trigger Check additional CLIs explicitly.
+      })
+      .finally(() => {
+        setLoaded(true)
       })
   }, [])
 
@@ -463,6 +480,12 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
       {failed && (
         <p role="alert" className="text-danger">
           Could not check additional CLIs.
+        </p>
+      )}
+      {!loaded && !failed && checks.length === 0 && (
+        <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+          <span>Checking…</span>
         </p>
       )}
       <div aria-live="polite" className="flex flex-col gap-3">
@@ -598,7 +621,7 @@ function AdditionalCliCard({
 
       {error && (
         <p role="alert" className="text-[12px] text-danger">
-          {error}
+          <InlineCodeText text={error} />
         </p>
       )}
     </article>

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { AnsiText, stripAnsi } from '../../components/AnsiText'
 import { Chip } from '../../components/Chip'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import { Markdown } from '../../components/Markdown'
 import { isActive, type ApprovalChoice, type SessionDetail } from '../../lib/sessions'
 import { CalmError } from './CalmError'
@@ -142,7 +143,9 @@ export function ChatTimeline({ detail, busy, onDecide, onApply }: Props) {
             ) : (
               <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             )}
-            <span className="whitespace-pre-wrap break-words">{item.text}</span>
+            <span className="whitespace-pre-wrap break-words">
+              <InlineCodeText text={item.text} />
+            </span>
           </li>
         )
       })}
@@ -242,7 +245,11 @@ function ApprovalCard({ item, pending, busy, onDecide }: { item: ApprovalItem; p
       {summary && (
         <pre className="whitespace-pre-wrap break-all rounded-input bg-muted px-2.5 py-1.5 font-mono text-[12.5px] text-foreground">{summary}</pre>
       )}
-      {item.reason && <p className="text-[13px] text-muted-foreground">{item.reason}</p>}
+      {item.reason && (
+        <p className="text-[13px] text-muted-foreground">
+          <InlineCodeText text={item.reason} />
+        </p>
+      )}
       {item.decision === null ? (
         pending ? (
           <div role="group" aria-label="Decision" className="flex flex-wrap gap-2">

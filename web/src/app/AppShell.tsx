@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/Button'
 import { CommandPalette, type Command } from '../components/CommandPalette'
+import { InlineCodeText } from '../components/InlineCodeText'
 import { ResizeHandle } from '../components/ResizeHandle'
 import { Tabs, type TabItem } from '../components/Tabs'
 import { announcement } from '../features/board/announce'
@@ -51,6 +52,23 @@ import type { Project } from '../lib/types'
 import { dragTicket, type Column } from '../lib/workflow'
 
 export const PANEL = { min: 360, max: 760, initial: 480 } as const
+export const RIGHT_PANEL_OPEN_KEY = 'kanbanshift.rightPanelOpen'
+
+function loadPanelOpen(): boolean {
+  try {
+    return localStorage.getItem(RIGHT_PANEL_OPEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function savePanelOpen(open: boolean): void {
+  try {
+    localStorage.setItem(RIGHT_PANEL_OPEN_KEY, open ? '1' : '0')
+  } catch {
+    // Storage unavailable (private browsing or restricted context).
+  }
+}
 
 export type View = 'board' | 'jira' | 'settings'
 
@@ -103,7 +121,7 @@ export function AppShell({
   const [focusProjectsToken, setFocusProjectsToken] = useState(0)
   const [focusBoardSourceToken, setFocusBoardSourceToken] = useState(0)
   const [collapsed, setCollapsed] = useState(false)
-  const [panelOpen, setPanelOpen] = useState(true)
+  const [panelOpen, setPanelOpen] = useState<boolean>(loadPanelOpen)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [panelTab, setPanelTab] = useState<TicketPanelTab>('changes')
@@ -113,6 +131,14 @@ export function AppShell({
   const workflows = useWorkflowCards(currentProject?.id ?? null, realtime)
   const jira = useJiraConnection(realtime)
   const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)
+  const jiraLoaded = jira.connection !== null || jira.error !== null
+  const jiraDisconnected = jiraLoaded && !jiraConnected
+  const isBoardView = view === 'board'
+
+  const setRightPanelOpen = useCallback((open: boolean) => {
+    setPanelOpen(open)
+    savePanelOpen(open)
+  }, [])
   const [boardError, setBoardError] = useState<string | null>(null)
   const [announced, setAnnounced] = useState('')
   const previousCards = useRef(workflows)
@@ -162,11 +188,12 @@ export function AppShell({
         return
       }
 
+      setView('board')
       setSelection({ projectId, ticketId })
       setPanelTab(tab)
-      setPanelOpen(true)
+      setRightPanelOpen(true)
     },
-    [projectId],
+    [projectId, setRightPanelOpen],
   )
 
   const openTicket = useCallback((ticketId: string) => openTicketTab(ticketId, 'overview'), [openTicketTab])
@@ -249,20 +276,23 @@ export function AppShell({
       list.push({ id: 'theme-system', label: 'Use system theme', icon: Monitor, run: () => setTheme('system') })
     }
 
-    list.push({
-      id: 'panel',
-      label: panelOpen ? 'Hide side panel' : 'Show side panel',
-      icon: panelOpen ? PanelRightClose : PanelRightOpen,
-      run: () => setPanelOpen(!panelOpen),
-    })
+    if (isBoardView) {
+      list.push({
+        id: 'panel',
+        label: panelOpen ? 'Hide side panel' : 'Show side panel',
+        icon: panelOpen ? PanelRightClose : PanelRightOpen,
+        run: () => setRightPanelOpen(!panelOpen),
+      })
+    }
 
     list.push({
       id: 'changes',
       label: 'Show changes',
       icon: GitCompare,
       run: () => {
+        setView('board')
         setPanelTab('changes')
-        setPanelOpen(true)
+        setRightPanelOpen(true)
       },
     })
 
@@ -285,7 +315,7 @@ export function AppShell({
     }
 
     return list
-  }, [theme, panelOpen, selectedTicketId, board.tickets, openSettingsSection, openTicketTab, openTicket])
+  }, [theme, isBoardView, panelOpen, selectedTicketId, board.tickets, openSettingsSection, openTicketTab, openTicket, setRightPanelOpen])
 
   // UI guidelines: `[` collapses, `]` expands the sidebar.
   useEffect(() => {
@@ -368,13 +398,15 @@ export function AppShell({
             <Button variant="icon" aria-label={themeAction.label} onClick={() => setTheme(themeAction.next)}>
               <ThemeIcon aria-hidden="true" className="size-4" />
             </Button>
-            <Button
-              variant="icon"
-              aria-label={panelOpen ? 'Close right panel' : 'Open right panel'}
-              onClick={() => setPanelOpen(!panelOpen)}
-            >
-              {panelOpen ? <PanelRightClose aria-hidden="true" className="size-4" /> : <PanelRightOpen aria-hidden="true" className="size-4" />}
-            </Button>
+            {isBoardView && (
+              <Button
+                variant="icon"
+                aria-label={panelOpen ? 'Close right panel' : 'Open right panel'}
+                onClick={() => setRightPanelOpen(!panelOpen)}
+              >
+                {panelOpen ? <PanelRightClose aria-hidden="true" className="size-4" /> : <PanelRightOpen aria-hidden="true" className="size-4" />}
+              </Button>
+            )}
             {onLogout && (
               <Button variant="icon" aria-label="Sign out" onClick={onLogout}>
                 <LogOut aria-hidden="true" className="size-4" />
@@ -433,7 +465,9 @@ export function AppShell({
                 <div className="flex h-full min-h-0 flex-col">
                   {boardError && (
                     <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
-                      {boardError}
+                      <span>
+                        <InlineCodeText text={boardError} />
+                      </span>
                       <button type="button" onClick={() => setBoardError(null)} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
                         Dismiss
                       </button>
@@ -449,6 +483,7 @@ export function AppShell({
                       onMove={moveTicket}
                       jiraConnected={jiraConnected}
                       onLoadFromJira={openJiraBoardSource}
+                      onConnectJira={jiraDisconnected ? openJiraSettings : undefined}
                     />
                   </div>
                 </div>
@@ -480,8 +515,8 @@ export function AppShell({
             </div>
           </main>
 
-          {/* Right panel */}
-          {panelOpen && (
+          {/* Right panel (Board view only) */}
+          {isBoardView && panelOpen && (
             <>
               <ResizeHandle label="Resize right panel" value={panelWidth} min={PANEL.min} max={PANEL.max} onChange={setPanelWidth} />
               <aside

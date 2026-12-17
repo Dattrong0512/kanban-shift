@@ -175,8 +175,6 @@ describe('OverviewTab', () => {
       'implement',
       'testing',
       'codeReview',
-      'backlog',
-      'done',
     ])
     expect(within(providerSelect).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual([
       'claudeCode',
@@ -317,7 +315,7 @@ describe('OverviewTab', () => {
     const mcpSection = screen.getByRole('region', { name: 'MCP tools' })
     expect(within(mcpSection).getByRole('region', { name: 'KanbanShift tools' })).toHaveTextContent('kanbanshift_get_ticket_context')
     const jiraGroup = within(mcpSection).getByRole('region', { name: 'Jira tools' })
-    expect(within(jiraGroup).getByText('Not connected')).toBeInTheDocument()
+    expect(within(jiraGroup).getByText('Unavailable')).toBeInTheDocument()
     expect(within(mcpSection).getByRole('region', { name: 'Project read tools' })).toHaveTextContent('project_getOrders')
 
     // Memory section — count and injection state only, never body text
