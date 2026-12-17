@@ -49,6 +49,27 @@ function stubEmptyAgentEndpoints() {
     vi.fn((input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
 
+      if (url.includes('/agent-config/preview')) {
+        return Promise.resolve(
+          Response.json({
+            projectId: 'p1',
+            step: 'plan',
+            provider: 'codex',
+            skills: { entries: [], usedChars: 0, budgetChars: 1500, omittedCount: 0, totalMatchingCount: 0 },
+            hooks: [],
+            permissions: {
+              projectDefaultApprovalMode: 'ask',
+              effectiveApprovalMode: 'readOnly',
+              readOnlyStep: true,
+              builtIn: { alwaysDenied: ['git push'], alwaysAllowed: ['read-only'] },
+              projectRules: [],
+            },
+            mcpTools: { jiraConnected: false, kanbanshift: [], jira: [], project: [] },
+            memory: { verifiedCount: 0, wouldInject: false },
+          }),
+        )
+      }
+
       if (url.includes('/automation')) {
         return Promise.resolve(Response.json({ events: ['BeforeStepStart', 'AfterStepComplete'], suggestions: [], rules: [], runs: [] }))
       }
@@ -131,8 +152,8 @@ describe('AI agent settings tabs & deep links', () => {
     fireEvent.keyDown(within(tablist).getByRole('tab', { name: 'Memory' }), { key: 'Home' })
     expect(within(tablist).getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
 
-    // Overview placeholder quick-jump button opens Hooks tab.
-    fireEvent.click(screen.getByRole('button', { name: /Open Hooks/ }))
+    // Overview section action opens Hooks tab.
+    fireEvent.click(await screen.findByRole('button', { name: /Manage hooks/ }))
     expect(within(tablist).getByRole('tab', { name: 'Hooks' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('No hooks configured yet.')).toBeInTheDocument()
   })
