@@ -5,7 +5,7 @@ using KanbanShift.Modules.Git.Contracts;
 namespace KanbanShift.Modules.Git;
 
 /// <summary>
-/// Git side of the BeforeTicketStart hook (D29, plan §13): one branch per ticket, either in its own worktree at
+/// Git side of the BeforeTicketStart hook (D29): one branch per ticket, either in its own worktree at
 /// <c>&lt;root&gt;\&lt;projectShortId&gt;\&lt;TICKET-ID&gt;</c> or as a local branch in the main checkout.
 /// Preview shows exactly what will run; nothing is created on preview or cancel. Removal is guarded (D26).
 /// </summary>

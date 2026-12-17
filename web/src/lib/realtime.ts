@@ -1,7 +1,7 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { useEffect, useState } from 'react'
 
-/** Event envelope (plan §12.1) as serialized by the backend (camelCase, nulls omitted). */
+/** Event envelope as serialized by the backend (camelCase, nulls omitted). */
 export interface EventEnvelope<T = unknown> {
   id: string
   type: string

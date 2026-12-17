@@ -72,7 +72,7 @@ public sealed class SessionConnections
     }
 }
 
-/// <summary>SignalR hub /hubs/app (plan §12.1). Authentication + Origin are enforced by LocalSecurityMiddleware and re-checked per session.</summary>
+/// <summary>SignalR hub /hubs/app. Authentication + Origin are enforced by LocalSecurityMiddleware and re-checked per session.</summary>
 public sealed class AppHub(SessionStore sessions, SessionConnections connections) : Hub
 {
     public const string GlobalGroup = "global";

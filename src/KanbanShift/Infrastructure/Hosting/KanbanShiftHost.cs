@@ -170,7 +170,7 @@ public static class KanbanShiftHost
         }
     }
 
-    /// <summary>Startup steps that must finish before serving (plan §19): migrations, process registry recovery.</summary>
+    /// <summary>Startup steps that must finish before serving: migrations, process registry recovery.</summary>
     public static async Task InitializeAsync(WebApplication app, CancellationToken ct = default)
     {
         var sp = app.Services;

@@ -122,7 +122,7 @@ public sealed class VerificationTests
         Assert.Equal(("testing", "succeeded"), steps[6]);
         Assert.Equal(("codeReview", "succeeded"), steps[7]);
 
-        // §17.3: the board gets every card's workflow summary in one call.
+        // UI guidelines: the board gets every card's workflow summary in one call.
         var cards = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
         var card = Assert.Single(cards.EnumerateArray());
         Assert.Equal(("done", "idle", "passed", "passed", "claudeCode"), (card.GetProperty("column").GetString(), card.GetProperty("substate").GetString(),

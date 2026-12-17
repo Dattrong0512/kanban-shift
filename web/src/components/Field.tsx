@@ -27,7 +27,7 @@ type ControlElementProps = {
 }
 
 /**
- * Shared form field with an always-visible label and inline error directly underneath (plan §17.3).
+ * Shared form field with an always-visible label and inline error directly underneath (UI guidelines).
  */
 export function Field({ id, label, hint, error, required = false, className, children }: FieldProps) {
   const generatedId = useId()
