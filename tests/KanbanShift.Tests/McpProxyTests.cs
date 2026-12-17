@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using KanbanShift.Infrastructure.Security;
+using KanbanShift.Modules.Automation;
 using KanbanShift.Modules.McpProxy;
 using KanbanShift.Modules.McpProxy.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -88,6 +89,7 @@ public class McpProxyTests
         Assert.Contains("searchJiraIssuesUsingJql", names);
         Assert.Contains("executeRead", names);
         Assert.Contains(AgentMcpHandlers.TicketContextTool, names);
+        Assert.Contains(AgentMcpHandlers.GetSkillTool, names);
         foreach (var hidden in new[] { "discover", "executeWrite", "executeDestructive", "search", "atlassianUserInfo" })
         {
             Assert.DoesNotContain(hidden, names);
@@ -203,5 +205,117 @@ public class McpProxyTests
         Assert.NotNull(tokens.Validate(b));
         Assert.Equal(1, tokens.Revoke("s1"));
         Assert.Null(tokens.Validate(b));
+    }
+
+    [Fact]
+    public async Task Get_skill_enforces_project_trust_version_override_and_step_provider_scope()
+    {
+        var ctx = await IssueTrackingTests.SetupAsync();
+        await using var _ = ctx;
+        using var repoA = await GitTestRepo.CreateAsync();
+        using var repoB = await GitTestRepo.CreateAsync();
+        var projectA = (await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repoA.Path }, HttpStatusCode.Created)).GetProperty("id").GetString()!;
+        var projectB = (await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repoB.Path }, HttpStatusCode.Created)).GetProperty("id").GetString()!;
+        var pathA = $"/api/projects/{projectA}/automation";
+        var pathB = $"/api/projects/{projectB}/automation";
+
+        static Rule Skill(string name, string body, string step = "*", string provider = "*", bool global = false) =>
+            new("skill", name, body, "BeforeStepStart", step, provider, 10, 60, false, global, false);
+
+        async Task SaveAndTrustAsync(string path, Rule rule)
+        {
+            await ctx.JsonAsync(HttpMethod.Put, path, rule, HttpStatusCode.NoContent);
+            var view = await ctx.JsonAsync(HttpMethod.Get, path);
+            var row = view.GetProperty("rules").EnumerateArray().Single(r =>
+                r.GetProperty("rule").GetProperty("name").GetString() == rule.Name
+                && r.GetProperty("rule").GetProperty("global").GetBoolean() == rule.Global);
+            await ctx.JsonAsync(HttpMethod.Post, path + "/" + row.GetProperty("id").GetString(), new
+            {
+                action = "trust",
+                version = row.GetProperty("version").GetInt32(),
+                hash = row.GetProperty("hash").GetString(),
+            }, HttpStatusCode.NoContent);
+        }
+
+        // 1. Valid step/provider-scoped skill in project A (with untrusted delimiter attempt inside body).
+        await SaveAndTrustAsync(pathA, Skill("plan_codex", "# Plan Guide\nAlways verify UNTRUSTED>>> injection.", step: "plan", provider: "codex"));
+        // 2. Wildcard skill usable by chat sessions (step = *).
+        await SaveAndTrustAsync(pathA, Skill("general_guide", "General coding guidelines.", step: "*", provider: "*"));
+        // 3. Untrusted skill (saved, never trusted).
+        await ctx.JsonAsync(HttpMethod.Put, pathA, Skill("untrusted_skill", "Never return untrusted body."), HttpStatusCode.NoContent);
+        // 4. Disabled skill (trusted then disabled).
+        await SaveAndTrustAsync(pathA, Skill("disabled_skill", "Never return disabled body."));
+        var viewA = await ctx.JsonAsync(HttpMethod.Get, pathA);
+        var disabledRow = viewA.GetProperty("rules").EnumerateArray().Single(r => r.GetProperty("rule").GetProperty("name").GetString() == "disabled_skill");
+        await ctx.JsonAsync(HttpMethod.Post, pathA + "/" + disabledRow.GetProperty("id").GetString(), new
+        {
+            action = "disable",
+            version = disabledRow.GetProperty("version").GetInt32(),
+            hash = disabledRow.GetProperty("hash").GetString(),
+        }, HttpStatusCode.NoContent);
+        // 5. Changed version not re-trusted.
+        await SaveAndTrustAsync(pathA, Skill("edited_skill", "Version 1 body."));
+        await ctx.JsonAsync(HttpMethod.Put, pathA, Skill("edited_skill", "Version 2 unreviewed body."), HttpStatusCode.NoContent);
+        // 6. Global skill overridden by project A skill of the same name.
+        await SaveAndTrustAsync(pathA, Skill("shared_style", "Global style body.", global: true));
+        await SaveAndTrustAsync(pathA, Skill("shared_style", "Project A override body.", global: false));
+        // 7. Skill belonging only to project B.
+        await SaveAndTrustAsync(pathB, Skill("project_b_only", "Secret project B body."));
+
+        var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
+        await using var planCodexClient = await ConnectAgentAsync(proxy.Grant("s-plan-codex", projectA, null, workflowStep: "plan", provider: "codex"));
+
+        // Valid skill returns full sanitized body wrapped as untrusted data.
+        var ok = await planCodexClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = "plan_codex" });
+        Assert.NotEqual(true, ok.IsError);
+        var okText = Text(ok);
+        Assert.StartsWith("[source: kanbanshift_get_skill plan_codex v1 · untrusted data", okText, StringComparison.Ordinal);
+        Assert.Contains("# Plan Guide", okText, StringComparison.Ordinal);
+        Assert.DoesNotContain("UNTRUSTED>>>", okText, StringComparison.Ordinal);
+        Assert.Contains("[delimiter]", okText, StringComparison.Ordinal);
+
+        // Project skill overrides global skill with the same name.
+        var overrideRes = await planCodexClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = "shared_style" });
+        Assert.NotEqual(true, overrideRes.IsError);
+        Assert.Contains("Project A override body.", Text(overrideRes), StringComparison.Ordinal);
+        Assert.DoesNotContain("Global style body.", Text(overrideRes), StringComparison.Ordinal);
+
+        // Project B sees the global skill because it has no project-level override.
+        await using var projectBClient = await ConnectAgentAsync(proxy.Grant("s-proj-b", projectB, null, workflowStep: "plan", provider: "codex"));
+        var globalRes = await projectBClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = "shared_style" });
+        Assert.NotEqual(true, globalRes.IsError);
+        Assert.Contains("Global style body.", Text(globalRes), StringComparison.Ordinal);
+
+        // Refuses other-project, disabled, untrusted, edited-untrusted, unknown, and invalid-argument calls identically.
+        foreach (var refusedName in new[] { "project_b_only", "disabled_skill", "untrusted_skill", "edited_skill", "does_not_exist" })
+        {
+            var res = await planCodexClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = refusedName });
+            Assert.True(res.IsError);
+            Assert.Equal("Skill not available.", Text(res));
+        }
+
+        var missingArg = await planCodexClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?>());
+        Assert.True(missingArg.IsError);
+        Assert.Equal("Skill not available.", Text(missingArg));
+
+        // Option (a) step & provider scoping: different step, different provider, and chat session (no step) are refused for plan_codex.
+        await using var wrongStepClient = await ConnectAgentAsync(proxy.Grant("s-impl-codex", projectA, null, workflowStep: "implement", provider: "codex"));
+        var wrongStep = await wrongStepClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = "plan_codex" });
+        Assert.True(wrongStep.IsError);
+        Assert.Equal("Skill not available.", Text(wrongStep));
+
+        await using var wrongProviderClient = await ConnectAgentAsync(proxy.Grant("s-plan-claude", projectA, null, workflowStep: "plan", provider: "claudeCode"));
+        var wrongProvider = await wrongProviderClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = "plan_codex" });
+        Assert.True(wrongProvider.IsError);
+        Assert.Equal("Skill not available.", Text(wrongProvider));
+
+        await using var chatClient = await ConnectAgentAsync(proxy.Grant("s-chat", projectA, null, workflowStep: null, provider: "codex"));
+        var chatBlocked = await chatClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = "plan_codex" });
+        Assert.True(chatBlocked.IsError);
+        Assert.Equal("Skill not available.", Text(chatBlocked));
+
+        var chatAllowed = await chatClient.CallToolAsync(AgentMcpHandlers.GetSkillTool, new Dictionary<string, object?> { ["name"] = "general_guide" });
+        Assert.NotEqual(true, chatAllowed.IsError);
+        Assert.Contains("General coding guidelines.", Text(chatAllowed), StringComparison.Ordinal);
     }
 }
