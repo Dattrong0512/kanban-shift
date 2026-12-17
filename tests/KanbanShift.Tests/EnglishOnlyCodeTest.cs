@@ -3,12 +3,11 @@ using System.Text.RegularExpressions;
 namespace KanbanShift.Tests;
 
 /// <summary>
-/// Guards the codebase and public documentation against Vietnamese text outside the explicit, minimal allowlist:
+/// Guards the codebase and documentation against Vietnamese text outside the explicit, minimal allowlist:
 /// - <c>src/KanbanShift/Infrastructure/Text/VietFold.cs</c> (only the d-stroke folding map U+0110/U+0111)
 /// - <c>tests/KanbanShift.Tests/VietnameseSamples.cs</c> (consolidated C# Vietnamese feature test fixtures)
 /// - <c>web/e2e/vietnameseSamples.mjs</c> (consolidated Playwright E2E Vietnamese search fixture)
-/// Internal design documents (<c>SPEC.md</c>, <c>docs/IMPLEMENTATION-PLAN.md</c>, <c>TASKS.md</c>, <c>docs/poc/*</c>)
-/// remain Vietnamese by design and are excluded from this check.
+/// All repository documentation is in English and checked by this suite.
 /// </summary>
 public sealed partial class EnglishOnlyCodeTest
 {
@@ -65,11 +64,15 @@ public sealed partial class EnglishOnlyCodeTest
     [
         "AGENTS.md",
         "CONTRIBUTING.md",
+        "FEATURES.md",
         "README.md",
         "SECURITY.md",
         "THIRD_PARTY_NOTICES.md",
+        ".github/pull_request_template.md",
         "docs/automation.md",
         "docs/cli-compatibility.md",
+        "docs/decisions.md",
+        "docs/ui-guidelines.md",
         "docs/release/INSTALL.md",
         "docs/release/checklist.md",
         "docs/release/performance.md",

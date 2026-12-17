@@ -1,0 +1,88 @@
+# UI and UX Guidelines
+
+KanbanShift uses a clean-room Warm Paper developer workspace theme ([D3](decisions.md#d3-uiux-and-visual-identity), [D19](decisions.md#d19-apache-20-license-and-clean-room-development)): a warm paper light theme by default (`:root`), a warm charcoal dark theme (`.dark` on `<html>`), and a System option following `prefers-color-scheme`. Soft indigo (`--primary`) is reserved for primary actions, focus rings, and selected items.
+
+## Design tokens
+
+All theme tokens live in [`web/src/styles/index.css`](../web/src/styles/index.css) and are automatically verified for WCAG 2.x contrast in [`web/src/styles/contrast.test.ts`](../web/src/styles/contrast.test.ts).
+
+| Token | Light — Warm Paper (`:root`, default) | Dark — Warm Charcoal (`.dark`) | Usage |
+| --- | --- | --- | --- |
+| `--background` | `#F7F5EF` | `#1B1A17` | App canvas background |
+| `--surface` | `#FBFAF6` | `#22211D` | Sidebar, board column trays, secondary panels |
+| `--card` | `#FFFFFF` | `#292823` | Ticket cards, settings cards, popovers |
+| `--muted` | `#EFECE3` | `#302E29` | Subtle fills, user chat bubbles, hover fills |
+| `--border` | `#E4E0D5` | `#3A3832` | Decorative dividers and card borders |
+| `--input` | `#8F8A7E` | `#7D786C` | Form control borders (≥ 3:1 contrast) |
+| `--foreground` | `#1C1B18` | `#F2EFE6` | Primary text |
+| `--muted-foreground` | `#5F5C54` | `#B3AEA2` | Secondary text, labels, metadata, placeholders |
+| `--subtle-foreground` | `#8A867B` | `#8E897E` | Icons or non-essential text ≥ 14px only |
+| `--primary` | `#4B4FC0` | `#8E92F0` | Primary actions and selected state |
+| `--primary-foreground` | `#FFFFFF` | `#16152A` | Text/icons on `--primary` |
+| `--ring` | `#4B4FC0` | `#8E92F0` | Keyboard focus ring |
+| `--link` | `#4B4FC0` | `#8E92F0` | Inline links |
+| `--status-success` | `#2A7044` | `#7BC496` | Passed, approved, pushed |
+| `--status-danger` | `#B4382F` | `#F08A80` | Failed, error, blocked, rejected |
+| `--status-warning` | `#8C5810` | `#E3B25C` | Waiting for user, interrupted, uncommitted |
+| `--status-running` | `#1F6F86` | `#6CC3D9` | Actively running agent or check |
+
+### Contrast requirements
+
+Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
+- **Text:** ≥ 4.5:1 for `--foreground` and `--muted-foreground` on `--background`, `--surface`, `--card`, and `--muted`, and for `--primary-foreground` on `--primary`.
+- **Non-text UI:** ≥ 3.0:1 for form control borders (`--input`), focus rings (`--ring`), and status icons (`--status-*`).
+- Form inputs, selects, and textareas apply `border-color: var(--input)` unlayered so control boundaries always meet WCAG 1.4.11.
+
+## Typography, radii, shadows, and motion
+
+- **Fonts (self-hosted via Vite bundle, no CDN):**
+  - Body and UI (`--font-sans`): **IBM Plex Sans** at `14px` / `1.55` line-height; metadata `13px`; never use font sizes below `12px`.
+  - Headings (`--font-serif`): **Source Serif 4** (`@fontsource/source-serif-4`, weights `400` and `500` only), used strictly for headings.
+  - Code, keys, branches, diffs (`--font-mono`): **JetBrains Mono** at `12.5px`.
+  - Section labels use `13px` semibold sans in `--muted-foreground` rather than wide-tracked uppercase.
+- **Radii (medium density):**
+  - Cards and sub-panels (`--radius-card`): `12px`
+  - Inputs (`--radius-input`): `10px`
+  - Buttons and chips (`--radius-pill`, `--radius-badge`): `9999px` (pill)
+  - Dialogs (`--radius-dialog`): `16px`
+- **Shadows:**
+  - Resting card (`--shadow-card`): `1px` `--border` + `0 1px 2px rgb(28 27 24 / 0.04)`
+  - Dragged card (`--shadow-card-drag`): `0 8px 24px rgb(28 27 24 / 0.10)`
+- **Motion:** Transitions stay within `150–200ms ease-out` with no decorative animation libraries. `@media (prefers-reduced-motion: reduce)` collapses animation and transition durations globally.
+
+## Layout and navigation
+
+- **Top bar (`--layout-topbar: 52px`):** Logo, project switcher (with "Manage projects…"), branch selector, `Ctrl+K` search trigger, minimal connection status dot (with text on disconnect), theme toggle, and right-panel toggle.
+- **Left sidebar (`--layout-sidebar: 200px`, collapsed `56px`):** Three primary views — **Board**, **Jira**, and **Settings** (collapsible via `[` / `]`).
+- **No bottom status bar:** System telemetry (RAM, active agents, queue length, version) lives under **Settings → Diagnostics**.
+- **Right ticket panel:** Default `480px`, resizable between `360px` and `760px`, with a sticky header (one contextual primary button plus `⋯` overflow menu) and three tabs: **Overview**, **Chat**, and **Changes**.
+- **Kanban board (`--layout-column: 296px`):** Horizontally scrollable borderless `--surface` column trays (`12px` radius); empty columns display a single muted `"No tickets"` line.
+
+## Components and patterns
+
+- **Shared primitives (`web/src/components/`):**
+  - `Button`: `primary`, `secondary`, `ghost`, and `icon` variants (`36px` height, pill radius); icon-only buttons require `aria-label` and `title`.
+  - `Chip`: pill badge combining a status-colored Lucide icon with ink-colored text.
+  - `Field`: persistent visible label with inline error message directly below the control.
+  - `Tabs` / `TabPanel`: at most three tabs (`MaxThreeTabs`), active tab indicated with a `2px` `--primary` underline.
+  - `Card` (`CardHeader`, `CardTitle`), `Disclosure` (collapsible Advanced sections), `CommandPalette`, `FullAccessConfirmDialog`, `Markdown`, `AnsiText`, `QuotaMeter`, and `ResizeHandle`.
+- **Board ticket cards (max 3 lines):**
+  1. Monospace issue key, issue type icon, and priority icon (High / Highest / Blocker / Critical only).
+  2. Title (`14px` medium, clamped to 2 lines).
+  3. One status or reason `Chip` (or on Done cards, a single Git delivery `Chip`: `Uncommitted`, `Committed`, or `Pushed`) plus the provider icon.
+  - Selected cards use a `1.5px` `--primary` border. Branch, AC count, Jira status, test/review status, version, and timestamps remain accessible via `aria-label`, the hover tooltip, and the ticket panel.
+- **Icons and status:** Use **Lucide** icons only (no emoji). Status is always conveyed with icon + text, never color alone: Running (`Loader2` with spin), Waiting (`Hourglass`), Blocked (`AlertTriangle`), Needs you (`Hand`), Interrupted (`PauseCircle`), Passed/Approved (`CheckCircle2`), Failed/Rejected (`XCircle`), Delivery (`CircleDot` / `GitCommitHorizontal` / `CloudUpload`).
+
+## Accessibility and keyboard interaction
+
+- **Keyboard shortcuts:**
+  - `J` / `K`: move focus between board cards in reading order.
+  - `Enter` on a focused card: open the ticket chat.
+  - `[` / `]`: collapse or expand the left sidebar.
+  - `Ctrl+K`: open the command palette (reaches all views, Settings sections, themes, and tickets).
+  - `Ctrl+Enter`: send a chat message.
+  - `Alt+M`: cycle composer chat mode (leaves `Tab` free for standard focus traversal per WCAG 2.1.2).
+  - `Esc`: close dialogs and menus, returning focus to the trigger.
+- **Drag-and-drop alternative (WCAG 2.5.7):** Every board card provides a keyboard-accessible `"Move to…"` menu alongside pointer drag-and-drop.
+- **Live announcements:** Real-time status updates announce through a contextual `role="status"` region rather than turning every badge into a live region.
+- **Focus visibility:** `:focus-visible` renders a `2px` `--ring` outline with `2px` offset globally and is never suppressed.

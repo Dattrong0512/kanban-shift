@@ -1,4 +1,4 @@
-// kanban-shift.exe — CLI entry, composition root and startup sequence (plan §19, SPEC §15):
+// kanban-shift.exe — CLI entry, composition root and startup sequence (D9, D12, D31):
 // parse CLI → single instance → app data dir → app Job Object → build host → migrations + process recovery
 // → Kestrel 127.0.0.1 → browser.
 using System.Net;
