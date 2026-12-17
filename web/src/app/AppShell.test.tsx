@@ -97,6 +97,7 @@ function stubEmptyApiFetch() {
 describe('AppShell', () => {
   beforeEach(() => {
     localStorage.clear()
+    sessionStorage.clear()
     document.documentElement.classList.remove('dark')
     delete document.documentElement.dataset.theme
   })
@@ -146,9 +147,11 @@ describe('AppShell', () => {
     expect(within(projectsCard).getByText('shop-api')).toBeInTheDocument()
   })
 
-  it('moves RAM, Agents, and Queue telemetry into Settings -> Diagnostics', () => {
+  it('moves RAM, Agents, and Queue telemetry into Settings -> Diagnostics', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} />)
+
+    expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
     const settingsNav = screen.getByRole('navigation', { name: 'Settings sections' })
@@ -239,5 +242,24 @@ describe('AppShell', () => {
     const indicator = within(header).getByRole('status', { name: 'Connection' })
     expect(indicator).toHaveTextContent('Reconnecting…')
     expect(indicator.querySelector('svg')).not.toBeNull()
+  })
+
+  it('shows the workspace setup notice and opens Settings -> Providers and Settings -> Jira from its actions', async () => {
+    stubEmptyApiFetch()
+    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+
+    const notice = await screen.findByRole('region', { name: 'Setup notice' })
+    expect(notice).toHaveTextContent('Finish setup:')
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Provider settings' }))
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    const settingsNav = screen.getByRole('navigation', { name: 'Settings sections' })
+    expect(within(settingsNav).getByRole('button', { name: 'Providers' })).toHaveAttribute('aria-current', 'location')
+    expect(await screen.findByRole('heading', { name: 'Providers' })).toBeInTheDocument()
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Connect Jira' }))
+    expect(within(settingsNav).getByRole('button', { name: 'Jira' })).toHaveAttribute('aria-current', 'location')
+    expect(await screen.findByRole('button', { name: 'Connect with Atlassian' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Project Jira settings' })).toBeInTheDocument()
   })
 })

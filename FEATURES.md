@@ -20,6 +20,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 ## Unreleased
 
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
+- [x] **Workspace setup notice**: displays a dismissible Warm Paper setup bar at the top of the workspace when no agent CLI is ready or Jira is disconnected, with quick links to Settings → Providers and Settings → Jira and automatic live dismissal once setup completes.
 
 ## v0.1.0
 
