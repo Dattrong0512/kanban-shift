@@ -18,7 +18,7 @@ using ModelContextProtocol.Protocol;
 namespace KanbanShift.Modules.Automation;
 
 internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade projects, ProcessLauncher launcher, IHookPolicy policy,
-    SecretRedactor redactor, TimeProvider time) : IAutomation
+    SecretRedactor redactor, RepositoryManifestReader manifestReader, TimeProvider time) : IAutomation
 {
     private static readonly string[] ReadPrefixes = ["get", "list", "search", "read"];
     private static readonly string[] Events =
@@ -35,6 +35,15 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     private static partial Regex WhitespaceRuns();
 
     internal const int MaxSkillDescriptionLength = 160;
+
+    internal static bool IsValidRuleName(string? name) => name is not null && RuleName().IsMatch(name);
+
+    internal static bool IsValidHookEvent(string? eventName) => eventName is not null && Events.Contains(eventName, StringComparer.Ordinal);
+
+    internal static bool HasReadToolPrefix(string name) =>
+        ReadPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    internal static string NormalizeSkillDescription(string text) => NormalizeDescription(text);
 
     private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
@@ -66,12 +75,12 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     {
         var rows = await RowsAsync(project, ct).ConfigureAwait(false);
         List<Rule>? suggestions = null;
-        if (kind == "hook" && rows.Any(r => r.Enabled == 1 && Read(r).SourceHash is not null))
+        if (rows.Any(r => r.Enabled == 1 && Read(r) is { SourceHash: not null } rule && rule.Kind == kind))
         {
-            suggestions = await SuggestionsAsync(project, ct).ConfigureAwait(false);
+            suggestions = await manifestReader.ReadValidAutomationRulesAsync(project, kind, ct).ConfigureAwait(false);
             if (!readOnly)
             {
-                await InvalidateChangedAsync(rows, suggestions, ct).ConfigureAwait(false);
+                await InvalidateChangedAsync(rows, kind, suggestions, ct).ConfigureAwait(false);
             }
         }
 
@@ -88,15 +97,14 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         var resolved = new List<ResolvedRule>();
         foreach (var (rule, row) in matchingKind.DistinctBy(v => v.Rule.Name, StringComparer.OrdinalIgnoreCase))
         {
-            var staleRepoHook = readOnly
-                && kind == "hook"
+            var staleRepoRule = readOnly
                 && row.Enabled == 1
                 && rule.SourceHash is not null
                 && suggestions is not null
                 && !suggestions.Contains(rule);
 
-            var enabled = !staleRepoHook && row.Enabled == 1;
-            var trusted = !staleRepoHook && row.TrustedHash == Digest(row.Definition);
+            var enabled = !staleRepoRule && row.Enabled == 1;
+            var trusted = !staleRepoRule && row.TrustedHash == Digest(row.Definition);
             var overridesGlobal = !rule.Global && globalNames.Contains(rule.Name);
             resolved.Add(new ResolvedRule(row.Id, rule, row.Version, enabled, trusted, overridesGlobal));
         }
@@ -129,8 +137,10 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     internal async Task<object> ViewAsync(string project, CancellationToken ct)
     {
         var rows = await RowsAsync(project, ct).ConfigureAwait(false);
-        var suggestions = await SuggestionsAsync(project, ct).ConfigureAwait(false);
-        await InvalidateChangedAsync(rows, suggestions, ct).ConfigureAwait(false);
+        var hookSuggestions = await manifestReader.ReadValidHookRulesAsync(project, ct).ConfigureAwait(false);
+        await InvalidateChangedAsync(rows, "hook", hookSuggestions, ct).ConfigureAwait(false);
+        await InvalidateKindIfNeededAsync(project, rows, "skill", ct).ConfigureAwait(false);
+        await InvalidateKindIfNeededAsync(project, rows, "mcp", ct).ConfigureAwait(false);
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var runs = await c.QueryAsync<HookRun>(new CommandDefinition("""
             SELECT name,event,status,output,at FROM hook_runs WHERE project=@project ORDER BY at DESC,rowid DESC LIMIT 30
@@ -138,7 +148,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return new
         {
             events = Events,
-            suggestions,
+            suggestions = hookSuggestions,
             rules = rows.Select(r => new
             {
                 r.Id,
@@ -152,11 +162,67 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         };
     }
 
-    internal async Task<string?> SaveAsync(string project, Rule rule, CancellationToken ct)
+    internal async Task<List<ResolvedRule>> ListProjectRulesForManifestAsync(string project, CancellationToken ct)
+    {
+        var rows = await RowsAsync(project, ct).ConfigureAwait(false);
+        await InvalidateKindIfNeededAsync(project, rows, "hook", ct).ConfigureAwait(false);
+        await InvalidateKindIfNeededAsync(project, rows, "skill", ct).ConfigureAwait(false);
+        await InvalidateKindIfNeededAsync(project, rows, "mcp", ct).ConfigureAwait(false);
+
+        var result = new List<ResolvedRule>();
+        foreach (var row in rows)
+        {
+            var rule = Read(row);
+            if (rule.Global)
+            {
+                continue;
+            }
+
+            var enabled = row.Enabled == 1;
+            var trusted = row.TrustedHash == Digest(row.Definition);
+            result.Add(new ResolvedRule(row.Id, rule, row.Version, enabled, trusted, false));
+        }
+
+        return result;
+    }
+
+    internal async Task<string?> TrustRepoRuleAsync(string project, Rule rule, CancellationToken ct)
+    {
+        var validationError = ValidateRuleShape(rule);
+        if (validationError is not null)
+        {
+            return validationError;
+        }
+
+        if (rule.Global || string.IsNullOrWhiteSpace(rule.SourceHash))
+        {
+            return "Repository manifest rules must be project-scoped with a valid source hash.";
+        }
+
+        var definition = JsonSerializer.Serialize(rule, EventEnvelope.Json);
+        var hash = Digest(definition);
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO automation_rules VALUES(@id,@owner,@Kind,@Name,@definition,1,@hash,1,@now)
+            ON CONFLICT(owner,kind,name) DO UPDATE SET definition=@definition,version=version+1,enabled=1,trusted_hash=@hash,updated_at=@now
+            """, new
+        {
+            id = Ulid.NewUlid(),
+            owner = project,
+            rule.Kind,
+            rule.Name,
+            definition,
+            hash,
+            now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+        }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+        return null;
+    }
+
+    private string? ValidateRuleShape(Rule rule)
     {
         if (rule.Kind is not ("skill" or "hook" or "mcp") || rule.Name is null || !RuleName().IsMatch(rule.Name) ||
             string.IsNullOrWhiteSpace(rule.Body) || rule.Body.Length > 16000 || redactor.Redact(rule.Body) != rule.Body ||
-            rule.Timeout is < 1 or > 300 || rule.Order is < 0 or > 999 || rule.Step is null || rule.Provider is null)
+            rule.Timeout is < 1 or > 300 || rule.Order is < 0 or > 999 || rule.Step is null || rule.Provider is null ||
+            (rule.Description is not null && (rule.Description.Length > RepositoryManifestReader.MaxDescriptionLength || redactor.Redact(rule.Description) != rule.Description)))
         {
             return "Enter a short identifier, text without credentials, order 0–999 and timeout 1–300 seconds.";
         }
@@ -173,9 +239,19 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             return "Enter a project-only HTTPS or loopback MCP endpoint and a read tool name.";
         }
 
-        if (rule.SourceHash is not null && !(await SuggestionsAsync(project, ct).ConfigureAwait(false)).Contains(rule))
+        return null;
+    }
+
+    internal async Task<string?> SaveAsync(string project, Rule rule, CancellationToken ct)
+    {
+        if (ValidateRuleShape(rule) is { } validationError)
         {
-            return "The repository hook has changed. Refresh and review the latest command.";
+            return validationError;
+        }
+
+        if (rule.SourceHash is not null && !(await manifestReader.ReadValidAutomationRulesAsync(project, rule.Kind, ct).ConfigureAwait(false)).Contains(rule))
+        {
+            return "The repository manifest has changed. Refresh and review the latest definition.";
         }
 
         var definition = JsonSerializer.Serialize(rule, EventEnvelope.Json);
@@ -195,7 +271,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     }
 
     // No mutable script path or shell chaining. Trust applies to the exact inline definition displayed in the UI.
-    private static bool AllowedCommand(string command)
+    internal static bool AllowedCommand(string command)
     {
         if (command.IndexOfAny(['\r', '\n', '&', '|', '<', '>', '^', '%', '!', '\0']) >= 0)
         {
@@ -222,7 +298,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         }
 
         if (action.Action == "trust" && Read(row) is { SourceHash: not null } rule &&
-            !(await SuggestionsAsync(project, ct).ConfigureAwait(false)).Contains(rule))
+            !(await manifestReader.ReadValidAutomationRulesAsync(project, rule.Kind, ct).ConfigureAwait(false)).Contains(rule))
         {
             return false;
         }
@@ -244,9 +320,10 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         string projectId,
         string stepName,
         string provider,
+        bool readOnly,
         CancellationToken ct)
     {
-        var skills = await ResolveRulesAsync(projectId, "skill", readOnly: true, ct).ConfigureAwait(false);
+        var skills = await ResolveRulesAsync(projectId, "skill", readOnly, ct).ConfigureAwait(false);
         var entries = new List<(ResolvedRule Rule, SkillCatalogEntry Entry)>();
         foreach (var item in skills)
         {
@@ -261,7 +338,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
     public async Task<IReadOnlyList<SkillCatalogEntry>> SkillCatalogAsync(string projectId, string stepName, string provider, CancellationToken ct = default)
     {
-        var resolved = await ResolveSkillsAsync(projectId, stepName, provider, ct).ConfigureAwait(false);
+        var resolved = await ResolveSkillsAsync(projectId, stepName, provider, readOnly: false, ct).ConfigureAwait(false);
         return [.. resolved.Select(r => r.Entry)];
     }
 
@@ -290,13 +367,30 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return null;
     }
 
-    private static bool MatchesScope(Rule rule, string? stepName, string? provider)
+    private static bool MatchesScope(Rule rule, string? stepName, string? provider) =>
+        MatchesScopeToken(rule.Step, stepName) && MatchesScopeToken(rule.Provider, provider);
+
+    private static bool MatchesScopeToken(string configured, string? candidate)
     {
-        var stepMatches = rule.Step == "*"
-            || (!string.IsNullOrEmpty(stepName) && string.Equals(rule.Step, stepName, StringComparison.OrdinalIgnoreCase));
-        var providerMatches = rule.Provider == "*"
-            || (!string.IsNullOrEmpty(provider) && string.Equals(rule.Provider, provider, StringComparison.OrdinalIgnoreCase));
-        return stepMatches && providerMatches;
+        if (configured == "*")
+        {
+            return true;
+        }
+
+        if (string.IsNullOrEmpty(candidate))
+        {
+            return false;
+        }
+
+        foreach (var part in configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part == "*" || string.Equals(part, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -546,7 +640,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return output.ToString();
     }
 
-    private static bool ValidEndpoint(string endpoint) => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) &&
+    internal static bool ValidEndpoint(string endpoint) => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) &&
         (uri.Scheme == "https" || uri.IsLoopback && uri.Scheme == "http") && uri.UserInfo.Length == 0 &&
         uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.Host.EndsWith("atlassian.com", StringComparison.OrdinalIgnoreCase);
 

@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KanbanShift.Modules.Automation;
 
 internal sealed record Rule(string Kind, string Name, string Body, string Event, string Step, string Provider,
-    int Order, int Timeout, bool Blocking, bool Global, bool RepoRoot, string? SourceHash = null);
+    int Order, int Timeout, bool Blocking, bool Global, bool RepoRoot, string? SourceHash = null, string? Description = null);
 internal sealed record RuleRow(string Id, string Definition, long Version, string? TrustedHash, long Enabled);
 internal sealed record RuleAction(string Action, long Version, string? Hash);
 internal sealed record HookRun(string Name, string Event, string Status, string Output, long At);
@@ -20,9 +20,12 @@ public sealed class AutomationModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)
     {
+        services.AddSingleton<RepositoryManifestReader>();
+        services.AddSingleton<IRepositoryManifestReader>(sp => sp.GetRequiredService<RepositoryManifestReader>());
         services.AddSingleton<AutomationStore>();
         services.AddSingleton<IAutomation>(sp => sp.GetRequiredService<AutomationStore>());
         services.AddSingleton<AgentConfigPreviewService>();
+        services.AddSingleton<RepositoryManifestService>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -83,5 +86,48 @@ public sealed class AutomationModule : IAppModule
             var result = await preview.PreviewAsync(projectId, stepMetadata, providerKind, ct).ConfigureAwait(false);
             return Results.Ok(result);
         });
+
+        api.MapGet("/projects/{projectId}/agent-config/suggestions", async (
+            string projectId,
+            RepositoryManifestService manifests,
+            CancellationToken ct) =>
+        {
+            var result = await manifests.GetSuggestionsAsync(projectId, ct).ConfigureAwait(false);
+            return result is null
+                ? Results.Json(new
+                {
+                    error = "Project not found.",
+                    code = "not_found",
+                }, statusCode: StatusCodes.Status404NotFound)
+                : Results.Ok(result);
+        });
+
+        api.MapPost("/projects/{projectId}/agent-config/suggestions/trust", async (
+            string projectId,
+            TrustSuggestionRequest body,
+            RepositoryManifestService manifests,
+            CancellationToken ct) =>
+        {
+            var outcome = await manifests.TrustSuggestionAsync(projectId, body, ct).ConfigureAwait(false);
+            return Results.Json(outcome.Body, statusCode: outcome.StatusCode);
+        });
+
+        api.MapPost("/projects/{projectId}/agent-config/export", async (
+            string projectId,
+            HttpRequest request,
+            RepositoryManifestService manifests,
+            CancellationToken ct) =>
+        {
+            ExportAgentConfigRequest? body = null;
+            if (request.HasJsonContentType())
+            {
+                body = await request.ReadFromJsonAsync<ExportAgentConfigRequest>(ct).ConfigureAwait(false);
+            }
+
+            var outcome = await manifests.ExportAsync(projectId, body ?? new ExportAgentConfigRequest(), ct).ConfigureAwait(false);
+            return Results.Json(outcome.Body, statusCode: outcome.StatusCode);
+        });
+
+        api.MapGet("/agent-config/schema", () => Results.Text(ManifestSchema.Json, "application/json; charset=utf-8"));
     }
 }
