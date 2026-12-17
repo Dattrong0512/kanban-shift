@@ -1,27 +1,46 @@
 # Contributing to KanbanShift
 
-Thanks for helping! KanbanShift is Apache-2.0 licensed.
+Any feature idea, bug fix, documentation improvement, or pull request is welcome. Open an issue or PR freely, and discuss larger architectural changes in an issue first. KanbanShift is Apache-2.0 licensed.
+
+Working with AI coding agents is welcome too — point your agent to [`AGENTS.md`](AGENTS.md) so it follows the project's architecture, style, and clean-room rules.
 
 ## Before you start
-- Read `SPEC.md` §0 and `docs/IMPLEMENTATION-PLAN.md`. Discuss larger changes in an issue first.
-- **Clean-room rule:** do not copy code, styles, assets, prompts or text from AGPL projects (in particular `kdlbs/kandev`). Contributions derived from them will be rejected.
+
+- Read [`docs/decisions.md`](docs/decisions.md) (locked architecture and safety decisions) and, for UI work, [`docs/ui-guidelines.md`](docs/ui-guidelines.md).
+- **Clean-room rule:** do not copy code, CSS, components, assets, prompt templates, or text from AGPL projects (in particular `kdlbs/kandev`). Contributions derived from them will be rejected.
 
 ## Setup (Windows x64)
-- .NET SDK 11.0.1xx (`global.json`), Node.js 22, Git for Windows.
+
+- .NET SDK 11.0.1xx (`global.json`), Node.js 22, and Git for Windows.
 - `pip install pre-commit; pre-commit install` — runs gitleaks secret scanning on each commit.
 
 ## Code style
-Readable over compact: Allman braces, one statement per line, braces on every `if` (see `AGENTS.md`). The build fails
-in CI on style violations; `dotnet format kanban-shift.slnx` fixes most of them.
+
+- **English only:** code, comments, UI strings, error messages, logs, tests, commit messages, and documentation must be in English (Vietnamese test fixtures live only in the dedicated diacritic-search allowlist).
+- **C#:** Allman braces, one statement per line, and braces on every `if`/`else`/`for`/`foreach`/`while` (see [`AGENTS.md`](AGENTS.md)). CI fails on style warnings; run `dotnet format kanban-shift.slnx` before committing.
+- **TypeScript / React:** one statement per line, braces on every `if`, small typed components following [`docs/ui-guidelines.md`](docs/ui-guidelines.md).
 
 ## Checks
+
 ```powershell
+dotnet format kanban-shift.slnx
 dotnet build kanban-shift.slnx
 dotnet test --solution kanban-shift.slnx
-cd web; npm ci; npm run lint; npm run test -- --run
+cd web; npm ci; npx tsc --noEmit -p .; npm run lint; npm run test -- --run; npm run build
 ```
 
-## Pull requests
-- Keep changes focused; add tests (unit/integration/architecture) with behaviour changes.
-- New dependencies: exact version pin, compatible license, entry in `THIRD_PARTY_NOTICES.md`.
-- Never commit secrets, databases, logs or build outputs.
+## Pull requests and `FEATURES.md`
+
+- Keep changes focused and include tests (unit, integration, architecture, or Vitest/Playwright) with behaviour changes.
+- **Required `FEATURES.md` update:** every PR that adds or changes user-visible behaviour must add an entry under `## Unreleased` in [`FEATURES.md`](FEATURES.md) — use `- [x]` when complete, or `- [ ]` with a short note when partial. When implementing an item from `## Planned`, move that line into `## Unreleased`. PRs with no user-visible change may note that in the PR checklist.
+- **Dependencies:** pin exact versions (`Directory.Packages.props`, `web/package-lock.json`), use an Apache-2.0-compatible license, and record the entry in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- **Secrets and artifacts:** never commit credentials, tokens, `.env` files, databases, logs, or generated binaries.
+
+## Release process
+
+When cutting a release `vX.Y.Z`:
+
+1. Rename `## Unreleased` in [`FEATURES.md`](FEATURES.md) to `## vX.Y.Z`.
+2. Add a summary row for `vX.Y.Z` at the top of the `## Releases` table.
+3. Add a fresh empty `## Unreleased` section above `## vX.Y.Z` for upcoming PRs.
+4. Follow [`docs/release/checklist.md`](docs/release/checklist.md) to verify and tag the release.
