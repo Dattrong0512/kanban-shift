@@ -252,4 +252,67 @@ describe('SettingsView', () => {
     expect(screen.getByRole('heading', { name: 'Automation' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
     expect(await screen.findByRole('button', { name: 'Save for review' })).toBeInTheDocument()
   })
+
+  it('reloads Atlassian connection in Settings -> Jira when Load fields reports reauth_required', async () => {
+    let connectionState = {
+      status: 'connected',
+      authKind: 'oauth',
+      accountEmail: 'dev@example.com',
+      cloudId: 'c1',
+      siteUrl: 'https://acme.atlassian.net',
+      sites: [{ cloudId: 'c1', name: 'acme', url: 'https://acme.atlassian.net' }],
+      authorizeUrl: null,
+      error: null as string | null,
+      lastTestedAt: null,
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/jira/connection')) {
+          return Promise.resolve(Response.json(connectionState))
+        }
+
+        if (url.includes('/projects/p1/jira')) {
+          return Promise.resolve(Response.json({ jiraProjectKey: 'PROJ', acSource: { kind: 'field', fieldId: null, fieldName: null } }))
+        }
+
+        if (url.includes('/jira/issues/PROJ-1/fields')) {
+          connectionState = {
+            ...connectionState,
+            status: 'reconnectRequired',
+            error: 'Your Atlassian sign-in expired. Reconnect Jira to continue.',
+          }
+          return Promise.resolve(Response.json({ error: connectionState.error, code: 'reauth_required' }, { status: 424 }))
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(
+      <SettingsView
+        connection="connected"
+        system={sampleSystem}
+        theme="light"
+        onThemeChange={vi.fn()}
+        projects={sampleProjects}
+        currentProject={sampleProjects[0]}
+        section="jira"
+        onSectionChange={vi.fn()}
+      />,
+    )
+
+    const sampleInput = await screen.findByLabelText('Sample issue')
+    fireEvent.change(sampleInput, { target: { value: 'PROJ-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Load fields' }))
+
+    const connectionRegion = screen.getByRole('region', { name: 'Atlassian connection' })
+    const alert = await within(connectionRegion).findByRole('alert')
+    expect(alert).toHaveTextContent('Reconnect required')
+    expect(alert).toHaveTextContent('Your Atlassian sign-in expired. Reconnect Jira to continue.')
+    expect(await screen.findByText('Connect Atlassian above to configure project Jira settings.')).toBeInTheDocument()
+  })
 })

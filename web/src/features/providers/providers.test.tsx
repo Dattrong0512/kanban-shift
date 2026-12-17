@@ -1,9 +1,35 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProvidersSettings } from './ProvidersSettings'
 import type { ProviderStatus } from '../../lib/providers'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+function createFakeRealtime() {
+  const listeners = new Set<(events: EventEnvelope[]) => void>()
+  const realtime = {
+    subscribe(listener: (events: EventEnvelope[]) => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    subscribeProject() {
+      return () => undefined
+    },
+  } as unknown as Realtime
+
+  const emit = (...events: EventEnvelope[]) => {
+    act(() => {
+      for (const listener of listeners) {
+        listener(events)
+      }
+    })
+  }
+
+  return { realtime, emit }
+}
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -404,5 +430,141 @@ describe('ProvidersSettings', () => {
       }),
     )
     await waitFor(() => expect(geminiSelect).toHaveValue('autoEdits'))
+  })
+
+  it('hides profiles and per-project approval controls in compact mode even when projectId is passed', async () => {
+    const requestedUrls: string[] = []
+    const geminiReady = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      version: '0.74.0',
+      verifiedVersion: '0.74.0',
+      versionVerified: true,
+      installed: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask', 'write'],
+      blockedReason: null,
+      writeBlockedReason: null,
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: true,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+      supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        requestedUrls.push(url)
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude, codex]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiReady]))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    render(<ProvidersSettings compact projectId="proj-1" projectName="DemoRepo" />)
+
+    const claudeCard = await screen.findByRole('region', { name: 'Claude Code' })
+    expect(screen.queryByRole('heading', { name: 'Settings' })).not.toBeInTheDocument()
+
+    // Detection, sign-in state, login command, and executable override remain visible.
+    expect(within(claudeCard).getByText(claude.executablePath!)).toBeInTheDocument()
+    expect(within(claudeCard).getByText('Signed out')).toBeInTheDocument()
+    expect(within(claudeCard).getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(within(claudeCard).getByText('claude auth login')).toBeInTheDocument()
+    expect(within(claudeCard).getByRole('form', { name: 'Claude Code executable' })).toBeInTheDocument()
+
+    const codexCard = screen.getByRole('region', { name: 'Codex' })
+    expect(within(codexCard).getByText('npm install -g @openai/codex')).toBeInTheDocument()
+    expect(within(codexCard).getByRole('form', { name: 'Codex executable' })).toBeInTheDocument()
+
+    // Gemini CLI card renders cleanly with status, Check button, and executable override.
+    const geminiCard = await screen.findByRole('article', { name: 'Gemini CLI' })
+    expect(within(geminiCard).getByText('Ready: Ask, Write & workflow (ACP)')).toBeInTheDocument()
+    expect(within(geminiCard).getByRole('form', { name: 'Gemini CLI executable' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Check additional CLIs' })).toBeInTheDocument()
+
+    // Profiles and per-project approval controls are hidden and approval modes are never fetched.
+    expect(screen.queryByRole('heading', { name: 'Profiles' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add profile' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /Default approval level/ })).not.toBeInTheDocument()
+    expect(requestedUrls.some((u) => u.includes('/approval-modes'))).toBe(false)
+  })
+
+  it('notifies onProvidersChange on initial load, refresh, save path, and realtime ProviderChanged', async () => {
+    const { realtime, emit } = createFakeRealtime()
+    const onProvidersChange = vi.fn()
+    const claudeLoggedIn: ProviderStatus = {
+      ...claude,
+      auth: { ...claude.auth, state: 'loggedIn', account: 'dev@example.com', plan: 'pro' },
+    }
+    const claudeCustomPath: ProviderStatus = {
+      ...claudeLoggedIn,
+      executablePath: 'D:\\tools\\claude.exe',
+      pathOverridden: true,
+    }
+    const codexInstalled: ProviderStatus = {
+      ...codex,
+      installed: true,
+      executablePath: 'C:\\tools\\codex.exe',
+      version: '0.175.0',
+      versionVerified: true,
+      auth: { ...codex.auth, state: 'loggedIn', account: 'dev@example.com' },
+    }
+
+    let currentList: ProviderStatus[] = [claude, codex]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json(currentList))
+        }
+
+        if (url === '/api/providers/claudeCode/refresh' && init?.method === 'POST') {
+          currentList = [claudeLoggedIn, codex]
+          return Promise.resolve(json(claudeLoggedIn))
+        }
+
+        if (url === '/api/providers/claudeCode/path' && init?.method === 'PUT') {
+          currentList = [claudeCustomPath, codex]
+          return Promise.resolve(json(claudeCustomPath))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    render(<ProvidersSettings compact realtime={realtime} onProvidersChange={onProvidersChange} />)
+
+    const claudeCard = await screen.findByRole('region', { name: 'Claude Code' })
+    await waitFor(() => expect(onProvidersChange).toHaveBeenLastCalledWith([claude, codex]))
+
+    fireEvent.click(within(claudeCard).getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(onProvidersChange).toHaveBeenLastCalledWith([claudeLoggedIn, codex]))
+
+    const pathForm = within(claudeCard).getByRole('form', { name: 'Claude Code executable' })
+    fireEvent.change(within(pathForm).getByRole('textbox'), { target: { value: 'D:\\tools\\claude.exe' } })
+    fireEvent.click(within(pathForm).getByRole('button', { name: 'Save path' }))
+    await waitFor(() => expect(onProvidersChange).toHaveBeenLastCalledWith([claudeCustomPath, codex]))
+
+    currentList = [claudeCustomPath, codexInstalled]
+    emit({ id: 'evt-1', type: 'ProviderChanged', at: 2, payload: { kind: 'codex' } })
+    await waitFor(() => expect(onProvidersChange).toHaveBeenLastCalledWith([claudeCustomPath, codexInstalled]))
   })
 })
