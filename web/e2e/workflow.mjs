@@ -17,6 +17,7 @@ try {
   const tab = (name) => page.getByRole('tab', { name })
   await page.goto(origin)
   await button('Jira').click()
+  await button('Advanced: search with JQL').click()
   await page.getByLabel('JQL', { exact: true }).fill('key = PROJ-2')
   await button('Search').click()
   await page.getByRole('checkbox', { name: 'Select PROJ-2' }).check()

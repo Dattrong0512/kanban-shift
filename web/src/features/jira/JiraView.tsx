@@ -15,6 +15,7 @@ import {
   Unplug,
   XCircle,
 } from 'lucide-react'
+import { Disclosure } from '../../components'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
 import {
   cancelJiraConnect,
@@ -39,6 +40,8 @@ import {
 } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
+import { BoardSourceCard } from './BoardSourceCard'
+import { ImportSummary } from './ImportSummary'
 
 const JIRA_EVENTS = ['JiraConnectionChanged'] as const
 
@@ -74,10 +77,11 @@ interface Props {
   realtime: Realtime | null
   importedKeys: ReadonlySet<string>
   onOpenTicket?: (ticketId: string) => void
+  focusBoardSourceToken?: number
 }
 
-/** Jira page: connection, per-project settings, JQL search and import (M3). */
-export function JiraView({ project, realtime, importedKeys, onOpenTicket }: Props) {
+/** Jira page: connection, board source preview/import, advanced JQL search, and per-project settings. */
+export function JiraView({ project, realtime, importedKeys, onOpenTicket, focusBoardSourceToken = 0 }: Props) {
   const { connection, setConnection, error, reload } = useJiraConnection(realtime)
   const [settings, setSettings] = useState<ProjectJiraSettings | null>(null)
   const projectId = project?.id ?? null
@@ -114,18 +118,32 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket }: Prop
           </p>
         )}
         <ConnectionCard connection={connection} onChange={setConnection} />
-        {project && settings && connection?.status === 'connected' && (
-          <SettingsCard key={project.id} projectId={project.id} settings={settings} onSaved={setSettings} onReauthRequired={reload} />
-        )}
-        {project && settings && connected && (
-          <SearchCard
-            key={`${project.id}:${settings.jiraProjectKey ?? ''}`}
+        {project && connection?.status === 'connected' && (
+          <BoardSourceCard
+            key={`board-source:${project.id}`}
             projectId={project.id}
-            projectKey={settings.jiraProjectKey}
+            siteUrl={connection.siteUrl}
+            defaultProjectKey={settings?.jiraProjectKey ?? null}
             importedKeys={importedKeys}
             onOpenTicket={onOpenTicket}
             onReauthRequired={reload}
+            focusToken={focusBoardSourceToken}
           />
+        )}
+        {project && settings && connected && (
+          <Disclosure title="Advanced: search with JQL">
+            <SearchCard
+              key={`search:${project.id}:${settings.jiraProjectKey ?? ''}`}
+              projectId={project.id}
+              projectKey={settings.jiraProjectKey}
+              importedKeys={importedKeys}
+              onOpenTicket={onOpenTicket}
+              onReauthRequired={reload}
+            />
+          </Disclosure>
+        )}
+        {project && settings && connection?.status === 'connected' && (
+          <SettingsCard key={`settings:${project.id}`} projectId={project.id} settings={settings} onSaved={setSettings} onReauthRequired={reload} />
         )}
         {!project && <p className="text-muted-foreground">Add a project first: imported tickets belong to a project board.</p>}
       </div>
@@ -581,7 +599,7 @@ function SearchCard({
   }
 
   return (
-    <Card title="Find and import issues" icon={Search}>
+    <section aria-label="Find and import issues" className="flex flex-col gap-3">
       <form
         className="flex gap-2"
         aria-label="JQL search"
@@ -653,38 +671,6 @@ function SearchCard({
           </div>
         </>
       )}
-    </Card>
-  )
-}
-
-const OUTCOME_TEXT: Record<ImportResult['outcome'], string> = {
-  imported: 'Imported',
-  updated: 'New version',
-  unchanged: 'Up to date',
-  failed: 'Failed',
-}
-
-function ImportSummary({ results, onOpenTicket }: { results: ImportResult[]; onOpenTicket?: (ticketId: string) => void }) {
-  return (
-    <ul aria-label="Import results" className="flex flex-col gap-1 rounded-card border border-border p-2">
-      {results.map((r) => {
-        const ok = r.outcome !== 'failed'
-        const Icon = ok ? CheckCircle2 : XCircle
-        return (
-          <li key={r.issueKey} className="flex items-center gap-2 text-[13px]">
-            <Icon aria-hidden="true" className={`size-4 shrink-0 ${ok ? 'text-success' : 'text-danger'}`} />
-            <span className="font-mono text-[12px]">{r.issueKey}</span>
-            <span>{OUTCOME_TEXT[r.outcome]}</span>
-            {r.version !== null && <span className="text-muted-foreground">v{r.version}</span>}
-            {r.error && <span className="text-muted-foreground">— {r.error}</span>}
-            {r.ticketId && onOpenTicket && (
-              <button type="button" className="ml-auto text-link underline" onClick={() => onOpenTicket(r.ticketId!)}>
-                Open
-              </button>
-            )}
-          </li>
-        )
-      })}
-    </ul>
+    </section>
   )
 }

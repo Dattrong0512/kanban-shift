@@ -168,7 +168,7 @@ describe('JiraView', () => {
     expect(calls).toContain('POST /api/jira/connection/oauth')
   })
 
-  it('searches with the project JQL and imports selected issues', async () => {
+  it('collapses JQL search by default, expands it to search with project JQL, and imports selected issues', async () => {
     const bodies: Record<string, unknown> = {}
     vi.stubGlobal(
       'fetch',
@@ -183,6 +183,14 @@ describe('JiraView', () => {
 
         if (url === '/api/projects/p1/jira') {
           return Promise.resolve(json({ jiraProjectKey: 'PROJ', acSource: { kind: 'heading', headings: ['AC'] } }))
+        }
+
+        if (url === '/api/projects/p1/jira/projects') {
+          return Promise.resolve(json([{ key: 'PROJ', name: 'Core Project' }]))
+        }
+
+        if (url === '/api/projects/p1/jira/board-source') {
+          return Promise.resolve(json(null))
         }
 
         if (url === '/api/jira/search') {
@@ -202,6 +210,13 @@ describe('JiraView', () => {
       }),
     )
     render(<JiraView project={project} realtime={null} importedKeys={new Set(['PROJ-1'])} />)
+    const disclosure = await screen.findByRole('button', { name: 'Advanced: search with JQL' })
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('JQL')).not.toBeInTheDocument()
+
+    fireEvent.click(disclosure)
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+
     const jql = await screen.findByLabelText('JQL')
     expect(jql).toHaveValue('project = PROJ AND statusCategory != Done ORDER BY updated DESC')
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
@@ -275,6 +290,14 @@ describe('JiraView', () => {
           return Promise.resolve(json({ jiraProjectKey: 'PROJ', acSource: { kind: 'heading', headings: ['AC'] } }))
         }
 
+        if (url === '/api/projects/p1/jira/projects') {
+          return Promise.resolve(json([{ key: 'PROJ', name: 'Core Project' }]))
+        }
+
+        if (url === '/api/projects/p1/jira/board-source') {
+          return Promise.resolve(json(null))
+        }
+
         if (url === '/api/jira/search') {
           currentConnection = reconnectToken
           return Promise.resolve(json({ error: reconnectToken.error, code: 'reauth_required' }, 424))
@@ -285,6 +308,7 @@ describe('JiraView', () => {
     )
 
     render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Advanced: search with JQL' }))
     await screen.findByLabelText('JQL')
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
 
@@ -296,6 +320,38 @@ describe('JiraView', () => {
     fireEvent.click(screen.getByRole('button', { name: /Reconnect with API token/ }))
     expect(screen.getByLabelText('Atlassian email')).toHaveValue('dev@example.com')
     expect(screen.getByLabelText('Site (optional)')).toHaveValue('https://acme.atlassian.net')
+  })
+
+  it('moves focus to the Board source heading when focusBoardSourceToken increments', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/jira/connection') {
+          return Promise.resolve(json(connected))
+        }
+
+        if (url === '/api/projects/p1/jira') {
+          return Promise.resolve(json({ jiraProjectKey: 'ABC', acSource: { kind: 'heading', headings: ['AC'] } }))
+        }
+
+        if (url === '/api/projects/p1/jira/projects') {
+          return Promise.resolve(json([{ key: 'ABC', name: 'Core Platform' }]))
+        }
+
+        if (url === '/api/projects/p1/jira/board-source') {
+          return Promise.resolve(json(null))
+        }
+
+        return Promise.resolve(json(null))
+      }),
+    )
+
+    const { rerender } = render(<JiraView project={project} realtime={null} importedKeys={new Set()} focusBoardSourceToken={0} />)
+    const heading = await screen.findByRole('heading', { name: 'Board source' })
+    expect(document.activeElement).not.toBe(heading)
+
+    rerender(<JiraView project={project} realtime={null} importedKeys={new Set()} focusBoardSourceToken={1} />)
+    await waitFor(() => expect(document.activeElement).toBe(heading))
   })
 })
 

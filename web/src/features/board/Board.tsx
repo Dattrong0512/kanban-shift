@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { BookOpen, Bug, CheckSquare, MoreHorizontal, Ticket, Zap } from 'lucide-react'
+import { BookOpen, Bug, CheckSquare, Download, MoreHorizontal, Ticket, Zap } from 'lucide-react'
+import { Button } from '../../components/Button'
 import { Chip } from '../../components/Chip'
 import type { TicketCard } from '../../lib/jira'
 import { COLUMNS, columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../../lib/workflow'
@@ -27,6 +28,10 @@ interface Props {
   onOpenChat?: (ticketId: string) => void
   /** Drag-and-drop or "Move to…": the server decides; Backlog cards open the start form instead. */
   onMove?: (ticketId: string, target: Column) => void
+  /** When true and Backlog is empty, show a quick action to load tickets from Jira. */
+  jiraConnected?: boolean
+  /** Invoked when the user clicks the empty-Backlog Jira CTA. */
+  onLoadFromJira?: () => void
 }
 
 function TypeGlyph({ type }: { type: string | null }) {
@@ -67,7 +72,16 @@ function ProviderGlyph({ meta }: { meta: ProviderMeta }) {
 }
 
 /** Kanban board (UI guidelines): drag cards between columns, or use "Move to…" / J, K, Enter from the keyboard. */
-export const Board = memo(function Board({ tickets = [], workflows, selectedId = null, onSelect, onOpenChat, onMove }: Props) {
+export const Board = memo(function Board({
+  tickets = [],
+  workflows,
+  selectedId = null,
+  onSelect,
+  onOpenChat,
+  onMove,
+  jiraConnected = false,
+  onLoadFromJira,
+}: Props) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const boardRef = useRef<HTMLDivElement>(null)
   const columnOf = (t: TicketCard): Column => (workflows?.get(t.id)?.column ?? t.column) as Column
@@ -116,7 +130,13 @@ export const Board = memo(function Board({ tickets = [], workflows, selectedId =
           J and K move between cards, Enter opens the ticket chat, and each card has a Move to menu.
         </p>
         {COLUMNS.map(({ id, label }) => (
-          <BoardColumn key={id} id={id} label={label}>
+          <BoardColumn
+            key={id}
+            id={id}
+            label={label}
+            jiraConnected={jiraConnected}
+            onLoadFromJira={onLoadFromJira}
+          >
             {ordered
               .filter((t) => columnOf(t) === id)
               .map((t) => (
@@ -138,9 +158,23 @@ export const Board = memo(function Board({ tickets = [], workflows, selectedId =
   )
 })
 
-function BoardColumn({ id, label, children }: { id: Column; label: string; children: React.ReactNode[] }) {
+function BoardColumn({
+  id,
+  label,
+  jiraConnected,
+  onLoadFromJira,
+  children,
+}: {
+  id: Column
+  label: string
+  jiraConnected: boolean
+  onLoadFromJira?: () => void
+  children: React.ReactNode[]
+}) {
   const { setNodeRef, isOver } = useDroppable({ id })
   const countLabel = `${children.length} ${children.length === 1 ? 'ticket' : 'tickets'}`
+  const showLoadFromJira = id === 'backlog' && jiraConnected && !!onLoadFromJira
+
   return (
     <section
       ref={setNodeRef}
@@ -158,7 +192,17 @@ function BoardColumn({ id, label, children }: { id: Column; label: string; child
         </span>
       </header>
       {children.length === 0 ? (
-        <p className="px-3 py-3 text-[13px] text-muted-foreground">No tickets</p>
+        showLoadFromJira ? (
+          <div className="flex flex-col items-start gap-2.5 px-3 py-3">
+            <p className="text-[13px] text-muted-foreground">No tickets</p>
+            <Button variant="secondary" onClick={onLoadFromJira} className="px-3 text-[13px]">
+              <Download aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Load tickets from a Jira board</span>
+            </Button>
+          </div>
+        ) : (
+          <p className="px-3 py-3 text-[13px] text-muted-foreground">No tickets</p>
+        )
       ) : (
         <ul className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-2.5 pb-2.5 pt-1">{children}</ul>
       )}
