@@ -6,11 +6,13 @@ using KanbanShift.Modules.Sessions.Contracts;
 namespace KanbanShift.Modules.Sessions;
 
 /// <summary>Store for the user's D15 rules (<c>permission_rules</c>, owned by Sessions).</summary>
-internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time)
+internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time) : IPermissionPolicyQuery
 {
     public const int MaxPatternLength = 500;
 
     private const string Columns = "id, project_id, ticket_id, kind, pattern, decision, source, created_at";
+
+    public BuiltInPermissionTiersDto BuiltInTiers => PermissionPolicy.BuiltInSummary;
 
     /// <summary>Rules that apply to a session: the project's, plus the ticket's own.</summary>
     public async Task<IReadOnlyList<PermissionRuleDto>> ForSessionAsync(string projectId, string? ticketId, CancellationToken ct = default)
@@ -31,6 +33,19 @@ internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time)
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var rows = await c.QueryAsync<Row>(new CommandDefinition(
             $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId ORDER BY ticket_id IS NOT NULL, created_at",
+            new
+            {
+                projectId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return rows.Select(r => r.ToDto()).ToList();
+    }
+
+    /// <summary>Returns project-scoped custom rules only (<c>ticket_id IS NULL</c>), excluding ticket-specific rules.</summary>
+    public async Task<IReadOnlyList<PermissionRuleDto>> ListProjectRulesAsync(string projectId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var rows = await c.QueryAsync<Row>(new CommandDefinition(
+            $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId AND ticket_id IS NULL ORDER BY created_at",
             new
             {
                 projectId,

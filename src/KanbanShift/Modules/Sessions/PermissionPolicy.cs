@@ -76,27 +76,23 @@ internal static partial class PermissionPolicy
         "gradlew test", "gradlew build",
     ];
 
-    /// <summary>The built-in tiers in words, for the settings screen.</summary>
-    public static readonly object BuiltInSummary = new
-    {
-        alwaysDenied = new[]
-        {
+    /// <summary>The built-in tiers in words, for the settings screen and agent-config preview.</summary>
+    public static readonly BuiltInPermissionTiersDto BuiltInSummary = new(
+        [
             "git push, git commit, git merge, git rebase, git cherry-pick, git reset --hard, git clean",
             "switching branches (git checkout <branch>, git switch), deleting or renaming branches, removing worktrees",
             "rewriting refs or history (git update-ref, filter-branch)",
             "credential folders and stores (.ssh, .aws, .azure, .git-credentials, .npmrc, Credential Manager)",
             "downloading and running a script (curl … | sh, iwr … | iex)",
             "writing outside the ticket workspace or into .git",
-        },
-        alwaysAllowed = new[]
-        {
+        ],
+        [
             "reading files inside the ticket workspace (edits depend on the project's approval level)",
             "read-only commands (ls, cat, rg, git status/diff/log/show, Get-ChildItem …)",
             "approved verification commands of this project",
             "default build and test commands (dotnet build/test, npm test, npm run build/lint, cargo, go, pytest, mvn, gradle)",
             "KanbanShift's read-only MCP tools",
-        },
-    };
+        ]);
 
     public static PolicyDecision Evaluate(string? toolName, JsonNode? input, PolicyContext context)
     {
