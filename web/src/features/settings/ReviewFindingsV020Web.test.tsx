@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '../../app/AppShell'
+import { Field } from '../../components'
 import type { WorkingTreeStatus } from '../../lib/git'
 import type { JiraConnection } from '../../lib/jira'
 import type { ProviderStatus } from '../../lib/providers'
@@ -16,6 +17,13 @@ import { PermissionSettings } from '../workflow/PermissionSettings'
 import { GlobalAgentSettings } from './GlobalAgentSettings'
 import { ProjectSettings } from './ProjectSettings'
 import { SettingsView } from './SettingsView'
+import {
+  mcpToolFromJson,
+  sameAutomationRule,
+  serializeMcpTool,
+  validateHooksJson,
+  validateMcpToolsList,
+} from './agent/automationApi'
 
 const sampleProject: Project = {
   id: 'p1',
@@ -380,7 +388,40 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
                   validationError: null,
                 },
               ],
-              hooks: [],
+              hooks: [
+                {
+                  id: 'hk-ui',
+                  name: 'ui-root-hook',
+                  version: 1,
+                  scope: 'project',
+                  event: 'BeforeStepStart',
+                  step: 'plan',
+                  order: 10,
+                  timeout: 60,
+                  blocking: false,
+                  repoRoot: true,
+                  enabled: true,
+                  trusted: true,
+                  active: true,
+                  overridesGlobal: false,
+                },
+                {
+                  id: 'hk-repo',
+                  name: 'repo-manifest-hook',
+                  version: 1,
+                  scope: 'project',
+                  event: 'BeforeStepStart',
+                  step: 'plan',
+                  order: 20,
+                  timeout: 60,
+                  blocking: false,
+                  repoRoot: false,
+                  enabled: true,
+                  trusted: true,
+                  active: true,
+                  overridesGlobal: false,
+                },
+              ],
               mcp: [],
               verification: [],
               permissions: [],
@@ -617,6 +658,48 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
                     repoRoot: false,
                   },
                 },
+                {
+                  id: 'hk-ui',
+                  version: 1,
+                  hash: 'h-hk-ui',
+                  enabled: true,
+                  trusted: true,
+                  rule: {
+                    sourceHash: null,
+                    kind: 'hook',
+                    name: 'ui-root-hook',
+                    body: 'git status --short',
+                    event: 'BeforeStepStart',
+                    step: 'plan',
+                    provider: '*',
+                    order: 10,
+                    timeout: 60,
+                    blocking: false,
+                    global: false,
+                    repoRoot: true,
+                  },
+                },
+                {
+                  id: 'hk-repo',
+                  version: 1,
+                  hash: 'h-hk-repo',
+                  enabled: true,
+                  trusted: true,
+                  rule: {
+                    sourceHash: 'sha256-hook-repo',
+                    kind: 'hook',
+                    name: 'repo-manifest-hook',
+                    body: 'dotnet test',
+                    event: 'BeforeStepStart',
+                    step: 'plan',
+                    provider: '*',
+                    order: 20,
+                    timeout: 60,
+                    blocking: false,
+                    global: false,
+                    repoRoot: false,
+                  },
+                },
               ],
               runs: [],
             }),
@@ -646,7 +729,40 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
                 omittedCount: 0,
                 totalMatchingCount: 1,
               },
-              hooks: [],
+              hooks: [
+                {
+                  id: 'hk-ui',
+                  name: 'ui-root-hook',
+                  version: 1,
+                  scope: 'project',
+                  event: 'BeforeStepStart',
+                  step: 'plan',
+                  order: 10,
+                  timeout: 60,
+                  blocking: false,
+                  repoRoot: true,
+                  enabled: true,
+                  trusted: true,
+                  active: true,
+                  overridesGlobal: false,
+                },
+                {
+                  id: 'hk-repo',
+                  name: 'repo-manifest-hook',
+                  version: 1,
+                  scope: 'project',
+                  event: 'BeforeStepStart',
+                  step: 'plan',
+                  order: 20,
+                  timeout: 60,
+                  blocking: false,
+                  repoRoot: false,
+                  enabled: true,
+                  trusted: true,
+                  active: true,
+                  overridesGlobal: false,
+                },
+              ],
               permissions: {
                 projectDefaultApprovalMode: 'ask',
                 effectiveApprovalMode: 'readOnly',
@@ -684,6 +800,16 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     const skillSection = await screen.findByRole('region', { name: 'Skill catalog' })
     expect(within(skillSection).getByText('Repository')).toBeInTheDocument()
     expect(within(skillSection).queryByText('Project')).not.toBeInTheDocument()
+
+    // A UI-created project hook with repoRoot=true (working dir flag) renders "Project", while sourceHash !== null renders "Repository".
+    const hooksSection = screen.getByRole('region', { name: 'Hooks' })
+    const hookItems = within(hooksSection).getAllByRole('listitem')
+    const uiHookItem = hookItems.find((el) => el.textContent?.includes('ui-root-hook'))!
+    const repoHookItem = hookItems.find((el) => el.textContent?.includes('repo-manifest-hook'))!
+    expect(within(uiHookItem).getByText('Project')).toBeInTheDocument()
+    expect(within(uiHookItem).queryByText('Repository')).not.toBeInTheDocument()
+    expect(within(repoHookItem).getByText('Repository')).toBeInTheDocument()
+    expect(within(repoHookItem).queryByText('Project')).not.toBeInTheDocument()
 
     const mcpSection = screen.getByRole('region', { name: 'MCP tools' })
     expect(mcpSection).toHaveTextContent('3 read-only tools')
@@ -785,6 +911,161 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     const deliveryCode = within(deliverySection).getByText('git remote add origin <url>')
     expect(deliveryCode.tagName).toBe('CODE')
     expect(deliverySection.textContent).not.toContain('`')
+  })
+
+  it('B9b: renders backtick commands as <code> in Field, Onboarding, ProvidersSettings, and PermissionSettings and validates Hooks/MCP JSON cleanly', async () => {
+    expect(validateHooksJson({ hooks: [{ name: 'preflight', body: 'git status --short' }] })).toBeNull()
+    expect(
+      validateMcpToolsList(
+        [{ name: 'getOrders', description: 'x'.repeat(201), body: 'https://example.invalid/mcp' }],
+        'mcpTools',
+      ),
+    ).toBe('mcpTools[0].description must be a string up to 200 characters.')
+
+    const toolRule = mcpToolFromJson({
+      name: 'getOrders',
+      description: 'Read order summaries.',
+      body: 'https://example.invalid/mcp',
+    })
+    expect(serializeMcpTool(toolRule)).toEqual({
+      name: 'getOrders',
+      description: 'Read order summaries.',
+      body: 'https://example.invalid/mcp',
+    })
+    expect(sameAutomationRule(toolRule, { ...toolRule, description: 'Changed summary.' })).toBe(false)
+    expect(sameAutomationRule(toolRule, { ...toolRule })).toBe(true)
+
+    const { unmount: unmountField } = render(
+      <Field label="Repository folder" error="This folder is not inside a Git repository. Run `git init` first or pick the repository folder.">
+        <input />
+      </Field>,
+    )
+    expect(screen.getByText('git init').tagName).toBe('CODE')
+    expect(screen.getByRole('alert').textContent).not.toContain('`')
+    unmountField()
+
+    const onboardingState: OnboardingState = {
+      healthy: true,
+      projectCount: 0,
+      checks: [{ id: 'git', label: 'Git', state: 'ok', summary: 'Detected', detail: '2.50.1' }],
+      pendingProject: null,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url.includes('/api/onboarding')) {
+          return Promise.resolve(Response.json(onboardingState))
+        }
+
+        if (method === 'POST' && url.endsWith('/api/projects')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                code: 'not_git',
+                error: 'This folder is not inside a Git repository. Run `git init` first or pick the repository folder.',
+              }),
+              { status: 400, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    const { unmount: unmountOnboarding } = render(<Onboarding projects={[]} onProjectAdded={vi.fn()} onLaunch={vi.fn()} />)
+    const folderInput = await screen.findByLabelText(/Repository folder/i)
+    fireEvent.change(folderInput, { target: { value: 'C:\\src\\not-a-repo' } })
+    fireEvent.click(screen.getByRole('button', { name: /Add project/i }))
+    const onboardingAlert = await screen.findByRole('alert')
+    expect(within(onboardingAlert).getByText('git init').tagName).toBe('CODE')
+    expect(onboardingAlert.textContent).not.toContain('`')
+    unmountOnboarding()
+
+    const codexSignedOut: ProviderStatus = {
+      ...uncheckedProvider,
+      kind: 'codex',
+      displayName: 'Codex',
+      installed: true,
+      version: '0.45.0',
+      executablePath: 'C:\\tools\\codex.exe',
+      auth: { state: 'loggedOut', method: null, plan: null, account: null, detail: 'Sign in required.', checkedAt: 1_700_000_000_000 },
+      detectedAt: 1_700_000_000_000,
+      installHint: 'npm install -g @openai/codex',
+      loginCommand: 'codex login',
+      profiles: [],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (method === 'POST' && url.includes('/login')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                code: 'unsupported',
+                error: "Codex uses its own login. Sign in with an API key via `codex login --with-api-key` in KanbanShift's Codex home.",
+              }),
+              { status: 400, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        }
+
+        if (url.includes('/api/providers/additional')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (url.includes('/api/providers')) {
+          return Promise.resolve(Response.json([codexSignedOut]))
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    const { unmount: unmountProviders } = render(<ProvidersSettings embedded />)
+    const signInBtn = await screen.findByRole('button', { name: 'Sign in' })
+    fireEvent.click(signInBtn)
+    const providerAlert = await screen.findByRole('alert')
+    expect(within(providerAlert).getByText('codex login --with-api-key').tagName).toBe('CODE')
+    expect(providerAlert.textContent).not.toContain('`')
+    unmountProviders()
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (method === 'POST' && url.includes('/permission-rules')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                code: 'forbidden_rule',
+                error: 'Cannot allow `git push` because built-in D15 policy always denies it.',
+              }),
+              { status: 400, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        }
+
+        return Promise.resolve(Response.json({ builtIn: { alwaysDenied: ['git push'], alwaysAllowed: [] }, rules: [] }))
+      }),
+    )
+
+    render(<PermissionSettings projectId="p1" />)
+    fireEvent.click(screen.getByText('Agent permissions'))
+    const permForm = await screen.findByRole('form', { name: 'Add permission rule' })
+    fireEvent.change(within(permForm).getByLabelText('Pattern'), { target: { value: 'git push *' } })
+    fireEvent.click(within(permForm).getByRole('button', { name: /Add rule/i }))
+    const permAlert = await within(permForm).findByRole('alert')
+    expect(within(permAlert).getByText('git push').tagName).toBe('CODE')
+    expect(permAlert.textContent).not.toContain('`')
   })
 
   it('B10: shows Connect Jira CTA and hint in an empty Backlog when Jira is disconnected and opens Settings -> Jira', async () => {

@@ -1,4 +1,5 @@
 import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from 'react'
+import { InlineCodeText } from './InlineCodeText'
 
 export interface FieldControlProps {
   id: string
@@ -92,7 +93,7 @@ export function Field({ id, label, hint, error, required = false, className, chi
       )}
       {error && (
         <p id={errorId} role="alert" className="text-[13px] text-danger">
-          {error}
+          <InlineCodeText text={error} />
         </p>
       )}
     </div>

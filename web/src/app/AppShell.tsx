@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/Button'
 import { CommandPalette, type Command } from '../components/CommandPalette'
+import { InlineCodeText } from '../components/InlineCodeText'
 import { ResizeHandle } from '../components/ResizeHandle'
 import { Tabs, type TabItem } from '../components/Tabs'
 import { announcement } from '../features/board/announce'
@@ -464,7 +465,9 @@ export function AppShell({
                 <div className="flex h-full min-h-0 flex-col">
                   {boardError && (
                     <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
-                      {boardError}
+                      <span>
+                        <InlineCodeText text={boardError} />
+                      </span>
                       <button type="button" onClick={() => setBoardError(null)} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
                         Dismiss
                       </button>
