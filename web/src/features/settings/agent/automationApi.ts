@@ -122,6 +122,7 @@ export interface HooksJson {
 
 export interface McpToolJsonItem {
   name: string
+  description?: string
   body: string
 }
 
@@ -472,8 +473,12 @@ export function serializeHook(rule: AutomationRule): HookJsonItem {
 }
 
 export function serializeMcpTool(rule: AutomationRule): McpToolJsonItem {
+  const hasValidDescription =
+    typeof rule.description === 'string' && rule.description.trim().length > 0 && rule.description.trim().length <= 200
+
   return {
     name: rule.name,
+    ...(hasValidDescription ? { description: rule.description!.trim() } : {}),
     body: rule.body,
   }
 }
@@ -517,6 +522,7 @@ export function mcpToolFromJson(item: McpToolJsonItem): AutomationRule {
   return {
     ...createInitialRule('mcp'),
     name: item.name.trim(),
+    ...(typeof item.description === 'string' && item.description.trim().length > 0 ? { description: item.description.trim() } : {}),
     body: item.body,
     global: false,
   }
@@ -528,6 +534,10 @@ export function sameAutomationRule(existing: AutomationRule, next: AutomationRul
   }
 
   if (next.kind === 'mcp') {
+    if (next.description !== undefined && (existing.description ?? null) !== next.description) {
+      return false
+    }
+
     return true
   }
 
@@ -628,10 +638,6 @@ export function validateHooksJson(parsed: unknown): string | null {
       return `hooks[${i}].name must be a non-empty string.`
     }
 
-    if (item.description !== undefined && (typeof item.description !== 'string' || item.description.trim().length === 0)) {
-      return `skills[${i}].description must be a non-empty string when provided.`
-    }
-
     if (typeof item.body !== 'string' || item.body.trim().length === 0) {
       return `hooks[${i}].body must be a non-empty string.`
     }
@@ -704,8 +710,8 @@ export function validateMcpToolsList(items: unknown, fieldName = 'mcpTools'): st
       return `${fieldName}[${i}].name must be a non-empty string.`
     }
 
-    if (item.description !== undefined && (typeof item.description !== 'string' || item.description.trim().length === 0)) {
-      return `skills[${i}].description must be a non-empty string when provided.`
+    if (item.description !== undefined && (typeof item.description !== 'string' || item.description.length > 200)) {
+      return `${fieldName}[${i}].description must be a string up to 200 characters.`
     }
 
     if (typeof item.body !== 'string' || item.body.trim().length === 0) {

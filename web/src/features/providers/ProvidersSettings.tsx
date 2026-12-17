@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
@@ -89,7 +90,7 @@ export function ProvidersSettings({
       {!isEmbedded && <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>}
       {failure && (
         <p role="alert" className="text-danger">
-          {failure}
+          <InlineCodeText text={failure} />
         </p>
       )}
       {!providers && !failure && (
@@ -262,7 +263,7 @@ function ProviderCard({
         {note && <p role="status">{note}</p>}
         {failure && (
           <p role="alert" className="text-danger">
-            {failure}
+            <InlineCodeText text={failure} />
           </p>
         )}
       </div>
@@ -620,7 +621,7 @@ function AdditionalCliCard({
 
       {error && (
         <p role="alert" className="text-[12px] text-danger">
-          {error}
+          <InlineCodeText text={error} />
         </p>
       )}
     </article>

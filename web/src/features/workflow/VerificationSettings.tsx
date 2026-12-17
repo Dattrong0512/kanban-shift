@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Check, CheckCircle2, Plus, Search, Trash2, XCircle } from 'lucide-react'
+import { Check, CheckCircle2, Plus, Search, Trash2 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
+import { FormFeedback } from '../settings/agent/FormFeedback'
 import {
   addVerification,
   approveVerification,
@@ -162,13 +163,10 @@ export function VerificationSettings({ projectId, open }: { projectId: string; o
         <button type="submit" disabled={busy || !name.trim() || !command.trim()} className={`${button} justify-self-start`}>
           <Plus aria-hidden="true" className="size-3.5" /> Add command
         </button>
+        <div className="col-span-2">
+          <FormFeedback error={error} />
+        </div>
       </form>
-
-      {error && (
-        <p role="alert" className="mt-2 flex items-center gap-1 text-[12px] text-danger">
-          <XCircle aria-hidden="true" className="size-3.5" /> {error}
-        </p>
-      )}
     </details>
   )
 }

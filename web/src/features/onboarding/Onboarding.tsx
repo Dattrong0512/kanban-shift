@@ -17,7 +17,7 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
-import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS, type ChipTone } from '../../components'
+import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS, InlineCodeText, type ChipTone } from '../../components'
 import { apiErrorMessage } from '../../lib/api'
 import { getJiraConnection, type JiraConnection } from '../../lib/jira'
 import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../../lib/projects'
@@ -743,7 +743,9 @@ export function Onboarding({
               {error && (
                 <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
                   <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                  <span>{error}</span>
+                  <span>
+                    <InlineCodeText text={error} />
+                  </span>
                 </p>
               )}
 
@@ -764,7 +766,9 @@ export function Onboarding({
             {loadError && (
               <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
                 <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                <span>{loadError}</span>
+                <span>
+                  <InlineCodeText text={loadError} />
+                </span>
               </p>
             )}
             <Disclosure title="Show details" summary={envSummary}>

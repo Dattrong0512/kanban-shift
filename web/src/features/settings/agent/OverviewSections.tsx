@@ -34,7 +34,7 @@ import {
 import type { AgentTabId } from './types'
 
 function scopeBadge(
-  item: { scope: string; sourceHash?: string | null; repoRoot?: boolean },
+  item: { scope: string; sourceHash?: string | null },
   isRepositoryRule: boolean,
 ) {
   const normalized = item.scope.toLowerCase()
@@ -46,8 +46,7 @@ function scopeBadge(
   if (
     isRepositoryRule ||
     normalized === 'repository' ||
-    (item.sourceHash !== undefined && item.sourceHash !== null) ||
-    item.repoRoot === true
+    (item.sourceHash !== undefined && item.sourceHash !== null)
   ) {
     return { label: 'Repository', icon: GitBranch, tone: 'neutral' as const }
   }

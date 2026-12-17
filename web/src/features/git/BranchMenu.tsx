@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, CircleDot, Cloud, GitBranch, Loader2, RefreshCw, XCircle } from 'lucide-react'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import { apiErrorMessage } from '../../lib/api'
 import { gitBranches, gitFetch, gitSwitch, type BranchList } from '../../lib/git'
 import type { GitStatusState } from './useGitStatus'
@@ -168,7 +169,9 @@ export function BranchMenu({ projectId, git }: Props) {
           {error && (
             <p role="alert" className="flex items-start gap-1.5 pb-2 text-[12px] text-danger">
               <XCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-              <span>{error}</span>
+              <span>
+                <InlineCodeText text={error} />
+              </span>
             </p>
           )}
 
