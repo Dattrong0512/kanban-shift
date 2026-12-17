@@ -1,4 +1,4 @@
-import { api } from './api'
+import { ApiError, api } from './api'
 
 type JiraConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnectRequired' | 'error'
 
@@ -44,6 +44,30 @@ export interface JiraIssueSummary {
 
 export interface JiraSearchPage {
   issues: JiraIssueSummary[]
+  nextPageToken: string | null
+  isLast: boolean
+}
+
+export type BoardSourceView = 'activeSprint' | 'backlog' | 'openIssues'
+
+export interface JiraVisibleProject {
+  key: string
+  name: string
+}
+
+export interface JiraBoardSource {
+  projectKey: string
+  view: BoardSourceView
+  sourceUrl: string | null
+  updatedAt: number
+}
+
+export interface BoardSourceIssueSummary extends JiraIssueSummary {
+  alreadyOnBoard: boolean
+}
+
+export interface BoardSourcePreviewPage {
+  issues: BoardSourceIssueSummary[]
   nextPageToken: string | null
   isLast: boolean
 }
@@ -157,6 +181,28 @@ export const listIssueFields = (issueKey: string) => api<JiraField[]>(`/api/jira
 export const getProjectJiraSettings = (projectId: string) => api<ProjectJiraSettings>(`/api/projects/${enc(projectId)}/jira`)
 export const saveProjectJiraSettings = (projectId: string, settings: ProjectJiraSettings) =>
   api<ProjectJiraSettings>(`/api/projects/${enc(projectId)}/jira`, { method: 'PUT', body: settings })
+
+export const listJiraProjects = (projectId: string) => api<JiraVisibleProject[]>(`/api/projects/${enc(projectId)}/jira/projects`)
+export const resolveJiraBoardSource = (projectId: string, url: string) =>
+  api<{ projectKey: string }>(`/api/projects/${enc(projectId)}/jira/board-source/resolve`, { method: 'POST', body: { url } })
+export const getJiraBoardSource = async (projectId: string): Promise<JiraBoardSource | null> => {
+  try {
+    const source = await api<JiraBoardSource | null>(`/api/projects/${enc(projectId)}/jira/board-source`)
+    return source ?? null
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return null
+    }
+
+    throw error
+  }
+}
+export const saveJiraBoardSource = (
+  projectId: string,
+  body: { projectKey: string; view: BoardSourceView; sourceUrl?: string | null },
+) => api<JiraBoardSource>(`/api/projects/${enc(projectId)}/jira/board-source`, { method: 'PUT', body })
+export const previewJiraBoardSource = (projectId: string, cursor: string | null = null) =>
+  api<BoardSourcePreviewPage>(`/api/projects/${enc(projectId)}/jira/board-source/preview`, { method: 'POST', body: { cursor } })
 
 export const listTickets = (projectId: string) => api<TicketCard[]>(`/api/projects/${enc(projectId)}/tickets`)
 export const importTickets = (projectId: string, issueKeys: string[]) =>
