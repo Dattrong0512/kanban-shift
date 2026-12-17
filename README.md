@@ -25,6 +25,9 @@
 
 You need Windows 10/11 x64, Git and **one** of Claude Code, Codex or Gemini CLI.
 
+> [!NOTE]
+> KanbanShift currently supports **Windows x64 only**. Linux and macOS support is planned for a later release.
+
 ```powershell
 npx kanban-shift
 ```
