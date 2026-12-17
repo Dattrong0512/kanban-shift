@@ -1,17 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { FullAccessConfirmDialog } from '../../components/FullAccessConfirmDialog'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
-import {
-  APPROVAL_MODES,
-  defaultApprovalModeFor,
-  listProjectApprovalModes,
-  setProjectApprovalMode,
-  supportedApprovalModesFor,
-  type ApprovalMode,
-  type ProjectApprovalModes,
-} from '../../lib/approvals'
 import {
   addProfile,
   checkAdditionalProviders,
@@ -25,7 +15,6 @@ import {
   updateProfile,
   type AdditionalCliReadiness,
   type AuthState,
-  type ProviderKind,
   type ProviderStatus,
 } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
@@ -44,34 +33,29 @@ const AUTH: Record<AuthState, { icon: LucideIcon; label: string; tone: string }>
 }
 
 const EVENTS = ['ProviderChanged'] as const
-const APPROVAL_EVENTS = ['ApprovalModesChanged'] as const
 
 export interface ProvidersSettingsProps {
   realtime?: Realtime | null
   embedded?: boolean
   compact?: boolean
+  /** Accepted for backward compatibility; per-project approval defaults live under Settings -> AI agent -> Tools & permissions. */
   projectId?: string | null
+  /** Accepted for backward compatibility; per-project approval defaults live under Settings -> AI agent -> Tools & permissions. */
   projectName?: string | null
   onProvidersChange?: (providers: ProviderStatus[]) => void
 }
 
-/** Settings → Providers (M4a): detection, login state, executable override, profiles and per-project approval defaults. */
+/** Settings -> Providers (M4a): detection, login state, executable override, profiles, and Gemini CLI checks. */
 export function ProvidersSettings({
   realtime = null,
   embedded = false,
   compact = false,
-  projectId = null,
-  projectName = null,
   onProvidersChange,
 }: ProvidersSettingsProps) {
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
-  const [approvals, setApprovals] = useState<ProjectApprovalModes | null>(null)
-  const [savingApproval, setSavingApproval] = useState<ProviderKind | null>(null)
-  const [pendingFullAccess, setPendingFullAccess] = useState<ProviderKind | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const onProvidersChangeRef = useRef(onProvidersChange)
   const isEmbedded = embedded || compact
-  const effectiveProjectId = compact ? null : projectId
 
   useEffect(() => {
     onProvidersChangeRef.current = onProvidersChange
@@ -89,73 +73,14 @@ export function ProvidersSettings({
       .catch((e: unknown) => setFailure(apiErrorMessage(e, 'Could not load providers.')))
   }, [])
 
-  const loadApprovals = useCallback(() => {
-    if (!effectiveProjectId) {
-      return
-    }
-
-    listProjectApprovalModes(effectiveProjectId)
-      .then((res) => {
-        if (res && Array.isArray(res.providers)) {
-          setApprovals(res)
-        }
-      })
-      .catch(() => {
-        // Ignore when endpoint is unavailable in isolated unit tests.
-      })
-  }, [effectiveProjectId])
-
   useEffect(() => {
     load()
   }, [load])
 
-  useEffect(() => {
-    loadApprovals()
-  }, [loadApprovals])
-
-  const handleProviderChanged = useCallback(() => {
-    load()
-    loadApprovals()
-  }, [load, loadApprovals])
-
-  useRealtimeEvents(realtime, EVENTS, null, handleProviderChanged)
-  useRealtimeEvents(compact ? null : realtime, APPROVAL_EVENTS, effectiveProjectId, loadApprovals)
+  useRealtimeEvents(realtime, EVENTS, null, load)
 
   const replace = (next: ProviderStatus) => {
     setProviders((list) => (list ?? []).map((p) => (p.kind === next.kind ? next : p)))
-  }
-
-  const commitApproval = async (kind: ProviderKind, nextMode: ApprovalMode, confirmFullAccess: boolean) => {
-    if (!effectiveProjectId) {
-      return
-    }
-
-    setSavingApproval(kind)
-    setFailure(null)
-
-    try {
-      const updated = await setProjectApprovalMode(effectiveProjectId, kind, nextMode, confirmFullAccess)
-      setApprovals(updated)
-    } catch (e) {
-      setFailure(apiErrorMessage(e, 'Could not update the default approval level.'))
-    } finally {
-      setSavingApproval(null)
-    }
-  }
-
-  const activeApprovals = effectiveProjectId && approvals?.projectId === effectiveProjectId ? approvals : null
-
-  const onSelectApproval = (kind: ProviderKind, nextMode: ApprovalMode) => {
-    if (!effectiveProjectId) {
-      return
-    }
-
-    if (nextMode === 'fullAccess' && !activeApprovals?.fullAccessConfirmed) {
-      setPendingFullAccess(kind)
-      return
-    }
-
-    void commitApproval(kind, nextMode, false)
   }
 
   const content = (
@@ -168,45 +93,9 @@ export function ProvidersSettings({
       )}
       {!providers && !failure && <p className="text-muted-foreground">Loading providers…</p>}
       {providers?.map((p) => (
-        <ProviderCard
-          key={p.kind}
-          provider={p}
-          compact={compact}
-          projectId={effectiveProjectId}
-          projectName={projectName}
-          approvals={activeApprovals}
-          approvalBusy={savingApproval === p.kind}
-          onApprovalChange={(next) => onSelectApproval(p.kind, next)}
-          onChange={replace}
-          onReload={load}
-        />
+        <ProviderCard key={p.kind} provider={p} compact={compact} onChange={replace} onReload={load} />
       ))}
-      <AdditionalProviders
-        compact={compact}
-        projectId={effectiveProjectId}
-        projectName={projectName}
-        approvals={activeApprovals}
-        savingApproval={savingApproval}
-        onApprovalChange={onSelectApproval}
-        onChecked={loadApprovals}
-      />
-      {!compact && (
-        <FullAccessConfirmDialog
-          open={pendingFullAccess !== null}
-          projectName={projectName}
-          busy={savingApproval !== null}
-          onCancel={() => setPendingFullAccess(null)}
-          onConfirm={() => {
-            if (!pendingFullAccess) {
-              return
-            }
-
-            const target = pendingFullAccess
-            setPendingFullAccess(null)
-            void commitApproval(target, 'fullAccess', true)
-          }}
-        />
-      )}
+      <AdditionalProviders compact={compact} />
     </div>
   )
 
@@ -224,21 +113,11 @@ export function ProvidersSettings({
 function ProviderCard({
   provider: p,
   compact,
-  projectId,
-  projectName,
-  approvals,
-  approvalBusy,
-  onApprovalChange,
   onChange,
   onReload,
 }: {
   provider: ProviderStatus
   compact: boolean
-  projectId: string | null
-  projectName: string | null
-  approvals: ProjectApprovalModes | null
-  approvalBusy: boolean
-  onApprovalChange: (next: ApprovalMode) => void
   onChange: (p: ProviderStatus) => void
   onReload: () => void
 }) {
@@ -248,10 +127,6 @@ function ProviderCard({
   const [path, setPath] = useState(p.pathOverridden ? (p.executablePath ?? '') : '')
   const auth = AUTH[p.auth.state]
   const AuthIcon = auth.icon
-  const supportedModes = p.supportedApprovalModes?.length ? p.supportedApprovalModes : supportedApprovalModesFor(p.kind, approvals)
-  const currentApproval = defaultApprovalModeFor(p.kind, approvals)
-  const approvalMeta = APPROVAL_MODES[currentApproval] ?? APPROVAL_MODES.ask
-  const ApprovalIcon = approvalMeta.icon
 
   const run = async (name: string, action: () => Promise<unknown>) => {
     setBusy(name)
@@ -371,31 +246,6 @@ function ProviderCard({
         </form>
 
         {!compact && <Profiles provider={p} busy={busy !== null} run={run} onReload={onReload} />}
-
-        {!compact && projectId && (
-          <div className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
-                <ApprovalIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-                <span>Default approval{projectName ? ` (${projectName})` : ''}</span>
-                <select
-                  aria-label={`Default approval level for ${p.displayName}`}
-                  className={input}
-                  value={currentApproval}
-                  disabled={busy !== null || approvalBusy}
-                  onChange={(e) => onApprovalChange(e.target.value as ApprovalMode)}
-                >
-                  {supportedModes.map((mode) => (
-                    <option key={mode} value={mode}>
-                      {APPROVAL_MODES[mode].label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <p className="text-[12px] text-muted-foreground">{approvalMeta.help}</p>
-          </div>
-        )}
 
         {note && <p role="status">{note}</p>}
         {failure && (
@@ -556,23 +406,7 @@ function Profiles({
   )
 }
 
-function AdditionalProviders({
-  compact,
-  projectId,
-  projectName,
-  approvals,
-  savingApproval,
-  onApprovalChange,
-  onChecked,
-}: {
-  compact: boolean
-  projectId: string | null
-  projectName: string | null
-  approvals: ProjectApprovalModes | null
-  savingApproval: ProviderKind | null
-  onApprovalChange: (kind: ProviderKind, next: ApprovalMode) => void
-  onChecked: () => void
-}) {
+function AdditionalProviders({ compact }: { compact: boolean }) {
   const [checks, setChecks] = useState<AdditionalCliReadiness[]>([])
   const [checking, setChecking] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -596,7 +430,6 @@ function AdditionalProviders({
     try {
       const next = await checkAdditionalProviders()
       setChecks(Array.isArray(next) ? next : [])
-      onChecked()
     } catch {
       setFailed(true)
     } finally {
@@ -606,7 +439,6 @@ function AdditionalProviders({
 
   const replace = (updated: AdditionalCliReadiness) => {
     setChecks((list) => list.map((entry) => (entry.kind === updated.kind ? updated : entry)))
-    onChecked()
   }
 
   return (
@@ -635,17 +467,7 @@ function AdditionalProviders({
       )}
       <div aria-live="polite" className="flex flex-col gap-3">
         {checks.map((entry) => (
-          <AdditionalCliCard
-            key={entry.kind ?? entry.name}
-            entry={entry}
-            compact={compact}
-            projectId={projectId}
-            projectName={projectName}
-            approvals={approvals}
-            approvalBusy={savingApproval === entry.kind}
-            onApprovalChange={(next) => onApprovalChange(entry.kind, next)}
-            onUpdated={replace}
-          />
+          <AdditionalCliCard key={entry.kind ?? entry.name} entry={entry} compact={compact} onUpdated={replace} />
         ))}
       </div>
     </section>
@@ -655,20 +477,10 @@ function AdditionalProviders({
 function AdditionalCliCard({
   entry,
   compact,
-  projectId,
-  projectName,
-  approvals,
-  approvalBusy,
-  onApprovalChange,
   onUpdated,
 }: {
   entry: AdditionalCliReadiness
   compact: boolean
-  projectId: string | null
-  projectName: string | null
-  approvals: ProjectApprovalModes | null
-  approvalBusy: boolean
-  onApprovalChange: (next: ApprovalMode) => void
   onUpdated: (next: AdditionalCliReadiness) => void
 }) {
   const [path, setPath] = useState(entry.pathOverridden ? (entry.executablePath ?? '') : '')
@@ -677,13 +489,6 @@ function AdditionalCliCard({
   const caps = entry.capabilities
   const readyForWrite = Boolean(entry.readyForAsk && caps?.approvalRequests && entry.allowedModes.includes('write'))
   const writeReason = entry.writeBlockedReason ?? 'The CLI cannot request host approval before executing tools.'
-  const supportedModes = entry.supportedApprovalModes?.length
-    ? entry.supportedApprovalModes
-    : supportedApprovalModesFor(entry.kind, approvals)
-  const currentApproval = defaultApprovalModeFor(entry.kind, approvals, supportedModes)
-  const approvalMeta = APPROVAL_MODES[currentApproval]
-  const ApprovalIcon = approvalMeta.icon
-  const isReadOnlyOnly = supportedModes.length === 1 && supportedModes[0] === 'readOnly'
 
   const savePath = async (e: FormEvent) => {
     e.preventDefault()
@@ -772,29 +577,6 @@ function AdditionalCliCard({
         <p className="text-[12px] text-muted-foreground">
           JSON events {entry.jsonEvents ? 'detected' : 'unknown'} · Read-only flag {entry.planMode ? 'detected' : 'unknown'}
         </p>
-      )}
-
-      {!compact && projectId && entry.kind === 'geminiCli' && (
-        <div className="flex flex-col gap-1 border-t border-border/60 pt-2">
-          <label className="flex flex-wrap items-center gap-2 text-[12px] font-medium text-foreground">
-            <ApprovalIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-            <span>Default approval{projectName ? ` (${projectName})` : ''}</span>
-            <select
-              aria-label={`Default approval level for ${entry.name}`}
-              className={input}
-              value={currentApproval}
-              disabled={approvalBusy || isReadOnlyOnly}
-              onChange={(e) => onApprovalChange(e.target.value as ApprovalMode)}
-            >
-              {supportedModes.map((mode) => (
-                <option key={mode} value={mode}>
-                  {APPROVAL_MODES[mode].label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="text-[12px] text-muted-foreground">{approvalMeta.help}</p>
-        </div>
       )}
 
       {entry.kind && (
