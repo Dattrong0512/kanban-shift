@@ -24,6 +24,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 - [x] **Workspace setup notice**: displays a dismissible Warm Paper setup bar at the top of the workspace when no agent CLI is ready or Jira is disconnected, with quick links to Settings → Providers and Settings → Jira and automatic live dismissal once setup completes.
 - [x] **Two-step onboarding wizard with inline tool setup**: adds repositories directly from the folder picker into an optional Connect your tools step with inline Agent CLI and Atlassian Jira accordions, live readiness badges, and one-click copy buttons for environment install and fix commands.
 - [x] **Self-hosted font weight fixes and Project Settings live JSON editor**: bundles all required IBM Plex Sans, Source Serif 4, and JetBrains Mono weights with emitted CSS font variables, aligns the Permissions rule form, and adds a side-by-side live JSON preview and direct editor for Verification, Permissions, Memory, and Automation settings.
+- [x] **Jira board source views and link resolver**: pick a Jira project from a searchable list (with automatic fallback to key entry) or paste a Jira board/issue link to preview and import from Active sprint, Backlog, or Open issues views, with a collapsed Advanced JQL search disclosure and an empty Backlog shortcut to load tickets from Jira ([docs](docs/jira.md)).
 
 ## v0.1.0
 
