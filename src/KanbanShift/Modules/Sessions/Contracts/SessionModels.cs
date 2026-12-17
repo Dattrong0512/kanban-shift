@@ -74,6 +74,7 @@ public sealed record StartSessionRequest(
     public string? SessionId { get; init; }
     public string? WorkspacePath { get; init; }
     public string? ExpectedBranch { get; init; }
+    public string? WorkflowStep { get; init; }
     public string? SystemPrompt { get; init; }
     public string? OutputJsonSchema { get; init; }
     public ApprovalMode? ApprovalMode { get; init; }
