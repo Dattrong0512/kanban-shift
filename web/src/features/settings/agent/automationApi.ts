@@ -1,4 +1,14 @@
+import {
+  AGENT_WORKFLOW_STEP_OPTIONS,
+  PROVIDER_OPTIONS,
+  PROVIDER_SCOPE_OPTIONS,
+  WORKFLOW_STEP_OPTIONS,
+  formatProviderScope,
+  formatStepScope,
+} from '../../../lib/agentLabels'
 import { api } from '../../../lib/api'
+
+export { AGENT_WORKFLOW_STEP_OPTIONS, PROVIDER_OPTIONS, PROVIDER_SCOPE_OPTIONS, WORKFLOW_STEP_OPTIONS, formatProviderScope, formatStepScope }
 
 export type AutomationKind = 'skill' | 'hook' | 'mcp'
 
@@ -7,9 +17,12 @@ export interface AutomationRule {
   kind: AutomationKind
   name: string
   body: string
+  description?: string | null
   event: string
   step: string
+  steps?: string[]
   provider: string
+  providers?: string[]
   order: number
   timeout: number
   blocking: boolean
@@ -80,6 +93,7 @@ export interface CopyRuleResponse {
 
 export interface SkillJsonItem {
   name: string
+  description?: string
   body: string
   step?: string
   provider?: string
@@ -169,14 +183,9 @@ export interface ExportAgentConfigResponse {
   files: ExportFileDiff[]
 }
 
-export const WORKFLOW_STEPS = ['backlog', 'explain', 'plan', 'planReview', 'implement', 'testing', 'codeReview', 'done'] as const
+export const WORKFLOW_STEPS = WORKFLOW_STEP_OPTIONS.map((item) => item.value)
 
-export const SKILL_PROVIDERS = [
-  { value: '*', label: 'All agents' },
-  { value: 'claudeCode', label: 'Claude Code' },
-  { value: 'codex', label: 'Codex' },
-  { value: 'geminiCli', label: 'Gemini CLI' },
-] as const
+export const SKILL_PROVIDERS = PROVIDER_SCOPE_OPTIONS
 
 export const DEFAULT_HOOK_EVENTS = [
   'BeforeTicketStart',
@@ -203,7 +212,9 @@ export function createInitialRule(kind: AutomationKind): AutomationRule {
     body: '',
     event: 'BeforeStepStart',
     step: '*',
+    steps: ['*'],
     provider: '*',
+    providers: ['*'],
     order: 10,
     timeout: 60,
     blocking: false,
@@ -426,18 +437,21 @@ export function findGlobalOverrideName(entry: AutomationEntry, allEntries: reado
   return match ? match.rule.name : null
 }
 
-export function formatSkillProvider(provider: string): string {
-  const found = SKILL_PROVIDERS.find((item) => item.value === provider)
-  return found ? found.label : provider
+export function formatSkillProvider(provider: string, providers?: readonly string[]): string {
+  return formatProviderScope(providers, provider)
 }
 
-export function formatWorkflowStep(step: string): string {
-  return step === '*' ? 'All steps' : step
+export function formatWorkflowStep(step: string, steps?: readonly string[]): string {
+  return formatStepScope(steps, step)
 }
 
 export function serializeSkill(rule: AutomationRule): SkillJsonItem {
+  const hasValidDescription =
+    typeof rule.description === 'string' && rule.description.trim().length > 0 && rule.description.trim().length <= 160
+
   return {
     name: rule.name,
+    ...(hasValidDescription ? { description: rule.description!.trim() } : {}),
     body: rule.body,
     step: rule.step,
     provider: rule.provider,
@@ -465,23 +479,32 @@ export function serializeMcpTool(rule: AutomationRule): McpToolJsonItem {
 }
 
 export function skillFromJson(item: SkillJsonItem): AutomationRule {
+  const step = item.step ?? '*'
+  const provider = item.provider ?? '*'
+
   return {
     ...createInitialRule('skill'),
     name: item.name.trim(),
+    ...(typeof item.description === 'string' && item.description.trim().length > 0 ? { description: item.description.trim() } : {}),
     body: item.body,
-    step: item.step ?? '*',
-    provider: item.provider ?? '*',
+    step,
+    steps: step.split(',').map((s) => s.trim()).filter(Boolean),
+    provider,
+    providers: provider.split(',').map((p) => p.trim()).filter(Boolean),
     global: item.global ?? false,
   }
 }
 
 export function hookFromJson(item: HookJsonItem): AutomationRule {
+  const step = item.step ?? '*'
+
   return {
     ...createInitialRule('hook'),
     name: item.name.trim(),
     body: item.body,
     event: item.event ?? 'BeforeStepStart',
-    step: item.step ?? '*',
+    step,
+    steps: step.split(',').map((s) => s.trim()).filter(Boolean),
     order: item.order ?? 10,
     timeout: item.timeout ?? 60,
     blocking: item.blocking ?? false,
@@ -513,6 +536,10 @@ export function sameAutomationRule(existing: AutomationRule, next: AutomationRul
   }
 
   if (next.kind === 'skill') {
+    if (next.description !== undefined && (existing.description ?? null) !== next.description) {
+      return false
+    }
+
     return existing.provider === next.provider
   }
 
@@ -545,6 +572,10 @@ export function validateSkillsJson(parsed: unknown): string | null {
 
     if (typeof item.name !== 'string' || item.name.trim().length === 0) {
       return `skills[${i}].name must be a non-empty string.`
+    }
+
+    if (item.description !== undefined && (typeof item.description !== 'string' || item.description.trim().length === 0)) {
+      return `skills[${i}].description must be a non-empty string when provided.`
     }
 
     if (typeof item.body !== 'string' || item.body.trim().length === 0) {
@@ -595,6 +626,10 @@ export function validateHooksJson(parsed: unknown): string | null {
 
     if (typeof item.name !== 'string' || item.name.trim().length === 0) {
       return `hooks[${i}].name must be a non-empty string.`
+    }
+
+    if (item.description !== undefined && (typeof item.description !== 'string' || item.description.trim().length === 0)) {
+      return `skills[${i}].description must be a non-empty string when provided.`
     }
 
     if (typeof item.body !== 'string' || item.body.trim().length === 0) {
@@ -667,6 +702,10 @@ export function validateMcpToolsList(items: unknown, fieldName = 'mcpTools'): st
 
     if (typeof item.name !== 'string' || item.name.trim().length === 0) {
       return `${fieldName}[${i}].name must be a non-empty string.`
+    }
+
+    if (item.description !== undefined && (typeof item.description !== 'string' || item.description.trim().length === 0)) {
+      return `skills[${i}].description must be a non-empty string when provided.`
     }
 
     if (typeof item.body !== 'string' || item.body.trim().length === 0) {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { AlertTriangle, ArrowUp, CheckCircle2, GitCommitHorizontal, Loader2, RefreshCw, RotateCw, Upload } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Chip } from '../../components/Chip'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import { ApiError } from '../../lib/api'
 import {
   changedPaths,
@@ -274,9 +275,12 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
     )
   }
 
-  const canPush = !running && status.branch !== null && status.hasCommits && (status.upstream === null || status.ahead > 0)
+  const hasRemote = status.hasRemote !== false
+  const hasPushableCommits = !running && status.branch !== null && status.hasCommits && (status.upstream === null || status.ahead > 0)
+  const canPush = hasRemote && hasPushableCommits
+  const noRemoteBlocked = !hasRemote && hasPushableCommits
   const hasFiles = paths.length > 0
-  const showFooter = Boolean(failure || notice || preview || hasFiles || canPush)
+  const showFooter = Boolean(failure || notice || preview || hasFiles || canPush || noRemoteBlocked)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface">
@@ -390,7 +394,7 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
                 </>
               )}
 
-              {(selected.length > 0 || canPush) && (
+              {(selected.length > 0 || canPush || noRemoteBlocked) && (
                 <div className="flex items-center gap-2">
                   {selected.length > 0 && (
                     <Button
@@ -409,12 +413,18 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
                       </span>
                     </Button>
                   )}
-                  {(canPush || selected.length > 0) && (
+                  {(canPush || selected.length > 0 || noRemoteBlocked) && (
                     <Button
                       variant={selected.length === 0 ? 'primary' : 'secondary'}
                       onClick={() => void startPush()}
                       disabled={busy !== null || !canPush}
-                      title={status.upstream ? `Push to ${status.upstream}` : 'Publish branch'}
+                      title={
+                        !hasRemote
+                          ? 'No remote configured for this repository'
+                          : status.upstream
+                            ? `Push to ${status.upstream}`
+                            : 'Publish branch'
+                      }
                       className={selected.length === 0 ? 'flex-1' : undefined}
                     >
                       {busy === 'preview' ? (
@@ -426,6 +436,15 @@ export function ChangesPanel({ projectId, git, ticketId, running }: Props) {
                     </Button>
                   )}
                 </div>
+              )}
+
+              {noRemoteBlocked && (
+                <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+                  <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+                  <span>
+                    <InlineCodeText text="No remote configured. Add one with `git remote add origin <url>`." />
+                  </span>
+                </p>
               )}
 
               {hasFiles && selected.length === 0 && !canPush && (

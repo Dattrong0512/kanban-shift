@@ -395,7 +395,7 @@ describe('Skills tab & uniform item row', () => {
     expect(within(projectSkillRow).getByText('Project')).toBeInTheDocument()
     expect(within(projectSkillRow).getByText('Needs review')).toBeInTheDocument()
     expect(within(projectSkillRow).getByText('v2')).toBeInTheDocument()
-    expect(within(projectSkillRow).getByText('Step: implement · Provider: Claude Code')).toBeInTheDocument()
+    expect(within(projectSkillRow).getByText('Step: Implement · Provider: Claude Code')).toBeInTheDocument()
     expect(within(projectSkillRow).getByText('overrides Global my-skill')).toBeInTheDocument()
     expect(within(projectSkillRow).getByRole('button', { name: 'Copy to projects…' })).toBeInTheDocument()
     expect(within(projectSkillRow).getByRole('button', { name: 'Promote to global' })).toBeInTheDocument()
@@ -412,7 +412,7 @@ describe('Skills tab & uniform item row', () => {
     // Different kind (global hook named "disabled-skill") does NOT trigger an override indicator on the skill.
     const disabledSkillRow = screen.getByRole('article', { name: 'disabled-skill (Project)' })
     expect(within(disabledSkillRow).getByText('Disabled')).toBeInTheDocument()
-    expect(within(disabledSkillRow).getByText('Step: plan · Provider: Gemini CLI')).toBeInTheDocument()
+    expect(within(disabledSkillRow).getByText('Step: Plan · Provider: Gemini CLI')).toBeInTheDocument()
     expect(within(disabledSkillRow).queryByText(/overrides Global/)).not.toBeInTheDocument()
     expect(screen.queryByText('git status --short')).not.toBeInTheDocument()
 

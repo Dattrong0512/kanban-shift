@@ -105,7 +105,7 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
         {activeTab === 'verification' && (
           <VerificationTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />
         )}
-        {activeTab === 'memory' && <MemoryCard key={project.id} projectId={project.id} />}
+        {activeTab === 'memory' && <MemoryCard key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}
       </AgentTabPanel>
 
       <ExportConfigDialog

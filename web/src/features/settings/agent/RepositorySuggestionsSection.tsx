@@ -16,6 +16,8 @@ import { Button, Chip } from '../../../components'
 import { ApiError, apiErrorMessage } from '../../../lib/api'
 import {
   fetchRepositorySuggestions,
+  formatProviderScope,
+  formatStepScope,
   isPlainObject,
   trustRepositorySuggestion,
   type ManifestSuggestionCategory,
@@ -71,6 +73,26 @@ function statusChipProps(item: ManifestSuggestionItem) {
   }
 
   return { label: 'New', tone: 'warning' as const, icon: FilePlus2 }
+}
+
+function formatSuggestionScopeSummary(item: ManifestSuggestionItem): string | null {
+  if (!isPlainObject(item.content)) {
+    return null
+  }
+
+  if (item.category === 'skills') {
+    const steps = item.content.steps as readonly string[] | string | undefined
+    const providers = item.content.providers as readonly string[] | string | undefined
+    return `Step: ${formatStepScope(steps)} · Provider: ${formatProviderScope(providers)}`
+  }
+
+  if (item.category === 'hooks') {
+    const eventName = typeof item.content.event === 'string' ? item.content.event : ''
+    const step = item.content.step as readonly string[] | string | undefined
+    return eventName ? `Event: ${eventName} · Step: ${formatStepScope(step)}` : `Step: ${formatStepScope(step)}`
+  }
+
+  return null
 }
 
 function categoryChipProps(category: ManifestSuggestionCategory) {
@@ -270,6 +292,7 @@ export function RepositorySuggestionsSection({
             const categoryBadge = showCategoryBadge ? categoryChipProps(item.category) : null
             const proposedText = formatSuggestionContent(item.category, item.content)
             const currentText = formatSuggestionContent(item.category, item.currentContent)
+            const scopeSummary = formatSuggestionScopeSummary(item)
             const isMatching = !item.validationError && item.status === 'matching'
             const isTrusting = trustingKey === key
 
@@ -309,6 +332,8 @@ export function RepositorySuggestionsSection({
                     Review
                   </Button>
                 </div>
+
+                {scopeSummary && <p className="text-[13px] text-muted-foreground">{scopeSummary}</p>}
 
                 {item.validationError && (
                   <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Archive, BookOpen, CheckCircle2, GitMerge, PencilLine, RefreshCw, Search, XCircle } from 'lucide-react'
+import { Archive, BookOpen, CheckCircle2, GitMerge, PencilLine, RefreshCw, Search } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS } from '../../components'
 import { api } from '../../lib/api'
 import { EmbeddingSettings } from '../memory/EmbeddingSettings'
+import { FormFeedback } from './agent/FormFeedback'
 import { ProjectJsonEditor, ProjectSettingsSplit } from './ProjectJsonEditor'
 
 interface MemoryEntry {
@@ -76,27 +77,36 @@ function validateMemoryJson(parsed: unknown): string | null {
   return null
 }
 
-export function MemoryCard({ projectId }: { projectId: string }) {
+export function MemoryCard({ projectId, externalRefreshKey = 0 }: { projectId: string; externalRefreshKey?: number }) {
   const path = `/api/projects/${encodeURIComponent(projectId)}/memory`
   const [entries, setEntries] = useState<MemoryEntry[]>([])
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState<MemoryEntry | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [formError, setFormError] = useState<string | null>(null)
+  const [formStatus, setFormStatus] = useState<string | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
   const [related, setRelated] = useState<{ key: string; matches: MemoryEntry[] } | null>(null)
   const [version, setVersion] = useState(0)
+  const [syncToken, setSyncToken] = useState(0)
 
-  const refresh = useCallback(() => setVersion((v) => v + 1), [])
+  const refresh = useCallback(() => {
+    setVersion((v) => v + 1)
+    setSyncToken((v) => v + 1)
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
     const timer = setTimeout(() => {
       api<MemoryEntry[]>(path + '?q=' + encodeURIComponent(query), { signal: controller.signal })
-        .then(setEntries)
+        .then((next) => {
+          setEntries(next)
+          setListError(null)
+        })
         .catch(() => {
           if (!controller.signal.aborted) {
-            setError('Could not load project memory.')
+            setListError('Could not load project memory.')
           }
         })
     }, 150)
@@ -105,26 +115,29 @@ export function MemoryCard({ projectId }: { projectId: string }) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [path, query, version])
+  }, [path, query, version, externalRefreshKey])
 
   const findRelated = async (entry: MemoryEntry) => {
     setBusy(true)
-    setError('')
+    setListError(null)
     setRelated(null)
 
     try {
       const matches = await api<MemoryEntry[]>(path + '/' + entry.id + '/related?revision=' + entry.revision)
       setRelated({ key: entry.id + '/' + entry.revision, matches })
     } catch {
-      setError('Could not find related entries.')
+      setListError('Could not find related entries.')
     } finally {
       setBusy(false)
     }
   }
 
   const change = async (action: string, entry?: MemoryEntry | null, target?: MemoryEntry) => {
+    const isFormAction = action === 'add' || action === 'edit'
     setBusy(true)
-    setError('')
+    setFormError(null)
+    setFormStatus(null)
+    setListError(null)
 
     try {
       setRelated(null)
@@ -140,15 +153,29 @@ export function MemoryCard({ projectId }: { projectId: string }) {
         },
       })
 
-      if (action === 'add' || action === 'edit') {
+      const nextQuery = isFormAction ? '' : query
+
+      if (isFormAction) {
         setEditing(null)
         setDraft('')
         setQuery('')
       }
 
-      refresh()
+      const latest = await api<MemoryEntry[]>(path + '?q=' + encodeURIComponent(nextQuery))
+      setEntries(latest)
+      setSyncToken((v) => v + 1)
+
+      if (isFormAction) {
+        setFormStatus('Saved memory candidate (verify before brief injection).')
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update memory.')
+      const message = e instanceof Error ? e.message : 'Could not update memory.'
+
+      if (isFormAction) {
+        setFormError(message)
+      } else {
+        setListError(message)
+      }
     } finally {
       setBusy(false)
     }
@@ -171,7 +198,9 @@ export function MemoryCard({ projectId }: { projectId: string }) {
     const pendingStateAfterAdd: { body: string; state: 'verified' | 'archived' }[] = []
 
     setBusy(true)
-    setError('')
+    setFormError(null)
+    setFormStatus(null)
+    setListError(null)
     setRelated(null)
 
     try {
@@ -269,6 +298,7 @@ export function MemoryCard({ projectId }: { projectId: string }) {
 
       const latest = await api<MemoryEntry[]>(path + '?q=' + encodeURIComponent(query))
       setEntries(latest)
+      setSyncToken((v) => v + 1)
     } catch (e) {
       await api<MemoryEntry[]>(path + '?q=' + encodeURIComponent(query))
         .then(setEntries)
@@ -287,6 +317,7 @@ export function MemoryCard({ projectId }: { projectId: string }) {
           description="Edit JSON directly and apply to update this project."
           value={jsonValue}
           busy={busy}
+          syncToken={syncToken + externalRefreshKey}
           validate={validateMemoryJson}
           onApply={applyJson}
         />
@@ -338,20 +369,18 @@ export function MemoryCard({ projectId }: { projectId: string }) {
                   onClick={() => {
                     setEditing(null)
                     setDraft('')
+                    setFormError(null)
+                    setFormStatus(null)
                   }}
                 >
                   Cancel
                 </Button>
               )}
             </div>
+            <FormFeedback error={formError} status={formStatus} />
           </div>
 
-          {error && (
-            <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-              <XCircle aria-hidden="true" className="size-4 shrink-0" />
-              <span>{error}</span>
-            </p>
-          )}
+          <FormFeedback error={listError} />
 
           {entries.length === 0 && <p className="text-[14px] text-muted-foreground">No matching entries.</p>}
 

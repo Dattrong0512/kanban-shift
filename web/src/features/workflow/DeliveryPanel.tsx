@@ -3,6 +3,7 @@ import { AlertTriangle, Check, ClipboardCopy, GitCommitHorizontal, Loader2, Refr
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Disclosure } from '../../components/Disclosure'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import { ApiError } from '../../lib/api'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { commitDelivery, getDelivery, pushDelivery, type Delivery } from '../../lib/workflow'
@@ -127,7 +128,9 @@ export function DeliveryPanel({
       <Card as="section" padding="md" aria-label="Git delivery" className="text-[13px] text-danger">
         <p role="alert" className="flex items-center gap-1.5">
           <XCircle aria-hidden="true" className="size-4 shrink-0" />
-          <span>{failure.message}</span>
+          <span>
+            <InlineCodeText text={failure.message} />
+          </span>
         </p>
         <Button variant="secondary" onClick={reload} disabled={busy !== null} className="mt-2 h-8 px-3 text-[13px]">
           Retry
@@ -292,9 +295,11 @@ export function DeliveryPanel({
 
       <div className="flex flex-col gap-2">
         {delivery.pushProblem ? (
-          <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
             <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-            <span>{delivery.pushProblem}</span>
+            <span>
+              <InlineCodeText text={delivery.pushProblem} />
+            </span>
           </p>
         ) : (
           delivery.pushCommand && (
@@ -355,9 +360,11 @@ export function DeliveryPanel({
       )}
       {failure && (
         <div role="alert" className="flex flex-col gap-1.5 text-[12px] text-danger">
-          <p className="flex items-center gap-1.5">
+          <p className="flex flex-wrap items-center gap-1.5">
             <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>{failure.message}</span>
+            <span>
+              <InlineCodeText text={failure.message} />
+            </span>
           </p>
           {failure.detail && (
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-[12.5px] text-foreground">
