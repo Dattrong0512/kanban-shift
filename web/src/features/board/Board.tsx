@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { BookOpen, Bug, CheckSquare, Download, MoreHorizontal, Ticket, Zap } from 'lucide-react'
+import { BookOpen, Bug, CheckSquare, Download, MoreHorizontal, Plug, Ticket, Zap } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Chip } from '../../components/Chip'
 import type { TicketCard } from '../../lib/jira'
@@ -30,8 +30,10 @@ interface Props {
   onMove?: (ticketId: string, target: Column) => void
   /** When true and Backlog is empty, show a quick action to load tickets from Jira. */
   jiraConnected?: boolean
-  /** Invoked when the user clicks the empty-Backlog Jira CTA. */
+  /** Invoked when the user clicks the empty-Backlog Jira CTA while Jira is connected. */
   onLoadFromJira?: () => void
+  /** Invoked when the user clicks the empty-Backlog Connect Jira CTA while Jira is disconnected. */
+  onConnectJira?: () => void
 }
 
 function TypeGlyph({ type }: { type: string | null }) {
@@ -81,6 +83,7 @@ export const Board = memo(function Board({
   onMove,
   jiraConnected = false,
   onLoadFromJira,
+  onConnectJira,
 }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const boardRef = useRef<HTMLDivElement>(null)
@@ -136,6 +139,7 @@ export const Board = memo(function Board({
             label={label}
             jiraConnected={jiraConnected}
             onLoadFromJira={onLoadFromJira}
+            onConnectJira={onConnectJira}
           >
             {ordered
               .filter((t) => columnOf(t) === id)
@@ -163,17 +167,20 @@ function BoardColumn({
   label,
   jiraConnected,
   onLoadFromJira,
+  onConnectJira,
   children,
 }: {
   id: Column
   label: string
   jiraConnected: boolean
   onLoadFromJira?: () => void
+  onConnectJira?: () => void
   children: React.ReactNode[]
 }) {
   const { setNodeRef, isOver } = useDroppable({ id })
   const countLabel = `${children.length} ${children.length === 1 ? 'ticket' : 'tickets'}`
   const showLoadFromJira = id === 'backlog' && jiraConnected && !!onLoadFromJira
+  const showConnectJira = id === 'backlog' && !jiraConnected && !!onConnectJira
 
   return (
     <section
@@ -198,6 +205,15 @@ function BoardColumn({
             <Button variant="secondary" onClick={onLoadFromJira} className="px-3 text-[13px]">
               <Download aria-hidden="true" className="size-3.5 shrink-0" />
               <span>Load tickets from a Jira board</span>
+            </Button>
+          </div>
+        ) : showConnectJira ? (
+          <div className="flex flex-col items-start gap-2.5 px-3 py-3">
+            <p className="text-[13px] text-muted-foreground">No tickets</p>
+            <p className="text-[12px] text-muted-foreground">Connect Jira to import tickets into your Backlog.</p>
+            <Button variant="secondary" onClick={onConnectJira} className="px-3 text-[13px]">
+              <Plug aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Connect Jira</span>
             </Button>
           </div>
         ) : (

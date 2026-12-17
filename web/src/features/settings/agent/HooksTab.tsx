@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { CheckCircle2, RefreshCw, XCircle } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../components'
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
 import { CopyRuleDialog } from './CopyRuleDialog'
+import { FormFeedback } from './FormFeedback'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
   DEFAULT_HOOK_EVENTS,
-  WORKFLOW_STEPS,
+  WORKFLOW_STEP_OPTIONS,
   actAutomationRule,
   applyScopedAutomationRules,
   createInitialRule,
   fetchAutomation,
   findGlobalOverrideName,
+  formatStepScope,
   hookFromJson,
   promoteAgentRule,
   saveAutomationRule,
@@ -53,25 +55,42 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
   const [draft, setDraft] = useState<AutomationRule>(() => createInitialRule('hook'))
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [formStatus, setFormStatus] = useState<string | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
+  const [listStatus, setListStatus] = useState<string | null>(null)
   const [copyTarget, setCopyTarget] = useState<AutomationEntry | null>(null)
   const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
+  const [syncToken, setSyncToken] = useState(0)
+
+  const clearFeedback = () => {
+    setFormError(null)
+    setFormStatus(null)
+    setListError(null)
+    setListStatus(null)
+  }
 
   const load = useCallback(
     () =>
       fetchAutomation(projectId)
         .then((next) => {
           setData(next)
-          setError(null)
+          setListError(null)
         })
-        .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load hooks.'))),
+        .catch((e: unknown) => setListError(apiErrorMessage(e, 'Could not load hooks.'))),
     [projectId],
   )
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, externalRefreshKey])
+
+  const refreshAfterMutation = useCallback(async () => {
+    const next = await fetchAutomation(projectId)
+    setData(next)
+    setSuggestionsRefreshKey((value) => value + 1)
+    setSyncToken((value) => value + 1)
+  }, [projectId])
 
   const hooks = useMemo(() => (data?.rules ?? []).filter((entry) => entry.rule.kind === 'hook'), [data])
   const projectHooks = useMemo(() => hooks.filter((entry) => !entry.rule.global), [hooks])
@@ -86,6 +105,8 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
   }, [data, draft.event])
 
   const canBlock = draft.event.startsWith('Before')
+  const hasCustomStep =
+    draft.step !== '*' && !WORKFLOW_STEP_OPTIONS.some((option) => option.value === draft.step)
 
   const updateDraft = (change: Partial<AutomationRule>) => setDraft((prev) => ({ ...prev, ...change }))
 
@@ -102,8 +123,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
     }
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await saveAutomationRule(projectId, {
@@ -114,9 +134,10 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
         blocking: draft.event.startsWith('Before') ? draft.blocking : false,
       })
       resetDraft()
-      setData(await fetchAutomation(projectId))
+      await refreshAfterMutation()
+      setFormStatus('Saved hook for review (disabled until trusted).')
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not save the hook.'))
+      setFormError(apiErrorMessage(e, 'Could not save the hook.'))
     } finally {
       setBusy(false)
     }
@@ -128,14 +149,13 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
     }
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await actAutomationRule(projectId, entry, action)
-      setData(await fetchAutomation(projectId))
+      await refreshAfterMutation()
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not update the hook.'))
+      setListError(apiErrorMessage(e, 'Could not update the hook.'))
     } finally {
       setBusy(false)
     }
@@ -143,15 +163,14 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
 
   const handlePromote = async (entry: AutomationEntry) => {
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await promoteAgentRule(entry.id)
-      setData(await fetchAutomation(projectId))
-      setStatus('Promoted to Global defaults (disabled until reviewed and trusted).')
+      await refreshAfterMutation()
+      setListStatus('Promoted to Global defaults (disabled until reviewed and trusted).')
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not promote the hook to Global defaults.'))
+      setListError(apiErrorMessage(e, 'Could not promote the hook to Global defaults.'))
     } finally {
       setBusy(false)
     }
@@ -159,13 +178,14 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
 
   const handleCopied = (result: CopyRuleResponse, targetProjectNames: string[]) => {
     const count = result.copied.length > 0 ? result.copied.length : targetProjectNames.length
-    setError(null)
-    setStatus(`Copied to ${count} ${count === 1 ? 'project' : 'projects'} as disabled and untrusted.`)
-
-    if (copyTarget?.rule.global) {
-      void load()
-    }
+    clearFeedback()
+    setListStatus(`Copied to ${count} ${count === 1 ? 'project' : 'projects'} as disabled and untrusted.`)
+    void refreshAfterMutation().catch(() => undefined)
   }
+
+  const handleSuggestionTrusted = useCallback(async () => {
+    await refreshAfterMutation()
+  }, [refreshAfterMutation])
 
   const jsonValue = useMemo<HooksJson>(
     () => ({
@@ -179,15 +199,17 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
     const desired = payload.hooks.map((item) => ({ ...hookFromJson(item), global: false }))
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await applyScopedAutomationRules(projectId, 'hook', projectHooks, desired)
-      setData(await fetchAutomation(projectId))
+      await refreshAfterMutation()
     } catch (e) {
       await fetchAutomation(projectId)
-        .then(setData)
+        .then((next) => {
+          setData(next)
+          setSuggestionsRefreshKey((value) => value + 1)
+        })
         .catch(() => undefined)
       throw e
     } finally {
@@ -198,6 +220,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
   const handleRefresh = () => {
     void load()
     setSuggestionsRefreshKey((value) => value + 1)
+    setSyncToken((value) => value + 1)
   }
 
   return (
@@ -210,6 +233,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
             hint="New or updated hooks stay disabled until you review and trust them. Global defaults, skills, and MCP tools are preserved."
             value={jsonValue}
             busy={busy}
+            syncToken={syncToken + externalRefreshKey}
             schemaDef="hooksManifest"
             validateWithSchema={validateHooksEditorWithSchema}
             validate={validateProjectHooksJson}
@@ -236,7 +260,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
               projectId={projectId}
               categories={HOOK_SUGGESTION_CATEGORIES}
               refreshKey={suggestionsRefreshKey + externalRefreshKey}
-              onTrusted={load}
+              onTrusted={handleSuggestionTrusted}
             />
 
             <form onSubmit={(e) => void submit(e)} aria-label="Hook form" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
@@ -270,11 +294,18 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                     </select>
                   </Field>
                   <Field id="settings-hook-step" label="Step" className="min-w-0">
-                    <select value={draft.step} onChange={(e) => updateDraft({ step: e.target.value })} className={FIELD_INPUT_CLASS}>
+                    <select
+                      value={draft.step}
+                      onChange={(e) => updateDraft({ step: e.target.value, steps: [e.target.value] })}
+                      className={FIELD_INPUT_CLASS}
+                    >
                       <option value="*">All steps</option>
-                      {WORKFLOW_STEPS.map((step) => (
-                        <option key={step} value={step}>
-                          {step}
+                      {hasCustomStep && (
+                        <option value={draft.step}>{formatStepScope(draft.steps, draft.step)}</option>
+                      )}
+                      {WORKFLOW_STEP_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
                         </option>
                       ))}
                     </select>
@@ -346,21 +377,11 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                   </Button>
                 )}
               </div>
+
+              <FormFeedback error={formError} status={formStatus} />
             </form>
 
-            {status && (
-              <p role="status" className="flex items-center gap-1.5 text-[13px] text-foreground">
-                <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-                <span>{status}</span>
-              </p>
-            )}
-
-            {error && (
-              <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-                <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                <span>{error}</span>
-              </p>
-            )}
+            <FormFeedback error={listError} status={listStatus} />
 
             {data && hooks.length === 0 && <p className="text-[14px] text-muted-foreground">No hooks configured yet.</p>}
 
@@ -384,6 +405,8 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                           : () => {
                               setDraft({ ...entry.rule, global: false })
                               setEditing(true)
+                              setFormError(null)
+                              setFormStatus(null)
                             }
                       }
                       onCopy={() => setCopyTarget(entry)}
@@ -416,6 +439,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
         ruleId={copyTarget?.id ?? ''}
         ruleName={copyTarget?.rule.name ?? ''}
         ruleKind="hook"
+        ruleSteps={copyTarget?.rule.steps ?? copyTarget?.rule.step}
         excludeProjectId={copyTarget?.rule.global ? undefined : projectId}
         onClose={() => setCopyTarget(null)}
         onCopied={handleCopied}

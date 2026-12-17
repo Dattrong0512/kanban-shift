@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { BookMarked, CheckCircle2, FolderGit2, RefreshCw, Webhook, XCircle } from 'lucide-react'
+import { BookMarked, FolderGit2, RefreshCw, Webhook } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../components'
 import { apiErrorMessage } from '../../lib/api'
 import { AgentItemRow } from './agent/AgentItemRow'
 import { CopyRuleDialog } from './agent/CopyRuleDialog'
+import { FormFeedback } from './agent/FormFeedback'
 import {
+  AGENT_WORKFLOW_STEP_OPTIONS,
   DEFAULT_HOOK_EVENTS,
   SKILL_PROVIDERS,
-  WORKFLOW_STEPS,
+  WORKFLOW_STEP_OPTIONS,
   actGlobalRule,
   createInitialRule,
   fetchGlobalAgentConfig,
+  formatProviderScope,
+  formatStepScope,
   saveGlobalRule,
   type AutomationRule,
   type CopyRuleResponse,
@@ -36,18 +40,36 @@ export function GlobalAgentSettings() {
   const [hookDraft, setHookDraft] = useState<AutomationRule>(() => createGlobalDraft('hook'))
   const [editingHook, setEditingHook] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [skillFormError, setSkillFormError] = useState<string | null>(null)
+  const [skillFormStatus, setSkillFormStatus] = useState<string | null>(null)
+  const [skillListError, setSkillListError] = useState<string | null>(null)
+  const [skillListStatus, setSkillListStatus] = useState<string | null>(null)
+  const [hookFormError, setHookFormError] = useState<string | null>(null)
+  const [hookFormStatus, setHookFormStatus] = useState<string | null>(null)
+  const [hookListError, setHookListError] = useState<string | null>(null)
+  const [hookListStatus, setHookListStatus] = useState<string | null>(null)
   const [copyTarget, setCopyTarget] = useState<GlobalRuleEntry | null>(null)
+
+  const clearFeedback = () => {
+    setSkillFormError(null)
+    setSkillFormStatus(null)
+    setSkillListError(null)
+    setSkillListStatus(null)
+    setHookFormError(null)
+    setHookFormStatus(null)
+    setHookListError(null)
+    setHookListStatus(null)
+  }
 
   const load = useCallback(
     () =>
       fetchGlobalAgentConfig()
         .then((next) => {
           setData(next)
-          setError(null)
+          setLoadError(null)
         })
-        .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load global defaults.'))),
+        .catch((e: unknown) => setLoadError(apiErrorMessage(e, 'Could not load global defaults.'))),
     [],
   )
 
@@ -89,8 +111,7 @@ export function GlobalAgentSettings() {
     }
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await saveGlobalRule({
@@ -101,9 +122,9 @@ export function GlobalAgentSettings() {
       })
       resetSkillDraft()
       setData(await fetchGlobalAgentConfig())
-      setStatus('Saved global skill for review (disabled until trusted).')
+      setSkillFormStatus('Saved global skill for review (disabled until trusted).')
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not save the global skill.'))
+      setSkillFormError(apiErrorMessage(e, 'Could not save the global skill.'))
     } finally {
       setBusy(false)
     }
@@ -117,8 +138,7 @@ export function GlobalAgentSettings() {
     }
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       await saveGlobalRule({
@@ -130,9 +150,9 @@ export function GlobalAgentSettings() {
       })
       resetHookDraft()
       setData(await fetchGlobalAgentConfig())
-      setStatus('Saved global hook for review (disabled until trusted).')
+      setHookFormStatus('Saved global hook for review (disabled until trusted).')
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not save the global hook.'))
+      setHookFormError(apiErrorMessage(e, 'Could not save the global hook.'))
     } finally {
       setBusy(false)
     }
@@ -144,14 +164,19 @@ export function GlobalAgentSettings() {
     }
 
     setBusy(true)
-    setError(null)
-    setStatus(null)
+    clearFeedback()
 
     try {
       const updated = await actGlobalRule(entry, action)
       setData(updated)
     } catch (e) {
-      setError(apiErrorMessage(e, `Could not update global ${entry.rule.kind}.`))
+      const message = apiErrorMessage(e, `Could not update global ${entry.rule.kind}.`)
+
+      if (entry.rule.kind === 'hook') {
+        setHookListError(message)
+      } else {
+        setSkillListError(message)
+      }
     } finally {
       setBusy(false)
     }
@@ -159,14 +184,27 @@ export function GlobalAgentSettings() {
 
   const handleCopied = (result: CopyRuleResponse, targetProjectNames: string[]) => {
     const count = result.copied.length > 0 ? result.copied.length : targetProjectNames.length
-    setError(null)
-    setStatus(`Copied to ${count} ${count === 1 ? 'project' : 'projects'} as disabled and untrusted.`)
+    const message = `Copied to ${count} ${count === 1 ? 'project' : 'projects'} as disabled and untrusted.`
+    clearFeedback()
+
+    if (copyTarget?.rule.kind === 'hook') {
+      setHookListStatus(message)
+    } else {
+      setSkillListStatus(message)
+    }
+
     void load()
   }
 
   const projectCount = data?.projects.length ?? 0
   const skillCount = data?.skills.length ?? 0
   const hookCount = data?.hooks.length ?? 0
+  const hasCustomSkillStep =
+    skillDraft.step !== '*' && !AGENT_WORKFLOW_STEP_OPTIONS.some((option) => option.value === skillDraft.step)
+  const hasCustomSkillProvider =
+    !SKILL_PROVIDERS.some((option) => option.value === skillDraft.provider)
+  const hasCustomHookStep =
+    hookDraft.step !== '*' && !WORKFLOW_STEP_OPTIONS.some((option) => option.value === hookDraft.step)
 
   return (
     <div className="flex flex-col gap-5">
@@ -205,19 +243,7 @@ export function GlobalAgentSettings() {
             </p>
           )}
 
-          {status && (
-            <p role="status" className="flex items-center gap-1.5 text-[13px] text-foreground">
-              <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-              <span>{status}</span>
-            </p>
-          )}
-
-          {error && (
-            <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-              <XCircle aria-hidden="true" className="size-4 shrink-0" />
-              <span>{error}</span>
-            </p>
-          )}
+          <FormFeedback error={loadError} />
         </div>
       </Card>
 
@@ -251,13 +277,16 @@ export function GlobalAgentSettings() {
                 <select
                   value={skillDraft.step}
                   disabled={busy}
-                  onChange={(e) => updateSkillDraft({ step: e.target.value })}
+                  onChange={(e) => updateSkillDraft({ step: e.target.value, steps: [e.target.value] })}
                   className={FIELD_INPUT_CLASS}
                 >
                   <option value="*">All steps</option>
-                  {WORKFLOW_STEPS.map((step) => (
-                    <option key={step} value={step}>
-                      {step}
+                  {hasCustomSkillStep && (
+                    <option value={skillDraft.step}>{formatStepScope(skillDraft.steps, skillDraft.step)}</option>
+                  )}
+                  {AGENT_WORKFLOW_STEP_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
                     </option>
                   ))}
                 </select>
@@ -266,9 +295,12 @@ export function GlobalAgentSettings() {
                 <select
                   value={skillDraft.provider}
                   disabled={busy}
-                  onChange={(e) => updateSkillDraft({ provider: e.target.value })}
+                  onChange={(e) => updateSkillDraft({ provider: e.target.value, providers: [e.target.value] })}
                   className={FIELD_INPUT_CLASS}
                 >
+                  {hasCustomSkillProvider && (
+                    <option value={skillDraft.provider}>{formatProviderScope(skillDraft.providers, skillDraft.provider)}</option>
+                  )}
                   {SKILL_PROVIDERS.map((provider) => (
                     <option key={provider.value} value={provider.value}>
                       {provider.label}
@@ -318,7 +350,11 @@ export function GlobalAgentSettings() {
                 </Button>
               )}
             </div>
+
+            <FormFeedback error={skillFormError} status={skillFormStatus} />
           </form>
+
+          <FormFeedback error={skillListError} status={skillListStatus} />
 
           {data && data.skills.length === 0 && <p className="text-[14px] text-muted-foreground">No global skills configured yet.</p>}
 
@@ -337,6 +373,8 @@ export function GlobalAgentSettings() {
                   onEdit={() => {
                     setSkillDraft({ ...entry.rule, global: true })
                     setEditingSkill(true)
+                    setSkillFormError(null)
+                    setSkillFormStatus(null)
                   }}
                   onCopy={() => setCopyTarget(entry)}
                   onDelete={() => void runAction(entry, 'delete')}
@@ -393,11 +431,18 @@ export function GlobalAgentSettings() {
                   </select>
                 </Field>
                 <Field id="global-hook-step" label="Step" className="min-w-0">
-                  <select value={hookDraft.step} onChange={(e) => updateHookDraft({ step: e.target.value })} className={FIELD_INPUT_CLASS}>
+                  <select
+                    value={hookDraft.step}
+                    onChange={(e) => updateHookDraft({ step: e.target.value, steps: [e.target.value] })}
+                    className={FIELD_INPUT_CLASS}
+                  >
                     <option value="*">All steps</option>
-                    {WORKFLOW_STEPS.map((step) => (
-                      <option key={step} value={step}>
-                        {step}
+                    {hasCustomHookStep && (
+                      <option value={hookDraft.step}>{formatStepScope(hookDraft.steps, hookDraft.step)}</option>
+                    )}
+                    {WORKFLOW_STEP_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
                       </option>
                     ))}
                   </select>
@@ -469,7 +514,11 @@ export function GlobalAgentSettings() {
                 </Button>
               )}
             </div>
+
+            <FormFeedback error={hookFormError} status={hookFormStatus} />
           </form>
+
+          <FormFeedback error={hookListError} status={hookListStatus} />
 
           {data && data.hooks.length === 0 && <p className="text-[14px] text-muted-foreground">No global hooks configured yet.</p>}
 
@@ -488,6 +537,8 @@ export function GlobalAgentSettings() {
                   onEdit={() => {
                     setHookDraft({ ...entry.rule, global: true })
                     setEditingHook(true)
+                    setHookFormError(null)
+                    setHookFormStatus(null)
                   }}
                   onCopy={() => setCopyTarget(entry)}
                   onDelete={() => void runAction(entry, 'delete')}
@@ -503,6 +554,8 @@ export function GlobalAgentSettings() {
         ruleId={copyTarget?.id ?? ''}
         ruleName={copyTarget?.rule.name ?? ''}
         ruleKind={copyTarget?.rule.kind === 'hook' ? 'hook' : 'skill'}
+        ruleSteps={copyTarget?.rule.steps ?? copyTarget?.rule.step}
+        ruleProviders={copyTarget?.rule.providers ?? copyTarget?.rule.provider}
         projects={data?.projects ?? []}
         onClose={() => setCopyTarget(null)}
         onCopied={handleCopied}

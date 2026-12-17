@@ -21,7 +21,8 @@ public sealed record WorkingTreeStatus(
     int Behind,
     bool HasCommits,
     IReadOnlyList<FileChange> Files,
-    long? LastFetchedAt)
+    long? LastFetchedAt,
+    bool HasRemote = true)
 {
     public bool HasTrackedChanges => Files.Any(f => f.Kind != FileChangeKind.Untracked);
 

@@ -1,12 +1,20 @@
+import {
+  AGENT_WORKFLOW_STEP_OPTIONS,
+  PROVIDER_OPTIONS,
+  formatProviderScope,
+  formatStepScope,
+  type AgentWorkflowStepKey,
+  type WorkflowStepKey,
+} from '../../../lib/agentLabels'
 import { api } from '../../../lib/api'
 import type { ApprovalMode } from '../../../lib/approvals'
 import type { PermissionRule } from '../../../lib/permissions'
 import type { ProviderKind } from '../../../lib/providers'
 
-export type WorkflowStepId = 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'backlog' | 'done'
+export type WorkflowStepId = WorkflowStepKey
 
 export interface WorkflowStepOption {
-  value: WorkflowStepId
+  value: AgentWorkflowStepKey
   label: string
 }
 
@@ -15,22 +23,9 @@ export interface ProviderOption {
   label: string
 }
 
-export const PREVIEW_WORKFLOW_STEPS: readonly WorkflowStepOption[] = [
-  { value: 'explain', label: 'Explain' },
-  { value: 'plan', label: 'Plan' },
-  { value: 'planReview', label: 'Plan Review' },
-  { value: 'implement', label: 'Implement' },
-  { value: 'testing', label: 'Testing' },
-  { value: 'codeReview', label: 'Code Review' },
-  { value: 'backlog', label: 'Backlog' },
-  { value: 'done', label: 'Done' },
-]
+export const PREVIEW_WORKFLOW_STEPS: readonly WorkflowStepOption[] = AGENT_WORKFLOW_STEP_OPTIONS
 
-export const PREVIEW_PROVIDERS: readonly ProviderOption[] = [
-  { value: 'claudeCode', label: 'Claude Code' },
-  { value: 'codex', label: 'Codex' },
-  { value: 'geminiCli', label: 'Gemini CLI' },
-]
+export const PREVIEW_PROVIDERS: readonly ProviderOption[] = PROVIDER_OPTIONS
 
 export interface AgentConfigPreviewSkillEntry {
   id: string
@@ -40,6 +35,12 @@ export interface AgentConfigPreviewSkillEntry {
   description: string
   line: string
   overridesGlobal: boolean
+  step?: string
+  steps?: string[]
+  provider?: string
+  providers?: string[]
+  sourceHash?: string | null
+  repoRoot?: boolean
 }
 
 export interface AgentConfigPreviewSkills {
@@ -55,12 +56,15 @@ export interface AgentConfigPreviewHook {
   name: string
   event: string
   step: string
+  steps?: string[]
   blocking: boolean
   scope: string
   trusted: boolean
   enabled: boolean
   active: boolean
   overridesGlobal: boolean
+  sourceHash?: string | null
+  repoRoot?: boolean
 }
 
 export interface AgentConfigPreviewPermissions {
@@ -169,6 +173,12 @@ export function normalizeAgentConfigPreview(
           description: typeof item.description === 'string' ? item.description : '',
           line: typeof item.line === 'string' ? item.line : '',
           overridesGlobal: Boolean(item.overridesGlobal),
+          step: typeof item.step === 'string' ? item.step : undefined,
+          steps: Array.isArray(item.steps) ? asStringArray(item.steps) : undefined,
+          provider: typeof item.provider === 'string' ? item.provider : undefined,
+          providers: Array.isArray(item.providers) ? asStringArray(item.providers) : undefined,
+          sourceHash: typeof item.sourceHash === 'string' ? item.sourceHash : null,
+          repoRoot: typeof item.repoRoot === 'boolean' ? item.repoRoot : undefined,
         }))
     : []
 
@@ -180,12 +190,15 @@ export function normalizeAgentConfigPreview(
           name: item.name as string,
           event: typeof item.event === 'string' ? item.event : '',
           step: typeof item.step === 'string' ? item.step : '*',
+          steps: Array.isArray(item.steps) ? asStringArray(item.steps) : undefined,
           blocking: Boolean(item.blocking),
           scope: typeof item.scope === 'string' ? item.scope : 'project',
           trusted: Boolean(item.trusted),
           enabled: Boolean(item.enabled),
           active: Boolean(item.active),
           overridesGlobal: Boolean(item.overridesGlobal),
+          sourceHash: typeof item.sourceHash === 'string' ? item.sourceHash : null,
+          repoRoot: typeof item.repoRoot === 'boolean' ? item.repoRoot : undefined,
         }))
     : []
 
@@ -242,26 +255,10 @@ export async function fetchAgentConfigPreview(
   return normalizeAgentConfigPreview(raw, projectId, step, provider)
 }
 
-export function formatWorkflowStepLabel(step: string): string {
-  if (step === '*') {
-    return 'All steps'
-  }
-
-  const found = PREVIEW_WORKFLOW_STEPS.find((item) => item.value === step)
-
-  if (found) {
-    return found.label
-  }
-
-  return step
+export function formatWorkflowStepLabel(step: string, steps?: readonly string[]): string {
+  return formatStepScope(steps, step)
 }
 
-export function formatProviderLabel(provider: ProviderKind): string {
-  const found = PREVIEW_PROVIDERS.find((item) => item.value === provider)
-
-  if (found) {
-    return found.label
-  }
-
-  return provider
+export function formatProviderLabel(provider: ProviderKind | string, providers?: readonly string[]): string {
+  return formatProviderScope(providers, provider)
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Plus, ShieldCheck, ShieldX, Trash2, XCircle } from 'lucide-react'
+import { Plus, ShieldCheck, ShieldX, Trash2 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
+import { FormFeedback } from '../settings/agent/FormFeedback'
 import {
   addPermissionRule,
   listPermissionRules,
@@ -95,7 +96,9 @@ export function PermissionSettings({ projectId }: { projectId: string }) {
           </section>
         </div>
       )}
-      <p className="mt-2 text-[12px] text-muted-foreground">Anything else asks you in the chat. Your rules below apply first; deny wins.</p>
+      <p className="mt-2 text-[12px] text-muted-foreground">
+        Built-in denials always win, then custom deny rules, then allow rules; anything else asks you in chat.
+      </p>
 
       {data && data.rules.length === 0 && <p className="mt-2 text-[12px] text-muted-foreground">No rules yet.</p>}
       {data && data.rules.length > 0 && (
@@ -169,14 +172,11 @@ export function PermissionSettings({ projectId }: { projectId: string }) {
         <button type="submit" disabled={busy || !pattern.trim()} className={button}>
           <Plus aria-hidden="true" className="size-3.5" /> Add rule
         </button>
+        <div className="basis-full">
+          <FormFeedback error={error} />
+        </div>
       </form>
       <p className="mt-1 text-[12px] text-muted-foreground">A trailing * matches any command that starts with the text before it.</p>
-
-      {error && (
-        <p role="alert" className="mt-2 flex items-center gap-1 text-[12px] text-danger">
-          <XCircle aria-hidden="true" className="size-3.5" /> {error}
-        </p>
-      )}
     </details>
   )
 }

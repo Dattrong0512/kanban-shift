@@ -20,7 +20,8 @@ internal sealed class GitService(SecretRedactor redactor)
             .ConfigureAwait(false);
 
         var lastFetch = await GetLastFetchTimeAsync(repo, ct).ConfigureAwait(false);
-        return GitStatusParser.Parse(output, lastFetch);
+        var hasRemote = await HasRemoteAsync(repo, ct).ConfigureAwait(false);
+        return GitStatusParser.Parse(output, lastFetch, hasRemote);
     }
 
     public async Task<BranchList> GetBranchesAsync(string repo, CancellationToken ct = default)
@@ -539,6 +540,20 @@ internal sealed class GitService(SecretRedactor redactor)
         }
 
         return (warnings, false);
+    }
+
+    private static async Task<bool> HasRemoteAsync(string repo, CancellationToken ct)
+    {
+        var remotes = await GitRunner.RunAsync(repo, ["remote"], readOnly: true, ct: ct).ConfigureAwait(false);
+
+        if (!remotes.Ok)
+        {
+            return false;
+        }
+
+        return remotes.Stdout
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Length > 0;
     }
 
     private static async Task<long?> GetLastFetchTimeAsync(string repo, CancellationToken ct)

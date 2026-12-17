@@ -58,7 +58,7 @@ export function SettingsView({
 
   return (
     <div className="@container flex h-full flex-col overflow-auto">
-      <div className={`mx-auto flex w-full flex-1 flex-col gap-6 p-6 ${splitLayoutActive ? 'max-w-[1320px]' : 'max-w-[1000px]'}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col gap-6 p-6 ${splitLayoutActive ? 'max-w-[1380px]' : 'max-w-[1000px]'}`}>
         <header className="flex flex-col gap-1">
           <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>
           <p className="text-[14px] text-muted-foreground">

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Copy, FolderGit2, Loader2, RefreshCw, X, XCircle } from 'lucide-react'
 import { Button } from '../../../components'
+import { formatProviderScope, formatRuleKindLabel, formatStepScope } from '../../../lib/agentLabels'
 import { apiErrorMessage } from '../../../lib/api'
 import {
   copyAgentRule,
@@ -14,6 +15,8 @@ export interface CopyRuleDialogProps {
   ruleId: string
   ruleName: string
   ruleKind: 'skill' | 'hook'
+  ruleSteps?: readonly string[] | string
+  ruleProviders?: readonly string[] | string
   projects?: readonly GlobalProjectOption[]
   excludeProjectId?: string
   onClose: () => void
@@ -38,6 +41,8 @@ export function CopyRuleDialog({
   ruleId,
   ruleName,
   ruleKind,
+  ruleSteps,
+  ruleProviders,
   projects,
   excludeProjectId,
   onClose,
@@ -53,6 +58,8 @@ export function CopyRuleDialog({
       ruleId={ruleId}
       ruleName={ruleName}
       ruleKind={ruleKind}
+      ruleSteps={ruleSteps}
+      ruleProviders={ruleProviders}
       projects={projects}
       excludeProjectId={excludeProjectId}
       onClose={onClose}
@@ -65,6 +72,8 @@ function CopyRuleDialogBody({
   ruleId,
   ruleName,
   ruleKind,
+  ruleSteps,
+  ruleProviders,
   projects,
   excludeProjectId,
   onClose,
@@ -254,8 +263,15 @@ function CopyRuleDialogBody({
                 Copy to projects
               </h2>
               <p id={`${baseId}-body`} className="text-[13px] text-muted-foreground">
-                Copy {ruleKind} <span className="font-mono text-[12.5px] text-foreground">{ruleName}</span> into selected projects.
+                Copy {formatRuleKindLabel(ruleKind)} <span className="font-mono text-[12.5px] text-foreground">{ruleName}</span> into selected projects.
               </p>
+              {ruleSteps !== undefined && (
+                <p className="text-[12px] text-muted-foreground">
+                  {ruleKind === 'skill'
+                    ? `Step: ${formatStepScope(ruleSteps)} · Provider: ${formatProviderScope(ruleProviders)}`
+                    : `Step: ${formatStepScope(ruleSteps)}`}
+                </p>
+              )}
             </div>
           </div>
 
