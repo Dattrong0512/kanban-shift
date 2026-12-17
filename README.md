@@ -52,7 +52,7 @@ commits or pushes; you do that from the Changes panel.
 - **Chat and approvals**: Ask, Change code or Change scope, with three approval levels. Agents can't commit, push or reset.
 - **Read-only Jira**: OAuth or API token, load tickets from a project/board view (Active sprint, Backlog, Open issues), pasted link or JQL, with acceptance criteria tracking and a Ticket Watcher ([docs](docs/jira.md)).
 - **Git you control**: worktree per ticket, live diffs, pick files to commit, push, delivery badges on Done cards.
-- **Project knowledge**: verified memory with English and Vietnamese search, plus trusted skills, hooks and MCP tools.
+- **Project knowledge and AI agent settings**: verified memory with English and Vietnamese search, unified AI agent tabs with effective-config preview, review-first `.kanbanshift/` repository manifests and export, plus global defaults for skills and hooks ([docs](docs/automation.md)).
 - **One small exe**: self-contained `kanban-shift.exe`, SQLite on disk, about 77 MB of RAM when idle.
 
 Full list by release: [FEATURES.md](FEATURES.md).
