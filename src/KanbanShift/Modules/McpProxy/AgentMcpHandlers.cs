@@ -6,6 +6,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.IssueTracking.Contracts;
+using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Http;
@@ -27,7 +28,7 @@ internal sealed class AgentMcpHandlers(
     IHttpContextAccessor http,
     SecretRedactor redactor,
     TimeProvider time,
-    ILogger<AgentMcpHandlers> log) : IEventHandler
+    ILogger<AgentMcpHandlers> log) : IEventHandler, IAgentMcpToolCatalog
 {
     public const int MaxOutputChars = 20_000;
     public const string TicketContextTool = "kanbanshift_get_ticket_context";
@@ -54,25 +55,50 @@ internal sealed class AgentMcpHandlers(
 
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, string Text)> _cache = new(StringComparer.Ordinal);
 
+    private static IReadOnlyList<AgentMcpToolDescriptor> JiraToolDescriptors() =>
+        [.. AgentToolPolicy.Tools.Select(t => new AgentMcpToolDescriptor(t.Name, t.Description + " Read-only, via KanbanShift."))];
+
+    private static IReadOnlyList<AgentMcpToolDescriptor> OwnToolDescriptors() =>
+        [.. OwnTools.Select(t => new AgentMcpToolDescriptor(t.Name, t.Description))];
+
+    private async Task<IReadOnlyList<AgentMcpToolDescriptor>> ProjectToolDescriptorsAsync(string projectId, CancellationToken ct)
+    {
+        var names = await automation.ReadToolsAsync(projectId, ct).ConfigureAwait(false);
+        return [.. names.Select(name => new AgentMcpToolDescriptor("project_" + name, "Approved project read tool " + name))];
+    }
+
+    public async Task<AgentMcpToolCatalog> ListForProjectAsync(string projectId, string? workflowStep = null, string? provider = null, CancellationToken ct = default)
+    {
+        _ = workflowStep;
+        _ = provider;
+        var connection = await tracker.GetConnectionAsync(ct).ConfigureAwait(false);
+        var projectTools = await ProjectToolDescriptorsAsync(projectId, ct).ConfigureAwait(false);
+        return new AgentMcpToolCatalog(
+            connection.Status == JiraConnectionStatus.Connected,
+            OwnToolDescriptors(),
+            JiraToolDescriptors(),
+            projectTools);
+    }
+
     public async ValueTask<ListToolsResult> ListToolsAsync()
     {
         var tools = AgentToolPolicy.Tools
-            .Select(t => new Tool
+            .Zip(JiraToolDescriptors(), (policy, desc) => new Tool
             {
-                Name = t.Name,
-                Description = t.Description + " Read-only, via KanbanShift.",
-                InputSchema = JsonElement.Parse(AgentToolPolicy.InputSchema(t)),
+                Name = desc.Name,
+                Description = desc.Description,
+                InputSchema = JsonElement.Parse(AgentToolPolicy.InputSchema(policy)),
                 Annotations = new ToolAnnotations
                 {
                     ReadOnlyHint = true,
                     DestructiveHint = false,
                 },
             })
-            .Concat(OwnTools.Select(t => new Tool
+            .Concat(OwnTools.Zip(OwnToolDescriptors(), (own, desc) => new Tool
             {
-                Name = t.Name,
-                Description = t.Description,
-                InputSchema = JsonElement.Parse(t.InputSchema),
+                Name = desc.Name,
+                Description = desc.Description,
+                InputSchema = JsonElement.Parse(own.InputSchema),
                 Annotations = new ToolAnnotations
                 {
                     ReadOnlyHint = true,
@@ -82,20 +108,27 @@ internal sealed class AgentMcpHandlers(
             .ToList();
         if (http.HttpContext?.Items[typeof(AgentGrant)] is AgentGrant grant)
         {
-            var names = await automation.ReadToolsAsync(grant.ProjectId, http.HttpContext.RequestAborted).ConfigureAwait(false);
-            foreach (var name in names)
+            var projectTools = await ProjectToolDescriptorsAsync(grant.ProjectId, http.HttpContext.RequestAborted).ConfigureAwait(false);
+            foreach (var desc in projectTools)
             {
                 tools.Add(new Tool
                 {
-                    Name = "project_" + name,
-                    Description = "Approved project read tool " + name,
+                    Name = desc.Name,
+                    Description = desc.Description,
                     InputSchema = JsonElement.Parse("""{"type":"object","additionalProperties":true}"""),
-                    Annotations = new ToolAnnotations { ReadOnlyHint = true, DestructiveHint = false },
+                    Annotations = new ToolAnnotations
+                    {
+                        ReadOnlyHint = true,
+                        DestructiveHint = false,
+                    },
                 });
             }
         }
 
-        return new ListToolsResult { Tools = tools };
+        return new ListToolsResult
+        {
+            Tools = tools,
+        };
     }
 
     public async ValueTask<CallToolResult> CallToolAsync(CallToolRequestParams? request, CancellationToken ct)

@@ -1,6 +1,8 @@
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -20,6 +22,7 @@ public sealed class AutomationModule : IAppModule
     {
         services.AddSingleton<AutomationStore>();
         services.AddSingleton<IAutomation>(sp => sp.GetRequiredService<AutomationStore>());
+        services.AddSingleton<AgentConfigPreviewService>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -34,9 +37,51 @@ public sealed class AutomationModule : IAppModule
             }
 
             var problem = await store.SaveAsync(projectId, rule, ct).ConfigureAwait(false);
-            return problem is null ? Results.NoContent() : Results.Json(new { error = problem }, statusCode: 400);
+            return problem is null ? Results.NoContent() : Results.Json(new
+            {
+                error = problem,
+            }, statusCode: 400);
         });
         g.MapPost("/{id}", async (string projectId, string id, RuleAction body, AutomationStore store, CancellationToken ct) =>
             await store.ActAsync(projectId, id, body, ct).ConfigureAwait(false) ? Results.NoContent() : Results.Conflict());
+
+        api.MapGet("/projects/{projectId}/agent-config/preview", async (
+            string projectId,
+            string? step,
+            string? provider,
+            IProjectsFacade projects,
+            AgentConfigPreviewService preview,
+            CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return Results.Json(new
+                {
+                    error = "Project not found.",
+                    code = "not_found",
+                }, statusCode: StatusCodes.Status404NotFound);
+            }
+
+            if (!WorkflowStepCatalog.TryParse(step, out var stepMetadata))
+            {
+                return Results.Json(new
+                {
+                    error = "Invalid or missing workflow step.",
+                    code = "invalid_step",
+                }, statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            if (!ProviderWireNames.TryParse(provider, out var providerKind))
+            {
+                return Results.Json(new
+                {
+                    error = "Invalid or missing provider.",
+                    code = "invalid_provider",
+                }, statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var result = await preview.PreviewAsync(projectId, stepMetadata, providerKind, ct).ConfigureAwait(false);
+            return Results.Ok(result);
+        });
     }
 }

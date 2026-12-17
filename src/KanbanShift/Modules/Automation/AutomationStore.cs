@@ -49,19 +49,81 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             """, new { project }, cancellationToken: ct)).ConfigureAwait(false)];
     }
 
-    private async Task<List<(Rule Rule, long Version)>> ActiveAsync(string project, string kind, CancellationToken ct)
+    internal sealed record ResolvedRule(
+        string Id,
+        Rule Rule,
+        long Version,
+        bool Enabled,
+        bool Trusted,
+        bool OverridesGlobal)
+    {
+        public bool Active => Enabled && Trusted;
+
+        public string Scope => Rule.Global ? "global" : "project";
+    }
+
+    internal async Task<List<ResolvedRule>> ResolveRulesAsync(string project, string kind, bool readOnly, CancellationToken ct)
     {
         var rows = await RowsAsync(project, ct).ConfigureAwait(false);
+        List<Rule>? suggestions = null;
         if (kind == "hook" && rows.Any(r => r.Enabled == 1 && Read(r).SourceHash is not null))
         {
-            await InvalidateChangedAsync(rows, await SuggestionsAsync(project, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            suggestions = await SuggestionsAsync(project, ct).ConfigureAwait(false);
+            if (!readOnly)
+            {
+                await InvalidateChangedAsync(rows, suggestions, ct).ConfigureAwait(false);
+            }
         }
 
-        return [.. rows.Select(r => (Rule: Read(r), Row: r)).Where(v => v.Rule.Kind == kind)
-            .DistinctBy(v => v.Rule.Name, StringComparer.OrdinalIgnoreCase)
-            .Where(v => v.Row.Enabled == 1 && v.Row.TrustedHash == Digest(v.Row.Definition))
-            .OrderByDescending(v => v.Rule.Global).ThenBy(v => v.Rule.Order)
-            .Select(v => (v.Rule, v.Row.Version))];
+        var matchingKind = rows
+            .Select(r => (Rule: Read(r), Row: r))
+            .Where(v => v.Rule.Kind == kind)
+            .ToList();
+
+        var globalNames = matchingKind
+            .Where(v => v.Rule.Global)
+            .Select(v => v.Rule.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var resolved = new List<ResolvedRule>();
+        foreach (var (rule, row) in matchingKind.DistinctBy(v => v.Rule.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var staleRepoHook = readOnly
+                && kind == "hook"
+                && row.Enabled == 1
+                && rule.SourceHash is not null
+                && suggestions is not null
+                && !suggestions.Contains(rule);
+
+            var enabled = !staleRepoHook && row.Enabled == 1;
+            var trusted = !staleRepoHook && row.TrustedHash == Digest(row.Definition);
+            var overridesGlobal = !rule.Global && globalNames.Contains(rule.Name);
+            resolved.Add(new ResolvedRule(row.Id, rule, row.Version, enabled, trusted, overridesGlobal));
+        }
+
+        return [.. resolved.OrderByDescending(v => v.Rule.Global).ThenBy(v => v.Rule.Order)];
+    }
+
+    private async Task<List<ResolvedRule>> ActiveAsync(string project, string kind, CancellationToken ct) =>
+        [.. (await ResolveRulesAsync(project, kind, readOnly: false, ct).ConfigureAwait(false)).Where(v => v.Active)];
+
+    internal static bool HookMatchesStep(Rule rule, string step) =>
+        rule.Step == "*" || string.Equals(rule.Step, step, StringComparison.Ordinal);
+
+    internal static List<ResolvedRule> SelectHooksForEvent(IReadOnlyList<ResolvedRule> hooks, string eventName, string step) =>
+        [.. hooks.Where(h => h.Active && string.Equals(h.Rule.Event, eventName, StringComparison.Ordinal) && HookMatchesStep(h.Rule, step))];
+
+    internal static List<ResolvedRule> SelectHooksForStep(IReadOnlyList<ResolvedRule> hooks, string step, IReadOnlySet<string> stepEvents) =>
+        [.. hooks.Where(h => stepEvents.Contains(h.Rule.Event) && HookMatchesStep(h.Rule, step))];
+
+    internal async Task<List<ResolvedRule>> ResolveHooksForStepAsync(
+        string projectId,
+        string step,
+        IReadOnlySet<string> stepEvents,
+        CancellationToken ct)
+    {
+        var resolved = await ResolveRulesAsync(projectId, "hook", readOnly: true, ct).ConfigureAwait(false);
+        return SelectHooksForStep(resolved, step, stepEvents);
     }
 
     internal async Task<object> ViewAsync(string project, CancellationToken ct)
@@ -178,19 +240,29 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) == 1;
     }
 
-    public async Task<IReadOnlyList<SkillCatalogEntry>> SkillCatalogAsync(string projectId, string stepName, string provider, CancellationToken ct = default)
+    internal async Task<List<(ResolvedRule Rule, SkillCatalogEntry Entry)>> ResolveSkillsAsync(
+        string projectId,
+        string stepName,
+        string provider,
+        CancellationToken ct)
     {
-        var skills = await ActiveAsync(projectId, "skill", ct).ConfigureAwait(false);
-        var entries = new List<SkillCatalogEntry>();
-        foreach (var (rule, version) in skills)
+        var skills = await ResolveRulesAsync(projectId, "skill", readOnly: true, ct).ConfigureAwait(false);
+        var entries = new List<(ResolvedRule Rule, SkillCatalogEntry Entry)>();
+        foreach (var item in skills)
         {
-            if (MatchesScope(rule, stepName, provider))
+            if (item.Active && MatchesScope(item.Rule, stepName, provider))
             {
-                entries.Add(new SkillCatalogEntry(rule.Name, version, ExtractDescription(rule.Body)));
+                entries.Add((item, new SkillCatalogEntry(item.Rule.Name, item.Version, ExtractDescription(item.Rule.Body))));
             }
         }
 
         return entries;
+    }
+
+    public async Task<IReadOnlyList<SkillCatalogEntry>> SkillCatalogAsync(string projectId, string stepName, string provider, CancellationToken ct = default)
+    {
+        var resolved = await ResolveSkillsAsync(projectId, stepName, provider, ct).ConfigureAwait(false);
+        return [.. resolved.Select(r => r.Entry)];
     }
 
     public async Task<SkillContent?> GetSkillAsync(string projectId, string skillName, string? stepName, string? provider, CancellationToken ct = default)
@@ -202,16 +274,16 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
         var trimmed = skillName.Trim();
         var skills = await ActiveAsync(projectId, "skill", ct).ConfigureAwait(false);
-        foreach (var (rule, version) in skills)
+        foreach (var item in skills)
         {
-            if (string.Equals(rule.Name, trimmed, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(item.Rule.Name, trimmed, StringComparison.OrdinalIgnoreCase))
             {
-                if (!MatchesScope(rule, stepName, provider))
+                if (!MatchesScope(item.Rule, stepName, provider))
                 {
                     return null;
                 }
 
-                return new SkillContent(rule.Name, version, UntrustedData.Sanitize(rule.Body));
+                return new SkillContent(item.Rule.Name, item.Version, UntrustedData.Sanitize(item.Rule.Body));
             }
         }
 
@@ -370,13 +442,12 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
     public async Task<string?> FireAsync(string eventName, AutomationContext context, CancellationToken ct = default)
     {
-        var hooks = await ActiveAsync(context.ProjectId, "hook", ct).ConfigureAwait(false);
-        foreach (var (rule, version) in hooks)
+        var resolved = await ResolveRulesAsync(context.ProjectId, "hook", readOnly: false, ct).ConfigureAwait(false);
+        var hooks = SelectHooksForEvent(resolved, eventName, context.Step);
+        foreach (var item in hooks)
         {
-            if (rule.Event != eventName || rule.Step != "*" && rule.Step != context.Step)
-            {
-                continue;
-            }
+            var rule = item.Rule;
+            var version = item.Version;
 
             var cwd = rule.RepoRoot ? (await projects.GetAsync(context.ProjectId, ct).ConfigureAwait(false))?.RepoPath : context.Workspace;
             var status = "denied";
@@ -485,7 +556,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     public async Task<string?> CallAsync(string projectId, string toolName, IReadOnlyDictionary<string, object?> arguments, CancellationToken ct)
     {
         var servers = await ActiveAsync(projectId, "mcp", ct).ConfigureAwait(false);
-        var rule = servers.FirstOrDefault(v => v.Rule.Name == toolName).Rule;
+        var rule = servers.FirstOrDefault(v => v.Rule.Name == toolName)?.Rule;
         if (rule is null)
         {
             return null;

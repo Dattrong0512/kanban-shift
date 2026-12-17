@@ -221,4 +221,16 @@ internal sealed partial class MemoryStore(MemoryVectors vectors, SqliteDatabase 
         var list = await ListAsync(projectId, query, true, ct).ConfigureAwait(false);
         return [.. list.Take(5).Select(m => m.Body)];
     }
+
+    public async Task<int> CountVerifiedAsync(string projectId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return await c.ExecuteScalarAsync<int>(new CommandDefinition("""
+            SELECT COUNT(*) FROM memories
+            WHERE project_id=@project AND state='verified' AND merged_into IS NULL
+            """, new
+        {
+            project = projectId,
+        }, cancellationToken: ct)).ConfigureAwait(false);
+    }
 }
