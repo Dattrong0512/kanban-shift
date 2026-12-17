@@ -8,6 +8,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 | Release | Date | Highlights |
 | --- | --- | --- |
+| `v0.2.0` | 2026-12-17 | Two-step onboarding wizard with inline provider and Jira setup, workspace setup notice, Jira board-source views and link resolver, unified AI agent settings with effective-config preview, `.kanbanshift/` repository manifests and export, Global defaults with usage tracking, live JSON settings editors with bundled font fixes, and unified `.artifacts/` build hygiene. |
 | `v0.1.0` | 2026-12-17 | Full 7-step Kanban workflow, Claude Code, Codex, and Gemini CLI (ACP) support with three approval levels, read-only Jira/Confluence MCP integration, Git worktrees and delivery tracking, project memory, Ticket Watcher, automation rules, Warm Paper UI, single-file `kanban-shift.exe`, and `npx kanban-shift` launcher. |
 | `v0.1.0-rc.1` | 2026-12-15 | First pre-release candidate covering the core workflow, Git delivery, Jira MCP import, Claude Code and Codex sessions, and single-file packaging. |
 
@@ -20,6 +21,9 @@ Legend: `[x]` shipped · `[ ]` planned.
 ## Unreleased
 
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
+
+## v0.2.0
+
 - [x] **Onboarding environment checks for all CLIs and PowerShell long-paths fix**: detects Claude Code, Codex, and Gemini CLI with per-provider install hints and provides a copy-pasteable elevated PowerShell command when Windows long paths are disabled ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
 - [x] **Workspace setup notice**: displays a dismissible Warm Paper setup bar at the top of the workspace when no agent CLI is ready or Jira is disconnected, with quick links to Settings → Providers and Settings → Jira and automatic live dismissal once setup completes.
 - [x] **Two-step onboarding wizard with inline tool setup**: adds repositories directly from the folder picker into an optional Connect your tools step with inline Agent CLI and Atlassian Jira accordions, live readiness badges, and one-click copy buttons for environment install and fix commands.
