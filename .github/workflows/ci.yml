@@ -177,12 +177,12 @@ jobs:
         run: ./tools/release/check-nuget-licenses.ps1
       - name: Publish single-file exe (smoke)
         if: env.LAUNCHER == 'true'
-        run: dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o publish -p:SkipWeb=true
+        run: dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish -p:SkipWeb=true
       - name: npm launcher tests & pack check
         if: env.LAUNCHER == 'true'
         working-directory: packaging/npm
         env:
-          KANBANSHIFT_E2E_EXE: ${{ github.workspace }}\publish\kanban-shift.exe
+          KANBANSHIFT_E2E_EXE: ${{ github.workspace }}\.artifacts\publish\kanban-shift.exe
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true

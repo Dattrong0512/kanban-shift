@@ -1,12 +1,12 @@
 # Builds the release artifacts exactly as the release workflow does (D31):
-#   dist/kanban-shift-<v>-win-x64.exe   portable single-file exe (the npm launcher downloads this)
-#   dist/kanban-shift-<v>-win-x64.zip   exe + LICENSE + THIRD_PARTY_NOTICES.md + INSTALL.md
-#   dist/SHA256SUMS.txt                 checksums of both
-# Usage: pwsh tools/release/package.ps1 -Version 0.1.0 [-OutDir dist] [-SkipPublish]
+#   .artifacts/dist/kanban-shift-<v>-win-x64.exe   portable single-file exe (the npm launcher downloads this)
+#   .artifacts/dist/kanban-shift-<v>-win-x64.zip   exe + LICENSE + THIRD_PARTY_NOTICES.md + INSTALL.md
+#   .artifacts/dist/SHA256SUMS.txt                 checksums of both
+# Usage: pwsh tools/release/package.ps1 -Version 0.1.0 [-OutDir .artifacts/dist] [-SkipPublish]
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
-    [string]$OutDir = 'dist',
+    [string]$OutDir = '.artifacts/dist',
     [switch]$SkipPublish
 )
 
@@ -128,33 +128,34 @@ if ($protectedSegments -contains $topSegment.ToLowerInvariant())
     throw "Refusing to use OutDir '$OutDir': '$topSegment' is a protected repository directory."
 }
 
-$outFullPath = [IO.Path]::GetFullPath((Join-Path $rootPath 'out')).TrimEnd('\', '/')
-$publishFullPath = [IO.Path]::GetFullPath((Join-Path $outFullPath 'publish')).TrimEnd('\', '/')
-$stagingFullPath = [IO.Path]::GetFullPath((Join-Path $outFullPath $name)).TrimEnd('\', '/')
+$artifactsFullPath = [IO.Path]::GetFullPath((Join-Path $rootPath '.artifacts')).TrimEnd('\', '/')
+$publishFullPath = [IO.Path]::GetFullPath((Join-Path $artifactsFullPath 'publish')).TrimEnd('\', '/')
+$stagingRootFullPath = [IO.Path]::GetFullPath((Join-Path $artifactsFullPath 'staging')).TrimEnd('\', '/')
+$stagingFullPath = [IO.Path]::GetFullPath((Join-Path $stagingRootFullPath $name)).TrimEnd('\', '/')
+
+if ($resolvedOutDir.Equals($artifactsFullPath, [StringComparison]::OrdinalIgnoreCase))
+{
+    throw "Refusing to use OutDir '$OutDir': '.artifacts' root is reserved for shared build, test, and staging outputs. Use a subdirectory such as '.artifacts/dist'."
+}
 
 if (Test-PathOverlaps -PathA $resolvedOutDir -PathB $publishFullPath)
 {
     throw "Refusing to use OutDir '$OutDir': overlaps with publish directory '$publishFullPath'."
 }
 
-if (Test-PathOverlaps -PathA $resolvedOutDir -PathB $stagingFullPath)
+if (Test-PathOverlaps -PathA $resolvedOutDir -PathB $stagingRootFullPath)
 {
-    throw "Refusing to use OutDir '$OutDir': overlaps with staging directory '$stagingFullPath'."
-}
-
-if (Test-PathOverlaps -PathA $resolvedOutDir -PathB $outFullPath)
-{
-    throw "Refusing to use OutDir '$OutDir': 'out' is reserved for build and staging output."
+    throw "Refusing to use OutDir '$OutDir': overlaps with staging directory '$stagingRootFullPath'."
 }
 
 Assert-SafeManagedDirectory -TargetPath $resolvedOutDir -RootPath $rootPath -Label "OutDir '$OutDir'"
-Assert-SafeManagedDirectory -TargetPath $publishFullPath -RootPath $rootPath -Label "publish directory 'out/publish'"
-Assert-SafeManagedDirectory -TargetPath $stagingFullPath -RootPath $rootPath -Label "staging directory 'out/$name'"
+Assert-SafeManagedDirectory -TargetPath $publishFullPath -RootPath $rootPath -Label "publish directory '.artifacts/publish'"
+Assert-SafeManagedDirectory -TargetPath $stagingFullPath -RootPath $rootPath -Label "staging directory '.artifacts/staging/$name'"
 
 Push-Location $root
 try
 {
-    $publish = 'out/publish'
+    $publish = '.artifacts/publish'
     if (-not $SkipPublish)
     {
         if (Test-Path -LiteralPath $publishFullPath)
@@ -189,16 +190,16 @@ try
         Remove-Item -LiteralPath $resolvedOutDir -Recurse -Force
     }
 
-    New-Item -ItemType Directory -Path $resolvedOutDir | Out-Null
+    New-Item -ItemType Directory -Path $resolvedOutDir -Force | Out-Null
     Copy-Item -LiteralPath "$publishFullPath/kanban-shift.exe" -Destination (Join-Path $resolvedOutDir "$name.exe")
 
     if (Test-Path -LiteralPath $stagingFullPath)
     {
-        Assert-SafeManagedDirectory -TargetPath $stagingFullPath -RootPath $rootPath -Label "staging directory 'out/$name'"
+        Assert-SafeManagedDirectory -TargetPath $stagingFullPath -RootPath $rootPath -Label "staging directory '.artifacts/staging/$name'"
         Remove-Item -LiteralPath $stagingFullPath -Recurse -Force
     }
 
-    New-Item -ItemType Directory -Path $stagingFullPath | Out-Null
+    New-Item -ItemType Directory -Path $stagingFullPath -Force | Out-Null
     Copy-Item -LiteralPath "$publishFullPath/kanban-shift.exe" -Destination $stagingFullPath
     Copy-Item -LiteralPath 'LICENSE', 'THIRD_PARTY_NOTICES.md' -Destination $stagingFullPath
     Copy-Item -LiteralPath 'docs/release/INSTALL.md' -Destination $stagingFullPath

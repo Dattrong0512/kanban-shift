@@ -22,5 +22,6 @@ Read [`docs/decisions.md`](docs/decisions.md) before changing code. Decisions in
 
 ## Working
 - Build: `dotnet build kanban-shift.slnx` · Test: `dotnet test --solution kanban-shift.slnx` · Web: `cd web; npm ci; npm run dev`.
-- Publish: `dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o publish` (builds the web app automatically).
+- Publish: `dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish` (builds the web app automatically).
+- Clean: `.\tools\clean.ps1` (removes `.artifacts/`, `bin/`, `obj/`, legacy output dirs; pass `-NodeModules` to also remove `node_modules/`).
 - UI work follows [`docs/ui-guidelines.md`](docs/ui-guidelines.md) (design tokens, Lucide icons, status = icon + text, keyboard access).
