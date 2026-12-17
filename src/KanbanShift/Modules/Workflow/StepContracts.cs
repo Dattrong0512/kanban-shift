@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using KanbanShift.Infrastructure.Text;
+using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 
@@ -26,6 +27,9 @@ internal sealed record BriefInput(
     public IReadOnlyList<string> Memory { get; init; } = [];
 
     public IReadOnlyList<UserDecision> Decisions { get; init; } = [];
+
+    /// <summary>D24 skill catalog for this step and provider (name, version and single-line description only).</summary>
+    public IReadOnlyList<SkillCatalogEntry> Skills { get; init; } = [];
 }
 
 internal sealed record UserDecision(string Id, string Question, string Answer);
@@ -54,6 +58,9 @@ internal static class StepContracts
 {
     private const int DescriptionBudget = 6000;
     private const int NoteBudget = 4000;
+
+    /// <summary>D24: character budget for the skill catalog brief section; overflow is reported explicitly instead of truncating silently.</summary>
+    public const int SkillCatalogBudget = 1500;
 
     /// <summary>About 4K tokens: a resume message larger than this starts a new session with the full brief instead.</summary>
     public const int DeltaBudget = 16_000;
@@ -156,7 +163,7 @@ internal static class StepContracts
         b.AppendLine(UntrustedRule);
         b.AppendLine("Never commit, push, merge, reset, clean or switch branches; KanbanShift handles Git with the user.");
         b.AppendLine("You can read more context with the read-only MCP tools kanbanshift_get_ticket_context, kanbanshift_get_plan, " +
-                     "kanbanshift_get_findings, kanbanshift_search_memory and kanbanshift_get_test_output.");
+                     "kanbanshift_get_findings, kanbanshift_search_memory, kanbanshift_get_test_output and kanbanshift_get_skill.");
         b.AppendLine("Answer with JSON matching the provided schema.");
         b.AppendLine();
         Flush(sections, BriefKeys.Rules, b);
@@ -223,7 +230,86 @@ internal static class StepContracts
             Flush(sections, BriefKeys.Feedback, b);
         }
 
+        if (t.Skills.Count > 0)
+        {
+            sections.Add(new BriefSection(BriefKeys.Skills, BuildSkillCatalogSection(t.Skills, SkillCatalogBudget)));
+        }
+
         return sections;
+    }
+
+    /// <summary>
+    /// Formats the D24 skill catalog brief section within <paramref name="budget"/> characters.
+    /// Lists only name, version, and single-line description inside an untrusted block, paired with a trusted instruction
+    /// to call <c>kanbanshift_get_skill</c> for full bodies. Never truncates silently.
+    /// </summary>
+    internal static string BuildSkillCatalogSection(IReadOnlyList<SkillCatalogEntry> skills, int budget = SkillCatalogBudget)
+    {
+        if (skills.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var lines = new List<string>(skills.Count);
+        foreach (var skill in skills)
+        {
+            var line = string.IsNullOrWhiteSpace(skill.Description)
+                ? $"- {skill.Name} (v{skill.Version})"
+                : $"- {skill.Name} (v{skill.Version}): {skill.Description}";
+            lines.Add(line);
+        }
+
+        var full = FormatSkillCatalogBlock(lines, lines.Count, 0);
+        if (full.Length <= budget)
+        {
+            return full;
+        }
+
+        var included = 0;
+        for (var count = 1; count < lines.Count; count++)
+        {
+            var candidate = FormatSkillCatalogBlock(lines, count, lines.Count - count);
+            if (candidate.Length <= budget)
+            {
+                included = count;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return FormatSkillCatalogBlock(lines, included, lines.Count - included);
+    }
+
+    private static string FormatSkillCatalogBlock(List<string> lines, int count, int omitted)
+    {
+        var body = new StringBuilder();
+        for (var i = 0; i < count; i++)
+        {
+            if (i > 0)
+            {
+                body.AppendLine();
+            }
+
+            body.Append(lines[i]);
+        }
+
+        if (omitted > 0)
+        {
+            if (count > 0)
+            {
+                body.AppendLine();
+            }
+
+            body.Append(omitted == 1 ? "1 more skill omitted" : $"{omitted} more skills omitted");
+        }
+
+        var section = new StringBuilder();
+        section.AppendLine();
+        section.AppendLine("Available skills for this step. Call kanbanshift_get_skill with the skill name to read its full content:");
+        UntrustedData.AppendBlock(section, "selected-skills", body.ToString());
+        return section.ToString();
     }
 
     private static void Flush(List<BriefSection> sections, string key, StringBuilder b)
