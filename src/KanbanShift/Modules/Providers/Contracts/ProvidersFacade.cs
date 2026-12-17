@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using KanbanShift.Infrastructure.Diagnostics;
+using KanbanShift.Modules.Providers;
 
 namespace KanbanShift.Modules.Providers.Contracts;
 
@@ -19,10 +20,11 @@ public sealed partial class ProvidersFacade
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
-    private static readonly (ProviderKind Kind, string Name, string Command, string Hint)[] Known =
+    internal static readonly (ProviderKind Kind, string Command)[] Known =
     [
-        (ProviderKind.ClaudeCode, "Claude Code", "claude", "npm install -g @anthropic-ai/claude-code"),
-        (ProviderKind.Codex, "Codex", "codex", "npm install -g @openai/codex"),
+        (ProviderKind.ClaudeCode, "claude"),
+        (ProviderKind.Codex, "codex"),
+        (ProviderKind.GeminiCli, "gemini"),
     ];
 
     public async Task<IReadOnlyList<ProviderInstallation>> DetectAsync(CancellationToken ct = default)
@@ -30,10 +32,21 @@ public sealed partial class ProvidersFacade
         var tasks = Known.Select(async k =>
         {
             var r = await CommandProbe.RunAsync(k.Command, ["--version"], Timeout, ct: ct).ConfigureAwait(false);
-            var version = r.Output is null ? null : VersionPattern().Match(r.Output) is { Success: true } m ? m.Value : null;
-            return new ProviderInstallation(k.Kind, k.Name, k.Command, r.Found, version, k.Hint);
+            return BuildInstallation(k.Kind, k.Command, r);
         });
         return await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
+    internal static ProviderInstallation BuildInstallation(ProviderKind kind, string command, ProbeResult result)
+    {
+        var version = result.Output is null ? null : VersionPattern().Match(result.Output) is { Success: true } m ? m.Value : null;
+        return new ProviderInstallation(
+            kind,
+            ProviderCatalog.DisplayName(kind),
+            command,
+            result.Found,
+            version,
+            ProviderCatalog.InstallHint(kind));
     }
 
     [GeneratedRegex(@"\d+\.\d+(\.\d+)?([-+.][0-9A-Za-z.-]+)?")]
