@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -363,7 +363,7 @@ export function Onboarding({
   useRealtimeEvents(realtime, PROVIDER_EVENTS, null, reloadProviders)
   useRealtimeEvents(realtime, JIRA_EVENTS, null, reloadJira)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (step === 'tools') {
       step2HeadingRef.current?.focus()
     }
