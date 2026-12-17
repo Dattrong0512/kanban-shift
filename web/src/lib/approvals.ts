@@ -61,7 +61,11 @@ export interface ProjectApprovalModes {
 const WRITE_MODES: readonly ApprovalMode[] = ['ask', 'autoEdits', 'fullAccess']
 const READ_ONLY_MODES: readonly ApprovalMode[] = ['readOnly']
 
-export function supportedApprovalModesFor(provider: ProviderKind | '' | null, saved?: ProjectApprovalModes | null): readonly ApprovalMode[] {
+export function supportedApprovalModesFor(
+  provider: ProviderKind | '' | null,
+  saved?: ProjectApprovalModes | null,
+  fallbackModes?: readonly ApprovalMode[] | null,
+): readonly ApprovalMode[] {
   if (!provider) {
     return READ_ONLY_MODES
   }
@@ -72,15 +76,23 @@ export function supportedApprovalModesFor(provider: ProviderKind | '' | null, sa
     return row.supportedModes
   }
 
+  if (fallbackModes && fallbackModes.length > 0) {
+    return fallbackModes
+  }
+
   return provider === 'claudeCode' || provider === 'codex' ? WRITE_MODES : READ_ONLY_MODES
 }
 
-export function defaultApprovalModeFor(provider: ProviderKind | '' | null, saved?: ProjectApprovalModes | null): ApprovalMode {
+export function defaultApprovalModeFor(
+  provider: ProviderKind | '' | null,
+  saved?: ProjectApprovalModes | null,
+  fallbackModes?: readonly ApprovalMode[] | null,
+): ApprovalMode {
   if (!provider) {
     return 'readOnly'
   }
 
-  const supported = supportedApprovalModesFor(provider, saved)
+  const supported = supportedApprovalModesFor(provider, saved, fallbackModes)
   const row = saved?.providers.find((p) => p.provider === provider)
 
   if (row && supported.includes(row.approvalMode)) {

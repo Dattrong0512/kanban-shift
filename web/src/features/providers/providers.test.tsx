@@ -307,4 +307,102 @@ describe('ProvidersSettings', () => {
       }),
     )
   })
+
+  it('enables all three approval levels and ACP readiness status for Gemini CLI 0.74.0', async () => {
+    const puts: Array<{ url: string; body: unknown }> = []
+    let geminiMode = 'ask'
+    let confirmed = false
+
+    const geminiAcp = {
+      kind: 'geminiCli',
+      name: 'Gemini CLI',
+      version: '0.74.0',
+      verifiedVersion: '0.74.0',
+      versionVerified: true,
+      installed: true,
+      jsonEvents: true,
+      planMode: true,
+      readyForAsk: true,
+      allowedModes: ['ask', 'write'],
+      blockedReason: null,
+      writeBlockedReason: null,
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: true,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+      supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
+    }
+
+    const payload = () => ({
+      projectId: 'proj-1',
+      fullAccessConfirmed: confirmed,
+      fullAccessConfirmedAt: confirmed ? 1234 : null,
+      providers: [
+        { provider: 'claudeCode', approvalMode: 'ask', supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+        { provider: 'codex', approvalMode: 'ask', supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+        { provider: 'geminiCli', approvalMode: geminiMode, supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+      ],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude, codex]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiAcp]))
+        }
+
+        if (url === '/api/projects/proj-1/approval-modes') {
+          return Promise.resolve(json(payload()))
+        }
+
+        if (url === '/api/projects/proj-1/approval-modes/geminiCli' && init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { approvalMode: string; confirmFullAccess?: boolean }
+          puts.push({ url, body })
+          geminiMode = body.approvalMode
+
+          if (body.confirmFullAccess) {
+            confirmed = true
+          }
+
+          return Promise.resolve(json(payload()))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    render(<ProvidersSettings projectId="proj-1" projectName="DemoRepo" />)
+
+    const geminiCard = await screen.findByRole('article', { name: 'Gemini CLI' })
+    expect(within(geminiCard).getByText('Ready: Ask, Write & workflow (ACP)')).toBeInTheDocument()
+    expect(within(geminiCard).getByText('Host approvals')).toBeInTheDocument()
+    expect(within(geminiCard).queryByText(/Write & workflow steps — Blocked/)).not.toBeInTheDocument()
+
+    const geminiSelect = within(geminiCard).getByRole('combobox', { name: 'Default approval level for Gemini CLI' })
+    expect(geminiSelect).not.toBeDisabled()
+    expect(within(geminiSelect).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Ask every time',
+      'Auto-approve edits',
+      'Full access',
+    ])
+
+    fireEvent.change(geminiSelect, { target: { value: 'autoEdits' } })
+    await waitFor(() =>
+      expect(puts).toContainEqual({
+        url: '/api/projects/proj-1/approval-modes/geminiCli',
+        body: { approvalMode: 'autoEdits', confirmFullAccess: false },
+      }),
+    )
+    await waitFor(() => expect(geminiSelect).toHaveValue('autoEdits'))
+  })
 })

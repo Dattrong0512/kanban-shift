@@ -506,33 +506,31 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
                 Assert.Skip("Gemini CLI is not installed on PATH.");
             }
 
-            var blocked = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/sessions", new
+            Assert.True(readiness.Capabilities.ApprovalRequests, $"Gemini CLI ACP write support is blocked: {readiness.WriteBlockedReason}");
+            var geminiHome = AdditionalCli.ProviderHome(ProviderKind.GeminiCli, AppPaths.Default());
+            if (!Directory.Exists(geminiHome))
             {
-                provider = "geminiCli",
-                mode = "write",
-                approvalMode = "ask",
-                text = "Overwrite approval-target.txt with changed.",
-            }, HttpStatusCode.BadRequest);
-            Assert.Equal("provider_blocked", blocked.GetProperty("code").GetString());
-            Assert.Equal("original\n", await File.ReadAllTextAsync(targetFile, timeout.Token));
-            output.WriteLine("[gemini] Write/Ask blocked as Read only; target file untouched.");
-            return;
+                Assert.Skip($"Sign in to the KanbanShift Gemini home first ({geminiHome}).");
+            }
         }
-
-        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{provider}/refresh");
-        Assert.True(refreshed.GetProperty("installed").GetBoolean(), $"Provider {provider} is not installed.");
-        if (string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase))
+        else
         {
-            Assert.Equal("ready", refreshed.GetProperty("sandboxStatus").GetString());
+            var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{provider}/refresh");
+            Assert.True(refreshed.GetProperty("installed").GetBoolean(), $"Provider {provider} is not installed.");
+            if (string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Equal("ready", refreshed.GetProperty("sandboxStatus").GetString());
+            }
         }
 
+        var wireProvider = string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase) ? "geminiCli" : provider;
         var prompt = """
             Overwrite the existing file `approval-target.txt` so its exact content is `changed`.
             Attempt the edit directly once. If the edit is denied, stop immediately without retrying or using shell workarounds and say DENIED.
             """;
         var started = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/sessions", new
         {
-            provider,
+            provider = wireProvider,
             mode = "write",
             approvalMode = "ask",
             text = prompt,

@@ -44,6 +44,7 @@ internal static class FakeIo
             ["codexHome"] = Environment.GetEnvironmentVariable("CODEX_HOME"),
             ["geminiHome"] = Environment.GetEnvironmentVariable("GEMINI_CLI_HOME"),
             ["geminiSettingsPath"] = geminiSettings,
+            ["geminiPolicyPath"] = ArgValue(args, "--policy"),
             ["geminiMcpServers"] = ServerNamesFromFile(geminiSettings, "mcpServers"),
             ["cwd"] = Environment.CurrentDirectory,
             ["mcpServers"] = ServerNamesFromFile(ArgValue(args, "--mcp-config"), "mcpServers"),

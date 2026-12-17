@@ -1400,4 +1400,74 @@ describe('useTicketSession', () => {
     expect(result.current.chat?.lastSeq).toBe(2)
     expect(result.current.chat?.detail.events.some((e) => e.type === 'approvalRequested' && e.data.requestId === 'req-1')).toBe(true)
   })
+
+  it('exposes all three approval levels and hides Write blocked notice for ACP-enabled Gemini CLI', async () => {
+    const geminiAcp = createGeminiReadiness({
+      version: '0.74.0',
+      verifiedVersion: '0.74.0',
+      allowedModes: ['ask', 'write'],
+      writeBlockedReason: null,
+      capabilities: {
+        streaming: true,
+        resume: true,
+        liveSteering: 'none',
+        interrupt: true,
+        readOnly: true,
+        approvalRequests: true,
+        strictMcp: true,
+        nativeStructuredOutput: false,
+      },
+      supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/providers') {
+          return Promise.resolve(json([]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([geminiAcp]))
+        }
+
+        if (url === '/api/projects/p1/approval-modes') {
+          return Promise.resolve(
+            json({
+              projectId: 'p1',
+              fullAccessConfirmed: false,
+              fullAccessConfirmedAt: null,
+              providers: [
+                { provider: 'geminiCli', approvalMode: 'ask', supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+              ],
+            }),
+          )
+        }
+
+        if (url === '/api/tickets/t1/sessions') {
+          return Promise.resolve(json([]))
+        }
+
+        return Promise.resolve(json({}, 404))
+      }),
+    )
+
+    render(<ChatPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const agentSelect = await screen.findByRole('combobox', { name: /Agent/ })
+    await waitFor(() => expect(agentSelect).toHaveValue('geminiCli'))
+    expect(screen.getByRole('option', { name: 'Gemini CLI' })).toBeInTheDocument()
+    expect(screen.queryByText(/Write mode — Blocked/)).not.toBeInTheDocument()
+
+    const approvalButton = screen.getByRole('button', { name: 'Approval level' })
+    expect(approvalButton).toHaveTextContent('Ask every time')
+    fireEvent.click(approvalButton)
+    const menu = await screen.findByRole('menu', { name: 'Approval level options' })
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+    expect(items.map((el) => el.textContent)).toEqual([
+      expect.stringContaining('Ask every time'),
+      expect.stringContaining('Auto-approve edits'),
+      expect.stringContaining('Full access'),
+    ])
+  })
 })

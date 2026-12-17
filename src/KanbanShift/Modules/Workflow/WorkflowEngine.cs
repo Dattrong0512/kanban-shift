@@ -167,7 +167,7 @@ internal sealed partial class WorkflowEngine(
             throw new WorkflowException("provider_blocked", codeBlocked);
         }
 
-        if (!codeCaps.ApprovalRequests || !codeCaps.NativeStructuredOutput)
+        if (!codeCaps.ApprovalRequests || !codeCaps.SupportsStructuredOutput)
         {
             throw new WorkflowException("provider_blocked", AgentCapabilities.NoHostApproval);
         }
@@ -180,7 +180,7 @@ internal sealed partial class WorkflowEngine(
                 throw new WorkflowException("provider_blocked", reviewBlocked);
             }
 
-            if (!reviewCaps.ReadOnly || !reviewCaps.NativeStructuredOutput)
+            if (!reviewCaps.ReadOnly || !reviewCaps.SupportsStructuredOutput)
             {
                 throw new WorkflowException("provider_blocked", "This CLI does not support verified structured review output.");
             }
@@ -800,12 +800,19 @@ internal sealed partial class WorkflowEngine(
 
     internal static Substate SubstateOf(string value) => Enum.Parse<Substate>(value, ignoreCase: true);
 
-    internal static string KindDb(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "claudeCode" : "codex";
+    internal static string KindDb(ProviderKind kind) => kind switch
+    {
+        ProviderKind.ClaudeCode => "claudeCode",
+        ProviderKind.Codex => "codex",
+        ProviderKind.GeminiCli => "geminiCli",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported provider."),
+    };
 
     internal static ProviderKind? KindOf(string? value) => value switch
     {
         "claudeCode" => ProviderKind.ClaudeCode,
         "codex" => ProviderKind.Codex,
+        "geminiCli" => ProviderKind.GeminiCli,
         _ => null,
     };
 }

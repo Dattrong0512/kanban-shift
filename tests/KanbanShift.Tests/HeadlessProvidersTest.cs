@@ -137,10 +137,11 @@ public sealed class HeadlessProvidersTest
         var stillBlocked = await StartAsync(env, Provider, "Hello", expected: HttpStatusCode.BadRequest);
         Assert.Equal("provider_blocked", stillBlocked.GetProperty("code").GetString());
 
-        // Restore full flags: Ask becomes ready, Write and Workflow remain blocked (no host approval).
+        // Legacy non-ACP CLI: Ask becomes ready, while Write and Workflow stay blocked (no host approval).
         env.Gemini.SetState(new
         {
             version = "0.73.0",
+            help = "--prompt --output-format stream-json --approval-mode plan --resume --allowed-mcp-server-names",
         });
         var ready = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/providers/additional/{Provider}/path", new
         {
@@ -159,6 +160,19 @@ public sealed class HeadlessProvidersTest
             codeProvider = Provider,
         }, HttpStatusCode.Conflict);
         Assert.Equal("provider_blocked", workflowBlocked.GetProperty("code").GetString());
+
+        // Restore full ACP 0.74.0 flags: Ask, Write, and Workflow become ready.
+        env.Gemini.SetState(new
+        {
+            version = "0.74.0",
+        });
+        var acpReady = await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/providers/additional/{Provider}/path", new
+        {
+            path = env.Gemini.Exe,
+        });
+        Assert.True(acpReady.GetProperty("readyForAsk").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, acpReady.GetProperty("writeBlockedReason").ValueKind);
+        Assert.True(acpReady.GetProperty("capabilities").GetProperty("approvalRequests").GetBoolean());
 
         // D5: no in-app login endpoint exists for Gemini CLI.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/providers/{Provider}/login", expected: HttpStatusCode.NotFound);
@@ -209,12 +223,17 @@ public sealed class HeadlessProvidersTest
 
             Assert.Equal(Path.Combine(paths.Providers, "gemini"), firstSpawn["geminiHome"]!.GetValue<string>());
             Assert.Equal(["kanbanshift"], firstSpawn["geminiMcpServers"]!.AsArray().Select(n => n!.GetValue<string>()));
+            Assert.Contains("--acp", argv);
             Assert.Contains("--approval-mode", argv);
             Assert.Contains("plan", argv);
+            Assert.Contains("--policy", argv);
+            Assert.Contains("--admin-policy", argv);
             Assert.Contains("--allowed-mcp-server-names", argv);
             var privateConfigPath = firstSpawn["geminiSettingsPath"]!.GetValue<string>();
+            var privatePolicyPath = firstSpawn["geminiPolicyPath"]!.GetValue<string>();
 
             Assert.True(File.Exists(privateConfigPath));
+            Assert.True(File.Exists(privatePolicyPath));
 
             // 2. Policy-blocked approval: forbidden git command emits policyDenied and never opens a pending approval card.
             await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
@@ -271,16 +290,20 @@ public sealed class HeadlessProvidersTest
             await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/stop");
             await WaitAsync(env, id, d => Status(d) == "cancelled", "stopped session");
             Assert.False(File.Exists(privateConfigPath), "private MCP config must be deleted when session ends");
+            Assert.False(File.Exists(privatePolicyPath), "private policy file must be deleted when session ends");
 
-            // 5. Resume the stopped session with the captured CLI session id.
+            // 5. Resume the stopped session via ACP session/load with the captured CLI session id (and no history duplication).
             await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/messages", new
             {
                 text = "Resume check",
             });
             detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(m => m.Contains("Echo: Resume check", StringComparison.Ordinal)),
                 "resumed turn");
-            var resumeArgs = fake.Log()[^1]["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
-            Assert.Contains("--resume", resumeArgs);
+            Assert.DoesNotContain(Assistant(detail), m => m.Contains("HISTORICAL_REPLAY_IGNORED", StringComparison.Ordinal));
+            var eventsPath = Path.Combine(fake.Dir, "fake-events.jsonl");
+            Assert.True(File.Exists(eventsPath));
+            var eventLines = File.ReadAllLines(eventsPath);
+            Assert.Contains(eventLines, l => l.Contains("\"session/load\"", StringComparison.Ordinal));
         }
         finally
         {
@@ -440,6 +463,11 @@ public sealed class HeadlessProvidersTest
             if (entry["geminiSettingsPath"]?.GetValue<string>() is { Length: > 0 } path)
             {
                 seenConfigs.Add(path);
+            }
+
+            if (entry["geminiPolicyPath"]?.GetValue<string>() is { Length: > 0 } policy)
+            {
+                seenConfigs.Add(policy);
             }
         }
 
