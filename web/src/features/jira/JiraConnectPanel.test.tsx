@@ -142,9 +142,11 @@ describe('JiraConnectPanel', () => {
       token: 'secret-token',
       siteUrl: 'acme.atlassian.net',
     })
-    expect(onConnected).toHaveBeenCalledTimes(1)
-    expect(onConnected).toHaveBeenCalledWith(apiConnected)
-    expect(onConnectionChange).toHaveBeenLastCalledWith(apiConnected)
+    await waitFor(() => {
+      expect(onConnected).toHaveBeenCalledTimes(1)
+      expect(onConnected).toHaveBeenCalledWith(apiConnected)
+      expect(onConnectionChange).toHaveBeenLastCalledWith(apiConnected)
+    })
   })
 
   it('renders reconnect-required state with pre-filled API token details and supports test/forget', async () => {
@@ -219,13 +221,17 @@ describe('JiraConnectPanel', () => {
 
     const siteSelect = await screen.findByLabelText('Site')
     expect(siteSelect).toHaveValue('c1')
-    expect(onConnectionChange).toHaveBeenLastCalledWith(connected)
+    await waitFor(() => {
+      expect(onConnectionChange).toHaveBeenLastCalledWith(connected)
+    })
     expect(onConnected).not.toHaveBeenCalled()
 
     fireEvent.change(siteSelect, { target: { value: 'c2' } })
-    await waitFor(() => expect(siteSelect).toHaveValue('c2'))
+    await waitFor(() => {
+      expect(siteSelect).toHaveValue('c2')
+      expect(onConnectionChange).toHaveBeenLastCalledWith(switchedSite)
+    })
     expect(bodies['/api/jira/connection/site']).toEqual({ cloudId: 'c2' })
-    expect(onConnectionChange).toHaveBeenLastCalledWith(switchedSite)
     expect(onConnected).not.toHaveBeenCalled()
   })
 
