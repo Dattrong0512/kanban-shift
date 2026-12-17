@@ -39,6 +39,7 @@ import { BranchMenu } from '../features/git/BranchMenu'
 import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
 import { JiraView } from '../features/jira/JiraView'
+import { SetupNotice } from '../features/onboarding/SetupNotice'
 import { SettingsView, type SettingsSection } from '../features/settings/SettingsView'
 import { TicketPanel, type TicketPanelTab } from '../features/tickets/TicketPanel'
 import { useTickets } from '../features/tickets/useTickets'
@@ -137,6 +138,14 @@ export function AppShell({
       setFocusProjectsToken((n) => n + 1)
     }
   }, [])
+
+  const openProvidersSettings = useCallback(() => {
+    openSettingsSection('providers')
+  }, [openSettingsSection])
+
+  const openJiraSettings = useCallback(() => {
+    openSettingsSection('jira')
+  }, [openSettingsSection])
 
   const openTicketTab = useCallback(
     (ticketId: string, tab: TicketPanelTab) => {
@@ -407,47 +416,50 @@ export function AppShell({
           </nav>
 
           {/* Main */}
-          <main className="min-w-0 flex-1" aria-label={current.label}>
-            {view === 'board' ? (
-              <div className="flex h-full min-h-0 flex-col">
-                {boardError && (
-                  <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
-                    {boardError}
-                    <button type="button" onClick={() => setBoardError(null)} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
-                      Dismiss
-                    </button>
-                  </p>
-                )}
-                <div className="min-h-0 flex-1">
-                  <Board
-                    tickets={board.tickets}
-                    workflows={workflows}
-                    selectedId={selectedTicketId}
-                    onSelect={openTicket}
-                    onOpenChat={openChat}
-                    onMove={moveTicket}
-                  />
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={current.label}>
+            <SetupNotice realtime={realtime} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
+            <div className="min-h-0 flex-1">
+              {view === 'board' ? (
+                <div className="flex h-full min-h-0 flex-col">
+                  {boardError && (
+                    <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
+                      {boardError}
+                      <button type="button" onClick={() => setBoardError(null)} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
+                        Dismiss
+                      </button>
+                    </p>
+                  )}
+                  <div className="min-h-0 flex-1">
+                    <Board
+                      tickets={board.tickets}
+                      workflows={workflows}
+                      selectedId={selectedTicketId}
+                      onSelect={openTicket}
+                      onOpenChat={openChat}
+                      onMove={moveTicket}
+                    />
+                  </div>
                 </div>
-              </div>
-            ) : view === 'jira' ? (
-              <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
-            ) : (
-              <SettingsView
-                realtime={realtime}
-                connection={connection}
-                system={system}
-                theme={theme}
-                onThemeChange={setTheme}
-                projects={projects}
-                currentProject={currentProject}
-                onSelectProject={onSelectProject}
-                onAddProject={onAddProject}
-                onRemoveProject={onRemoveProject}
-                section={settingsSection}
-                onSectionChange={setSettingsSection}
-                focusProjectsToken={focusProjectsToken}
-              />
-            )}
+              ) : view === 'jira' ? (
+                <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
+              ) : (
+                <SettingsView
+                  realtime={realtime}
+                  connection={connection}
+                  system={system}
+                  theme={theme}
+                  onThemeChange={setTheme}
+                  projects={projects}
+                  currentProject={currentProject}
+                  onSelectProject={onSelectProject}
+                  onAddProject={onAddProject}
+                  onRemoveProject={onRemoveProject}
+                  section={settingsSection}
+                  onSectionChange={setSettingsSection}
+                  focusProjectsToken={focusProjectsToken}
+                />
+              )}
+            </div>
           </main>
 
           {/* Right panel */}
