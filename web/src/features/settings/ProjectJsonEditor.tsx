@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlignLeft, AlertTriangle, Braces, Check, CheckCircle2, Copy, RotateCcw, Save, XCircle } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip } from '../../components'
+import {
+  getCachedManifestSchema,
+  loadManifestSchema,
+  validateAgainstSchemaDef,
+  type JsonSchemaDocument,
+  type ManifestSchemaDefName,
+} from './agent/manifestSchema'
 
 export interface ProjectJsonEditorProps {
   title: string
@@ -10,6 +17,8 @@ export interface ProjectJsonEditorProps {
   busy?: boolean
   onApply: (parsed: unknown) => Promise<void>
   validate?: (parsed: unknown) => string | null
+  schemaDef?: ManifestSchemaDefName
+  validateWithSchema?: (parsed: unknown, schema: JsonSchemaDocument) => string | null
 }
 
 /** Side-by-side container pairing a Project settings card with its sticky live JSON editor. */
@@ -26,14 +35,45 @@ export function ProjectSettingsSplit({ children, editor }: { children: ReactNode
  * Reusable Warm Paper live JSON preview and direct editor for Settings -> Project.
  * Syncs with server state automatically unless the user has unsaved local edits.
  */
-export function ProjectJsonEditor({ title, description, hint, value, busy = false, onApply, validate }: ProjectJsonEditorProps) {
+export function ProjectJsonEditor({
+  title,
+  description,
+  hint,
+  value,
+  busy = false,
+  onApply,
+  validate,
+  schemaDef,
+  validateWithSchema,
+}: ProjectJsonEditorProps) {
   const serverText = useMemo(() => JSON.stringify(value, null, 2), [value])
   const [draft, setDraft] = useState<string | null>(null)
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [manifestSchema, setManifestSchema] = useState<JsonSchemaDocument | null>(() =>
+    schemaDef || validateWithSchema ? getCachedManifestSchema() : null,
+  )
   const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!schemaDef && !validateWithSchema) {
+      return undefined
+    }
+
+    let active = true
+
+    void loadManifestSchema().then((loaded) => {
+      if (active && loaded) {
+        setManifestSchema(loaded)
+      }
+    })
+
+    return () => {
+      active = false
+    }
+  }, [schemaDef, validateWithSchema])
 
   useEffect(() => {
     return () => {
@@ -57,16 +97,32 @@ export function ProjectJsonEditor({ title, description, hint, value, busy = fals
       return { ok: false, error: message }
     }
 
-    if (validate) {
-      const schemaError = validate(parsed)
+    if (manifestSchema) {
+      if (validateWithSchema) {
+        const schemaError = validateWithSchema(parsed, manifestSchema)
 
-      if (schemaError) {
-        return { ok: false, error: schemaError }
+        if (schemaError) {
+          return { ok: false, error: schemaError }
+        }
+      } else if (schemaDef) {
+        const schemaError = validateAgainstSchemaDef(manifestSchema, schemaDef, parsed)
+
+        if (schemaError) {
+          return { ok: false, error: schemaError }
+        }
+      }
+    }
+
+    if (validate) {
+      const customError = validate(parsed)
+
+      if (customError) {
+        return { ok: false, error: customError }
       }
     }
 
     return { ok: true, parsed }
-  }, [text, validate])
+  }, [text, validate, manifestSchema, schemaDef, validateWithSchema])
 
   const handleApply = async () => {
     if (!validation.ok || !dirty || isBusy) {
