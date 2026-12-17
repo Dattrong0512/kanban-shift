@@ -24,6 +24,7 @@ import type { ProviderKind } from '../../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../../lib/realtime'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
+import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
   actAutomationRule,
   applyScopedAutomationRules,
@@ -39,9 +40,11 @@ import {
   type AutomationRule,
   type McpToolJsonItem,
 } from './automationApi'
+import { validateToolsPermissionsEditorWithSchema } from './manifestSchema'
 
 const APPROVAL_EVENTS = ['ApprovalModesChanged'] as const
 const PROVIDER_EVENTS = ['ProviderChanged'] as const
+const TOOLS_SUGGESTION_CATEGORIES = ['mcp', 'permissions'] as const
 
 const APPROVAL_PROVIDERS: readonly { kind: ProviderKind; label: string }[] = [
   { kind: 'claudeCode', label: 'Claude Code' },
@@ -110,6 +113,7 @@ interface ToolsPermissionsTabProps {
   projectId: string
   projectName: string
   realtime?: Realtime | null
+  externalRefreshKey?: number
 }
 
 /**
@@ -118,7 +122,13 @@ interface ToolsPermissionsTabProps {
  * 2. Project read-only MCP tools (D14/D25)
  * 3. Permission rules (D15 built-ins + custom project rules)
  */
-export function ToolsPermissionsTab({ projectId, projectName, realtime = null }: ToolsPermissionsTabProps) {
+export function ToolsPermissionsTab({
+  projectId,
+  projectName,
+  realtime = null,
+  externalRefreshKey = 0,
+}: ToolsPermissionsTabProps) {
+  const [suggestionsRefreshKey, setSuggestionsRefreshKey] = useState(0)
   const [approvals, setApprovals] = useState<ProjectApprovalModes | null>(null)
   const [savingApproval, setSavingApproval] = useState<ProviderKind | null>(null)
   const [pendingFullAccess, setPendingFullAccess] = useState<ProviderKind | null>(null)
@@ -370,7 +380,12 @@ export function ToolsPermissionsTab({ projectId, projectName, realtime = null }:
     loadApprovals()
     void loadAutomation()
     void loadPermissions()
+    setSuggestionsRefreshKey((value) => value + 1)
   }
+
+  const handleSuggestionTrusted = useCallback(async () => {
+    await Promise.all([loadAutomation(), loadPermissions()])
+  }, [loadAutomation, loadPermissions])
 
   return (
     <>
@@ -382,6 +397,8 @@ export function ToolsPermissionsTab({ projectId, projectName, realtime = null }:
             hint="Built-in D15 rules are always enforced. New or updated MCP tools stay disabled until you review and trust them."
             value={jsonValue}
             busy={permBusy || mcpBusy}
+            schemaDef="permissionsManifest"
+            validateWithSchema={validateToolsPermissionsEditorWithSchema}
             validate={validateToolsPermissionsJson}
             onApply={applyJson}
           />
@@ -402,6 +419,13 @@ export function ToolsPermissionsTab({ projectId, projectName, realtime = null }:
           </CardHeader>
 
           <div className="@container flex flex-col gap-6 p-4">
+            <RepositorySuggestionsSection
+              projectId={projectId}
+              categories={TOOLS_SUGGESTION_CATEGORIES}
+              refreshKey={suggestionsRefreshKey + externalRefreshKey}
+              onTrusted={handleSuggestionTrusted}
+            />
+
             {/* 1. Per-project approval defaults (moved from Settings -> Providers) */}
             <section aria-label="Approval defaults" className="flex flex-col gap-3">
               <div className="flex flex-col gap-0.5">
