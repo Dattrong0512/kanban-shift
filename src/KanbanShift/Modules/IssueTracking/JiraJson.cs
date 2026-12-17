@@ -30,6 +30,37 @@ internal static class JiraJson
         return sites;
     }
 
+    public static IReadOnlyList<JiraProjectDto> ParseVisibleProjects(JsonElement root)
+    {
+        var array = FindArray(root, "values", "projects", "items", "result", "data");
+        if (array is not { } items)
+        {
+            return [];
+        }
+
+        var projects = new List<JiraProjectDto>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var key = String(item, "key")?.Trim().ToUpperInvariant();
+            if (!JiraBoardSource.IsValidProjectKey(key) || !seen.Add(key!))
+            {
+                continue;
+            }
+
+            var name = String(item, "name")?.Trim();
+            projects.Add(new JiraProjectDto(key!, string.IsNullOrEmpty(name) ? key! : name));
+        }
+
+        projects.Sort((a, b) => string.Compare(a.Key, b.Key, StringComparison.Ordinal));
+        return projects;
+    }
+
     public static JiraSearchPage ParseSearchPage(JsonElement root)
     {
         var issues = new List<JiraIssueSummary>();

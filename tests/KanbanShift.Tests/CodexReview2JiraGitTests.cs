@@ -352,6 +352,9 @@ public sealed class CodexReview2JiraGitTests
         public Task<JiraSearchPage> SearchAsync(string jql, string? nextPageToken, int maxResults, CancellationToken ct = default) =>
             throw new NotImplementedException();
 
+        public Task<IReadOnlyList<JiraProjectDto>> ListVisibleProjectsAsync(CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
         public Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default) =>
             throw new NotImplementedException();
 

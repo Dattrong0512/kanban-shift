@@ -1,6 +1,8 @@
+using System.Text.Json;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -16,6 +18,12 @@ public sealed record SelectSiteRequest(string? CloudId);
 public sealed record ProjectJiraSettingsRequest(string? JiraProjectKey, AcSourceDto? AcSource, string[]? RequirementAuthors);
 
 public sealed record JiraSearchRequest(string? Jql, string? NextPageToken, int? MaxResults);
+
+public sealed record ResolveBoardSourceRequest(string? Url);
+
+public sealed record SaveBoardSourceRequest(string? ProjectKey, string? View, string? SourceUrl);
+
+public sealed record BoardSourcePreviewRequest(string? Cursor, int? MaxResults);
 
 public sealed class IssueTrackingModule : IAppModule
 {
@@ -69,6 +77,115 @@ public sealed class IssueTrackingModule : IAppModule
 
             return await Run(() => s.SaveProjectSettingsAsync(projectId, body.JiraProjectKey, body.AcSource, body.RequirementAuthors, ct)).ConfigureAwait(false);
         });
+        project.MapGet("/projects", async (string projectId, IProjectsFacade projects, JiraConnectionService s, CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return UnknownProject();
+            }
+
+            return await Run(() => s.ListVisibleProjectsAsync(ct)).ConfigureAwait(false);
+        });
+        project.MapPost("/board-source/resolve", async (string projectId, ResolveBoardSourceRequest body, IProjectsFacade projects,
+            JiraConnectionService s, CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return UnknownProject();
+            }
+
+            return await Run(() => s.ResolveBoardSourceUrlAsync(body.Url, ct)).ConfigureAwait(false);
+        });
+        project.MapGet("/board-source", async (string projectId, IProjectsFacade projects, JiraConnectionService s, CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return UnknownProject();
+            }
+
+            try
+            {
+                var source = await s.GetBoardSourceAsync(projectId, ct).ConfigureAwait(false);
+                if (source is null)
+                {
+                    return Results.Text("null", "application/json; charset=utf-8");
+                }
+
+                return Results.Json(source);
+            }
+            catch (JiraException ex)
+            {
+                return Error(ex);
+            }
+        });
+        project.MapPut("/board-source", async (string projectId, SaveBoardSourceRequest body, IProjectsFacade projects,
+            JiraConnectionService s, CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return UnknownProject();
+            }
+
+            return await Run(() => s.SaveBoardSourceAsync(projectId, body.ProjectKey, body.View, body.SourceUrl, ct)).ConfigureAwait(false);
+        });
+        project.MapPost("/board-source/preview", async (string projectId, HttpRequest request, IProjectsFacade projects,
+            JiraConnectionService s, ITickets tickets, CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return UnknownProject();
+            }
+
+            return await Run(async () =>
+            {
+                var body = await ReadOptionalPreviewBodyAsync(request, ct).ConfigureAwait(false);
+                var page = await s.PreviewBoardSourceSearchAsync(projectId, body?.Cursor, body?.MaxResults ?? 50, ct).ConfigureAwait(false);
+                var existing = await tickets.ListAsync(projectId, ct).ConfigureAwait(false);
+                var onBoard = existing.Select(t => t.IssueKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var issues = page.Issues
+                    .Select(i => new BoardSourcePreviewIssueDto(
+                        i.Key,
+                        i.Summary,
+                        i.Status,
+                        i.IssueType,
+                        i.Priority,
+                        i.Updated,
+                        onBoard.Contains(i.Key)))
+                    .ToList();
+                return new BoardSourcePreviewPageDto(issues, page.NextPageToken, page.IsLast);
+            }).ConfigureAwait(false);
+        });
+    }
+
+    private static readonly JsonSerializerOptions PreviewBodyJson = new(JsonSerializerDefaults.Web);
+
+    private static async Task<BoardSourcePreviewRequest?> ReadOptionalPreviewBodyAsync(HttpRequest request, CancellationToken ct)
+    {
+        if (!request.HasJsonContentType() || request.ContentLength == 0)
+        {
+            return null;
+        }
+
+        if (request.ContentLength > 64 * 1024)
+        {
+            throw new JiraException("invalid_request", "Request body is too large.");
+        }
+
+        using var reader = new StreamReader(request.Body);
+        var text = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<BoardSourcePreviewRequest>(text, PreviewBodyJson);
+        }
+        catch (JsonException)
+        {
+            throw new JiraException("invalid_request", "Invalid JSON body.");
+        }
     }
 
     private static IResult UnknownProject() => Results.Json(new
@@ -99,6 +216,7 @@ public sealed class IssueTrackingModule : IAppModule
             _ when ex.Code.StartsWith("invalid_", StringComparison.Ordinal) => StatusCodes.Status400BadRequest,
             "bad_request" => StatusCodes.Status400BadRequest,
             "not_found" => StatusCodes.Status404NotFound,
+            "not_implemented" => StatusCodes.Status501NotImplemented,
             "not_connected" or "no_site" or "busy" or "site_mismatch" => StatusCodes.Status409Conflict,
             "reauth_required" or "forbidden" or "authorization_denied" or "authorization_timeout" => StatusCodes.Status424FailedDependency,
             "rate_limited" => StatusCodes.Status429TooManyRequests,
