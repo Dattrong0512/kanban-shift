@@ -31,6 +31,11 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_-]{0,63}\\z")]
     private static partial Regex RuleName();
 
+    [GeneratedRegex("\\s+")]
+    private static partial Regex WhitespaceRuns();
+
+    internal const int MaxSkillDescriptionLength = 160;
+
     private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private static Rule Read(RuleRow row) => JsonSerializer.Deserialize<Rule>(row.Definition, EventEnvelope.Json)!;
@@ -173,19 +178,194 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
             }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) == 1;
     }
 
-    public async Task<string> SkillsAsync(string projectId, string stepName, string provider, CancellationToken ct = default)
+    public async Task<IReadOnlyList<SkillCatalogEntry>> SkillCatalogAsync(string projectId, string stepName, string provider, CancellationToken ct = default)
     {
         var skills = await ActiveAsync(projectId, "skill", ct).ConfigureAwait(false);
-        var text = new StringBuilder();
+        var entries = new List<SkillCatalogEntry>();
         foreach (var (rule, version) in skills)
         {
-            if ((rule.Step == "*" || rule.Step == stepName) && (rule.Provider == "*" || rule.Provider == provider))
+            if (MatchesScope(rule, stepName, provider))
             {
-                text.Append(rule.Name).Append(" v").Append(version).AppendLine().AppendLine(rule.Body);
+                entries.Add(new SkillCatalogEntry(rule.Name, version, ExtractDescription(rule.Body)));
             }
         }
 
-        return UntrustedData.Sanitize(text.ToString(0, Math.Min(4000, text.Length)));
+        return entries;
+    }
+
+    public async Task<SkillContent?> GetSkillAsync(string projectId, string skillName, string? stepName, string? provider, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(skillName))
+        {
+            return null;
+        }
+
+        var trimmed = skillName.Trim();
+        var skills = await ActiveAsync(projectId, "skill", ct).ConfigureAwait(false);
+        foreach (var (rule, version) in skills)
+        {
+            if (string.Equals(rule.Name, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!MatchesScope(rule, stepName, provider))
+                {
+                    return null;
+                }
+
+                return new SkillContent(rule.Name, version, UntrustedData.Sanitize(rule.Body));
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesScope(Rule rule, string? stepName, string? provider)
+    {
+        var stepMatches = rule.Step == "*"
+            || (!string.IsNullOrEmpty(stepName) && string.Equals(rule.Step, stepName, StringComparison.OrdinalIgnoreCase));
+        var providerMatches = rule.Provider == "*"
+            || (!string.IsNullOrEmpty(provider) && string.Equals(rule.Provider, provider, StringComparison.OrdinalIgnoreCase));
+        return stepMatches && providerMatches;
+    }
+
+    /// <summary>
+    /// Derives a single-line skill description (max 160 chars) from YAML frontmatter <c>description:</c> when present,
+    /// or from the first non-empty content line with leading <c>#</c> heading markers removed.
+    /// </summary>
+    internal static string ExtractDescription(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return string.Empty;
+        }
+
+        var normalized = body.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var lines = normalized.Split('\n');
+        var contentStart = 0;
+
+        if (lines.Length > 0 && lines[0].Trim() == "---")
+        {
+            var closing = -1;
+            for (var i = 1; i < lines.Length; i++)
+            {
+                var trimmed = lines[i].Trim();
+                if (trimmed is "---" or "...")
+                {
+                    closing = i;
+                    break;
+                }
+            }
+
+            if (closing > 0)
+            {
+                contentStart = closing + 1;
+                var frontmatterDescription = ExtractFrontmatterDescription(lines, 1, closing);
+                if (!string.IsNullOrEmpty(frontmatterDescription))
+                {
+                    return NormalizeDescription(frontmatterDescription);
+                }
+            }
+        }
+
+        for (var i = contentStart; i < lines.Length; i++)
+        {
+            var candidate = lines[i].Trim();
+            if (candidate.Length == 0)
+            {
+                continue;
+            }
+
+            candidate = candidate.TrimStart('#').Trim();
+            if (candidate.Length == 0)
+            {
+                continue;
+            }
+
+            return NormalizeDescription(candidate);
+        }
+
+        return string.Empty;
+    }
+
+    private static string? ExtractFrontmatterDescription(string[] lines, int start, int end)
+    {
+        for (var i = start; i < end; i++)
+        {
+            var line = lines[i];
+            if (line.Length == 0 || char.IsWhiteSpace(line[0]))
+            {
+                continue;
+            }
+
+            if (!line.StartsWith("description:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var raw = line["description:".Length..].Trim();
+            if (raw is "|" or "|-" or "|+" or ">" or ">-" or ">+" || raw.Length == 0)
+            {
+                var parts = new List<string>();
+                for (var j = i + 1; j < end; j++)
+                {
+                    var next = lines[j];
+                    if (next.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    if (!char.IsWhiteSpace(next[0]))
+                    {
+                        break;
+                    }
+
+                    parts.Add(next.Trim());
+                }
+
+                return string.Join(' ', parts);
+            }
+
+            var continuation = new List<string> { raw };
+            for (var j = i + 1; j < end; j++)
+            {
+                var next = lines[j];
+                if (next.Length == 0 || !char.IsWhiteSpace(next[0]))
+                {
+                    break;
+                }
+
+                continuation.Add(next.Trim());
+            }
+
+            return UnquoteYamlScalar(string.Join(' ', continuation));
+        }
+
+        return null;
+    }
+
+    private static string UnquoteYamlScalar(string raw)
+    {
+        if (raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"')
+        {
+            return raw[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\\\\", "\\", StringComparison.Ordinal);
+        }
+
+        if (raw.Length >= 2 && raw[0] == '\'' && raw[^1] == '\'')
+        {
+            return raw[1..^1].Replace("''", "'", StringComparison.Ordinal);
+        }
+
+        return raw;
+    }
+
+    private static string NormalizeDescription(string text)
+    {
+        var collapsed = WhitespaceRuns().Replace(UntrustedData.Sanitize(text).Trim(), " ");
+        if (collapsed.Length <= MaxSkillDescriptionLength)
+        {
+            return collapsed;
+        }
+
+        return collapsed[..(MaxSkillDescriptionLength - 1)].TrimEnd() + "…";
     }
 
     public async Task<string?> FireAsync(string eventName, AutomationContext context, CancellationToken ct = default)

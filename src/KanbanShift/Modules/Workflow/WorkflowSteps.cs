@@ -222,6 +222,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 return;
             }
         }
+        var review = step is Column.PlanReview or Column.CodeReview;
+        var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
+        var profile = review && row.Review_Provider is not null ? row.Review_Profile_Id : row.Code_Profile_Id;
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
             ac?.Items ?? [], ac?.Source == "jira", plan, note)
@@ -229,18 +232,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
             OpenFindings = openFindings,
             Decisions = decisions,
             Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description).ConfigureAwait(false),
+            Skills = await automation.SkillCatalogAsync(row.Project_Id, row.Col, KindDb(provider)).ConfigureAwait(false),
         });
-        var selected = step is Column.PlanReview or Column.CodeReview ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
-        var skills = await automation.SkillsAsync(row.Project_Id, row.Col, KindDb(selected)).ConfigureAwait(false);
-        if (skills.Length > 0)
-        {
-            sections.Add(new BriefSection(BriefKeys.Skills, "\n<<<UNTRUSTED selected-skills\n" + skills + "\nUNTRUSTED>>>\n"));
-        }
-
         var brief = StepContracts.Join(sections);
-        var review = step is Column.PlanReview or Column.CodeReview;
-        var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
-        var profile = review && row.Review_Provider is not null ? row.Review_Profile_Id : row.Code_Profile_Id;
         if (await QuotaLimitAsync(provider, profile).ConfigureAwait(false) is { } limit)
         {
             await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited, limit)).ConfigureAwait(false);
@@ -349,6 +343,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                 SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
                 ExpectedBranch = spec.Mode == AgentMode.Write ? row.Branch : null,
+                WorkflowStep = row.Col,
                 SystemPrompt = brief,
                 OutputJsonSchema = spec.Schema,
                 ApprovalMode = approvalMode,
