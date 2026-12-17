@@ -25,4 +25,6 @@ public interface IPermissionManifestStore
     Task<IReadOnlyList<PermissionManifestRule>> ListProjectRulesForManifestAsync(string projectId, CancellationToken ct = default);
 
     Task<PermissionRuleDto> TrustRepoRuleAsync(string projectId, TrustRepoPermissionRequest request, CancellationToken ct = default);
+
+    Task RepinRepoRuleHashAsync(string projectId, string ruleId, string newSourceHash, CancellationToken ct = default);
 }

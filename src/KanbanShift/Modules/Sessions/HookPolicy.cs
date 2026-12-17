@@ -9,4 +9,7 @@ internal sealed class HookPolicy : IHookPolicy
         var policy = PermissionPolicy.EvaluateCommand(command, new PolicyContext(workspace, [], []));
         return policy.Verdict != PolicyVerdict.Deny;
     }
+
+    public string? ForbiddenAllowRuleReason(string commandPattern, string workspace) =>
+        PermissionPolicy.ForbiddenAllowPatternReason(commandPattern, workspace);
 }

@@ -114,6 +114,8 @@ internal sealed class RepositoryManifestReader(
 
     internal static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
+    internal static string DigestBytes(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
     internal static string NormalizePermissionPattern(string pattern) =>
         string.Join(' ', pattern.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
@@ -170,17 +172,19 @@ internal sealed class RepositoryManifestReader(
 
     internal static string RenderSkillMarkdown(string description, IReadOnlyList<string> steps, IReadOnlyList<string> providers, string instructionsBody)
     {
+        var normalizedDescription = string.IsNullOrWhiteSpace(description)
+            ? string.Empty
+            : AutomationStore.NormalizeSkillDescription(description);
         var sb = new StringBuilder();
-        sb.AppendLine("---");
-        if (!string.IsNullOrWhiteSpace(description))
+        sb.Append("---\n");
+        if (normalizedDescription.Length > 0)
         {
-            sb.Append("description: ").AppendLine(FormatYamlDoubleQuoted(description));
+            sb.Append("description: ").Append(FormatYamlDoubleQuoted(normalizedDescription)).Append('\n');
         }
 
         AppendYamlScopeField(sb, "steps", steps);
         AppendYamlScopeField(sb, "providers", providers);
-        sb.AppendLine("---");
-        sb.AppendLine();
+        sb.Append("---\n\n");
         sb.Append(NormalizeLineEndings(instructionsBody).Trim());
         sb.Append('\n');
         return sb.ToString();
@@ -190,15 +194,39 @@ internal sealed class RepositoryManifestReader(
     {
         if (values.Count == 0 || values.Any(v => v == "*"))
         {
-            sb.Append(key).AppendLine(": \"*\"");
+            sb.Append(key).Append(": \"*\"\n");
             return;
         }
 
-        sb.Append(key).AppendLine(":");
+        sb.Append(key).Append(":\n");
         foreach (var value in values.Distinct(StringComparer.Ordinal).OrderBy(v => v, StringComparer.Ordinal))
         {
-            sb.Append("  - ").AppendLine(value);
+            sb.Append("  - ").Append(value).Append('\n');
         }
+    }
+
+    internal static bool TryParseSkillForComparison(
+        string rawMarkdown,
+        out string description,
+        out IReadOnlyList<string> steps,
+        out IReadOnlyList<string> providers,
+        out string body)
+    {
+        var parsed = ParseSkillMarkdown(rawMarkdown);
+        if (parsed.Error is not null || NormalizeLineEndings(rawMarkdown).Length > MaxSkillBodyLength)
+        {
+            description = string.Empty;
+            steps = [];
+            providers = [];
+            body = string.Empty;
+            return false;
+        }
+
+        description = parsed.Description;
+        steps = parsed.Steps;
+        providers = parsed.Providers;
+        body = parsed.Body;
+        return true;
     }
 
     private static string FormatYamlDoubleQuoted(string value)
@@ -747,7 +775,20 @@ internal sealed class RepositoryManifestReader(
             var stepToken = JoinScopeTokens(parsed.Steps);
             var providerToken = JoinScopeTokens(parsed.Providers);
             var content = new SkillSuggestionContent(name, parsed.Description, parsed.Steps, parsed.Providers, parsed.Body, normalizedMarkdown);
-            var rule = new Rule("skill", name, normalizedMarkdown, "BeforeStepStart", stepToken, providerToken, 10, 60, false, false, false, sourceHash);
+            var rule = new Rule(
+                "skill",
+                name,
+                parsed.Body,
+                "BeforeStepStart",
+                stepToken,
+                providerToken,
+                10,
+                60,
+                false,
+                false,
+                false,
+                sourceHash,
+                parsed.Description);
             results.Add(new ParsedSkillSuggestion(name, relativePath, sourceHash, content, rule, null));
         }
 
@@ -1060,8 +1101,7 @@ internal sealed class RepositoryManifestReader(
 
                 if (decision == "allow" && kind == "command")
                 {
-                    var probe = normalized.EndsWith('*') ? normalized[..^1].TrimEnd() : normalized;
-                    if (!string.IsNullOrEmpty(probe) && !hookPolicy.CanRun(probe, repoRoot))
+                    if (hookPolicy.ForbiddenAllowRuleReason(normalized, repoRoot) is not null)
                     {
                         results.Add(new ParsedPermissionSuggestion(ruleName, sourcePath, string.Empty, null, null,
                             "Built-in D15 always-denied commands cannot be overridden by a project allow rule."));
@@ -1639,11 +1679,34 @@ internal sealed class RepositoryManifestReader(
         return [.. normalized.Distinct(StringComparer.Ordinal).OrderBy(p => p, StringComparer.Ordinal)];
     }
 
+    internal static string UnquoteYamlValue(string raw) => UnquoteYaml(raw);
+
     private static string UnquoteYaml(string raw)
     {
         if (raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"')
         {
-            return raw[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\\\\", "\\", StringComparison.Ordinal);
+            var inner = raw[1..^1];
+            var sb = new StringBuilder(inner.Length);
+            for (var i = 0; i < inner.Length; i++)
+            {
+                if (inner[i] == '\\' && i + 1 < inner.Length)
+                {
+                    var next = inner[++i];
+                    sb.Append(next switch
+                    {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        _ => next,
+                    });
+                }
+                else
+                {
+                    sb.Append(inner[i]);
+                }
+            }
+
+            return sb.ToString();
         }
 
         if (raw.Length >= 2 && raw[0] == '\'' && raw[^1] == '\'')

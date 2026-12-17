@@ -11,7 +11,9 @@ using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -35,6 +37,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     private static partial Regex WhitespaceRuns();
 
     internal const int MaxSkillDescriptionLength = 160;
+    internal const string AllowedInlineCommandsList = "echo, dir, ver, git status, git diff, git log, git rev-parse, dotnet build, dotnet test, dotnet format";
 
     internal static bool IsValidRuleName(string? name) => name is not null && RuleName().IsMatch(name);
 
@@ -44,6 +47,73 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         ReadPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     internal static string NormalizeSkillDescription(string text) => NormalizeDescription(text);
+
+    internal static string EffectiveSkillDescription(Rule rule) =>
+        !string.IsNullOrWhiteSpace(rule.Description)
+            ? NormalizeDescription(rule.Description)
+            : ExtractDescription(rule.Body);
+
+    internal static string EffectiveSkillBody(Rule rule) =>
+        rule.Description is not null
+            ? RepositoryManifestReader.NormalizeLineEndings(rule.Body).Trim()
+            : RepositoryManifestReader.StripFrontmatter(rule.Body);
+
+    internal static Rule NormalizeRuleForStorage(Rule rule)
+    {
+        var steps = RepositoryManifestReader.SplitScopeTokens(rule.Step);
+        var providers = RepositoryManifestReader.SplitScopeTokens(rule.Provider);
+        var step = RepositoryManifestReader.JoinScopeTokens(steps);
+        var provider = RepositoryManifestReader.JoinScopeTokens(providers);
+        if (rule.Kind == "skill")
+        {
+            var description = EffectiveSkillDescription(rule);
+            var body = EffectiveSkillBody(rule);
+            return rule with
+            {
+                Body = body,
+                Step = step,
+                Provider = provider,
+                Description = description,
+            };
+        }
+
+        return rule with
+        {
+            Step = step,
+            Provider = provider,
+            Description = rule.Kind == "mcp" && !string.IsNullOrWhiteSpace(rule.Description)
+                ? rule.Description.Trim()
+                : null,
+        };
+    }
+
+    internal static RuleDto ToRuleDto(Rule rule)
+    {
+        var steps = RepositoryManifestReader.SplitScopeTokens(rule.Step);
+        var providers = RepositoryManifestReader.SplitScopeTokens(rule.Provider);
+        var step = RepositoryManifestReader.JoinScopeTokens(steps);
+        var provider = RepositoryManifestReader.JoinScopeTokens(providers);
+        var body = rule.Kind == "skill" ? EffectiveSkillBody(rule) : rule.Body;
+        var description = rule.Kind == "skill"
+            ? EffectiveSkillDescription(rule)
+            : rule.Description;
+        return new RuleDto(
+            rule.Kind,
+            rule.Name,
+            body,
+            rule.Event,
+            step,
+            steps,
+            provider,
+            providers,
+            rule.Order,
+            rule.Timeout,
+            rule.Blocking,
+            rule.Global,
+            rule.RepoRoot,
+            rule.SourceHash,
+            description);
+    }
 
     private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
@@ -148,7 +218,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return new
         {
             events = Events,
-            suggestions = hookSuggestions,
+            suggestions = hookSuggestions.Select(ToRuleDto),
             rules = rows.Select(r => new
             {
                 r.Id,
@@ -156,7 +226,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
                 enabled = r.Enabled == 1,
                 hash = Digest(r.Definition),
                 trusted = r.TrustedHash == Digest(r.Definition),
-                rule = Read(r),
+                rule = ToRuleDto(Read(r)),
             }),
             runs,
         };
@@ -188,18 +258,20 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
     internal async Task<string?> TrustRepoRuleAsync(string project, Rule rule, CancellationToken ct)
     {
-        var validationError = ValidateRuleShape(rule);
-        if (validationError is not null)
+        var projectDto = await projects.GetAsync(project, ct).ConfigureAwait(false);
+        var normalizedRule = NormalizeRuleForStorage(rule);
+        var validationProblem = ValidateStoredRule(normalizedRule, projectDto?.RepoPath);
+        if (validationProblem is not null)
         {
-            return validationError;
+            return validationProblem.Error;
         }
 
-        if (rule.Global || string.IsNullOrWhiteSpace(rule.SourceHash))
+        if (normalizedRule.Global || string.IsNullOrWhiteSpace(normalizedRule.SourceHash))
         {
             return "Repository manifest rules must be project-scoped with a valid source hash.";
         }
 
-        var definition = JsonSerializer.Serialize(rule, EventEnvelope.Json);
+        var definition = JsonSerializer.Serialize(normalizedRule, EventEnvelope.Json);
         var hash = Digest(definition);
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition("""
             INSERT INTO automation_rules VALUES(@id,@owner,@Kind,@Name,@definition,1,@hash,1,@now)
@@ -208,8 +280,8 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         {
             id = Ulid.NewUlid(),
             owner = project,
-            rule.Kind,
-            rule.Name,
+            normalizedRule.Kind,
+            normalizedRule.Name,
             definition,
             hash,
             now = time.GetUtcNow().ToUnixTimeMilliseconds(),
@@ -217,41 +289,414 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return null;
     }
 
-    private string? ValidateRuleShape(Rule rule)
+    internal async Task RepinExportedRuleHashAsync(string project, string ruleId, string newSourceHash, CancellationToken ct)
     {
-        if (rule.Kind is not ("skill" or "hook" or "mcp") || rule.Name is null || !RuleName().IsMatch(rule.Name) ||
-            string.IsNullOrWhiteSpace(rule.Body) || rule.Body.Length > 16000 || redactor.Redact(rule.Body) != rule.Body ||
-            rule.Timeout is < 1 or > 300 || rule.Order is < 0 or > 999 || rule.Step is null || rule.Provider is null ||
-            (rule.Description is not null && (rule.Description.Length > RepositoryManifestReader.MaxDescriptionLength || redactor.Redact(rule.Description) != rule.Description)))
+        if (string.IsNullOrWhiteSpace(newSourceHash))
         {
-            return "Enter a short identifier, text without credentials, order 0–999 and timeout 1–300 seconds.";
+            return;
         }
 
-        if (rule.Kind == "hook" && (!Events.Contains(rule.Event, StringComparer.Ordinal) ||
-            rule.Blocking && !rule.Event.StartsWith("Before", StringComparison.Ordinal) || !AllowedCommand(rule.Body)))
+        var row = await GetRuleByIdAsync(ruleId, ct).ConfigureAwait(false);
+        if (row is null || row.Owner != project || row.Enabled != 1 || row.TrustedHash != Digest(row.Definition))
         {
-            return "Use an allowed inline command. Only Before events can block a step.";
+            return;
         }
 
-        if (rule.Kind == "mcp" && (rule.Global || !ValidEndpoint(rule.Body) ||
-            !ReadPrefixes.Any(prefix => rule.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
+        var current = Read(row.ToRuleRow());
+        if (current.SourceHash is null)
         {
-            return "Enter a project-only HTTPS or loopback MCP endpoint and a read tool name.";
+            return;
         }
 
-        return null;
+        var updated = NormalizeRuleForStorage(current with
+        {
+            SourceHash = newSourceHash.Trim(),
+        });
+        var newDefinition = JsonSerializer.Serialize(updated, EventEnvelope.Json);
+        var newHash = Digest(newDefinition);
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE automation_rules
+            SET definition = @newDefinition, trusted_hash = @newHash, updated_at = @now
+            WHERE id = @id AND owner = @project AND enabled = 1 AND version = @version
+            """, new
+            {
+                id = row.Id,
+                project,
+                version = row.Version,
+                newDefinition,
+                newHash,
+                now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
     }
 
-    internal async Task<string?> SaveAsync(string project, Rule rule, CancellationToken ct)
+    internal (Rule? Rule, RuleValidationProblem? Problem) BuildAndValidateRule(
+        SaveRuleRequest? request,
+        bool globalEndpoint,
+        string? repoPath)
     {
-        if (ValidateRuleShape(rule) is { } validationError)
+        if (request is null)
         {
-            return validationError;
+            return (null, new RuleValidationProblem("invalid_request", "Provide an automation rule definition."));
+        }
+
+        var kind = request.Kind?.Trim();
+        if (globalEndpoint)
+        {
+            if (kind is not ("skill" or "hook"))
+            {
+                return (null, new RuleValidationProblem("invalid_kind", "Global defaults only support 'skill' and 'hook' rules."));
+            }
+        }
+        else if (kind is not ("skill" or "hook" or "mcp"))
+        {
+            return (null, new RuleValidationProblem("invalid_kind", "Rule kind must be 'skill', 'hook', or 'mcp'."));
+        }
+
+        var name = request.Name?.Trim() ?? string.Empty;
+        if (!IsValidRuleName(name))
+        {
+            return (null, new RuleValidationProblem("invalid_name",
+                "Rule name must start with a letter and contain only letters, digits, hyphens, or underscores (1–64 characters)."));
+        }
+
+        if (kind == "mcp" && !HasReadToolPrefix(name))
+        {
+            return (null, new RuleValidationProblem("invalid_mcp_tool_name",
+                $"Project MCP tool name '{name}' must start with 'get', 'list', 'search', or 'read' (D14)."));
+        }
+
+        var order = request.Order ?? 10;
+        if (order is < 0 or > 999)
+        {
+            return (null, new RuleValidationProblem("invalid_order", "Order must be between 0 and 999."));
+        }
+
+        var timeout = request.Timeout ?? 60;
+        if (timeout is < 1 or > 300)
+        {
+            return (null, new RuleValidationProblem("invalid_timeout", "Timeout must be between 1 and 300 seconds."));
+        }
+
+        if (request.Description is not null)
+        {
+            if (redactor.Redact(request.Description) != request.Description)
+            {
+                return (null, new RuleValidationProblem("secret_detected", "Description contains a detected secret or credential pattern."));
+            }
+
+            if (request.Description.Length > RepositoryManifestReader.MaxDescriptionLength
+                || request.Description.IndexOfAny(['\r', '\n', '\0']) >= 0)
+            {
+                return (null, new RuleValidationProblem("invalid_description",
+                    $"Description must be a single line of at most {RepositoryManifestReader.MaxDescriptionLength} characters."));
+            }
+        }
+
+        var stepResult = TryNormalizeScopeSteps(kind, request.Steps, request.Step);
+        if (stepResult.Problem is not null)
+        {
+            return (null, stepResult.Problem);
+        }
+
+        var providerResult = TryNormalizeScopeProviders(request.Providers, request.Provider);
+        if (providerResult.Problem is not null)
+        {
+            return (null, providerResult.Problem);
+        }
+
+        var isGlobal = globalEndpoint || (request.Global ?? false);
+        var sourceHash = globalEndpoint || string.IsNullOrWhiteSpace(request.SourceHash)
+            ? null
+            : request.SourceHash.Trim();
+        var rawBody = request.Body ?? string.Empty;
+        if (redactor.Redact(rawBody) != rawBody)
+        {
+            return (null, new RuleValidationProblem("secret_detected", "Rule body contains a detected secret or credential pattern."));
+        }
+
+        if (kind == "skill")
+        {
+            if (string.IsNullOrWhiteSpace(rawBody) || rawBody.Length > RepositoryManifestReader.MaxSkillBodyLength)
+            {
+                return (null, new RuleValidationProblem("invalid_body",
+                    $"Skill instructions must be non-empty and at most {RepositoryManifestReader.MaxSkillBodyLength:N0} characters."));
+            }
+
+            var strippedBody = RepositoryManifestReader.StripFrontmatter(rawBody);
+            if (string.IsNullOrWhiteSpace(strippedBody))
+            {
+                return (null, new RuleValidationProblem("invalid_body", "Skill instructions body must not be empty."));
+            }
+
+            var description = !string.IsNullOrWhiteSpace(request.Description)
+                ? NormalizeDescription(request.Description)
+                : ExtractDescription(rawBody);
+            var eventName = string.IsNullOrWhiteSpace(request.Event) ? "BeforeStepStart" : request.Event.Trim();
+            var skillRule = new Rule(
+                "skill",
+                name,
+                strippedBody,
+                eventName,
+                stepResult.JoinedToken,
+                providerResult.JoinedToken,
+                order,
+                timeout,
+                Blocking: false,
+                isGlobal,
+                RepoRoot: false,
+                sourceHash,
+                description);
+            return (skillRule, null);
+        }
+
+        if (kind == "hook")
+        {
+            var eventName = request.Event?.Trim() ?? string.Empty;
+            if (!IsValidHookEvent(eventName))
+            {
+                var detail = eventName.Length == 0
+                    ? "Select a valid hook lifecycle event."
+                    : $"Unsupported hook lifecycle event '{SummarizeOffending(eventName)}'.";
+                return (null, new RuleValidationProblem("invalid_hook_event", detail));
+            }
+
+            var blocking = request.Blocking ?? false;
+            if (blocking && !eventName.StartsWith("Before", StringComparison.Ordinal))
+            {
+                return (null, new RuleValidationProblem("invalid_blocking_event",
+                    $"Lifecycle event '{eventName}' cannot block a step. Only Before* events can be blocking."));
+            }
+
+            if (string.IsNullOrWhiteSpace(rawBody) || rawBody.Length > RepositoryManifestReader.MaxSkillBodyLength)
+            {
+                return (null, new RuleValidationProblem("invalid_hook_command",
+                    $"Hook command must be non-empty and at most {RepositoryManifestReader.MaxSkillBodyLength:N0} characters."));
+            }
+
+            var trimmedCommand = rawBody.TrimStart('\uFEFF').TrimEnd('\r', '\n');
+            if (!AllowedCommand(trimmedCommand) || !policy.CanRun(trimmedCommand, repoPath ?? string.Empty))
+            {
+                var offending = SummarizeOffending(trimmedCommand);
+                return (null, new RuleValidationProblem("disallowed_hook_command",
+                    $"Hook command '{offending}' is not allowed. Allowed inline commands: {AllowedInlineCommandsList} (single command without shell operators)."));
+            }
+
+            var hookRule = new Rule(
+                "hook",
+                name,
+                trimmedCommand,
+                eventName,
+                stepResult.JoinedToken,
+                providerResult.JoinedToken,
+                order,
+                timeout,
+                blocking,
+                isGlobal,
+                request.RepoRoot ?? false,
+                sourceHash,
+                Description: null);
+            return (hookRule, null);
+        }
+
+        // kind == "mcp"
+        if (isGlobal)
+        {
+            return (null, new RuleValidationProblem("invalid_mcp_scope", "Project MCP read tools must be project-scoped and cannot be global."));
+        }
+
+        var endpoint = rawBody.Trim();
+        if (endpoint.Length == 0 || endpoint.Length > RepositoryManifestReader.MaxSkillBodyLength || !ValidEndpoint(endpoint))
+        {
+            var offending = SummarizeOffending(endpoint);
+            return (null, new RuleValidationProblem("invalid_mcp_endpoint",
+                $"MCP endpoint '{offending}' is invalid. Use an HTTPS URL or loopback HTTP URL without credentials, query, fragment, or atlassian.com host (D14)."));
+        }
+
+        var mcpEvent = string.IsNullOrWhiteSpace(request.Event) ? "BeforeStepStart" : request.Event.Trim();
+        var mcpDescription = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        var mcpRule = new Rule(
+            "mcp",
+            name,
+            endpoint,
+            mcpEvent,
+            stepResult.JoinedToken,
+            providerResult.JoinedToken,
+            order,
+            timeout,
+            Blocking: false,
+            Global: false,
+            RepoRoot: false,
+            sourceHash,
+            mcpDescription);
+        return (mcpRule, null);
+    }
+
+    internal RuleValidationProblem? ValidateStoredRule(Rule rule, string? repoPath)
+    {
+        var (_, problem) = BuildAndValidateRule(new SaveRuleRequest(
+            rule.Kind,
+            rule.Name,
+            rule.Body,
+            rule.Event,
+            rule.Step,
+            Steps: null,
+            rule.Provider,
+            Providers: null,
+            rule.Order,
+            rule.Timeout,
+            rule.Blocking,
+            rule.Global,
+            rule.RepoRoot,
+            rule.SourceHash,
+            rule.Description),
+            globalEndpoint: false,
+            repoPath);
+        return problem;
+    }
+
+    private (string JoinedToken, RuleValidationProblem? Problem) TryNormalizeScopeSteps(
+        string kind,
+        IReadOnlyList<string>? stepsArray,
+        string? stepString)
+    {
+        List<string> rawTokens;
+        if (stepsArray is not null)
+        {
+            if (stepsArray.Count == 0 || stepsArray.Any(string.IsNullOrWhiteSpace))
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_step",
+                    "Select '*' or at least one valid workflow step (backlog, explain, plan, planReview, implement, testing, codeReview, done)."));
+            }
+
+            rawTokens = [.. stepsArray.Select(s => s.Trim())];
+        }
+        else if (stepString is not null)
+        {
+            var trimmed = stepString.Trim();
+            if (trimmed.Length == 0)
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_step",
+                    "Select '*' or at least one valid workflow step (backlog, explain, plan, planReview, implement, testing, codeReview, done)."));
+            }
+
+            rawTokens = [.. trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+            if (rawTokens.Count == 0)
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_step",
+                    "Select '*' or at least one valid workflow step (backlog, explain, plan, planReview, implement, testing, codeReview, done)."));
+            }
+        }
+        else
+        {
+            return ("*", null);
+        }
+
+        if (rawTokens.Any(t => t == "*"))
+        {
+            return ("*", null);
+        }
+
+        var normalized = new List<string>(rawTokens.Count);
+        foreach (var raw in rawTokens)
+        {
+            if (!WorkflowStepCatalog.TryParse(raw, out var metadata))
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_step",
+                    $"Invalid workflow step '{SummarizeOffending(raw)}'. Valid steps: *, backlog, explain, plan, planReview, implement, testing, codeReview, done."));
+            }
+
+            normalized.Add(metadata.Name);
+        }
+
+        var distinctSorted = normalized.Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal).ToList();
+        if (kind == "hook" && distinctSorted.Count > 1)
+        {
+            return (string.Empty, new RuleValidationProblem("invalid_step", "A hook step must be '*' or a single workflow step."));
+        }
+
+        return (RepositoryManifestReader.JoinScopeTokens(distinctSorted), null);
+    }
+
+    private (string JoinedToken, RuleValidationProblem? Problem) TryNormalizeScopeProviders(
+        IReadOnlyList<string>? providersArray,
+        string? providerString)
+    {
+        List<string> rawTokens;
+        if (providersArray is not null)
+        {
+            if (providersArray.Count == 0 || providersArray.Any(string.IsNullOrWhiteSpace))
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_provider",
+                    "Select '*' or at least one valid provider (claudeCode, codex, geminiCli)."));
+            }
+
+            rawTokens = [.. providersArray.Select(p => p.Trim())];
+        }
+        else if (providerString is not null)
+        {
+            var trimmed = providerString.Trim();
+            if (trimmed.Length == 0)
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_provider",
+                    "Select '*' or at least one valid provider (claudeCode, codex, geminiCli)."));
+            }
+
+            rawTokens = [.. trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+            if (rawTokens.Count == 0)
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_provider",
+                    "Select '*' or at least one valid provider (claudeCode, codex, geminiCli)."));
+            }
+        }
+        else
+        {
+            return ("*", null);
+        }
+
+        if (rawTokens.Any(t => t == "*"))
+        {
+            return ("*", null);
+        }
+
+        var normalized = new List<string>(rawTokens.Count);
+        foreach (var raw in rawTokens)
+        {
+            if (!ProviderWireNames.TryParse(raw, out var providerKind))
+            {
+                return (string.Empty, new RuleValidationProblem("invalid_provider",
+                    $"Invalid provider '{SummarizeOffending(raw)}'. Valid providers: *, claudeCode, codex, geminiCli."));
+            }
+
+            normalized.Add(ProviderWireNames.ToWireName(providerKind));
+        }
+
+        var distinctSorted = normalized.Distinct(StringComparer.Ordinal).OrderBy(p => p, StringComparer.Ordinal).ToList();
+        return (RepositoryManifestReader.JoinScopeTokens(distinctSorted), null);
+    }
+
+    private string SummarizeOffending(string value)
+    {
+        var singleLine = redactor.Redact(value)
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ')
+            .Trim();
+        return singleLine.Length <= 80 ? singleLine : singleLine[..80] + "…";
+    }
+
+    internal async Task<RuleValidationProblem?> SaveAsync(string project, SaveRuleRequest? request, CancellationToken ct)
+    {
+        var projectDto = await projects.GetAsync(project, ct).ConfigureAwait(false);
+        var (rule, problem) = BuildAndValidateRule(request, globalEndpoint: false, projectDto?.RepoPath);
+        if (problem is not null || rule is null)
+        {
+            return problem ?? new RuleValidationProblem("invalid_request", "Provide an automation rule definition.");
         }
 
         if (rule.SourceHash is not null && !(await manifestReader.ReadValidAutomationRulesAsync(project, rule.Kind, ct).ConfigureAwait(false)).Contains(rule))
         {
-            return "The repository manifest has changed. Refresh and review the latest definition.";
+            return new RuleValidationProblem("stale_manifest", "The repository manifest has changed. Refresh and review the latest definition.");
         }
 
         var definition = JsonSerializer.Serialize(rule, EventEnvelope.Json);
@@ -329,7 +774,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         {
             if (item.Active && MatchesScope(item.Rule, stepName, provider))
             {
-                entries.Add((item, new SkillCatalogEntry(item.Rule.Name, item.Version, ExtractDescription(item.Rule.Body))));
+                entries.Add((item, new SkillCatalogEntry(item.Rule.Name, item.Version, EffectiveSkillDescription(item.Rule))));
             }
         }
 
@@ -360,7 +805,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
                     return null;
                 }
 
-                return new SkillContent(item.Rule.Name, item.Version, UntrustedData.Sanitize(item.Rule.Body));
+                return new SkillContent(item.Rule.Name, item.Version, UntrustedData.Sanitize(EffectiveSkillBody(item.Rule)));
             }
         }
 
@@ -508,20 +953,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return null;
     }
 
-    private static string UnquoteYamlScalar(string raw)
-    {
-        if (raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"')
-        {
-            return raw[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\\\\", "\\", StringComparison.Ordinal);
-        }
-
-        if (raw.Length >= 2 && raw[0] == '\'' && raw[^1] == '\'')
-        {
-            return raw[1..^1].Replace("''", "'", StringComparison.Ordinal);
-        }
-
-        return raw;
-    }
+    private static string UnquoteYamlScalar(string raw) => RepositoryManifestReader.UnquoteYamlValue(raw);
 
     private static string NormalizeDescription(string text)
     {
@@ -642,7 +1074,9 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
     internal static bool ValidEndpoint(string endpoint) => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) &&
         (uri.Scheme == "https" || uri.IsLoopback && uri.Scheme == "http") && uri.UserInfo.Length == 0 &&
-        uri.Query.Length == 0 && uri.Fragment.Length == 0 && !uri.Host.EndsWith("atlassian.com", StringComparison.OrdinalIgnoreCase);
+        uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
+        !uri.Host.EndsWith("atlassian.com", StringComparison.OrdinalIgnoreCase) &&
+        !uri.Host.EndsWith("atlassian.net", StringComparison.OrdinalIgnoreCase);
 
     public async Task<IReadOnlyList<string>> ReadToolsAsync(string projectId, CancellationToken ct) =>
         [.. (await ActiveAsync(projectId, "mcp", ct).ConfigureAwait(false)).Select(v => v.Rule.Name)];

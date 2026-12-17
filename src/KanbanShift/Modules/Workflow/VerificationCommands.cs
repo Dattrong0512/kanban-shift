@@ -313,6 +313,26 @@ internal sealed class VerificationCommands(
         return (await ListAsync(projectId, ct: ct).ConfigureAwait(false)).Single(c => c.Id == savedId);
     }
 
+    public async Task RepinRepoCommandHashAsync(string projectId, string commandId, string newSourceHash, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(newSourceHash))
+        {
+            return;
+        }
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE verification_commands
+            SET source_hash = @newSourceHash
+            WHERE id = @commandId AND project_id = @projectId AND status = 'approved' AND source_hash IS NOT NULL
+            """, new
+            {
+                commandId,
+                projectId,
+                newSourceHash = newSourceHash.Trim(),
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+    }
+
     public async Task<bool> ApproveAsync(string id, CancellationToken ct = default)
     {
         ApprovalRow? existing;

@@ -39,6 +39,19 @@ internal sealed partial class ProviderService(
     private const string ProfileColumns = "id, provider_kind, name, auth_mode, credential_ref, default_model, is_default";
 
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly Lock _probeSync = new();
+    private readonly Dictionary<ProviderKind, InFlightProbe> _inFlight = [];
+
+    private sealed class InFlightProbe(CancellationToken shutdownToken)
+    {
+        public CancellationTokenSource Cts { get; } = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
+        public Task Task { get; set; } = Task.CompletedTask;
+        public bool Force { get; set; }
+        public bool ProbingStarted { get; set; }
+        public bool Superseded { get; set; }
+        public int ExplicitWaiters { get; set; }
+    }
 
     private sealed record ProviderRow(
         string Kind,
@@ -67,40 +80,198 @@ internal sealed partial class ProviderService(
     public async Task<IReadOnlyList<ProviderStatusDto>> ListAsync(CancellationToken ct = default)
     {
         await EnsureProfilesAsync(ct).ConfigureAwait(false);
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var rows = (await c.QueryAsync<ProviderRow>(new CommandDefinition("SELECT " + ProviderColumns + " FROM providers", cancellationToken: ct)).ConfigureAwait(false))
-            .ToDictionary(r => r.Kind);
-        var profiles = (await c.QueryAsync<ProfileRow>(new CommandDefinition("SELECT " + ProfileColumns + " FROM provider_profiles ORDER BY created_at", cancellationToken: ct))
-            .ConfigureAwait(false)).ToList();
+        var rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
+        var probedAny = false;
+        foreach (var kind in ProviderCatalog.All)
+        {
+            if (!rows.TryGetValue(ProviderCatalog.Db(kind), out var existing) || existing.Detected_At is null)
+            {
+                await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct).ConfigureAwait(false);
+                probedAny = true;
+            }
+        }
+
+        if (probedAny)
+        {
+            rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
+        }
+
+        var profiles = await ReadAllProfilesAsync(ct).ConfigureAwait(false);
         return [.. ProviderCatalog.All.Select(k => ToDto(k, rows.GetValueOrDefault(ProviderCatalog.Db(k)), profiles))];
     }
 
-    public async Task<ProviderStatusDto> GetAsync(ProviderKind kind, CancellationToken ct = default) =>
-        (await ListAsync(ct).ConfigureAwait(false)).Single(p => p.Kind == kind);
+    public async Task<ProviderStatusDto> GetAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        await EnsureProfilesAsync(ct).ConfigureAwait(false);
+        var row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
+        if (row?.Detected_At is null)
+        {
+            await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct).ConfigureAwait(false);
+            row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
+        }
+
+        var profiles = await ReadAllProfilesAsync(ct).ConfigureAwait(false);
+        return ToDto(kind, row, profiles);
+    }
 
     // ---------------------------------------------------------------- detection
 
-    public async Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default)
+    internal async Task DetectOnStartupAsync(CancellationToken ct)
     {
-        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        await EnsureProfilesAsync(ct).ConfigureAwait(false);
+        var rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
+        foreach (var kind in ProviderCatalog.All)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!rows.TryGetValue(ProviderCatalog.Db(kind), out var existing) || existing.Detected_At is null)
+            {
+                await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: true, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal async Task StopPendingProbesAsync()
+    {
+        Task[] activeTasks;
+        lock (_probeSync)
+        {
+            activeTasks = [.. _inFlight.Values.Select(p => p.Task)];
+        }
+
         try
         {
-            var current = await ReadRowAsync(kind, ct).ConfigureAwait(false);
-            var path = ProviderLocator.Find(kind, current?.Path_Override);
-            var detection = path is null
-                ? new Detection(null, null, AuthState.Unknown, null, null, null,
-                    current?.Path_Override is null ? "Not installed." : "The configured executable does not exist.", [], null)
-                : kind == ProviderKind.ClaudeCode
-                    ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
-                    : await DetectCodexAsync(path, ct).ConfigureAwait(false);
-            await SaveDetectionAsync(kind, detection, ct).ConfigureAwait(false);
+            await _shutdown.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        foreach (var task in activeTasks)
+        {
+            try
+            {
+                await task.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    public async Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: false, ct).ConfigureAwait(false);
+        return await GetAsync(kind, ct).ConfigureAwait(false);
+    }
+
+    private async Task StartOrJoinProbeAsync(ProviderKind kind, bool force, bool isBackgroundStartup, CancellationToken ct)
+    {
+        InFlightProbe probe;
+        lock (_probeSync)
+        {
+            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded)
+            {
+                if (force)
+                {
+                    existing.Force = true;
+                }
+
+                probe = existing;
+            }
+            else
+            {
+                probe = new InFlightProbe(_shutdown.Token)
+                {
+                    Force = force,
+                };
+                probe.Task = RunProbeExclusiveAsync(kind, probe);
+                _inFlight[kind] = probe;
+            }
+
+            if (!isBackgroundStartup)
+            {
+                probe.ExplicitWaiters++;
+            }
+        }
+
+        try
+        {
+            await probe.Task.WaitAsync(ct).ConfigureAwait(false);
         }
         finally
         {
-            _refreshGate.Release();
+            if (!isBackgroundStartup)
+            {
+                lock (_probeSync)
+                {
+                    probe.ExplicitWaiters--;
+                }
+            }
         }
+    }
 
-        return await GetAsync(kind, ct).ConfigureAwait(false);
+    private async Task RunProbeExclusiveAsync(ProviderKind kind, InFlightProbe probe)
+    {
+        var token = probe.Cts.Token;
+        try
+        {
+            await _refreshGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                var current = await ReadRowAsync(kind, token).ConfigureAwait(false);
+                lock (_probeSync)
+                {
+                    if (!probe.Force && current?.Detected_At is not null)
+                    {
+                        if (_inFlight.TryGetValue(kind, out var registered) && ReferenceEquals(registered, probe))
+                        {
+                            _inFlight.Remove(kind);
+                        }
+
+                        return;
+                    }
+
+                    probe.ProbingStarted = true;
+                }
+
+                await DetectAndSaveCoreAsync(kind, current?.Path_Override, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _refreshGate.Release();
+            }
+        }
+        catch (OperationCanceledException) when (probe.Superseded && !_shutdown.IsCancellationRequested)
+        {
+            // Superseded by an explicit path override while only background startup was waiting.
+        }
+        finally
+        {
+            lock (_probeSync)
+            {
+                if (_inFlight.TryGetValue(kind, out var registered) && ReferenceEquals(registered, probe))
+                {
+                    _inFlight.Remove(kind);
+                }
+            }
+
+            probe.Cts.Dispose();
+        }
+    }
+
+    private async Task DetectAndSaveCoreAsync(ProviderKind kind, string? pathOverride, CancellationToken ct)
+    {
+        var path = ProviderLocator.Find(kind, pathOverride, options);
+        var detection = path is null
+            ? new Detection(null, null, AuthState.Unknown, null, null, null,
+                pathOverride is null ? "Not installed." : "The configured executable does not exist.", [], null)
+            : kind == ProviderKind.ClaudeCode
+                ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
+                : await DetectCodexAsync(path, ct).ConfigureAwait(false);
+        await SaveDetectionAsync(kind, detection, ct).ConfigureAwait(false);
     }
 
     private async Task<Detection> DetectClaudeAsync(string exe, CancellationToken ct)
@@ -162,6 +333,10 @@ internal sealed partial class ProviderService(
                 p.Process.StandardInput.Close();
                 return list;
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException or InvalidOperationException
                                        or System.ComponentModel.Win32Exception)
@@ -363,16 +538,42 @@ internal sealed partial class ProviderService(
             }
         }
 
-        await db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition(
-            """
-            INSERT INTO providers(kind, path_override) VALUES (@kind, @path)
-            ON CONFLICT(kind) DO UPDATE SET path_override = excluded.path_override
-            """, new
+        lock (_probeSync)
+        {
+            if (_inFlight.TryGetValue(kind, out var active) && active.ExplicitWaiters == 0)
             {
-                kind = ProviderCatalog.Db(kind),
-                path = normalized,
-            }, tx, cancellationToken: ct)).ConfigureAwait(false), ct).ConfigureAwait(false);
-        return await RefreshAsync(kind, ct).ConfigureAwait(false);
+                active.Superseded = true;
+                _inFlight.Remove(kind);
+                try
+                {
+                    active.Cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+        }
+
+        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO providers(kind, path_override) VALUES (@kind, @path)
+                ON CONFLICT(kind) DO UPDATE SET path_override = excluded.path_override
+                """, new
+                {
+                    kind = ProviderCatalog.Db(kind),
+                    path = normalized,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false), ct).ConfigureAwait(false);
+            await DetectAndSaveCoreAsync(kind, normalized, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+
+        return await GetAsync(kind, ct).ConfigureAwait(false);
     }
 
     /// <summary>D5: opens a console running the provider's official login command; KanbanShift never sees the credentials.</summary>
@@ -546,7 +747,19 @@ internal sealed partial class ProviderService(
             kind == ProviderKind.Codex ? EnsureCodexHome() : null);
     }
 
-    public void Dispose() => _refreshGate.Dispose();
+    public void Dispose()
+    {
+        try
+        {
+            _shutdown.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        _shutdown.Dispose();
+        _refreshGate.Dispose();
+    }
 
     // ---------------------------------------------------------------- internals
 
@@ -576,6 +789,20 @@ internal sealed partial class ProviderService(
                 }
             }
         }, ct);
+
+    private async Task<Dictionary<string, ProviderRow>> ReadAllRowsAsync(CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return (await c.QueryAsync<ProviderRow>(new CommandDefinition("SELECT " + ProviderColumns + " FROM providers", cancellationToken: ct)).ConfigureAwait(false))
+            .ToDictionary(r => r.Kind, StringComparer.Ordinal);
+    }
+
+    private async Task<List<ProfileRow>> ReadAllProfilesAsync(CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        return [.. await c.QueryAsync<ProfileRow>(new CommandDefinition("SELECT " + ProfileColumns + " FROM provider_profiles ORDER BY created_at", cancellationToken: ct))
+            .ConfigureAwait(false)];
+    }
 
     private async Task<ProviderRow?> ReadRowAsync(ProviderKind kind, CancellationToken ct)
     {
