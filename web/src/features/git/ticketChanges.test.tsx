@@ -25,8 +25,10 @@ it('loads status and both kinds of diff from the ticket, and never commits to th
   await waitFor(() => expect(calls).toContain(root + '/diff?mode=current&path=ticket.txt'))
   fireEvent.click(screen.getByRole('radio', { name: 'Branch vs base' }))
   await screen.findByText('main')
-  expect(calls).toContain(root + '/git/diff?mode=base')
-  expect(calls).toContain(root + '/diff?mode=base&path=ticket.txt')
+  await waitFor(() => {
+    expect(calls).toContain(root + '/git/diff?mode=base')
+    expect(calls).toContain(root + '/diff?mode=base&path=ticket.txt')
+  })
   fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'Only ticket files' } })
   fireEvent.click(screen.getByRole('button', { name: /^Commit/ }))
   await waitFor(() => expect(calls).toContain(root + '/delivery/commit'))

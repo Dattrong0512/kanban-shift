@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using KanbanShift.Cli;
 using KanbanShift.Infrastructure.Credentials;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Tests;
 
@@ -33,6 +35,11 @@ public sealed class HostFixture : IAsyncDisposable
         f.App = KanbanShiftHost.Build(new KanbanShiftHostOptions(f._dir.AppPaths, 0, f.Identity, url => { lock (f.OpenedUrls) { f.OpenedUrls.Add(url); } }, Time: f.Time,
             Modules: AppModules.All(), Launch: f.Launch, ConfigureServices: s =>
             {
+                s.AddLogging(logging =>
+                {
+                    logging.SetMinimumLevel(LogLevel.Warning);
+                    logging.AddFilter("KanbanShift", LogLevel.Warning);
+                });
                 s.AddSingleton(f.Credentials);
                 configure?.Invoke(s);
             }, SpaFiles: spaFiles));
@@ -331,6 +338,35 @@ public class SecurityTests
         var token = f.IssueToken();
         var redacted = f.App.Services.GetRequiredService<SecretRedactor>().Redact($"GET /auth#t={token}");
         Assert.DoesNotContain(token, redacted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task System_info_reports_current_dev_version()
+    {
+        Assert.True(SemVer.TryParse(AppInfo.Version, out var current));
+        Assert.True(SemVer.TryParse("0.3.0-dev", out var minimum));
+        Assert.True(current.CompareTo(minimum) >= 0, $"Expected AppInfo.Version >= 0.3.0-dev, got '{AppInfo.Version}'.");
+
+        await using var f = await HostFixture.StartAsync();
+        var (cookie, _) = await f.LoginAsync();
+        using var c = f.Client();
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/system/info");
+        req.Headers.Add("Cookie", cookie);
+        using var res = await c.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(AppInfo.Version, body.GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public async Task Test_host_suppresses_info_logs_by_default_and_preserves_warnings()
+    {
+        await using var f = await HostFixture.StartAsync();
+        var startupLogger = f.App.Services.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Startup");
+
+        Assert.False(startupLogger.IsEnabled(LogLevel.Information));
+        Assert.True(startupLogger.IsEnabled(LogLevel.Warning));
     }
 }
 

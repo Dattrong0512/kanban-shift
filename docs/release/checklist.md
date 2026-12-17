@@ -186,6 +186,9 @@ Once `v0.1.0-rc.N` (or `main`) passes the automated release workflow and any opt
    npx kanban-shift@0.1.0 doctor
    cd <any-git-repo>; npx kanban-shift@0.1.0 .
    ```
+3. Right after tagging a `v0.Y.0` release, bump the development versions on `main`:
+   - `src/KanbanShift/KanbanShift.csproj` `<Version>` to `0.(Y+1).0-dev`.
+   - `web/package.json` (and `web/package-lock.json` via `npm version 0.(Y+1).0 --no-git-tag-version` in `web/`) to `0.(Y+1).0`.
 
 **Pass criteria:**
 - [ ] GitHub Release `v0.1.0` (non-prerelease) has all 4 assets (`.exe`, `.zip`, `SHA256SUMS.txt`, `perf.json`) and green workflow.

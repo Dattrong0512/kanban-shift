@@ -623,8 +623,10 @@ describe('Export to repository header button and diff dialog', () => {
 
     // Pressing Escape closes the dialog and restores focus to the trigger button.
     fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(trigger).toHaveFocus()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(trigger).toHaveFocus()
+    })
   })
 
   it('writes create-only files with overwrite=false and disables Write files when nothing needs writing', async () => {
