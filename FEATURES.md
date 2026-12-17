@@ -23,6 +23,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 - [x] **Onboarding environment checks for all CLIs and PowerShell long-paths fix**: detects Claude Code, Codex, and Gemini CLI with per-provider install hints and provides a copy-pasteable elevated PowerShell command when Windows long paths are disabled ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
 - [x] **Workspace setup notice**: displays a dismissible Warm Paper setup bar at the top of the workspace when no agent CLI is ready or Jira is disconnected, with quick links to Settings → Providers and Settings → Jira and automatic live dismissal once setup completes.
 - [x] **Two-step onboarding wizard with inline tool setup**: adds repositories directly from the folder picker into an optional Connect your tools step with inline Agent CLI and Atlassian Jira accordions, live readiness badges, and one-click copy buttons for environment install and fix commands.
+- [x] **Self-hosted font weight fixes and Project Settings live JSON editor**: bundles all required IBM Plex Sans, Source Serif 4, and JetBrains Mono weights with emitted CSS font variables, aligns the Permissions rule form, and adds a side-by-side live JSON preview and direct editor for Verification, Permissions, Memory, and Automation settings.
 
 ## v0.1.0
 

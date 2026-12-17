@@ -22,6 +22,10 @@
   --status-warning: #8C5810;
   --status-running: #1F6F86;
 
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+  --font-serif: 'Source Serif 4', ui-serif, Georgia, Cambria, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+
   --shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
   --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
 
@@ -88,6 +92,10 @@
 }
 
 @layer base {
+  html {
+    font-family: var(--font-sans);
+  }
+
   html,
   body,
   #root {
@@ -102,6 +110,13 @@
     font-size: 14px;
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
   }
 
   code,
