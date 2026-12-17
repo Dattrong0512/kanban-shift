@@ -102,5 +102,4 @@ cd my-project; npx kanban-shift@latest .
 - Unsigned builds trigger Windows SmartScreen on first launch (see step 3 for SHA-256 and SmartScreen verification guidance).
 - Windows x64 only (Linux, macOS and ARM64 are deferred).
 - Gemini CLI 0.74.0+ supports Ask, Write, workflow steps, and all three approval levels over `--acp` (older Gemini CLI versions without `--acp` fall back to read-only Ask sessions).
-- Local semantic search (`Model2Vec` opt-in download) is available; larger multilingual retrieval benchmarks remain open
-  ([docs/poc/memory.md](../poc/memory.md)).
+- Offline keyword search (SQLite FTS5 + `VietFold`) is enabled by default; opt-in local semantic search downloads `Model2Vec` (`potion-multilingual-128M`, pinned SHA-256) on demand ([D22](../decisions.md#d22-project-memory-and-optional-local-embeddings)).

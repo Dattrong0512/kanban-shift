@@ -14,9 +14,12 @@ public sealed partial class ReadmeLinksTest
     [
         "README.md",
         "CONTRIBUTING.md",
+        "FEATURES.md",
         "SECURITY.md",
         "docs/automation.md",
         "docs/cli-compatibility.md",
+        "docs/decisions.md",
+        "docs/ui-guidelines.md",
         "docs/release/INSTALL.md",
         "docs/release/checklist.md",
         "docs/release/performance.md",

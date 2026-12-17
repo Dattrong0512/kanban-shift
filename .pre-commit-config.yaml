@@ -1,4 +1,4 @@
-# Secret scanning before every commit (SPEC §17). Install: pip install pre-commit && pre-commit install
+# Secret scanning before every commit. Install: pip install pre-commit && pre-commit install
 repos:
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
