@@ -60,7 +60,7 @@ interface Props {
 /**
  * Unified 2-column Settings view (UI guidelines):
  * Left menu: General · Providers · Jira · Project (Verification, Permissions, Memory, Automation) · Diagnostics.
- * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings.
+ * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings; expands for Project sections with the live JSON editor.
  */
 export function SettingsView({
   realtime = null,
@@ -78,6 +78,7 @@ export function SettingsView({
   focusProjectsToken = 0,
 }: Props) {
   const projectActive = isProjectSection(section)
+  const projectSplitActive = projectActive && currentProject !== null
 
   const navItemClass = (active: boolean) =>
     `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-[14px] transition-colors duration-150 ease-out ${
@@ -91,7 +92,7 @@ export function SettingsView({
 
   return (
     <div className="@container flex h-full flex-col overflow-auto">
-      <div className="mx-auto flex w-full max-w-[1000px] flex-1 flex-col gap-6 p-6">
+      <div className={`mx-auto flex w-full flex-1 flex-col gap-6 p-6 ${projectSplitActive ? 'max-w-[1320px]' : 'max-w-[1000px]'}`}>
         <header className="flex flex-col gap-1">
           <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>
           <p className="text-[14px] text-muted-foreground">Configure workspace appearance, projects, AI providers, Jira, and runtime diagnostics.</p>
@@ -185,7 +186,7 @@ export function SettingsView({
             </ul>
           </nav>
 
-          <div className="min-w-0 max-w-[720px] flex-1">
+          <div className={`min-w-0 flex-1 ${projectSplitActive ? '' : 'max-w-[720px]'}`}>
             {section === 'general' && (
               <GeneralSettings
                 theme={theme}
