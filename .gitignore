@@ -1,4 +1,4 @@
-# --- secrets & local config (SPEC §17) ---
+# --- secrets & local config ---
 .env
 .env.*
 !.env.example

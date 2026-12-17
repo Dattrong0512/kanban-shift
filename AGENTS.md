@@ -1,6 +1,6 @@
 # AGENTS.md — rules for AI coding agents working on KanbanShift
 
-Read `SPEC.md` §0 (Locked Decisions D1–D31) and `docs/IMPLEMENTATION-PLAN.md` before changing code. SPEC §0 wins on conflict.
+Read [`docs/decisions.md`](docs/decisions.md) before changing code. Decisions in `docs/decisions.md` win on conflict.
 
 ## Hard rules
 - **Clean-room (D19):** never copy code, CSS, components, assets, prompts or text from `kdlbs/kandev` (AGPL-3.0). Do not clone it into this workspace. Behaviour notes live only in `docs/research/`, in our own words.
@@ -23,4 +23,4 @@ Read `SPEC.md` §0 (Locked Decisions D1–D31) and `docs/IMPLEMENTATION-PLAN.md`
 ## Working
 - Build: `dotnet build kanban-shift.slnx` · Test: `dotnet test --solution kanban-shift.slnx` · Web: `cd web; npm ci; npm run dev`.
 - Publish: `dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o publish` (builds the web app automatically).
-- UI work follows `docs/IMPLEMENTATION-PLAN.md` §17 (design tokens, Lucide icons, status = icon + text, keyboard access).
+- UI work follows [`docs/ui-guidelines.md`](docs/ui-guidelines.md) (design tokens, Lucide icons, status = icon + text, keyboard access).
