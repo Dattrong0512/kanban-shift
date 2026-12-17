@@ -72,7 +72,18 @@ public sealed class ProviderTests
     {
         var terminal = new CapturingTerminal();
         var fake = await FakeAtlassianMcp.StartAsync();
-        var f = await HostFixture.StartAsync(s => s.AddSingleton<ITerminalLauncher>(terminal));
+        var f = await HostFixture.StartAsync(s =>
+        {
+            s.AddSingleton<ITerminalLauncher>(terminal);
+            if (Environment.GetEnvironmentVariable("KANBANSHIFT_CLI_PROBE") != "1")
+            {
+                s.AddSingleton(new ProviderOptions
+                {
+                    PathVariableOverride = string.Empty,
+                    UserProfileOverride = Path.Combine(Path.GetTempPath(), "ks-empty-profile"),
+                });
+            }
+        });
         var (cookie, csrf) = await f.LoginAsync();
         return (new Ctx(f, fake, cookie, csrf), terminal);
     }

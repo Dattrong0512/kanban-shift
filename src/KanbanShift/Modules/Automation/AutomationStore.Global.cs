@@ -28,8 +28,6 @@ internal sealed partial class AutomationStore
 
     internal static Rule DeserializeRule(OwnedRuleRow row) => Read(row.ToRuleRow());
 
-    internal string? ValidateRule(Rule rule) => ValidateRuleShape(rule);
-
     internal async Task<List<OwnedRuleRow>> ListAllSkillAndHookRowsAsync(CancellationToken ct)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);

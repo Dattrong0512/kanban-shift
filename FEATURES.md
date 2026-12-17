@@ -22,6 +22,11 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
 
+- [x] **Automatic provider CLI detection on startup and first load**: detects Claude Code, Codex, and Gemini CLI automatically on a fresh data directory with coalesced single-flight probes and shared `ProviderLocator` resolution across Settings and onboarding environment checks ([D4](docs/decisions.md#d4-official-agent-cli-integration-over-structured-stdio)).
+- [x] **Trust-preserving semantic repository manifest export and round-trip**: compares `.kanbanshift/` skills, hooks, verification commands, permission rules, and MCP tools semantically before writing, round-trips skill Markdown byte-identically, and re-pins trusted repository hashes on export writes so exporting never revokes your own trust ([D32](docs/decisions.md#d32-repository-configuration-manifests-and-global-default-trust-rules)).
+- [x] **Clean skill instruction bodies and array scope metadata**: strips YAML front matter from stored and served skill bodies (including `kanbanshift_get_skill`) while preserving raw file provenance hashes, and exposes `steps` and `providers` arrays across automation, global defaults, and preview APIs ([D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
+- [x] **Specific agent configuration and D15 permission validation errors**: returns distinct machine codes and specific error messages per failed skill, hook, or MCP validation rule (naming rejected hook commands and listing allowed inline commands), and rejects ineffective `allow` permission rules that are always denied by KanbanShift's built-in D15 safety policy ([D15](docs/decisions.md#d15-two-layer-agent-permission-policy-and-approval-modes), [D25](docs/decisions.md#d25-provider-agnostic-hook-engine)).
+
 ## v0.2.0
 
 - [x] **Onboarding environment checks for all CLIs and PowerShell long-paths fix**: detects Claude Code, Codex, and Gemini CLI with per-provider install hints and provides a copy-pasteable elevated PowerShell command when Windows long paths are disabled ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).

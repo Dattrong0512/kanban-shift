@@ -129,6 +129,16 @@ internal sealed class PermissionRules(
         PermissionRuleDecision decision, string source, CancellationToken ct = default)
     {
         var normalized = Validate(kind, pattern);
+        if (decision == PermissionRuleDecision.Allow && kind == PermissionRuleKind.Command)
+        {
+            var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false);
+            if (hookPolicy.ForbiddenAllowRuleReason(normalized, project?.RepoPath ?? string.Empty) is { } forbiddenReason)
+            {
+                throw new SessionException("forbidden_rule",
+                    $"Rule '{normalized}' is always denied by KanbanShift's built-in D15 policy and cannot be allowed. {forbiddenReason}");
+            }
+        }
+
         var id = Ulid.NewUlid(time.GetUtcNow());
         var kindWire = Kind(kind);
         var decisionWire = Decision(decision);
@@ -193,10 +203,10 @@ internal sealed class PermissionRules(
         if (request.Decision == PermissionRuleDecision.Allow && request.Kind == PermissionRuleKind.Command)
         {
             var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false);
-            var probe = normalized.EndsWith('*') ? normalized[..^1].TrimEnd() : normalized;
-            if (!string.IsNullOrEmpty(probe) && !hookPolicy.CanRun(probe, project?.RepoPath ?? string.Empty))
+            if (hookPolicy.ForbiddenAllowRuleReason(normalized, project?.RepoPath ?? string.Empty) is { } forbiddenReason)
             {
-                throw new SessionException("forbidden_rule", "Built-in D15 always-denied commands cannot be overridden by a project allow rule.");
+                throw new SessionException("forbidden_rule",
+                    $"Built-in D15 always-denied commands cannot be overridden by a project allow rule. {forbiddenReason}");
             }
         }
 
@@ -250,6 +260,26 @@ internal sealed class PermissionRules(
         return row.ToDto();
     }
 
+    public async Task RepinRepoRuleHashAsync(string projectId, string ruleId, string newSourceHash, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(newSourceHash))
+        {
+            return;
+        }
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE permission_rules
+            SET source_hash = @newSourceHash
+            WHERE id = @ruleId AND project_id = @projectId AND ticket_id IS NULL AND enabled = 1 AND source_hash IS NOT NULL
+            """, new
+            {
+                ruleId,
+                projectId,
+                newSourceHash = newSourceHash.Trim(),
+            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+    }
+
     public async Task<bool> DeleteAsync(string projectId, string ruleId, CancellationToken ct = default) =>
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "DELETE FROM permission_rules WHERE id = @ruleId AND project_id = @projectId", new
@@ -271,7 +301,12 @@ internal sealed class PermissionRules(
             return false;
         }
 
-        return kind != PermissionRuleKind.Tool || !normalized.Contains(' ', StringComparison.Ordinal);
+        if (kind == PermissionRuleKind.Tool)
+        {
+            return !normalized.Contains(' ', StringComparison.Ordinal);
+        }
+
+        return PermissionPolicy.ForbiddenAllowPatternReason(normalized, null) is null;
     }
 
     internal static string Validate(PermissionRuleKind kind, string pattern)

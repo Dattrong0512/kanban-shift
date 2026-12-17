@@ -13,7 +13,7 @@ internal sealed record GlobalRuleDto(
     string Hash,
     bool Enabled,
     bool Trusted,
-    Rule Rule,
+    RuleDto Rule,
     IReadOnlyList<GlobalRuleProjectRef> UsedBy,
     IReadOnlyList<GlobalRuleProjectRef> OverriddenBy);
 
@@ -22,21 +22,6 @@ internal sealed record GlobalAgentConfigResponse(
     IReadOnlyList<string> Events,
     IReadOnlyList<GlobalRuleDto> Skills,
     IReadOnlyList<GlobalRuleDto> Hooks);
-
-internal sealed record SaveGlobalRuleRequest(
-    string? Kind,
-    string? Name,
-    string? Body,
-    string? Event = null,
-    string? Step = null,
-    string? Provider = null,
-    int? Order = null,
-    int? Timeout = null,
-    bool? Blocking = null,
-    bool? Global = null,
-    bool? RepoRoot = null,
-    string? SourceHash = null,
-    string? Description = null);
 
 internal sealed record CopyRuleRequest(IReadOnlyList<string>? TargetProjectIds);
 
@@ -101,41 +86,12 @@ internal sealed class GlobalAgentConfigService(AutomationStore store, IProjectsF
             hooks);
     }
 
-    public async Task<GlobalConfigOperationResult> SaveGlobalAsync(SaveGlobalRuleRequest? request, CancellationToken ct)
+    public async Task<GlobalConfigOperationResult> SaveGlobalAsync(SaveRuleRequest? request, CancellationToken ct)
     {
-        if (request is null)
+        var (rule, problem) = store.BuildAndValidateRule(request, globalEndpoint: true, repoPath: null);
+        if (problem is not null || rule is null)
         {
-            return Error(StatusCodes.Status400BadRequest, "invalid_request", "Provide a global skill or hook definition.");
-        }
-
-        var kind = request.Kind?.Trim();
-        if (kind is not ("skill" or "hook"))
-        {
-            return Error(StatusCodes.Status400BadRequest, "invalid_kind", "Global defaults only support skills and hooks.");
-        }
-
-        var eventName = kind == "skill"
-            ? (string.IsNullOrEmpty(request.Event) ? "BeforeStepStart" : request.Event)
-            : (request.Event ?? string.Empty);
-
-        var rule = new Rule(
-            kind,
-            request.Name ?? string.Empty,
-            request.Body ?? string.Empty,
-            eventName,
-            request.Step ?? "*",
-            request.Provider ?? "*",
-            request.Order ?? 10,
-            request.Timeout ?? 60,
-            request.Blocking ?? false,
-            Global: true,
-            request.RepoRoot ?? false,
-            SourceHash: null,
-            Description: request.Description);
-
-        if (store.ValidateRule(rule) is { } validationError)
-        {
-            return Error(StatusCodes.Status400BadRequest, "invalid_rule", validationError);
+            return Error(StatusCodes.Status400BadRequest, problem?.Code ?? "invalid_request", problem?.Error ?? "Provide a global skill or hook definition.");
         }
 
         var savedRow = await store.UpsertUntrustedRuleAsync(AutomationStore.GlobalOwner, rule, ct).ConfigureAwait(false);
@@ -168,9 +124,9 @@ internal sealed class GlobalAgentConfigService(AutomationStore store, IProjectsF
         if (actionName == "trust")
         {
             var parsedRule = AutomationStore.DeserializeRule(row);
-            if (store.ValidateRule(parsedRule) is { } validationError)
+            if (store.ValidateStoredRule(parsedRule, repoPath: null) is { } validationProblem)
             {
-                return Error(StatusCodes.Status400BadRequest, "invalid_rule", validationError);
+                return Error(StatusCodes.Status400BadRequest, validationProblem.Code, validationProblem.Error);
             }
         }
 
@@ -237,7 +193,7 @@ internal sealed class GlobalAgentConfigService(AutomationStore store, IProjectsF
         }
 
         var sourceRule = AutomationStore.DeserializeRule(sourceRow);
-        var copiedRule = new Rule(
+        var copiedRule = AutomationStore.NormalizeRuleForStorage(new Rule(
             sourceRule.Kind,
             sourceRule.Name,
             sourceRule.Body,
@@ -250,11 +206,11 @@ internal sealed class GlobalAgentConfigService(AutomationStore store, IProjectsF
             Global: false,
             sourceRule.RepoRoot,
             SourceHash: null,
-            Description: sourceRule.Description);
+            Description: sourceRule.Description));
 
-        if (store.ValidateRule(copiedRule) is { } validationError)
+        if (store.ValidateStoredRule(copiedRule, repoPath: null) is { } validationProblem)
         {
-            return Error(StatusCodes.Status400BadRequest, "invalid_rule", validationError);
+            return Error(StatusCodes.Status400BadRequest, validationProblem.Code, validationProblem.Error);
         }
 
         var savedRows = await store.UpsertUntrustedRuleBatchAsync(targetProjectIds, copiedRule, ct).ConfigureAwait(false);
@@ -301,7 +257,7 @@ internal sealed class GlobalAgentConfigService(AutomationStore store, IProjectsF
             return Error(StatusCodes.Status404NotFound, "not_found", "Rule not found.");
         }
 
-        var promotedRule = new Rule(
+        var promotedRule = AutomationStore.NormalizeRuleForStorage(new Rule(
             sourceRule.Kind,
             sourceRule.Name,
             sourceRule.Body,
@@ -314,11 +270,11 @@ internal sealed class GlobalAgentConfigService(AutomationStore store, IProjectsF
             Global: true,
             sourceRule.RepoRoot,
             SourceHash: null,
-            Description: sourceRule.Description);
+            Description: sourceRule.Description));
 
-        if (store.ValidateRule(promotedRule) is { } validationError)
+        if (store.ValidateStoredRule(promotedRule, repoPath: null) is { } validationProblem)
         {
-            return Error(StatusCodes.Status400BadRequest, "invalid_rule", validationError);
+            return Error(StatusCodes.Status400BadRequest, validationProblem.Code, validationProblem.Error);
         }
 
         var savedRow = await store.UpsertUntrustedRuleAsync(AutomationStore.GlobalOwner, promotedRule, ct).ConfigureAwait(false);
@@ -391,7 +347,7 @@ internal sealed class GlobalAgentConfigService(AutomationStore store, IProjectsF
             hash,
             enabled,
             trusted,
-            rule,
+            AutomationStore.ToRuleDto(rule),
             usedBy,
             overriddenBy);
     }
