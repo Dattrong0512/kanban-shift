@@ -17,6 +17,7 @@ public sealed class McpProxyModule : IAppModule
     {
         services.AddSingleton<AgentMcpHandlers>();
         services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<AgentMcpHandlers>());
+        services.AddSingleton<IAgentMcpToolCatalog>(sp => sp.GetRequiredService<AgentMcpHandlers>());
         services.AddSingleton<IAgentMcpProxy, AgentMcpProxy>();
         services
             .AddMcpServer(o =>
