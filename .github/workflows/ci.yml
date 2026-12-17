@@ -29,6 +29,7 @@ jobs:
       dotnet: ${{ steps.diff.outputs.dotnet }}
       npm: ${{ steps.diff.outputs.npm }}
       docs: ${{ steps.diff.outputs.docs }}
+      webdeps: ${{ steps.diff.outputs.webdeps }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,7 +78,10 @@ jobs:
           dotnet=$all
           npm=$all
           docs=$all
+          webdeps=$all
           if has '^web/'; then web=true; fi
+          # web/node_modules feeds the .NET build (pinned sqlite-vec), so dependency changes need the full suite.
+          if has '^web/package(-lock)?\.json$'; then webdeps=true; fi
           if has '^(src|tests|tools)/'; then dotnet=true; fi
           if has '^packaging/npm/'; then npm=true; fi
           if has '(\.md$|^docs/|^LICENSE$)'; then docs=true; fi
@@ -87,8 +91,9 @@ jobs:
             echo "dotnet=$dotnet"
             echo "npm=$npm"
             echo "docs=$docs"
+            echo "webdeps=$webdeps"
           } >> "$GITHUB_OUTPUT"
-          echo "web=$web dotnet=$dotnet npm=$npm docs=$docs"
+          echo "web=$web dotnet=$dotnet npm=$npm docs=$docs webdeps=$webdeps"
 
   web:
     needs: changes
@@ -116,8 +121,11 @@ jobs:
         run: npx --yes license-checker-rseidelsohn@5.0.1 --production --onlyAllow "MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD;BlueOak-1.0.0;OFL-1.1;CC0-1.0;MIT OR Apache-2.0;Unlicense" --excludePrivatePackages
 
   # .NET build always needs the web bundle (embedded wwwroot) and web/node_modules (pinned sqlite-vec).
-  # Full tests run for code or web changes; a docs-only change runs just the README link and English checks;
-  # a launcher-only change skips tests and only rebuilds the exe for the launcher E2E.
+  # Test scope:
+  #   full     - .NET code, shared build inputs or web dependencies changed: every test.
+  #   web      - only web/ sources changed: the browser E2E plus the English and README checks (the rest never touch web/).
+  #   docs     - only docs changed: the README link and English checks.
+  #   launcher - only packaging/npm changed: no tests, just rebuild the exe for the launcher E2E.
   dotnet:
     needs: changes
     if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true' || needs.changes.outputs.docs == 'true'
@@ -129,7 +137,8 @@ jobs:
       CI: "true"
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-      FULL_TESTS: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' }}
+      FULL_TESTS: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.webdeps == 'true' }}
+      WEB_TESTS: ${{ needs.changes.outputs.web == 'true' }}
       DOCS_TESTS: ${{ needs.changes.outputs.docs == 'true' }}
       LAUNCHER: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.npm == 'true' }}
     steps:
@@ -152,7 +161,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
       - name: Playwright browser for the E2E test
-        if: env.FULL_TESTS == 'true'
+        if: env.FULL_TESTS == 'true' || env.WEB_TESTS == 'true'
         working-directory: web
         run: npx playwright install --only-shell chromium
       - name: Format check
@@ -168,9 +177,22 @@ jobs:
         if: env.FULL_TESTS == 'true'
         env:
           KANBANSHIFT_E2E: "1"
-        run: dotnet test --solution kanban-shift.slnx -c Release --no-build
+        run: dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 30 -- --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+      - name: Upload test timing
+        if: always() && env.FULL_TESTS == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timing
+          path: .artifacts/test-results/test-timing.xml
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Test (web only)
+        if: env.FULL_TESTS != 'true' && env.WEB_TESTS == 'true'
+        env:
+          KANBANSHIFT_E2E: "1"
+        run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "*BrowserWorkflowTest" --filter-class "*EnglishOnlyCodeTest" --filter-class "*ReadmeLinksTest"
       - name: Test (docs only)
-        if: env.FULL_TESTS != 'true' && env.DOCS_TESTS == 'true'
+        if: env.FULL_TESTS != 'true' && env.WEB_TESTS != 'true' && env.DOCS_TESTS == 'true'
         run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "*ReadmeLinksTest" --filter-class "*EnglishOnlyCodeTest"
       - name: License check (NuGet packages in the exe)
         if: needs.changes.outputs.dotnet == 'true'
