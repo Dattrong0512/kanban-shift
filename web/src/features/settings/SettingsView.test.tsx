@@ -29,9 +29,11 @@ describe('SettingsView', () => {
 
     expect(screen.getByRole('heading', { name: 'Settings' })).toHaveClass('font-serif', 'font-medium')
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
-    for (const label of ['General', 'Providers', 'Jira', 'Project', 'Verification', 'Permissions', 'Memory', 'Automation', 'Diagnostics']) {
+    for (const label of ['General', 'Providers', 'Jira', 'AI agent', 'Diagnostics']) {
       expect(within(nav).getByRole('button', { name: label })).toBeInTheDocument()
     }
+    expect(within(nav).queryByRole('button', { name: 'Project' })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('button', { name: 'Automation' })).not.toBeInTheDocument()
 
     expect(screen.getByText('RAM 74 MB')).toBeInTheDocument()
     expect(screen.getByText('Agents: 1')).toBeInTheDocument()
@@ -167,7 +169,7 @@ describe('SettingsView', () => {
     expect(screen.getByText(/multilingual E5/i)).toBeInTheDocument()
   })
 
-  it('renders Jira connection, Verification, Permissions, and Automation cards cleanly inside Settings', async () => {
+  it('renders Jira connection and all AI agent tabs cleanly inside Settings', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: string | URL | Request) => {
@@ -210,6 +212,21 @@ describe('SettingsView', () => {
           )
         }
 
+        if (url.includes('/approval-modes')) {
+          return Promise.resolve(
+            Response.json({
+              projectId: 'p1',
+              fullAccessConfirmed: false,
+              fullAccessConfirmedAt: null,
+              providers: [
+                { provider: 'claudeCode', approvalMode: 'ask', supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+                { provider: 'codex', approvalMode: 'ask', supportedModes: ['ask', 'autoEdits', 'fullAccess'], updatedAt: null },
+                { provider: 'geminiCli', approvalMode: 'readOnly', supportedModes: ['readOnly'], updatedAt: null },
+              ],
+            }),
+          )
+        }
+
         if (url.includes('/automation')) {
           return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules: [], runs: [] }))
         }
@@ -240,20 +257,33 @@ describe('SettingsView', () => {
     expect(await screen.findByDisplayValue('PROJ')).toBeInTheDocument()
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
-    fireEvent.click(within(nav).getByRole('button', { name: 'Verification' }))
+    fireEvent.click(within(nav).getByRole('button', { name: 'AI agent' }))
+    expect(screen.getByRole('heading', { name: 'Overview' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+
+    const tablist = screen.getByRole('tablist', { name: 'AI agent sections' })
+    for (const label of ['Overview', 'Skills', 'Hooks', 'Tools & permissions', 'Verification', 'Memory']) {
+      expect(within(tablist).getByRole('tab', { name: label })).toBeInTheDocument()
+    }
+
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'Verification' }))
     expect(screen.getByRole('heading', { name: 'Verification' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
     expect(screen.getByRole('textbox', { name: 'Verification JSON' })).toBeInTheDocument()
     expect(await screen.findByText('Unit tests')).toBeInTheDocument()
 
-    fireEvent.click(within(nav).getByRole('button', { name: 'Permissions' }))
-    expect(screen.getByRole('heading', { name: 'Permissions' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
-    expect(screen.getByRole('textbox', { name: 'Permissions JSON' })).toBeInTheDocument()
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'Tools & permissions' }))
+    expect(screen.getByRole('heading', { name: 'Tools & permissions' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('textbox', { name: 'Tools & permissions JSON' })).toBeInTheDocument()
     expect(await screen.findByText('git push')).toBeInTheDocument()
 
-    fireEvent.click(within(nav).getByRole('button', { name: 'Automation' }))
-    expect(screen.getByRole('heading', { name: 'Automation' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
-    expect(screen.getByRole('textbox', { name: 'Automation JSON' })).toBeInTheDocument()
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'Skills' }))
+    expect(screen.getByRole('heading', { name: 'Skills' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('textbox', { name: 'Skills JSON' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Save for review' })).toBeInTheDocument()
+
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'Hooks' }))
+    expect(screen.getByRole('heading', { name: 'Hooks' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('textbox', { name: 'Hooks JSON' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Recent hook runs' })).toBeInTheDocument()
   })
 
   it('reloads Atlassian connection in Settings -> Jira when Load fields reports reauth_required', async () => {

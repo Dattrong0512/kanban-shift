@@ -188,10 +188,10 @@ describe('AppShell', () => {
     expect(within(dialog).getByRole('option', { name: /Settings: Diagnostics/ })).toBeInTheDocument()
     expect(await within(dialog).findByRole('option', { name: /PROJ-42 Add audit trail/ })).toBeInTheDocument()
 
-    // Jump straight to Settings -> Automation via palette.
+    // Jump straight to Settings -> Automation (mapped to AI agent -> Skills tab) via palette.
     fireEvent.change(searchInput, { target: { value: 'automation' } })
     fireEvent.keyDown(searchInput, { key: 'Enter' })
-    expect(await screen.findByRole('heading', { name: 'Automation' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
 
     // Switch themes via Ctrl+K.
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
