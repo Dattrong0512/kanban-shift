@@ -81,18 +81,16 @@ function findSingleFileExe() {
   }
 
   const repoRoot = path.resolve(__dirname, '..', '..', '..')
-  const candidates = [
-    path.join(repoRoot, 'publish', 'kanban-shift.exe'),
-    path.join(repoRoot, 'out', 'publish', 'kanban-shift.exe'),
-  ]
-  const distDir = path.join(repoRoot, 'dist')
+  const candidates = []
+  const distDir = path.join(repoRoot, '.artifacts', 'dist')
   if (fs.existsSync(distDir)) {
     for (const entry of fs.readdirSync(distDir)) {
       if (/^kanban-shift-.*-win-x64\.exe$/i.test(entry)) {
-        candidates.unshift(path.join(distDir, entry))
+        candidates.push(path.join(distDir, entry))
       }
     }
   }
+  candidates.push(path.join(repoRoot, '.artifacts', 'publish', 'kanban-shift.exe'))
 
   for (const file of candidates) {
     if (fs.existsSync(file)) {

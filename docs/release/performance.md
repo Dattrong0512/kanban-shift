@@ -5,7 +5,7 @@ workflow runs it on every tag and attaches the result to the release as `perf.js
 
 ```powershell
 pwsh tools/release/package.ps1 -Version 0.1.0-rc.1
-pwsh tools/release/measure.ps1 -Exe dist/kanban-shift-0.1.0-rc.1-win-x64.exe
+pwsh tools/release/measure.ps1 -Exe .artifacts/dist/kanban-shift-0.1.0-rc.1-win-x64.exe
 ```
 
 Both scripts also run under Windows PowerShell 5.1 (`powershell -ExecutionPolicy Bypass -File ...`). Each run uses its

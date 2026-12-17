@@ -58,6 +58,7 @@ logs/
 /worktrees/
 
 # --- build output / generated binaries (D31: never commit) ---
+.artifacts/
 **/bin/
 !packaging/npm/bin/
 **/obj/

@@ -16,5 +16,7 @@
     <Product>KanbanShift</Product>
     <Copyright>Copyright KanbanShift contributors. Licensed under Apache-2.0.</Copyright>
     <NoWarn>$(NoWarn);CA1848;CA1873;CA1711</NoWarn>
+    <!-- Route Microsoft.Testing.Platform results into .artifacts/ instead of creating TestResults/ at the repo root. -->
+    <TestingPlatformCommandLineArguments Condition="'$(TestingPlatformCommandLineArguments)' == ''">--results-directory "$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory).artifacts\test-results'))"</TestingPlatformCommandLineArguments>
   </PropertyGroup>
 </Project>
