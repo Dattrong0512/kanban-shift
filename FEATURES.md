@@ -22,6 +22,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
 - [x] **Onboarding environment checks for all CLIs and PowerShell long-paths fix**: detects Claude Code, Codex, and Gemini CLI with per-provider install hints and provides a copy-pasteable elevated PowerShell command when Windows long paths are disabled ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
 - [x] **Workspace setup notice**: displays a dismissible Warm Paper setup bar at the top of the workspace when no agent CLI is ready or Jira is disconnected, with quick links to Settings → Providers and Settings → Jira and automatic live dismissal once setup completes.
+- [x] **Two-step onboarding wizard with inline tool setup**: adds repositories directly from the folder picker into an optional Connect your tools step with inline Agent CLI and Atlassian Jira accordions, live readiness badges, and one-click copy buttons for environment install and fix commands.
 
 ## v0.1.0
 
