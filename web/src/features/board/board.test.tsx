@@ -241,6 +241,30 @@ describe('Board', () => {
     expect(moveTargets('testing', 'running')).toEqual(['backlog', 'explain', 'plan', 'planReview', 'implement'])
     expect(relativeTime(0, 90_000)).toBe('2m ago')
   })
+
+  it('shows the Jira board CTA only in an empty Backlog when Jira is connected', () => {
+    const onLoadFromJira = vi.fn()
+    const { rerender } = render(<Board tickets={[]} jiraConnected={true} onLoadFromJira={onLoadFromJira} />)
+
+    const backlog = screen.getByRole('region', { name: 'Backlog' })
+    const cta = within(backlog).getByRole('button', { name: 'Load tickets from a Jira board' })
+    expect(within(backlog).getByText('No tickets')).toBeInTheDocument()
+    fireEvent.click(cta)
+    expect(onLoadFromJira).toHaveBeenCalledTimes(1)
+
+    // Never shown on other empty columns.
+    const explain = screen.getByRole('region', { name: 'Explain' })
+    expect(within(explain).queryByRole('button', { name: 'Load tickets from a Jira board' })).not.toBeInTheDocument()
+    expect(explain.querySelector('svg')).toBeNull()
+
+    // Hidden when Jira is disconnected.
+    rerender(<Board tickets={[]} jiraConnected={false} onLoadFromJira={onLoadFromJira} />)
+    expect(screen.queryByRole('button', { name: 'Load tickets from a Jira board' })).not.toBeInTheDocument()
+
+    // Hidden when Backlog already has tickets.
+    rerender(<Board tickets={[ticket({ id: 't1', issueKey: 'ABC-123', column: 'backlog' })]} jiraConnected={true} onLoadFromJira={onLoadFromJira} />)
+    expect(screen.queryByRole('button', { name: 'Load tickets from a Jira board' })).not.toBeInTheDocument()
+  })
 })
 
 describe('board realtime reconciliation', () => {
