@@ -42,6 +42,15 @@ internal sealed class JiraGateway : IAsyncDisposable
         "listJiraIssueChangelogs",
     };
 
+    /// <summary>
+    /// Additional read-only <c>executeRead</c> operations used only by KanbanShift backend endpoints,
+    /// never exposed to agents through the Agent MCP Proxy (D14).
+    /// </summary>
+    internal static readonly IReadOnlySet<string> AllowedGatewayReadOperations = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "getVisibleJiraProjects",
+    };
+
     private readonly JiraOptions _options;
     private readonly CredentialStore _credentials;
     private readonly SecretRedactor _redactor;
@@ -143,7 +152,7 @@ internal sealed class JiraGateway : IAsyncDisposable
         if (tool == "executeRead")
         {
             var operation = ExtractOperationName(arguments);
-            if (operation is null || !AllowedReadOperations.Contains(operation))
+            if (operation is null || (!AllowedReadOperations.Contains(operation) && !AllowedGatewayReadOperations.Contains(operation)))
             {
                 throw new JiraException("read_only", "KanbanShift only allows approved read-only Jira operations.", 403);
             }

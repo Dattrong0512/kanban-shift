@@ -48,6 +48,33 @@ public sealed record JiraIssueSummary(string Key, string Summary, string? Status
 
 public sealed record JiraSearchPage(IReadOnlyList<JiraIssueSummary> Issues, string? NextPageToken, bool IsLast);
 
+public enum BoardSourceView
+{
+    ActiveSprint,
+    Backlog,
+    OpenIssues,
+}
+
+public sealed record JiraProjectDto(string Key, string Name);
+
+public sealed record ResolvedBoardSourceDto(string ProjectKey);
+
+public sealed record JiraBoardSourceDto(string ProjectKey, BoardSourceView View, string? SourceUrl, long UpdatedAt);
+
+public sealed record BoardSourcePreviewIssueDto(
+    string Key,
+    string Summary,
+    string? Status,
+    string? IssueType,
+    string? Priority,
+    string? Updated,
+    bool AlreadyOnBoard);
+
+public sealed record BoardSourcePreviewPageDto(
+    IReadOnlyList<BoardSourcePreviewIssueDto> Issues,
+    string? NextPageToken,
+    bool IsLast);
+
 /// <summary>Typed failure of a Jira/MCP call. <see cref="Code"/> is stable for the API and UI.</summary>
 public sealed class JiraException(string code, string message, int? statusCode = null, Exception? inner = null) : Exception(message, inner)
 {
@@ -64,6 +91,8 @@ public interface IIssueTracker
     Task<ProjectJiraSettingsDto> GetProjectSettingsAsync(string projectId, CancellationToken ct = default);
 
     Task<JiraSearchPage> SearchAsync(string jql, string? nextPageToken, int maxResults, CancellationToken ct = default);
+
+    Task<IReadOnlyList<JiraProjectDto>> ListVisibleProjectsAsync(CancellationToken ct = default);
 
     /// <summary>One issue in the <c>evidence</c> view (description as markdown, customFields name → {id, value}).</summary>
     Task<JsonElement> GetIssueAsync(string issueKey, CancellationToken ct = default);
