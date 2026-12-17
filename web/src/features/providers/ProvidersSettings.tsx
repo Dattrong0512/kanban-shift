@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { FullAccessConfirmDialog } from '../../components/FullAccessConfirmDialog'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
@@ -46,23 +46,42 @@ const AUTH: Record<AuthState, { icon: LucideIcon; label: string; tone: string }>
 const EVENTS = ['ProviderChanged'] as const
 const APPROVAL_EVENTS = ['ApprovalModesChanged'] as const
 
+export interface ProvidersSettingsProps {
+  realtime?: Realtime | null
+  embedded?: boolean
+  compact?: boolean
+  projectId?: string | null
+  projectName?: string | null
+  onProvidersChange?: (providers: ProviderStatus[]) => void
+}
+
 /** Settings → Providers (M4a): detection, login state, executable override, profiles and per-project approval defaults. */
 export function ProvidersSettings({
   realtime = null,
   embedded = false,
+  compact = false,
   projectId = null,
   projectName = null,
-}: {
-  realtime?: Realtime | null
-  embedded?: boolean
-  projectId?: string | null
-  projectName?: string | null
-}) {
+  onProvidersChange,
+}: ProvidersSettingsProps) {
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [approvals, setApprovals] = useState<ProjectApprovalModes | null>(null)
   const [savingApproval, setSavingApproval] = useState<ProviderKind | null>(null)
   const [pendingFullAccess, setPendingFullAccess] = useState<ProviderKind | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const onProvidersChangeRef = useRef(onProvidersChange)
+  const isEmbedded = embedded || compact
+  const effectiveProjectId = compact ? null : projectId
+
+  useEffect(() => {
+    onProvidersChangeRef.current = onProvidersChange
+  }, [onProvidersChange])
+
+  useEffect(() => {
+    if (providers !== null) {
+      onProvidersChangeRef.current?.(providers)
+    }
+  }, [providers])
 
   const load = useCallback(() => {
     listProviders()
@@ -71,11 +90,11 @@ export function ProvidersSettings({
   }, [])
 
   const loadApprovals = useCallback(() => {
-    if (!projectId) {
+    if (!effectiveProjectId) {
       return
     }
 
-    listProjectApprovalModes(projectId)
+    listProjectApprovalModes(effectiveProjectId)
       .then((res) => {
         if (res && Array.isArray(res.providers)) {
           setApprovals(res)
@@ -84,7 +103,7 @@ export function ProvidersSettings({
       .catch(() => {
         // Ignore when endpoint is unavailable in isolated unit tests.
       })
-  }, [projectId])
+  }, [effectiveProjectId])
 
   useEffect(() => {
     load()
@@ -100,14 +119,14 @@ export function ProvidersSettings({
   }, [load, loadApprovals])
 
   useRealtimeEvents(realtime, EVENTS, null, handleProviderChanged)
-  useRealtimeEvents(realtime, APPROVAL_EVENTS, projectId, loadApprovals)
+  useRealtimeEvents(compact ? null : realtime, APPROVAL_EVENTS, effectiveProjectId, loadApprovals)
 
   const replace = (next: ProviderStatus) => {
     setProviders((list) => (list ?? []).map((p) => (p.kind === next.kind ? next : p)))
   }
 
   const commitApproval = async (kind: ProviderKind, nextMode: ApprovalMode, confirmFullAccess: boolean) => {
-    if (!projectId) {
+    if (!effectiveProjectId) {
       return
     }
 
@@ -115,7 +134,7 @@ export function ProvidersSettings({
     setFailure(null)
 
     try {
-      const updated = await setProjectApprovalMode(projectId, kind, nextMode, confirmFullAccess)
+      const updated = await setProjectApprovalMode(effectiveProjectId, kind, nextMode, confirmFullAccess)
       setApprovals(updated)
     } catch (e) {
       setFailure(apiErrorMessage(e, 'Could not update the default approval level.'))
@@ -124,10 +143,10 @@ export function ProvidersSettings({
     }
   }
 
-  const activeApprovals = projectId && approvals?.projectId === projectId ? approvals : null
+  const activeApprovals = effectiveProjectId && approvals?.projectId === effectiveProjectId ? approvals : null
 
   const onSelectApproval = (kind: ProviderKind, nextMode: ApprovalMode) => {
-    if (!projectId) {
+    if (!effectiveProjectId) {
       return
     }
 
@@ -140,8 +159,8 @@ export function ProvidersSettings({
   }
 
   const content = (
-    <div className="flex max-w-4xl flex-col gap-4">
-      {!embedded && <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>}
+    <div className={compact ? 'flex min-w-0 flex-col gap-3' : 'flex max-w-4xl flex-col gap-4'}>
+      {!isEmbedded && <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>}
       {failure && (
         <p role="alert" className="text-danger">
           {failure}
@@ -152,7 +171,8 @@ export function ProvidersSettings({
         <ProviderCard
           key={p.kind}
           provider={p}
-          projectId={projectId}
+          compact={compact}
+          projectId={effectiveProjectId}
           projectName={projectName}
           approvals={activeApprovals}
           approvalBusy={savingApproval === p.kind}
@@ -162,32 +182,35 @@ export function ProvidersSettings({
         />
       ))}
       <AdditionalProviders
-        projectId={projectId}
+        compact={compact}
+        projectId={effectiveProjectId}
         projectName={projectName}
         approvals={activeApprovals}
         savingApproval={savingApproval}
         onApprovalChange={onSelectApproval}
         onChecked={loadApprovals}
       />
-      <FullAccessConfirmDialog
-        open={pendingFullAccess !== null}
-        projectName={projectName}
-        busy={savingApproval !== null}
-        onCancel={() => setPendingFullAccess(null)}
-        onConfirm={() => {
-          if (!pendingFullAccess) {
-            return
-          }
+      {!compact && (
+        <FullAccessConfirmDialog
+          open={pendingFullAccess !== null}
+          projectName={projectName}
+          busy={savingApproval !== null}
+          onCancel={() => setPendingFullAccess(null)}
+          onConfirm={() => {
+            if (!pendingFullAccess) {
+              return
+            }
 
-          const target = pendingFullAccess
-          setPendingFullAccess(null)
-          void commitApproval(target, 'fullAccess', true)
-        }}
-      />
+            const target = pendingFullAccess
+            setPendingFullAccess(null)
+            void commitApproval(target, 'fullAccess', true)
+          }}
+        />
+      )}
     </div>
   )
 
-  if (embedded) {
+  if (isEmbedded) {
     return content
   }
 
@@ -200,6 +223,7 @@ export function ProvidersSettings({
 
 function ProviderCard({
   provider: p,
+  compact,
   projectId,
   projectName,
   approvals,
@@ -209,6 +233,7 @@ function ProviderCard({
   onReload,
 }: {
   provider: ProviderStatus
+  compact: boolean
   projectId: string | null
   projectName: string | null
   approvals: ProjectApprovalModes | null
@@ -256,12 +281,16 @@ function ProviderCard({
     })
 
   return (
-    <section aria-label={p.displayName} className="rounded-card border border-border bg-surface">
-      <h2 className="flex items-center gap-2 border-b border-border px-3 py-2 text-[14px] font-semibold">
-        <Bot aria-hidden="true" className="size-4" /> {p.displayName}
+    <section aria-label={p.displayName} className={`min-w-0 rounded-card border border-border ${compact ? 'bg-card' : 'bg-surface'}`}>
+      <h2 className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-[14px] font-semibold">
+        <Bot aria-hidden="true" className="size-4 shrink-0" /> {p.displayName}
         <span className="ml-auto">
           <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void refresh()}>
-            {busy === 'refresh' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-4" />}
+            {busy === 'refresh' ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+            ) : (
+              <RefreshCw aria-hidden="true" className="size-4" />
+            )}
             Refresh
           </button>
         </span>
@@ -271,30 +300,30 @@ function ProviderCard({
           <p>
             Not detected.{' '}
             <span className="text-muted-foreground">
-              Install with <code className="rounded-md bg-muted px-1">{p.installHint}</code> or set the executable below.
+              Install with <code className="break-all rounded-md bg-muted px-1 font-mono text-[12.5px]">{p.installHint}</code> or set the executable below.
             </span>
           </p>
         ) : (
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1">
             <dt className="text-muted-foreground">Executable</dt>
             <dd className="min-w-0 truncate" title={p.executablePath ?? ''}>
               {p.executablePath}
             </dd>
             <dt className="text-muted-foreground">Version</dt>
-            <dd>
+            <dd className="min-w-0">
               {p.version ?? 'unknown'}{' '}
               {!p.versionVerified && (
                 <span className="inline-flex items-center gap-1 text-warning">
-                  <AlertTriangle aria-hidden="true" className="size-3.5" /> Not verified (tested with {p.verifiedVersion})
+                  <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" /> Not verified (tested with {p.verifiedVersion})
                 </span>
               )}
             </dd>
             <dt className="text-muted-foreground">Sign-in</dt>
-            <dd className="flex flex-wrap items-center gap-2">
+            <dd className="flex min-w-0 flex-wrap items-center gap-2">
               <span className={`inline-flex items-center gap-1 ${auth.tone}`}>
-                <AuthIcon aria-hidden="true" className="size-4" /> {auth.label}
+                <AuthIcon aria-hidden="true" className="size-4 shrink-0" /> {auth.label}
               </span>
-              {p.auth.account && <span>{p.auth.account}</span>}
+              {p.auth.account && <span className="min-w-0 break-all">{p.auth.account}</span>}
               {p.auth.plan && <span className="rounded-badge border border-border px-1 text-[12px]">{p.auth.plan}</span>}
             </dd>
             {p.auth.detail && (
@@ -306,13 +335,13 @@ function ProviderCard({
             {p.sandboxStatus && (
               <>
                 <dt className="text-muted-foreground">Sandbox</dt>
-                <dd>{p.sandboxStatus}</dd>
+                <dd className="min-w-0">{p.sandboxStatus}</dd>
               </>
             )}
             {p.quota && (
               <>
                 <dt className="text-muted-foreground">Usage</dt>
-                <dd>
+                <dd className="min-w-0">
                   <QuotaMeter quota={p.quota} />
                 </dd>
               </>
@@ -325,25 +354,25 @@ function ProviderCard({
             <button type="button" className={primaryButton} disabled={busy !== null} onClick={() => void login()}>
               <LogIn aria-hidden="true" className="size-4" /> Sign in
             </button>
-            <span className="text-muted-foreground">
-              or run <code className="rounded-md bg-muted px-1">{p.loginCommand}</code>
+            <span className="min-w-0 text-muted-foreground">
+              or run <code className="break-all rounded-md bg-muted px-1 font-mono text-[12.5px]">{p.loginCommand}</code>
             </span>
           </div>
         )}
 
         <form onSubmit={savePath} aria-label={`${p.displayName} executable`} className="flex flex-wrap items-end gap-2">
-          <label className="flex min-w-0 basis-56 flex-1 flex-col gap-1 text-[12px] text-muted-foreground">
+          <label className={`flex min-w-0 ${compact ? 'basis-44' : 'basis-56'} flex-1 flex-col gap-1 text-[12px] text-muted-foreground`}>
             Executable override (leave empty to auto-detect)
-            <input className={input} value={path} placeholder="C:\path\to\tool.exe" onChange={(e) => setPath(e.target.value)} />
+            <input className={`${input} w-full min-w-0`} value={path} placeholder="C:\path\to\tool.exe" onChange={(e) => setPath(e.target.value)} />
           </label>
           <button type="submit" className={secondaryButton} disabled={busy !== null}>
             Save path
           </button>
         </form>
 
-        <Profiles provider={p} busy={busy !== null} run={run} onReload={onReload} />
+        {!compact && <Profiles provider={p} busy={busy !== null} run={run} onReload={onReload} />}
 
-        {projectId && (
+        {!compact && projectId && (
           <div className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
@@ -528,6 +557,7 @@ function Profiles({
 }
 
 function AdditionalProviders({
+  compact,
   projectId,
   projectName,
   approvals,
@@ -535,6 +565,7 @@ function AdditionalProviders({
   onApprovalChange,
   onChecked,
 }: {
+  compact: boolean
   projectId: string | null
   projectName: string | null
   approvals: ProjectApprovalModes | null
@@ -579,11 +610,18 @@ function AdditionalProviders({
   }
 
   return (
-    <section aria-label="Additional CLI checks" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
+    <section
+      aria-label="Additional CLI checks"
+      className={`flex min-w-0 flex-col gap-3 rounded-card border border-border ${compact ? 'bg-card p-3' : 'bg-surface p-4'}`}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-[14px] font-semibold">Gemini CLI</h2>
         <button type="button" className={secondaryButton + ' ml-auto'} disabled={checking} onClick={() => void check()}>
-          {checking ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-4" />}
+          {checking ? (
+            <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <RefreshCw aria-hidden="true" className="size-4" />
+          )}
           {checking ? 'Checking…' : 'Check additional CLIs'}
         </button>
       </div>
@@ -600,6 +638,7 @@ function AdditionalProviders({
           <AdditionalCliCard
             key={entry.kind ?? entry.name}
             entry={entry}
+            compact={compact}
             projectId={projectId}
             projectName={projectName}
             approvals={approvals}
@@ -615,6 +654,7 @@ function AdditionalProviders({
 
 function AdditionalCliCard({
   entry,
+  compact,
   projectId,
   projectName,
   approvals,
@@ -623,6 +663,7 @@ function AdditionalCliCard({
   onUpdated,
 }: {
   entry: AdditionalCliReadiness
+  compact: boolean
   projectId: string | null
   projectName: string | null
   approvals: ProjectApprovalModes | null
@@ -676,7 +717,10 @@ function AdditionalCliCard({
   }
 
   return (
-    <article aria-label={entry.name} className="flex flex-col gap-2 rounded-card border border-border bg-background p-3">
+    <article
+      aria-label={entry.name}
+      className={`flex min-w-0 flex-col gap-2 rounded-card border border-border ${compact ? 'bg-surface p-3' : 'bg-background p-3'}`}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <Bot aria-hidden="true" className="size-4" />
         <strong className="text-[13px] font-semibold">
@@ -730,7 +774,7 @@ function AdditionalCliCard({
         </p>
       )}
 
-      {projectId && entry.kind === 'geminiCli' && (
+      {!compact && projectId && entry.kind === 'geminiCli' && (
         <div className="flex flex-col gap-1 border-t border-border/60 pt-2">
           <label className="flex flex-wrap items-center gap-2 text-[12px] font-medium text-foreground">
             <ApprovalIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
@@ -755,10 +799,10 @@ function AdditionalCliCard({
 
       {entry.kind && (
         <form onSubmit={(e) => void savePath(e)} aria-label={`${entry.name} executable`} className="flex flex-wrap items-end gap-2">
-          <label className="flex min-w-56 flex-1 flex-col gap-1 text-[12px] text-muted-foreground">
+          <label className={`flex min-w-0 ${compact ? 'basis-44' : 'min-w-56'} flex-1 flex-col gap-1 text-[12px] text-muted-foreground`}>
             Executable override (leave empty to auto-detect)
             <input
-              className={input}
+              className={`${input} w-full min-w-0`}
               value={path}
               placeholder="C:\path\to\cli.exe"
               onChange={(e) => setPath(e.target.value)}
