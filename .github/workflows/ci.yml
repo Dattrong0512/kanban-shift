@@ -122,7 +122,7 @@ jobs:
 
   # .NET build always needs the web bundle (embedded wwwroot) and web/node_modules (pinned sqlite-vec).
   # Test scope:
-  #   full     - .NET code, shared build inputs or web dependencies changed: every test.
+  #   full     - .NET code, shared build inputs or web dependencies changed: every test, split over the dotnet-tests shards.
   #   web      - only web/ sources changed: the browser E2E plus the English and README checks (the rest never touch web/).
   #   docs     - only docs changed: the README link and English checks.
   #   launcher - only packaging/npm changed: no tests, just rebuild the exe for the launcher E2E.
@@ -153,6 +153,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Format check
+        if: needs.changes.outputs.dotnet == 'true'
+        run: dotnet format whitespace kanban-shift.slnx --verify-no-changes
       - name: Web bundle for the exe
         working-directory: web
         run: |
@@ -161,31 +164,15 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
       - name: Playwright browser for the E2E test
-        if: env.FULL_TESTS == 'true' || env.WEB_TESTS == 'true'
+        if: env.FULL_TESTS != 'true' && env.WEB_TESTS == 'true'
         working-directory: web
         run: npx playwright install --only-shell chromium
-      - name: Format check
-        if: needs.changes.outputs.dotnet == 'true'
-        run: dotnet format whitespace kanban-shift.slnx --verify-no-changes
       - name: Restore & build
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore
-      - name: Test (full)
-        if: env.FULL_TESTS == 'true'
-        env:
-          KANBANSHIFT_E2E: "1"
-        run: dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 30 -- --max-threads 2.0x --report-xunit-xml --report-xunit-xml-filename test-timing.xml
-      - name: Upload test timing
-        if: always() && env.FULL_TESTS == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-timing
-          path: .artifacts/test-results/test-timing.xml
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Test (web only)
         if: env.FULL_TESTS != 'true' && env.WEB_TESTS == 'true'
         env:
@@ -210,3 +197,84 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           npm test
           npm pack --dry-run
+
+  # The full suite is CPU-bound on one 4-core runner, so it is split by test class over parallel runners.
+  # Shards 1 and 2 take the heavy classes listed below; the "rest" shard runs every other class, so a new class is never missed.
+  # Rebalance with the test-timing artifacts when one shard becomes much slower than the others.
+  dotnet-tests:
+    needs: changes
+    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.webdeps == 'true'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1', '2', 'rest']
+    name: dotnet-tests (${{ matrix.shard }})
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      SHARD: ${{ matrix.shard }}
+      SHARD_1: WorkflowTests CodexReviewWorkflowTests ApprovalModesTest GlobalAgentConfigTests CodexReview2JiraGitTests HeadlessProvidersTest JiraBoardSourceTests SecurityTests
+      SHARD_2: SessionsTests VerificationTests CodexReviewSessionSecurityTests AgentConfigPreviewTests ReviewFindingsV020BackendTests CodexReviewJiraGitTests GeminiAcpTests WorktreeTests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web bundle for the exe
+        working-directory: web
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Playwright browser for the E2E test
+        if: matrix.shard == 'rest'
+        working-directory: web
+        run: npx playwright install --only-shell chromium
+      - name: Restore & build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet restore kanban-shift.slnx --locked-mode
+          dotnet build kanban-shift.slnx -c Release --no-restore
+      - name: Test (shard ${{ matrix.shard }})
+        env:
+          KANBANSHIFT_E2E: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $filter = @()
+          if ($env:SHARD -eq 'rest') {
+            foreach ($name in ($env:SHARD_1 + ' ' + $env:SHARD_2).Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+              $filter += '--filter-not-class'
+              $filter += "KanbanShift.Tests.$name"
+            }
+          }
+          else {
+            $list = if ($env:SHARD -eq '1') { $env:SHARD_1 } else { $env:SHARD_2 }
+            foreach ($name in $list.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+              $filter += '--filter-class'
+              $filter += "KanbanShift.Tests.$name"
+            }
+          }
+          dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 15 -- @filter --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+      - name: Upload test timing
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timing-${{ matrix.shard }}
+          path: .artifacts/test-results/test-timing.xml
+          if-no-files-found: ignore
+          retention-days: 7
