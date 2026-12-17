@@ -2,7 +2,7 @@
 
 Open **Settings → Project → Automation** for the selected project. Save an entry, expand it and review the full text before selecting **Trust and enable**. Editing it creates a disabled revision. A project entry masks a global entry of the same kind and name, including when disabled.
 
-Skills are snapshots of pasted Markdown or an imported SKILL.md. Choose a workflow step and provider to narrow their use. The combined skill text in a step is limited to 4,000 characters and marked as untrusted input.
+Skills are snapshots of pasted Markdown or an imported SKILL.md (up to 16,000 characters). Choose a workflow step and provider to narrow their use. Each step brief includes only an untrusted skill catalog — name, version, and a single-line description (up to 160 characters, taken from YAML frontmatter `description:` or the first non-empty line without leading `#`) — within a 1,500-character budget, listing an explicit omitted count instead of cutting silently. Agents load the full trusted skill body on demand through the read-only `kanbanshift_get_skill` MCP tool, scoped to the session's project, provider, and workflow step (standalone chat sessions only see skills with step `*`).
 
 For a project MCP tool, provide its exact read-tool name and an HTTPS or loopback endpoint without credentials. Trust grants permission to send arguments to that server. The proxy also checks its read-only and non-destructive annotations at call time. Only trust servers you control or have reviewed. Jira stays read-only.
 
