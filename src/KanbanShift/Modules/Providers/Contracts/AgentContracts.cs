@@ -13,7 +13,7 @@ public enum AgentMode
 
 /// <summary>
 /// D15 approval level controlling how edits and shell commands are gated for write-capable providers.
-/// Read-only sessions (Ask chat mode, Explain/Plan/Review workflow steps, Gemini CLI) always stay <see cref="ReadOnly"/>.
+/// Read-only sessions (Ask chat mode, Explain/Plan/Review workflow steps) always stay <see cref="ReadOnly"/>.
 /// </summary>
 public enum ApprovalMode
 {
@@ -32,7 +32,7 @@ public enum SteeringMode
 }
 
 public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, bool Interrupt, bool NativeStructuredOutput, bool ApprovalRequests,
-    bool Streaming = true, bool ReadOnly = true, bool StrictMcp = true, string? BlockedReason = null)
+    bool Streaming = true, bool ReadOnly = true, bool StrictMcp = true, string? BlockedReason = null, bool StructuredOutputFallback = false)
 {
     public const string NoHostApproval = "The CLI cannot request host approval before executing tools.";
 
@@ -41,6 +41,8 @@ public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, b
 
     public static readonly IReadOnlyList<ApprovalMode> ReadOnlyApprovalModes =
         [ApprovalMode.ReadOnly];
+
+    public bool SupportsStructuredOutput => NativeStructuredOutput || StructuredOutputFallback;
 
     public IReadOnlyList<ApprovalMode> SupportedApprovalModes =>
         ApprovalRequests ? WriteApprovalModes : ReadOnlyApprovalModes;

@@ -543,4 +543,78 @@ describe('Board', () => {
     expect(column).toHaveTextContent('PROJ-1')
     expect(column).toHaveTextContent('Blocked')
   })
+
+  it('includes ACP-enabled Gemini CLI as a selectable Code and Review agent in StartTicketForm', async () => {
+    const bodies: Record<string, unknown> = {}
+    const current = workflow()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.body) {
+          bodies[url] = JSON.parse(String(init.body))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(
+            json([
+              {
+                kind: 'geminiCli',
+                name: 'Gemini CLI',
+                version: '0.74.0',
+                verifiedVersion: '0.74.0',
+                versionVerified: true,
+                installed: true,
+                jsonEvents: true,
+                planMode: true,
+                readyForAsk: true,
+                allowedModes: ['ask', 'write'],
+                blockedReason: null,
+                writeBlockedReason: null,
+                capabilities: {
+                  streaming: true,
+                  resume: true,
+                  liveSteering: 'none',
+                  interrupt: true,
+                  readOnly: true,
+                  approvalRequests: true,
+                  strictMcp: true,
+                  nativeStructuredOutput: false,
+                },
+                supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
+              },
+            ]),
+          )
+        }
+
+        if (url.endsWith('/start/preview')) {
+          return Promise.resolve(json(startPreview()))
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(json({ local: [{ name: 'main' }], remote: [] }))
+        }
+
+        return Promise.resolve(json(current))
+      }),
+    )
+
+    render(<WorkflowPanel projectId="p1" ticketId="t1" realtime={null} />)
+
+    const form = await screen.findByRole('form', { name: 'Start ticket' })
+    const codeSelect = within(form).getByLabelText('Code agent')
+    const reviewSelect = within(form).getByLabelText('Review agent')
+    await waitFor(() => expect(within(codeSelect).getByRole('option', { name: 'Gemini CLI' })).toBeInTheDocument())
+    expect(within(reviewSelect).getByRole('option', { name: 'Gemini CLI' })).toBeInTheDocument()
+
+    fireEvent.change(codeSelect, { target: { value: 'geminiCli' } })
+    fireEvent.change(reviewSelect, { target: { value: 'geminiCli' } })
+    await waitFor(() => expect(startButton()).not.toBeDisabled())
+    fireEvent.click(startButton())
+
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start']).toMatchObject({ codeProvider: 'geminiCli', reviewProvider: 'geminiCli' }))
+  })
 })

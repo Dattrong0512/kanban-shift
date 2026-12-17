@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Providers.Gemini;
 using KanbanShift.Modules.Sessions;
 
 namespace KanbanShift.Tests;
@@ -125,7 +126,7 @@ public sealed class AdditionalCliTest
     }
 
     [Fact]
-    public void Gemini_config_isolates_mcp_enforces_read_only_and_rejects_write_mode()
+    public void Gemini_config_isolates_mcp_builds_acp_args_and_enforces_layer1_policy()
     {
         var geminiSpec = Spec();
         var geminiSettings = GeminiCliAgent.BuildSystemSettings(geminiSpec);
@@ -134,15 +135,52 @@ public sealed class AdditionalCliTest
         Assert.Equal(["kanbanshift"], geminiSettings["mcp"]!["allowed"]!.AsArray().Select(n => n!.GetValue<string>()));
         Assert.Contains("write_file", geminiSettings["tools"]!["exclude"]!.AsArray().Select(n => n!.GetValue<string>()));
         Assert.True(geminiSettings["security"]!["blockGitExtensions"]!.GetValue<bool>());
+        Assert.False(geminiSettings["security"]!["enablePermanentToolApproval"]!.GetValue<bool>());
+        Assert.True(geminiSettings["security"]!["disableAlwaysAllow"]!.GetValue<bool>());
         Assert.Empty(geminiSettings["security"]!["allowedExtensions"]!.AsArray());
 
-        var geminiArgs = GeminiCliAgent.BuildArguments(geminiSpec, "Explain", "gem_1", canResume: true, strictMcp: true);
-        Assert.Contains("--approval-mode", geminiArgs);
-        Assert.Contains("plan", geminiArgs);
-        Assert.Contains("--resume", geminiArgs);
-        Assert.Contains("--allowed-mcp-server-names", geminiArgs);
-        Assert.DoesNotContain(geminiArgs, a => a.Contains("tok-secret-123", StringComparison.Ordinal));
+        var writeSettings = GeminiCliAgent.BuildSystemSettings(Spec(AgentMode.Write));
+        Assert.Null(writeSettings["tools"]);
+        Assert.True(writeSettings["security"]!["blockGitExtensions"]!.GetValue<bool>());
+
+        // Legacy headless arguments still enforce read-only plan mode and block write mode.
+        var legacyArgs = GeminiCliAgent.BuildArguments(geminiSpec, "Explain", "gem_1", canResume: true, strictMcp: true);
+        Assert.Contains("--approval-mode", legacyArgs);
+        Assert.Contains("plan", legacyArgs);
+        Assert.Contains("--resume", legacyArgs);
+        Assert.Contains("--allowed-mcp-server-names", legacyArgs);
+        Assert.DoesNotContain(legacyArgs, a => a.Contains("tok-secret-123", StringComparison.Ordinal));
         Assert.Throws<AgentStartException>(() => GeminiCliAgent.BuildArguments(Spec(AgentMode.Write), "Edit", null, true, true));
+
+        // ACP arguments enforce mode mapping, --policy/--admin-policy, exclusive MCP, and never leak tokens in argv.
+        var askAcpArgs = GeminiCliAgent.BuildAcpArguments(
+            geminiSpec with { ApprovalMode = ApprovalMode.FullAccess },
+            @"C:\ks\policy.toml",
+            strictMcp: true,
+            supportsAdminPolicy: true);
+        Assert.Contains("--acp", askAcpArgs);
+        Assert.Equal("plan", askAcpArgs[askAcpArgs.IndexOf("--approval-mode") + 1]);
+        Assert.Contains("--policy", askAcpArgs);
+        Assert.Contains("--admin-policy", askAcpArgs);
+        Assert.Contains("--allowed-mcp-server-names", askAcpArgs);
+        Assert.DoesNotContain(askAcpArgs, a => a.Contains("tok-secret-123", StringComparison.Ordinal));
+
+        var policyToml = GeminiPolicy.BuildToml(AgentMode.Write);
+        Assert.Contains("\"git push\"", policyToml, StringComparison.Ordinal);
+        Assert.Contains("\"git commit\"", policyToml, StringComparison.Ordinal);
+        Assert.Contains("\"git merge\"", policyToml, StringComparison.Ordinal);
+        Assert.Contains("\"git rebase\"", policyToml, StringComparison.Ordinal);
+        Assert.Contains("\"git cherry-pick\"", policyToml, StringComparison.Ordinal);
+        Assert.Contains("\"git reset --hard\"", policyToml, StringComparison.Ordinal);
+        Assert.Contains("priority = 999", policyToml, StringComparison.Ordinal);
+
+        var readOnlyPolicy = GeminiPolicy.BuildToml(AgentMode.Ask);
+        Assert.Contains("This KanbanShift session is read-only.", readOnlyPolicy, StringComparison.Ordinal);
+
+        // D11 structured JSON extraction accepts raw JSON and fenced JSON blocks, and rejects free-text prose.
+        Assert.Equal("approved", GeminiCliAgent.TryExtractStructuredOutput("""{"verdict":"approved"}""")?["verdict"]?.GetValue<string>());
+        Assert.Equal("approved", GeminiCliAgent.TryExtractStructuredOutput("Here is the result:\n```json\n{\"verdict\":\"approved\"}\n```")?["verdict"]?.GetValue<string>());
+        Assert.Null(GeminiCliAgent.TryExtractStructuredOutput("Looks good to me, approved!"));
     }
 
     [Fact]
@@ -168,24 +206,31 @@ public sealed class AdditionalCliTest
     [Fact]
     public void Additional_cli_evaluate_reports_version_and_capability_matrix_accurately()
     {
-        var gemini = AdditionalCli.Evaluate("gemini", "0.73.0",
-            "--prompt --output-format stream-json --approval-mode plan --resume --allowed-mcp-server-names", true, @"C:\bin\gemini.exe");
-        Assert.True(gemini.ReadyForAsk);
-        Assert.True(gemini.VersionVerified);
-        Assert.True(gemini.Capabilities.Streaming);
-        Assert.True(gemini.Capabilities.Resume);
-        Assert.True(gemini.Capabilities.ReadOnly);
-        Assert.True(gemini.Capabilities.StrictMcp);
-        Assert.False(gemini.Capabilities.ApprovalRequests);
-        Assert.False(gemini.Capabilities.NativeStructuredOutput);
-        Assert.Equal("none", gemini.Capabilities.LiveSteering);
+        var acpHelp = "--acp --approval-mode <default|auto_edit|yolo|plan> --policy --admin-policy --resume --allowed-mcp-server-names";
+        var geminiAcp = AdditionalCli.Evaluate("gemini", "0.74.0", acpHelp, true, @"C:\bin\gemini.cmd");
+        Assert.True(geminiAcp.ReadyForAsk);
+        Assert.True(geminiAcp.VersionVerified);
+        Assert.True(geminiAcp.Capabilities.Streaming);
+        Assert.True(geminiAcp.Capabilities.Resume);
+        Assert.True(geminiAcp.Capabilities.ReadOnly);
+        Assert.True(geminiAcp.Capabilities.StrictMcp);
+        Assert.True(geminiAcp.Capabilities.ApprovalRequests);
+        Assert.False(geminiAcp.Capabilities.NativeStructuredOutput);
+        Assert.Equal(["ask", "write"], geminiAcp.AllowedModes);
+        Assert.Null(geminiAcp.WriteBlockedReason);
+        Assert.Equal([ApprovalMode.Ask, ApprovalMode.AutoEdits, ApprovalMode.FullAccess], geminiAcp.SupportedApprovalModes);
+        Assert.True(geminiAcp.SupportsAdminPolicy);
+        Assert.Equal("none", geminiAcp.Capabilities.LiveSteering);
 
-        var geminiUnverifiedVersion = AdditionalCli.Evaluate("gemini", "0.74.0",
+        // Legacy Gemini CLI without --acp or --policy stays restricted to Read only Ask mode.
+        var legacyGemini = AdditionalCli.Evaluate("gemini", "0.73.0",
             "--prompt --output-format stream-json --approval-mode plan --allowed-mcp-server-names", true, @"C:\bin\gemini.exe");
-        Assert.True(geminiUnverifiedVersion.ReadyForAsk);
-        Assert.False(geminiUnverifiedVersion.VersionVerified);
-        Assert.False(geminiUnverifiedVersion.Capabilities.Resume);
-        Assert.False(geminiUnverifiedVersion.Capabilities.ApprovalRequests);
+        Assert.True(legacyGemini.ReadyForAsk);
+        Assert.False(legacyGemini.VersionVerified);
+        Assert.False(legacyGemini.Capabilities.Resume);
+        Assert.False(legacyGemini.Capabilities.ApprovalRequests);
+        Assert.Equal(["ask"], legacyGemini.AllowedModes);
+        Assert.Equal([ApprovalMode.ReadOnly], legacyGemini.SupportedApprovalModes);
 
         var paths = new KanbanShift.Infrastructure.AppPaths(@"C:\ks-home");
         Assert.Equal(@"C:\ks-home\providers\gemini", AdditionalCli.ProviderHome(ProviderKind.GeminiCli, paths));

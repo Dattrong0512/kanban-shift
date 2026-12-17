@@ -37,12 +37,13 @@ internal sealed record CliReadiness(
     CliCapabilitiesDto Capabilities,
     string? ExecutablePath = null,
     bool PathOverridden = false,
-    ApprovalMode[]? SupportedApprovalModes = null);
+    ApprovalMode[]? SupportedApprovalModes = null,
+    bool SupportsAdminPolicy = false);
 
 /// <summary>
-/// Capability-based registry and launcher for Gemini CLI (M11).
-/// A CLI stays blocked until its version and safety flags are verified by probing; write mode always stays blocked
-/// while headless stdio lacks host approval requests.
+/// Capability-based registry and launcher for Gemini CLI (M11 / D15).
+/// Probes the installed CLI version and flags: when <c>--acp</c> and <c>--policy</c> are present, enables full Ask,
+/// Write (three approval levels), and workflow support; older CLIs without <c>--acp</c> remain restricted to read-only Ask.
 /// </summary>
 internal sealed partial class AdditionalCli(
     ProcessLauncher launcher,
@@ -77,12 +78,16 @@ internal sealed partial class AdditionalCli(
         var parsed = VersionPattern().Match(version ?? string.Empty) is { Success: true } match ? match.Groups[1].Value : null;
         bool Has(string flag) => help.Contains(flag, StringComparison.Ordinal);
 
-        var events = Has("--prompt") && Has("--output-format") && Has("stream-json");
+        var streamEvents = Has("--prompt") && Has("--output-format") && Has("stream-json");
         var plan = Has("--approval-mode") && Has("plan");
-        var resume = Has("--resume");
+        var acp = Has("--acp") && plan && Has("auto_edit") && Has("yolo") && Has("--policy");
+        var adminPolicy = Has("--admin-policy");
+        var resume = acp || Has("--resume");
         var strictMcp = Has("--allowed-mcp-server-names");
 
+        var events = acp || streamEvents;
         var ready = found && parsed is not null && events && plan && strictMcp;
+        var readyForWrite = ready && acp;
         string? blockedReason = null;
         if (!ready)
         {
@@ -91,20 +96,20 @@ internal sealed partial class AdditionalCli(
                 : parsed is null
                     ? "Version check failed."
                     : !events
-                        ? "JSON streaming flags unavailable."
+                        ? "JSON streaming or ACP flags unavailable."
                         : !plan
                             ? "Cannot enforce read-only tool permissions."
                             : "Cannot enforce exclusive MCP proxy configuration.";
         }
 
-        var writeBlockedReason = ready ? AgentCapabilities.NoHostApproval : blockedReason;
+        var writeBlockedReason = readyForWrite ? null : ready ? AgentCapabilities.NoHostApproval : blockedReason;
         var capabilities = new CliCapabilitiesDto(
             Streaming: ready,
             Resume: ready && resume,
             LiveSteering: "none",
             Interrupt: ready,
             ReadOnly: ready,
-            ApprovalRequests: false,
+            ApprovalRequests: readyForWrite,
             StrictMcp: ready && strictMcp,
             NativeStructuredOutput: false);
 
@@ -118,13 +123,14 @@ internal sealed partial class AdditionalCli(
             events,
             plan,
             ready,
-            ready ? ["ask"] : [],
+            readyForWrite ? ["ask", "write"] : ready ? ["ask"] : [],
             blockedReason,
             writeBlockedReason,
             capabilities,
             executablePath,
             pathOverridden,
-            [ApprovalMode.ReadOnly]);
+            readyForWrite ? [ApprovalMode.Ask, ApprovalMode.AutoEdits, ApprovalMode.FullAccess] : [ApprovalMode.ReadOnly],
+            adminPolicy);
     }
 
     public static bool TryParseKind(string value, out ProviderKind kind)
@@ -243,8 +249,12 @@ internal sealed partial class AdditionalCli(
             return GeminiCliAgent.CreateCapabilities(ready: false, resume: false, strictMcp: false, UncheckedReason);
         }
 
-        return GeminiCliAgent.CreateCapabilities(readiness.ReadyForAsk, readiness.Capabilities.Resume, readiness.Capabilities.StrictMcp,
-            readiness.BlockedReason);
+        return GeminiCliAgent.CreateCapabilities(
+            readiness.ReadyForAsk,
+            readiness.Capabilities.Resume,
+            readiness.Capabilities.StrictMcp,
+            readiness.BlockedReason,
+            acp: readiness.Capabilities.ApprovalRequests);
     }
 
     public ResolvedProfile Resolve(ProviderKind kind, string? profileId)
@@ -285,6 +295,7 @@ internal sealed partial class AdditionalCli(
         var caps = CapabilitiesOf(spec.Profile.Kind);
         var privateDir = Path.Combine(paths.Runtime, "mcp");
         var home = spec.Profile.ProviderHome ?? ProviderHome(spec.Profile.Kind, paths);
+        var supportsAdminPolicy = _state.TryGetValue(spec.Profile.Kind, out var readiness) && readiness.SupportsAdminPolicy;
         return spec.Profile.Kind switch
         {
             ProviderKind.GeminiCli => await GeminiCliAgent.StartAsync(
@@ -295,7 +306,8 @@ internal sealed partial class AdditionalCli(
                 privateDir,
                 redactor,
                 logs.CreateLogger<GeminiCliAgent>(),
-                ct).ConfigureAwait(false),
+                ct,
+                supportsAdminPolicy).ConfigureAwait(false),
             _ => throw new AgentStartException("provider_blocked", "Unsupported provider."),
         };
     }

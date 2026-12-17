@@ -94,7 +94,12 @@ export function ProvidersSettings({
     loadApprovals()
   }, [loadApprovals])
 
-  useRealtimeEvents(realtime, EVENTS, null, load)
+  const handleProviderChanged = useCallback(() => {
+    load()
+    loadApprovals()
+  }, [load, loadApprovals])
+
+  useRealtimeEvents(realtime, EVENTS, null, handleProviderChanged)
   useRealtimeEvents(realtime, APPROVAL_EVENTS, projectId, loadApprovals)
 
   const replace = (next: ProviderStatus) => {
@@ -156,7 +161,14 @@ export function ProvidersSettings({
           onReload={load}
         />
       ))}
-      <AdditionalProviders projectId={projectId} projectName={projectName} approvals={activeApprovals} />
+      <AdditionalProviders
+        projectId={projectId}
+        projectName={projectName}
+        approvals={activeApprovals}
+        savingApproval={savingApproval}
+        onApprovalChange={onSelectApproval}
+        onChecked={loadApprovals}
+      />
       <FullAccessConfirmDialog
         open={pendingFullAccess !== null}
         projectName={projectName}
@@ -519,10 +531,16 @@ function AdditionalProviders({
   projectId,
   projectName,
   approvals,
+  savingApproval,
+  onApprovalChange,
+  onChecked,
 }: {
   projectId: string | null
   projectName: string | null
   approvals: ProjectApprovalModes | null
+  savingApproval: ProviderKind | null
+  onApprovalChange: (kind: ProviderKind, next: ApprovalMode) => void
+  onChecked: () => void
 }) {
   const [checks, setChecks] = useState<AdditionalCliReadiness[]>([])
   const [checking, setChecking] = useState(false)
@@ -547,6 +565,7 @@ function AdditionalProviders({
     try {
       const next = await checkAdditionalProviders()
       setChecks(Array.isArray(next) ? next : [])
+      onChecked()
     } catch {
       setFailed(true)
     } finally {
@@ -556,6 +575,7 @@ function AdditionalProviders({
 
   const replace = (updated: AdditionalCliReadiness) => {
     setChecks((list) => list.map((entry) => (entry.kind === updated.kind ? updated : entry)))
+    onChecked()
   }
 
   return (
@@ -568,7 +588,7 @@ function AdditionalProviders({
         </button>
       </div>
       <p className="text-[12px] text-muted-foreground">
-        Capability-based adapters run in isolated KanbanShift homes. Only verified read-only Ask modes are enabled; write and workflow modes stay blocked without host approval support.
+        Capability-based adapters run in isolated KanbanShift homes. When ACP is detected, Ask, Write, workflow steps, and all three approval levels are enabled; older CLIs stay restricted to read-only Ask.
       </p>
       {failed && (
         <p role="alert" className="text-danger">
@@ -583,6 +603,8 @@ function AdditionalProviders({
             projectId={projectId}
             projectName={projectName}
             approvals={approvals}
+            approvalBusy={savingApproval === entry.kind}
+            onApprovalChange={(next) => onApprovalChange(entry.kind, next)}
             onUpdated={replace}
           />
         ))}
@@ -596,22 +618,31 @@ function AdditionalCliCard({
   projectId,
   projectName,
   approvals,
+  approvalBusy,
+  onApprovalChange,
   onUpdated,
 }: {
   entry: AdditionalCliReadiness
   projectId: string | null
   projectName: string | null
   approvals: ProjectApprovalModes | null
+  approvalBusy: boolean
+  onApprovalChange: (next: ApprovalMode) => void
   onUpdated: (next: AdditionalCliReadiness) => void
 }) {
   const [path, setPath] = useState(entry.pathOverridden ? (entry.executablePath ?? '') : '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const caps = entry.capabilities
+  const readyForWrite = Boolean(entry.readyForAsk && caps?.approvalRequests && entry.allowedModes.includes('write'))
   const writeReason = entry.writeBlockedReason ?? 'The CLI cannot request host approval before executing tools.'
-  const supportedModes = entry.supportedApprovalModes?.length ? entry.supportedApprovalModes : supportedApprovalModesFor(entry.kind, approvals)
-  const readOnlyMeta = APPROVAL_MODES.readOnly
-  const ReadOnlyIcon = readOnlyMeta.icon
+  const supportedModes = entry.supportedApprovalModes?.length
+    ? entry.supportedApprovalModes
+    : supportedApprovalModesFor(entry.kind, approvals)
+  const currentApproval = defaultApprovalModeFor(entry.kind, approvals, supportedModes)
+  const approvalMeta = APPROVAL_MODES[currentApproval]
+  const ApprovalIcon = approvalMeta.icon
+  const isReadOnlyOnly = supportedModes.length === 1 && supportedModes[0] === 'readOnly'
 
   const savePath = async (e: FormEvent) => {
     e.preventDefault()
@@ -633,6 +664,9 @@ function AdditionalCliCard({
   }
   if (caps?.readOnly) {
     verifiedBadges.push('Read-only')
+  }
+  if (caps?.approvalRequests) {
+    verifiedBadges.push('Host approvals')
   }
   if (caps?.resume) {
     verifiedBadges.push('Resume')
@@ -656,7 +690,12 @@ function AdditionalCliCard({
         )}
       </div>
 
-      {entry.readyForAsk ? (
+      {readyForWrite ? (
+        <p className="flex items-center gap-1.5 text-[12px] text-success">
+          <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>Ready: Ask, Write &amp; workflow (ACP)</span>
+        </p>
+      ) : entry.readyForAsk ? (
         <p className="flex items-center gap-1.5 text-[12px] text-success">
           <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
           <span>Ready: Ask (read-only)</span>
@@ -668,7 +707,7 @@ function AdditionalCliCard({
         </p>
       )}
 
-      {entry.readyForAsk && (
+      {entry.readyForAsk && !readyForWrite && (
         <p className="flex items-center gap-1.5 text-[12px] text-warning">
           <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
           <span>Write &amp; workflow steps — Blocked: {writeReason}</span>
@@ -694,13 +733,14 @@ function AdditionalCliCard({
       {projectId && entry.kind === 'geminiCli' && (
         <div className="flex flex-col gap-1 border-t border-border/60 pt-2">
           <label className="flex flex-wrap items-center gap-2 text-[12px] font-medium text-foreground">
-            <ReadOnlyIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            <ApprovalIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
             <span>Default approval{projectName ? ` (${projectName})` : ''}</span>
             <select
               aria-label={`Default approval level for ${entry.name}`}
               className={input}
-              value="readOnly"
-              disabled
+              value={currentApproval}
+              disabled={approvalBusy || isReadOnlyOnly}
+              onChange={(e) => onApprovalChange(e.target.value as ApprovalMode)}
             >
               {supportedModes.map((mode) => (
                 <option key={mode} value={mode}>
@@ -709,7 +749,7 @@ function AdditionalCliCard({
               ))}
             </select>
           </label>
-          <p className="text-[12px] text-muted-foreground">{readOnlyMeta.help}</p>
+          <p className="text-[12px] text-muted-foreground">{approvalMeta.help}</p>
         </div>
       )}
 

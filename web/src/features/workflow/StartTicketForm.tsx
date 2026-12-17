@@ -5,7 +5,7 @@ import { Card } from '../../components/Card'
 import { Disclosure } from '../../components/Disclosure'
 import { FIELD_INPUT_CLASS } from '../../components/Field'
 import { gitBranches, gitFetch, type BranchList } from '../../lib/git'
-import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { isProviderReady, listAdditionalProviders, listProviders, type ProviderKind } from '../../lib/providers'
 import { previewStart, type StartPreview, type StartTicketBody, type WorkspaceMode } from '../../lib/workflow'
 
 interface Props {
@@ -18,7 +18,7 @@ interface Props {
 
 /** BeforeTicketStart form: choose workspace mode, base branch and agents before starting the workflow. */
 export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }: Props) {
-  const [providers, setProviders] = useState<ProviderStatus[]>([])
+  const [providers, setProviders] = useState<Array<{ kind: ProviderKind; displayName: string }>>([])
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
   const [baseBranch, setBaseBranch] = useState('')
   const [branches, setBranches] = useState<BranchList | null>(null)
@@ -86,9 +86,18 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
   const problems = previewError ? [previewError] : (preview?.problems ?? [])
 
   useEffect(() => {
-    listProviders()
-      .then((list) => {
-        const ready = list.filter(isProviderReady)
+    Promise.all([
+      listProviders().catch(() => []),
+      listAdditionalProviders().catch(() => []),
+    ])
+      .then(([primary, additional]) => {
+        const readyPrimary = (Array.isArray(primary) ? primary : [])
+          .filter(isProviderReady)
+          .map((p) => ({ kind: p.kind, displayName: p.displayName }))
+        const readyAdditional = (Array.isArray(additional) ? additional : [])
+          .filter((a) => a.readyForAsk && a.allowedModes.includes('write') && a.capabilities?.approvalRequests)
+          .map((a) => ({ kind: a.kind, displayName: a.name }))
+        const ready = [...readyPrimary, ...readyAdditional]
         setProviders(ready)
         setCode((c) => c || (ready[0]?.kind ?? ''))
       })
