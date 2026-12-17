@@ -10,26 +10,59 @@ namespace KanbanShift.Modules.Onboarding;
 /// <summary>Shared by the onboarding screen and `kanban-shift doctor`.</summary>
 public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
 {
+    internal const string GitInstallFix = "winget install Git.Git";
+    internal const string LongPathsFix = @"Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1";
+
     public async Task<EnvironmentReport> CheckAsync(CancellationToken ct = default)
     {
         var gitTask = git.DetectAsync(ct);
         var providersTask = providers.DetectAsync(ct);
-        var checks = new List<EnvironmentCheck> { Platform(), Sqlite(), LongPaths() };
+        List<EnvironmentCheck> checks = [Platform(), Sqlite(), LongPaths()];
 
         var g = await gitTask.ConfigureAwait(false);
-        checks.Add(g.Installed
-            ? new EnvironmentCheck("git", "Git", CheckState.Ok, "Detected", g.Version)
-            : new EnvironmentCheck("git", "Git", CheckState.Missing, "Not installed", null, "winget install Git.Git"));
+        checks.Add(BuildGitCheck(g));
+        checks.AddRange(BuildProviderChecks(await providersTask.ConfigureAwait(false)));
 
-        foreach (var p in await providersTask.ConfigureAwait(false))
+        return new EnvironmentReport(checks);
+    }
+
+    internal static string ProviderCheckId(ProviderKind kind) => kind switch
+    {
+        ProviderKind.ClaudeCode => "claude",
+        ProviderKind.Codex => "codex",
+        ProviderKind.GeminiCli => "gemini",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported provider."),
+    };
+
+    internal static EnvironmentCheck BuildGitCheck(GitInstallation git) =>
+        git.Installed
+            ? new EnvironmentCheck("git", "Git", CheckState.Ok, "Detected", git.Version)
+            : new EnvironmentCheck("git", "Git", CheckState.Missing, "Not installed", null, GitInstallFix);
+
+    internal static IReadOnlyList<EnvironmentCheck> BuildProviderChecks(IEnumerable<ProviderInstallation> providers)
+    {
+        var checks = new List<EnvironmentCheck>();
+        foreach (var p in providers)
         {
-            var id = p.Kind == ProviderKind.ClaudeCode ? "claude" : "codex";
+            var id = ProviderCheckId(p.Kind);
             checks.Add(p.Installed
                 ? new EnvironmentCheck(id, p.DisplayName, CheckState.Ok, "Detected", p.Version)
                 : new EnvironmentCheck(id, p.DisplayName, CheckState.Missing, "Not installed", null, p.InstallHint));
         }
-        return new EnvironmentReport(checks);
+
+        return checks;
     }
+
+    internal static EnvironmentCheck BuildLongPathsCheck(int? value) =>
+        value == 1
+            ? new EnvironmentCheck("longpaths", "Long paths", CheckState.Ok, "Enabled")
+            : new EnvironmentCheck(
+                "longpaths",
+                "Long paths",
+                CheckState.Warning,
+                "Disabled",
+                "Deep worktree paths may fail on Windows without long path support (D29). Run in an elevated PowerShell.",
+                LongPathsFix);
 
     private static EnvironmentCheck Platform()
     {
@@ -67,10 +100,7 @@ public sealed class EnvironmentChecker(GitFacade git, ProvidersFacade providers)
             {
             }
         }
-        return value == 1
-            ? new EnvironmentCheck("longpaths", "Long paths", CheckState.Ok, "Enabled")
-            : new EnvironmentCheck("longpaths", "Long paths", CheckState.Warning, "Disabled",
-                "Deep worktree paths may fail on Windows without long path support (D29).",
-                "Enable \"Win32 long paths\" (admin): reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f");
+
+        return BuildLongPathsCheck(value);
     }
 }
