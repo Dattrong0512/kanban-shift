@@ -49,6 +49,10 @@ function stubEmptyApiFetch() {
         return Promise.resolve(Response.json({ events: [], suggestions: [], rules: [], runs: [] }))
       }
 
+      if (url.includes('/agent-config/global')) {
+        return Promise.resolve(Response.json({ projects: [], events: ['BeforeStepStart'], skills: [], hooks: [] }))
+      }
+
       if (url.includes('/git/status')) {
         return Promise.resolve(
           Response.json({
@@ -181,6 +185,7 @@ describe('AppShell', () => {
     expect(within(dialog).getByRole('option', { name: /Manage projects/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Settings: Providers/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Settings: Jira/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Settings: Global defaults/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Settings: Verification/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Settings: Permissions/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Settings: Memory/ })).toBeInTheDocument()
@@ -188,9 +193,16 @@ describe('AppShell', () => {
     expect(within(dialog).getByRole('option', { name: /Settings: Diagnostics/ })).toBeInTheDocument()
     expect(await within(dialog).findByRole('option', { name: /PROJ-42 Add audit trail/ })).toBeInTheDocument()
 
-    // Jump straight to Settings -> Automation (mapped to AI agent -> Skills tab) via palette.
-    fireEvent.change(searchInput, { target: { value: 'automation' } })
+    // Jump straight to Settings -> Global defaults via palette.
+    fireEvent.change(searchInput, { target: { value: 'global defaults' } })
     fireEvent.keyDown(searchInput, { key: 'Enter' })
+    expect(await screen.findByRole('heading', { name: 'Global defaults' })).toBeInTheDocument()
+
+    // Jump straight to Settings -> Automation (mapped to AI agent -> Skills tab) via palette.
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const automationInput = screen.getByRole('combobox', { name: /command or ticket key/ })
+    fireEvent.change(automationInput, { target: { value: 'automation' } })
+    fireEvent.keyDown(automationInput, { key: 'Enter' })
     expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
 
     // Switch themes via Ctrl+K.

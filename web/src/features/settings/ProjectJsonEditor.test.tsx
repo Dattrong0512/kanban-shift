@@ -737,4 +737,65 @@ describe('Project settings JSON editor integrations', () => {
     expect(calls.some((c) => c.url.endsWith('/s1'))).toBe(false)
     expect(calls.some((c) => (c.body as { action?: string })?.action === 'trust')).toBe(false)
   })
+
+  it('keeps inherited global skills untouched in project Skills JSON and rejects global: true edits', async () => {
+    const rules = [
+      {
+        id: 's-global',
+        version: 1,
+        hash: 'hash-global',
+        enabled: true,
+        trusted: true,
+        rule: {
+          sourceHash: null,
+          kind: 'skill',
+          name: 'shared-skill',
+          body: 'Inherited global instructions',
+          event: 'BeforeStepStart',
+          step: '*',
+          provider: '*',
+          order: 10,
+          timeout: 60,
+          blocking: false,
+          global: true,
+          repoRoot: false,
+        },
+      },
+    ]
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.endsWith('/api/projects/p1/automation')) {
+          return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules, runs: [] }))
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(<ProjectSettings project={sampleProject} section="skills" />)
+
+    expect(await screen.findByRole('article', { name: 'shared-skill (Global)' })).toBeInTheDocument()
+
+    const editor = screen.getByRole('textbox', { name: 'Skills JSON' }) as HTMLTextAreaElement
+    expect(editor.value).toBe(JSON.stringify({ skills: [] }, null, 2))
+
+    fireEvent.change(editor, {
+      target: {
+        value: JSON.stringify(
+          {
+            skills: [{ name: 'bad-global', body: 'Should be rejected', global: true }],
+          },
+          null,
+          2,
+        ),
+      },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Settings -> Global defaults')
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  })
 })
