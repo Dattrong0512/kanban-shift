@@ -29,6 +29,26 @@ dotnet test --solution kanban-shift.slnx
 cd web; npm ci; npx tsc --noEmit -p .; npm run lint; npm run test -- --run; npm run build
 ```
 
+## Build artifacts and cleanup
+
+Generated outputs are routed under `.artifacts/` (git-ignored):
+
+- `.artifacts/publish` — `dotnet publish` single-file binary output
+- `.artifacts/dist` — packaged release assets from `tools/release/package.ps1`
+- `.artifacts/test-results` — .NET test runner output (configured in `Directory.Build.props`)
+- `.artifacts/perf.json` — performance report from `tools/release/measure.ps1`
+- `.artifacts/playwright` — Playwright reports and capture outputs
+
+To clean generated outputs (`bin/`, `obj/`, `.artifacts/`, legacy root output folders, and stale untracked fake-agent folders):
+
+```powershell
+.\tools\clean.ps1                 # clean build, test, and release artifacts
+.\tools\clean.ps1 -NodeModules    # also remove node_modules directories
+.\tools\clean.ps1 -WhatIf         # preview what would be removed
+```
+
+`tools/clean.ps1` verifies every target via `git ls-files` before deleting and never deletes git-tracked files.
+
 ## Pull requests and `FEATURES.md`
 
 - Keep changes focused and include tests (unit, integration, architecture, or Vitest/Playwright) with behaviour changes.

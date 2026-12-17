@@ -4,14 +4,13 @@
 #   warm start  later starts, extraction cached, database already migrated
 #   idle        working set and private bytes after the server sat idle for -IdleSeconds
 #   stop        `kanban-shift stop` until the process has exited
-# Usage: pwsh tools/release/measure.ps1 -Exe dist/kanban-shift-0.1.0-win-x64.exe [-WarmRuns 3] [-IdleSeconds 15]
+# Usage: pwsh tools/release/measure.ps1 [-Exe .artifacts/dist/kanban-shift-0.1.0-win-x64.exe] [-WarmRuns 3] [-IdleSeconds 15] [-Report .artifacts/perf.json]
 # Exit code 1 when any measurement is over budget (budgets: docs/release/performance.md).
 param(
-    [Parameter(Mandatory = $true)]
     [string]$Exe,
     [int]$WarmRuns = 3,
     [int]$IdleSeconds = 15,
-    [string]$Report = 'out/perf.json'
+    [string]$Report = '.artifacts/perf.json'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +24,36 @@ $budget = [ordered]@{
     StopMs = 5000
 }
 
-$Exe = (Resolve-Path $Exe).Path
+if ([string]::IsNullOrWhiteSpace($Exe))
+{
+    $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+    $distDir = Join-Path $repoRoot '.artifacts\dist'
+    $distExe = if (Test-Path -LiteralPath $distDir -PathType Container)
+    {
+        Get-ChildItem -LiteralPath $distDir -Filter 'kanban-shift-*-win-x64.exe' -File |
+            Sort-Object LastWriteTimeUtc -Descending |
+            Select-Object -First 1
+    }
+
+    if ($distExe)
+    {
+        $Exe = $distExe.FullName
+    }
+    else
+    {
+        $publishExe = Join-Path $repoRoot '.artifacts\publish\kanban-shift.exe'
+        if (Test-Path -LiteralPath $publishExe -PathType Leaf)
+        {
+            $Exe = $publishExe
+        }
+        else
+        {
+            throw "No built executable found under '.artifacts/dist' or '.artifacts/publish'. Run tools/release/package.ps1 or pass -Exe <path>."
+        }
+    }
+}
+
+$Exe = (Resolve-Path -LiteralPath $Exe).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) ("ks-perf-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $data = Join-Path $work 'home'
 $extract = Join-Path $work 'extract'

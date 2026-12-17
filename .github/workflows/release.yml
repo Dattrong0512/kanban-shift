@@ -96,8 +96,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          if (Test-Path out/publish) { Remove-Item -Recurse -Force out/publish }
-          dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o out/publish -p:Version="${{ steps.v.outputs.version }}" -p:SkipWeb=true
+          if (Test-Path .artifacts/publish) { Remove-Item -Recurse -Force .artifacts/publish }
+          dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish -p:Version="${{ steps.v.outputs.version }}" -p:SkipWeb=true
       - name: Sign executable (optional, disabled by default)
         if: ${{ env.HAS_SIGNING_CERT == 'true' }}
         env:
@@ -113,9 +113,9 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP ("ks-sign-" + [guid]::NewGuid().ToString('N') + '.pfx')
           try {
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
-            & $signtool.FullName sign /fd SHA256 /td SHA256 /tr $env:SIGNING_TIMESTAMP_URL /f $pfx /p $env:SIGNING_CERT_PASSWORD "out/publish/kanban-shift.exe"
+            & $signtool.FullName sign /fd SHA256 /td SHA256 /tr $env:SIGNING_TIMESTAMP_URL /f $pfx /p $env:SIGNING_CERT_PASSWORD ".artifacts/publish/kanban-shift.exe"
             if ($LASTEXITCODE -ne 0) { throw "signtool sign failed with exit code $LASTEXITCODE" }
-            & $signtool.FullName verify /pa "out/publish/kanban-shift.exe"
+            & $signtool.FullName verify /pa ".artifacts/publish/kanban-shift.exe"
             if ($LASTEXITCODE -ne 0) { throw "signtool verify failed with exit code $LASTEXITCODE" }
           } finally {
             Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
@@ -125,14 +125,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          ./tools/release/package.ps1 -Version "${{ steps.v.outputs.version }}" -OutDir dist -SkipPublish
-          $sha = (Get-FileHash "dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Algorithm SHA256).Hash.ToLower()
+          ./tools/release/package.ps1 -Version "${{ steps.v.outputs.version }}" -OutDir .artifacts/dist -SkipPublish
+          $sha = (Get-FileHash ".artifacts/dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Algorithm SHA256).Hash.ToLower()
           "SHA256=$sha" >> $env:GITHUB_ENV
       - name: npm launcher E2E & pack check
         shell: pwsh
         working-directory: packaging/npm
         env:
-          KANBANSHIFT_E2E_EXE: ${{ github.workspace }}\dist\kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe
+          KANBANSHIFT_E2E_EXE: ${{ github.workspace }}\.artifacts\dist\kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -140,17 +140,17 @@ jobs:
           npm pack --dry-run
       - name: Performance budget
         shell: pwsh
-        run: ./tools/release/measure.ps1 -Exe "dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Report dist/perf.json
+        run: ./tools/release/measure.ps1 -Exe ".artifacts/dist/kanban-shift-${{ steps.v.outputs.version }}-win-x64.exe" -Report .artifacts/perf.json
       - name: Verify release assets
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $v = "${{ steps.v.outputs.version }}"
           $expected = @(
-            "dist/kanban-shift-$v-win-x64.exe",
-            "dist/kanban-shift-$v-win-x64.zip",
-            "dist/SHA256SUMS.txt",
-            "dist/perf.json"
+            ".artifacts/dist/kanban-shift-$v-win-x64.exe",
+            ".artifacts/dist/kanban-shift-$v-win-x64.zip",
+            ".artifacts/dist/SHA256SUMS.txt",
+            ".artifacts/perf.json"
           )
           foreach ($f in $expected) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing release asset: $f" }
@@ -168,11 +168,18 @@ jobs:
           if ($env:TAG_NAME -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
             throw "Bad tag '$($env:TAG_NAME)'"
           }
-          $flags = @('--generate-notes', '--title', "KanbanShift $($env:RELEASE_VERSION)")
+          $v = $env:RELEASE_VERSION
+          $assets = @(
+            ".artifacts/dist/kanban-shift-$v-win-x64.exe",
+            ".artifacts/dist/kanban-shift-$v-win-x64.zip",
+            ".artifacts/dist/SHA256SUMS.txt",
+            ".artifacts/perf.json"
+          )
+          $flags = @('--generate-notes', '--title', "KanbanShift $v")
           if ($env:IS_PRERELEASE -eq 'true') {
             $flags += '--prerelease'
           }
-          gh release create $env:TAG_NAME dist/* @flags
+          gh release create $env:TAG_NAME @assets @flags
       - name: npm publish
         if: ${{ env.HAS_NPM_TOKEN == 'true' }}
         env:
