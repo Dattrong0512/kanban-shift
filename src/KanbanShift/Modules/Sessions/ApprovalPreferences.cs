@@ -180,30 +180,7 @@ internal sealed class ApprovalPreferences(SqliteDatabase db, OutboxSignal outbox
         _ => AgentCapabilities.ReadOnlyApprovalModes,
     };
 
-    public static bool TryParseProvider(string value, out ProviderKind kind)
-    {
-        if (string.Equals(value, "claudeCode", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = ProviderKind.ClaudeCode;
-            return true;
-        }
-
-        if (string.Equals(value, "codex", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = ProviderKind.Codex;
-            return true;
-        }
-
-        if (string.Equals(value, "geminiCli", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(value, "gemini", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = ProviderKind.GeminiCli;
-            return true;
-        }
-
-        kind = default;
-        return false;
-    }
+    public static bool TryParseProvider(string value, out ProviderKind kind) => ProviderWireNames.TryParse(value, out kind);
 
     internal static ApprovalMode DefaultModeFor(IReadOnlyList<ApprovalMode> supported) =>
         supported.Contains(ApprovalMode.Ask) ? ApprovalMode.Ask : ApprovalMode.ReadOnly;
