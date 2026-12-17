@@ -96,7 +96,7 @@ describe('ProjectJsonEditor', () => {
   })
 
   it('formats, resets, copies, applies valid JSON, and surfaces apply errors', async () => {
-    const writeText = vi.fn(() => Promise.resolve())
+    const writeText = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
       configurable: true,
@@ -126,8 +126,10 @@ describe('ProjectJsonEditor', () => {
     expect(editor.value).toBe(JSON.stringify({ entries: [{ body: 'Use SQLite', state: 'candidate' }] }, null, 2))
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy JSON' }))
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(editor.value))
-    expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(editor.value)
+      expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    })
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Server rejected payload')

@@ -224,8 +224,10 @@ describe('AppShell', () => {
     expect(document.documentElement.dataset.theme).toBe('system')
   })
 
-  it('collapses and expands the sidebar with [ and ]', () => {
+  it('collapses and expands the sidebar with [ and ]', async () => {
+    stubEmptyApiFetch()
     render(<AppShell connection="connected" system={null} />)
+    expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Board')
     fireEvent.keyDown(window, { key: '[' })
     expect(screen.getByRole('button', { name: 'Board' })).not.toHaveTextContent('Board')
@@ -233,9 +235,11 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Board')
   })
 
-  it('resizes the right panel from the keyboard within Warm Paper limits (480px default, 360-760px)', () => {
+  it('resizes the right panel from the keyboard within Warm Paper limits (480px default, 360-760px)', async () => {
+    stubEmptyApiFetch()
     expect(PANEL).toEqual({ min: 360, max: 760, initial: 480 })
     render(<AppShell connection="connected" system={null} />)
+    expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
 
     const sep = screen.getByRole('separator', { name: 'Resize right panel' })
     expect(sep).toHaveAttribute('aria-valuenow', String(PANEL.initial))
@@ -248,8 +252,10 @@ describe('AppShell', () => {
     expect(screen.getByRole('complementary', { name: 'Ticket panel' }).style.width).toBe(`${PANEL.min}px`)
   })
 
-  it('shows a visible non-colour cue in the top bar when disconnected', () => {
+  it('shows a visible non-colour cue in the top bar when disconnected', async () => {
+    stubEmptyApiFetch()
     render(<AppShell connection="reconnecting" system={null} />)
+    expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
     const header = screen.getByRole('banner', { name: 'Top bar' })
     const indicator = within(header).getByRole('status', { name: 'Connection' })
     expect(indicator).toHaveTextContent('Reconnecting…')
