@@ -220,7 +220,9 @@ describe('Onboarding', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Browse' }))
 
     const step2Heading = await screen.findByRole('heading', { name: 'Connect your tools' })
-    expect(step2Heading).toHaveFocus()
+    await waitFor(() => {
+      expect(step2Heading).toHaveFocus()
+    })
     expect(added).toHaveBeenCalledWith(project)
     expect(calls).toEqual(['POST /api/system/pick-folder', 'POST /api/projects'])
   })
@@ -308,7 +310,9 @@ describe('Onboarding', () => {
     fireEvent.submit(input.closest('form')!)
 
     const step2Heading = await screen.findByRole('heading', { name: 'Connect your tools' })
-    expect(step2Heading).toHaveFocus()
+    await waitFor(() => {
+      expect(step2Heading).toHaveFocus()
+    })
     expect(added).toHaveBeenCalledWith(secondProject)
   })
 
@@ -332,7 +336,9 @@ describe('Onboarding', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Add this project/ }))
 
     const step2Heading = await screen.findByRole('heading', { name: 'Connect your tools' })
-    expect(step2Heading).toHaveFocus()
+    await waitFor(() => {
+      expect(step2Heading).toHaveFocus()
+    })
     expect(added).toHaveBeenCalledWith(project)
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ path: 'C:\\src\\repo' })
   })
