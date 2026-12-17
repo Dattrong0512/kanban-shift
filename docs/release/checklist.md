@@ -53,7 +53,7 @@ Remove-Item -Recurse -Force dist, out
 - [ ] Zero warnings/errors from build, zero failing tests across `.NET`, `web`, and `packaging/npm`.
 - [ ] `measure.ps1` reports all 6 metrics within [performance budget](performance.md).
 - [ ] `THIRD_PARTY_NOTICES.md` lists every shipped dependency and versions are pinned in `Directory.Packages.props` and `web/package-lock.json`.
-- [ ] Re-check Anthropic and OpenAI subscription policies for third-party tools ([subscription-policy.md](../poc/subscription-policy.md)); update defaults or README if policies changed.
+- [ ] Re-check Anthropic, OpenAI, and Google subscription policies for third-party CLI orchestration ([D5](../decisions.md#d5-subscription-authentication-and-safeguards)); update defaults or README if policies changed.
 - [ ] No generated binaries (`dist/`, `out/`, `publish/`) remain tracked or committed in Git.
 
 ---
@@ -198,9 +198,9 @@ Once `v0.1.0-rc.N` (or `main`) passes the automated release workflow and any opt
 Before tagging `v1.0.0`:
 
 - [ ] All remaining feature branches planned for 1.0 are merged to `main` and CI is green.
-- [ ] `README.md`, `docs/release/INSTALL.md`, `docs/cli-compatibility.md`, and `TASKS.md` match the shipped code and reflect the target release version.
+- [ ] `README.md`, `docs/release/INSTALL.md`, `docs/cli-compatibility.md`, and `FEATURES.md` match the shipped code and reflect the target release version.
 - [ ] Code signing decision for 1.0 is finalized (Option B recommended before 1.0 to eliminate SmartScreen warnings for new users).
-- [ ] Subscription policies ([subscription-policy.md](../poc/subscription-policy.md)) re-verified.
+- [ ] Subscription policies ([D5](../decisions.md#d5-subscription-authentication-and-safeguards)) re-verified.
 - [ ] Optional: push `v1.0.0-rc.1` first if you want a pre-release verification pass (including an optional clean VM smoke test per [smoke-test.md](smoke-test.md)):
   ```powershell
   git checkout main
