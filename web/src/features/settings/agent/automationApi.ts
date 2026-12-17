@@ -1,0 +1,472 @@
+import { api } from '../../../lib/api'
+
+export type AutomationKind = 'skill' | 'hook' | 'mcp'
+
+export interface AutomationRule {
+  sourceHash: string | null
+  kind: AutomationKind
+  name: string
+  body: string
+  event: string
+  step: string
+  provider: string
+  order: number
+  timeout: number
+  blocking: boolean
+  global: boolean
+  repoRoot: boolean
+}
+
+export interface AutomationEntry {
+  id: string
+  version: number
+  hash: string
+  enabled: boolean
+  trusted: boolean
+  rule: AutomationRule
+}
+
+export interface HookRunEntry {
+  name: string
+  event: string
+  status: string
+  output: string
+  at: number
+}
+
+export interface AutomationOverview {
+  events: string[]
+  suggestions: AutomationRule[]
+  rules: AutomationEntry[]
+  runs: HookRunEntry[]
+}
+
+export interface SkillJsonItem {
+  name: string
+  body: string
+  step?: string
+  provider?: string
+  global?: boolean
+}
+
+export interface SkillsJson {
+  skills: SkillJsonItem[]
+}
+
+export interface HookJsonItem {
+  name: string
+  body: string
+  event?: string
+  step?: string
+  order?: number
+  timeout?: number
+  blocking?: boolean
+  global?: boolean
+  repoRoot?: boolean
+}
+
+export interface HooksJson {
+  hooks: HookJsonItem[]
+}
+
+export interface McpToolJsonItem {
+  name: string
+  body: string
+}
+
+export const WORKFLOW_STEPS = ['backlog', 'explain', 'plan', 'planReview', 'implement', 'testing', 'codeReview', 'done'] as const
+
+export const SKILL_PROVIDERS = [
+  { value: '*', label: 'All agents' },
+  { value: 'claudeCode', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'geminiCli', label: 'Gemini CLI' },
+] as const
+
+export const DEFAULT_HOOK_EVENTS = [
+  'BeforeTicketStart',
+  'BeforeWorkflowStart',
+  'AfterWorkflowComplete',
+  'BeforeStepStart',
+  'AfterStepComplete',
+  'BeforeAgentStart',
+  'AfterAgentResponse',
+  'OnPlanRejected',
+  'OnCodeRejected',
+  'OnReworkRequested',
+  'BeforeTesting',
+  'AfterTesting',
+  'OnError',
+  'OnSessionCancelled',
+] as const
+
+export function createInitialRule(kind: AutomationKind): AutomationRule {
+  return {
+    sourceHash: null,
+    kind,
+    name: '',
+    body: '',
+    event: 'BeforeStepStart',
+    step: '*',
+    provider: '*',
+    order: 10,
+    timeout: 60,
+    blocking: false,
+    global: false,
+    repoRoot: false,
+  }
+}
+
+export function automationBasePath(projectId: string): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/automation`
+}
+
+export function normalizeAutomationOverview(raw: unknown): AutomationOverview {
+  if (!isPlainObject(raw)) {
+    return { events: [], suggestions: [], rules: [], runs: [] }
+  }
+
+  return {
+    events: Array.isArray(raw.events) ? (raw.events as string[]) : [],
+    suggestions: Array.isArray(raw.suggestions) ? (raw.suggestions as AutomationRule[]) : [],
+    rules: Array.isArray(raw.rules) ? (raw.rules as AutomationEntry[]) : [],
+    runs: Array.isArray(raw.runs) ? (raw.runs as HookRunEntry[]) : [],
+  }
+}
+
+export async function fetchAutomation(projectId: string): Promise<AutomationOverview> {
+  const data = await api<unknown>(automationBasePath(projectId))
+  return normalizeAutomationOverview(data)
+}
+
+export async function saveAutomationRule(projectId: string, rule: AutomationRule): Promise<void> {
+  await api(automationBasePath(projectId), { method: 'PUT', body: rule })
+}
+
+export async function actAutomationRule(projectId: string, entry: AutomationEntry, action: 'trust' | 'disable' | 'delete'): Promise<void> {
+  await api(`${automationBasePath(projectId)}/${encodeURIComponent(entry.id)}`, {
+    method: 'POST',
+    body: { action, hash: entry.hash, version: entry.version },
+  })
+}
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function automationRuleKey(kind: AutomationKind, name: string, global: boolean): string {
+  const owner = kind === 'mcp' ? 'project' : global ? '*' : 'project'
+  return `${kind}\0${owner}\0${name.trim().toLowerCase()}`
+}
+
+export function findGlobalOverrideName(entry: AutomationEntry, allEntries: readonly AutomationEntry[]): string | null {
+  if (entry.rule.global) {
+    return null
+  }
+
+  const targetName = entry.rule.name.trim().toLowerCase()
+  const match = allEntries.find(
+    (other) =>
+      other.id !== entry.id &&
+      other.rule.kind === entry.rule.kind &&
+      other.rule.global &&
+      other.rule.name.trim().toLowerCase() === targetName,
+  )
+
+  return match ? match.rule.name : null
+}
+
+export function formatSkillProvider(provider: string): string {
+  const found = SKILL_PROVIDERS.find((item) => item.value === provider)
+  return found ? found.label : provider
+}
+
+export function formatWorkflowStep(step: string): string {
+  return step === '*' ? 'All steps' : step
+}
+
+export function serializeSkill(rule: AutomationRule): SkillJsonItem {
+  return {
+    name: rule.name,
+    body: rule.body,
+    step: rule.step,
+    provider: rule.provider,
+    global: rule.global,
+  }
+}
+
+export function serializeHook(rule: AutomationRule): HookJsonItem {
+  return {
+    name: rule.name,
+    body: rule.body,
+    event: rule.event,
+    step: rule.step,
+    order: rule.order,
+    timeout: rule.timeout,
+    blocking: rule.blocking,
+    global: rule.global,
+    repoRoot: rule.repoRoot,
+  }
+}
+
+export function serializeMcpTool(rule: AutomationRule): McpToolJsonItem {
+  return {
+    name: rule.name,
+    body: rule.body,
+  }
+}
+
+export function skillFromJson(item: SkillJsonItem): AutomationRule {
+  return {
+    ...createInitialRule('skill'),
+    name: item.name.trim(),
+    body: item.body,
+    step: item.step ?? '*',
+    provider: item.provider ?? '*',
+    global: item.global ?? false,
+  }
+}
+
+export function hookFromJson(item: HookJsonItem): AutomationRule {
+  return {
+    ...createInitialRule('hook'),
+    name: item.name.trim(),
+    body: item.body,
+    event: item.event ?? 'BeforeStepStart',
+    step: item.step ?? '*',
+    order: item.order ?? 10,
+    timeout: item.timeout ?? 60,
+    blocking: item.blocking ?? false,
+    global: item.global ?? false,
+    repoRoot: item.repoRoot ?? false,
+  }
+}
+
+export function mcpToolFromJson(item: McpToolJsonItem): AutomationRule {
+  return {
+    ...createInitialRule('mcp'),
+    name: item.name.trim(),
+    body: item.body,
+    global: false,
+  }
+}
+
+export function sameAutomationRule(existing: AutomationRule, next: AutomationRule): boolean {
+  if (existing.kind !== next.kind || existing.name !== next.name || existing.body !== next.body) {
+    return false
+  }
+
+  if (next.kind === 'mcp') {
+    return true
+  }
+
+  if (existing.global !== next.global || existing.step !== next.step) {
+    return false
+  }
+
+  if (next.kind === 'skill') {
+    return existing.provider === next.provider
+  }
+
+  return (
+    existing.event === next.event &&
+    existing.order === next.order &&
+    existing.timeout === next.timeout &&
+    existing.blocking === next.blocking &&
+    existing.repoRoot === next.repoRoot
+  )
+}
+
+export function validateSkillsJson(parsed: unknown): string | null {
+  if (!isPlainObject(parsed)) {
+    return 'Root value must be a JSON object with a "skills" array.'
+  }
+
+  if (!Array.isArray(parsed.skills)) {
+    return '"skills" must be an array.'
+  }
+
+  const seen = new Set<string>()
+
+  for (let i = 0; i < parsed.skills.length; i += 1) {
+    const item = parsed.skills[i]
+
+    if (!isPlainObject(item)) {
+      return `skills[${i}] must be an object.`
+    }
+
+    if (typeof item.name !== 'string' || item.name.trim().length === 0) {
+      return `skills[${i}].name must be a non-empty string.`
+    }
+
+    if (typeof item.body !== 'string' || item.body.trim().length === 0) {
+      return `skills[${i}].body must be a non-empty string.`
+    }
+
+    if (item.step !== undefined && typeof item.step !== 'string') {
+      return `skills[${i}].step must be a string.`
+    }
+
+    if (item.provider !== undefined && typeof item.provider !== 'string') {
+      return `skills[${i}].provider must be a string.`
+    }
+
+    if (item.global !== undefined && typeof item.global !== 'boolean') {
+      return `skills[${i}].global must be a boolean.`
+    }
+
+    const key = automationRuleKey('skill', item.name, Boolean(item.global))
+
+    if (seen.has(key)) {
+      return `Duplicate skill entry at skills[${i}].`
+    }
+
+    seen.add(key)
+  }
+
+  return null
+}
+
+export function validateHooksJson(parsed: unknown): string | null {
+  if (!isPlainObject(parsed)) {
+    return 'Root value must be a JSON object with a "hooks" array.'
+  }
+
+  if (!Array.isArray(parsed.hooks)) {
+    return '"hooks" must be an array.'
+  }
+
+  const seen = new Set<string>()
+
+  for (let i = 0; i < parsed.hooks.length; i += 1) {
+    const item = parsed.hooks[i]
+
+    if (!isPlainObject(item)) {
+      return `hooks[${i}] must be an object.`
+    }
+
+    if (typeof item.name !== 'string' || item.name.trim().length === 0) {
+      return `hooks[${i}].name must be a non-empty string.`
+    }
+
+    if (typeof item.body !== 'string' || item.body.trim().length === 0) {
+      return `hooks[${i}].body must be a non-empty string.`
+    }
+
+    if (item.event !== undefined && typeof item.event !== 'string') {
+      return `hooks[${i}].event must be a string.`
+    }
+
+    if (item.step !== undefined && typeof item.step !== 'string') {
+      return `hooks[${i}].step must be a string.`
+    }
+
+    if (item.order !== undefined) {
+      if (typeof item.order !== 'number' || !Number.isFinite(item.order) || item.order < 0 || item.order > 999) {
+        return `hooks[${i}].order must be a number between 0 and 999.`
+      }
+    }
+
+    if (item.timeout !== undefined) {
+      if (typeof item.timeout !== 'number' || !Number.isFinite(item.timeout) || item.timeout < 1 || item.timeout > 300) {
+        return `hooks[${i}].timeout must be a number between 1 and 300.`
+      }
+    }
+
+    if (item.blocking !== undefined && typeof item.blocking !== 'boolean') {
+      return `hooks[${i}].blocking must be a boolean.`
+    }
+
+    const eventName = typeof item.event === 'string' ? item.event : 'BeforeStepStart'
+
+    if (item.blocking === true && !eventName.startsWith('Before')) {
+      return `hooks[${i}].blocking can only be true on Before* events.`
+    }
+
+    if (item.global !== undefined && typeof item.global !== 'boolean') {
+      return `hooks[${i}].global must be a boolean.`
+    }
+
+    if (item.repoRoot !== undefined && typeof item.repoRoot !== 'boolean') {
+      return `hooks[${i}].repoRoot must be a boolean.`
+    }
+
+    const key = automationRuleKey('hook', item.name, Boolean(item.global))
+
+    if (seen.has(key)) {
+      return `Duplicate hook entry at hooks[${i}].`
+    }
+
+    seen.add(key)
+  }
+
+  return null
+}
+
+export function validateMcpToolsList(items: unknown, fieldName = 'mcpTools'): string | null {
+  if (!Array.isArray(items)) {
+    return `"${fieldName}" must be an array.`
+  }
+
+  const seen = new Set<string>()
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+
+    if (!isPlainObject(item)) {
+      return `${fieldName}[${i}] must be an object.`
+    }
+
+    if (typeof item.name !== 'string' || item.name.trim().length === 0) {
+      return `${fieldName}[${i}].name must be a non-empty string.`
+    }
+
+    if (typeof item.body !== 'string' || item.body.trim().length === 0) {
+      return `${fieldName}[${i}].body must be a non-empty string.`
+    }
+
+    const key = automationRuleKey('mcp', item.name, false)
+
+    if (seen.has(key)) {
+      return `Duplicate MCP tool entry at ${fieldName}[${i}].`
+    }
+
+    seen.add(key)
+  }
+
+  return null
+}
+
+/**
+ * Applies a diff for ONE automation kind (`skill`, `hook`, or `mcp`), preserving all other kinds untouched
+ * and never auto-trusting new or modified definitions (D25).
+ */
+export async function applyScopedAutomationRules(
+  projectId: string,
+  kind: AutomationKind,
+  currentEntries: readonly AutomationEntry[],
+  desiredRules: readonly AutomationRule[],
+): Promise<void> {
+  const scopedCurrent = currentEntries.filter((entry) => entry.rule.kind === kind)
+  const desiredByKey = new Map(desiredRules.map((rule) => [automationRuleKey(rule.kind, rule.name, rule.global), rule]))
+  const existingByKey = new Map(scopedCurrent.map((entry) => [automationRuleKey(entry.rule.kind, entry.rule.name, entry.rule.global), entry]))
+
+  const toDelete = scopedCurrent.filter((entry) => !desiredByKey.has(automationRuleKey(entry.rule.kind, entry.rule.name, entry.rule.global)))
+  const toSave = desiredRules.filter((rule) => {
+    const existing = existingByKey.get(automationRuleKey(rule.kind, rule.name, rule.global))
+
+    if (!existing) {
+      return true
+    }
+
+    return !sameAutomationRule(existing.rule, rule)
+  })
+
+  for (const entry of toDelete) {
+    await actAutomationRule(projectId, entry, 'delete')
+  }
+
+  for (const rule of toSave) {
+    await saveAutomationRule(projectId, rule)
+  }
+}

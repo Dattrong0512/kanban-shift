@@ -226,10 +226,54 @@ describe('Project settings JSON editor integrations', () => {
     ).toBe(true)
   })
 
-  it('applies Permissions JSON edits for project rules while preserving built-in and ticket rules', async () => {
+  it('applies Tools & permissions JSON edits for project rules and MCP tools while preserving built-ins, ticket rules, skills, hooks, and MCP trust', async () => {
     let rules = [
       { id: 'r1', projectId: 'p1', ticketId: null, kind: 'command', pattern: 'npm test', decision: 'allow', source: 'settings', createdAt: 1 },
       { id: 'r-ticket', projectId: 'p1', ticketId: 'T-1', kind: 'tool', pattern: 'WebFetch', decision: 'allow', source: 'approval', createdAt: 2 },
+    ]
+    let automationRules = [
+      {
+        id: 'm-keep',
+        version: 1,
+        hash: 'hash-mcp-keep',
+        enabled: true,
+        trusted: true,
+        rule: {
+          sourceHash: null,
+          kind: 'mcp',
+          name: 'get_status',
+          body: 'https://127.0.0.1:8080/mcp',
+          event: 'BeforeStepStart',
+          step: '*',
+          provider: '*',
+          order: 10,
+          timeout: 60,
+          blocking: false,
+          global: false,
+          repoRoot: false,
+        },
+      },
+      {
+        id: 's-other',
+        version: 1,
+        hash: 'hash-skill',
+        enabled: true,
+        trusted: true,
+        rule: {
+          sourceHash: null,
+          kind: 'skill',
+          name: 'my-skill',
+          body: 'Keep skill intact',
+          event: 'BeforeStepStart',
+          step: '*',
+          provider: '*',
+          order: 10,
+          timeout: 60,
+          blocking: false,
+          global: false,
+          repoRoot: false,
+        },
+      },
     ]
     const calls: { method: string; url: string; body?: unknown }[] = []
 
@@ -248,6 +292,21 @@ describe('Project settings JSON editor integrations', () => {
               rules,
             }),
           )
+        }
+
+        if (method === 'GET' && url.endsWith('/api/projects/p1/approval-modes')) {
+          return Promise.resolve(
+            Response.json({
+              projectId: 'p1',
+              fullAccessConfirmed: false,
+              fullAccessConfirmedAt: null,
+              providers: [],
+            }),
+          )
+        }
+
+        if (method === 'GET' && url.endsWith('/api/projects/p1/automation')) {
+          return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules: automationRules, runs: [] }))
         }
 
         if (method === 'DELETE' && url.endsWith('/api/projects/p1/permission-rules/r1')) {
@@ -270,6 +329,21 @@ describe('Project settings JSON editor integrations', () => {
           return Promise.resolve(Response.json(created))
         }
 
+        if (method === 'PUT' && url.endsWith('/api/projects/p1/automation')) {
+          automationRules = [
+            ...automationRules,
+            {
+              id: 'm-new',
+              version: 1,
+              hash: 'hash-mcp-new',
+              enabled: false,
+              trusted: false,
+              rule: body,
+            },
+          ]
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
         return Promise.resolve(Response.json({}))
       }),
     )
@@ -277,20 +351,34 @@ describe('Project settings JSON editor integrations', () => {
     render(<ProjectSettings project={sampleProject} section="permissions" />)
 
     expect(await screen.findByText('npm test')).toBeInTheDocument()
-    expect(screen.getByText('Built-in rules are always enforced; JSON edits custom project rules.')).toBeInTheDocument()
+    expect(await screen.findByText('get_status')).toBeInTheDocument()
+    expect(screen.getByText(/Built-in D15 rules are always enforced/)).toBeInTheDocument()
 
-    const editor = screen.getByRole('textbox', { name: 'Permissions JSON' }) as HTMLTextAreaElement
+    const editor = screen.getByRole('textbox', { name: 'Tools & permissions JSON' }) as HTMLTextAreaElement
     expect(editor.value).toContain('npm test')
+    expect(editor.value).toContain('get_status')
     expect(editor.value).not.toContain('WebFetch')
+    expect(editor.value).not.toContain('my-skill')
 
     fireEvent.change(editor, {
       target: {
-        value: JSON.stringify({ rules: [{ decision: 'deny', kind: 'command', pattern: 'curl *' }] }, null, 2),
+        value: JSON.stringify(
+          {
+            rules: [{ decision: 'deny', kind: 'command', pattern: 'curl *' }],
+            mcpTools: [
+              { name: 'get_status', body: 'https://127.0.0.1:8080/mcp' },
+              { name: 'list_releases', body: 'https://127.0.0.1:9090/mcp' },
+            ],
+          },
+          null,
+          2,
+        ),
       },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
 
     expect(await screen.findByText('curl *')).toBeInTheDocument()
+    expect(await screen.findByText('list_releases')).toBeInTheDocument()
     expect(screen.queryByText('npm test')).not.toBeInTheDocument()
     expect(screen.getByText('WebFetch')).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/api/projects/p1/permission-rules/r1'))).toBe(true)
@@ -299,9 +387,15 @@ describe('Project settings JSON editor integrations', () => {
         (c) =>
           c.method === 'POST' &&
           c.url.endsWith('/api/projects/p1/permission-rules') &&
-          (c.body as { pattern?: string; decision?: string })?.pattern === 'curl *',
+          (c.body as { pattern?: string })?.pattern === 'curl *',
       ),
     ).toBe(true)
+    const putCalls = calls.filter((c) => c.method === 'PUT' && c.url.endsWith('/api/projects/p1/automation'))
+    expect(putCalls).toHaveLength(1)
+    expect((putCalls[0]?.body as { kind?: string; name?: string })?.kind).toBe('mcp')
+    expect((putCalls[0]?.body as { kind?: string; name?: string })?.name).toBe('list_releases')
+    expect(calls.some((c) => c.url.includes('/s-other'))).toBe(false)
+    expect(calls.some((c) => (c.body as { action?: string })?.action === 'trust')).toBe(false)
   })
 
   it('applies Memory JSON edits (add, edit, verify, archive) and reloads the UI', async () => {
@@ -383,11 +477,11 @@ describe('Project settings JSON editor integrations', () => {
     ])
   })
 
-  it('applies Automation JSON edits without touching unchanged rules or auto-trusting new rules', async () => {
+  it('applies Skills JSON edits while preserving hooks, MCP tools, and existing trust state', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     let rules = [
       {
-        id: 'a1',
+        id: 's1',
         version: 2,
         hash: 'hash-keep',
         enabled: true,
@@ -395,7 +489,7 @@ describe('Project settings JSON editor integrations', () => {
         rule: {
           sourceHash: null,
           kind: 'skill',
-          name: 'keep_skill',
+          name: 'keep-skill',
           body: 'Keep me trusted',
           event: 'BeforeStepStart',
           step: '*',
@@ -408,15 +502,36 @@ describe('Project settings JSON editor integrations', () => {
         },
       },
       {
-        id: 'a2',
+        id: 's2',
         version: 1,
-        hash: 'hash-delete',
+        hash: 'hash-delete-skill',
         enabled: false,
         trusted: false,
         rule: {
           sourceHash: null,
+          kind: 'skill',
+          name: 'old-skill',
+          body: 'Remove me',
+          event: 'BeforeStepStart',
+          step: '*',
+          provider: '*',
+          order: 10,
+          timeout: 60,
+          blocking: false,
+          global: false,
+          repoRoot: false,
+        },
+      },
+      {
+        id: 'h1',
+        version: 1,
+        hash: 'hash-hook',
+        enabled: true,
+        trusted: true,
+        rule: {
+          sourceHash: null,
           kind: 'hook',
-          name: 'old_hook',
+          name: 'untouched-hook',
           body: 'git status --short',
           event: 'BeforeStepStart',
           step: '*',
@@ -443,8 +558,8 @@ describe('Project settings JSON editor integrations', () => {
           return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules, runs: [] }))
         }
 
-        if (method === 'POST' && url.endsWith('/api/projects/p1/automation/a2')) {
-          rules = rules.filter((r) => r.id !== 'a2')
+        if (method === 'POST' && url.endsWith('/api/projects/p1/automation/s2')) {
+          rules = rules.filter((r) => r.id !== 's2')
           return Promise.resolve(new Response(null, { status: 204 }))
         }
 
@@ -452,9 +567,9 @@ describe('Project settings JSON editor integrations', () => {
           rules = [
             ...rules,
             {
-              id: 'a3',
+              id: 's3',
               version: 1,
-              hash: 'hash-new',
+              hash: 'hash-new-skill',
               enabled: false,
               trusted: false,
               rule: body,
@@ -467,20 +582,21 @@ describe('Project settings JSON editor integrations', () => {
       }),
     )
 
-    render(<ProjectSettings project={sampleProject} section="automation" />)
+    render(<ProjectSettings project={sampleProject} section="skills" />)
 
-    const automationCard = screen.getByRole('region', { name: 'Automation' })
-    expect(await within(automationCard).findByText(/keep_skill/)).toBeInTheDocument()
-    expect(within(automationCard).getByText(/old_hook/)).toBeInTheDocument()
+    const skillsCard = screen.getByRole('region', { name: 'Skills' })
+    expect(await within(skillsCard).findByText('keep-skill')).toBeInTheDocument()
+    expect(within(skillsCard).getByText('old-skill')).toBeInTheDocument()
+    expect(within(skillsCard).queryByText('untouched-hook')).not.toBeInTheDocument()
 
-    const editor = screen.getByRole('textbox', { name: 'Automation JSON' })
+    const editor = screen.getByRole('textbox', { name: 'Skills JSON' })
     fireEvent.change(editor, {
       target: {
         value: JSON.stringify(
           {
-            rules: [
-              { kind: 'skill', name: 'keep_skill', body: 'Keep me trusted', step: '*', provider: '*', global: false },
-              { kind: 'hook', name: 'new_hook', body: 'dotnet build', event: 'BeforeTesting', blocking: true },
+            skills: [
+              { name: 'keep-skill', body: 'Keep me trusted', step: '*', provider: '*', global: false },
+              { name: 'new-skill', body: 'Follow warm paper rules', step: 'implement', provider: 'claudeCode', global: false },
             ],
           },
           null,
@@ -490,14 +606,133 @@ describe('Project settings JSON editor integrations', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
 
-    expect(await within(automationCard).findByText(/new_hook/)).toBeInTheDocument()
-    expect(within(automationCard).queryByText(/old_hook/)).not.toBeInTheDocument()
+    expect(await within(skillsCard).findByText('new-skill')).toBeInTheDocument()
+    expect(within(skillsCard).queryByText('old-skill')).not.toBeInTheDocument()
     expect(confirmSpy).not.toHaveBeenCalled()
 
     const putCalls = calls.filter((c) => c.method === 'PUT')
     expect(putCalls).toHaveLength(1)
-    expect((putCalls[0]?.body as { name?: string })?.name).toBe('new_hook')
-    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/a2') && (c.body as { action?: string })?.action === 'delete')).toBe(true)
+    expect((putCalls[0]?.body as { kind?: string; name?: string })?.kind).toBe('skill')
+    expect((putCalls[0]?.body as { kind?: string; name?: string })?.name).toBe('new-skill')
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/s2') && (c.body as { action?: string })?.action === 'delete')).toBe(true)
+    expect(calls.some((c) => c.url.endsWith('/h1'))).toBe(false)
+    expect(calls.some((c) => (c.body as { action?: string })?.action === 'trust')).toBe(false)
+  })
+
+  it('applies Hooks JSON edits while preserving skills, MCP tools, and existing trust state', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    let rules = [
+      {
+        id: 's1',
+        version: 2,
+        hash: 'hash-skill',
+        enabled: true,
+        trusted: true,
+        rule: {
+          sourceHash: null,
+          kind: 'skill',
+          name: 'untouched-skill',
+          body: 'Keep skill intact',
+          event: 'BeforeStepStart',
+          step: '*',
+          provider: '*',
+          order: 10,
+          timeout: 60,
+          blocking: false,
+          global: false,
+          repoRoot: false,
+        },
+      },
+      {
+        id: 'h1',
+        version: 1,
+        hash: 'hash-delete-hook',
+        enabled: false,
+        trusted: false,
+        rule: {
+          sourceHash: null,
+          kind: 'hook',
+          name: 'old-hook',
+          body: 'git status --short',
+          event: 'BeforeStepStart',
+          step: '*',
+          provider: '*',
+          order: 10,
+          timeout: 60,
+          blocking: false,
+          global: false,
+          repoRoot: false,
+        },
+      },
+    ]
+    const calls: { method: string; url: string; body?: unknown }[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined
+        calls.push({ method, url, body })
+
+        if (method === 'GET' && url.endsWith('/api/projects/p1/automation')) {
+          return Promise.resolve(Response.json({ events: ['BeforeStepStart', 'BeforeTesting'], suggestions: [], rules, runs: [] }))
+        }
+
+        if (method === 'POST' && url.endsWith('/api/projects/p1/automation/h1')) {
+          rules = rules.filter((r) => r.id !== 'h1')
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        if (method === 'PUT' && url.endsWith('/api/projects/p1/automation')) {
+          rules = [
+            ...rules,
+            {
+              id: 'h2',
+              version: 1,
+              hash: 'hash-new-hook',
+              enabled: false,
+              trusted: false,
+              rule: body,
+            },
+          ]
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(<ProjectSettings project={sampleProject} section="hooks" />)
+
+    const hooksCard = screen.getByRole('region', { name: 'Hooks' })
+    expect(await within(hooksCard).findByText('old-hook')).toBeInTheDocument()
+    expect(within(hooksCard).queryByText('untouched-skill')).not.toBeInTheDocument()
+
+    const editor = screen.getByRole('textbox', { name: 'Hooks JSON' })
+    fireEvent.change(editor, {
+      target: {
+        value: JSON.stringify(
+          {
+            hooks: [{ name: 'new-hook', body: 'dotnet build', event: 'BeforeTesting', blocking: true }],
+          },
+          null,
+          2,
+        ),
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+
+    expect(await within(hooksCard).findByText('new-hook')).toBeInTheDocument()
+    expect(within(hooksCard).queryByText('old-hook')).not.toBeInTheDocument()
+    expect(confirmSpy).not.toHaveBeenCalled()
+
+    const putCalls = calls.filter((c) => c.method === 'PUT')
+    expect(putCalls).toHaveLength(1)
+    expect((putCalls[0]?.body as { kind?: string; name?: string })?.kind).toBe('hook')
+    expect((putCalls[0]?.body as { kind?: string; name?: string })?.name).toBe('new-hook')
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/h1') && (c.body as { action?: string })?.action === 'delete')).toBe(true)
+    expect(calls.some((c) => c.url.endsWith('/s1'))).toBe(false)
     expect(calls.some((c) => (c.body as { action?: string })?.action === 'trust')).toBe(false)
   })
 })

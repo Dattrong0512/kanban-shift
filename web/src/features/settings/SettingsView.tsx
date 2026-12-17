@@ -1,15 +1,4 @@
-import {
-  Activity,
-  Blocks,
-  BookOpen,
-  Bot,
-  CheckCircle2,
-  FolderCog,
-  Plug,
-  ShieldCheck,
-  SlidersHorizontal,
-  type LucideIcon,
-} from 'lucide-react'
+import { Activity, Bot, Cpu, Plug, SlidersHorizontal } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '../../components'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../../lib/realtime'
 import type { Theme } from '../../lib/theme'
@@ -18,28 +7,9 @@ import { ProvidersSettings } from '../providers/ProvidersSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { GeneralSettings } from './GeneralSettings'
 import { JiraSettings } from './JiraSettings'
-import { ProjectSettings, type ProjectSubSection } from './ProjectSettings'
+import { ProjectSettings, isAgentSection, type ProjectSubSection } from './ProjectSettings'
 
-export type SettingsSection =
-  | 'general'
-  | 'providers'
-  | 'jira'
-  | 'verification'
-  | 'permissions'
-  | 'memory'
-  | 'automation'
-  | 'diagnostics'
-
-const PROJECT_SECTIONS: readonly { id: ProjectSubSection; label: string; icon: LucideIcon }[] = [
-  { id: 'verification', label: 'Verification', icon: CheckCircle2 },
-  { id: 'permissions', label: 'Permissions', icon: ShieldCheck },
-  { id: 'memory', label: 'Memory', icon: BookOpen },
-  { id: 'automation', label: 'Automation', icon: Blocks },
-]
-
-function isProjectSection(section: SettingsSection): section is ProjectSubSection {
-  return section === 'verification' || section === 'permissions' || section === 'memory' || section === 'automation'
-}
+export type SettingsSection = 'general' | 'providers' | 'jira' | ProjectSubSection | 'diagnostics'
 
 interface Props {
   realtime?: Realtime | null
@@ -59,8 +29,8 @@ interface Props {
 
 /**
  * Unified 2-column Settings view (UI guidelines):
- * Left menu: General · Providers · Jira · Project (Verification, Permissions, Memory, Automation) · Diagnostics.
- * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings; expands for Project sections with the live JSON editor.
+ * Left menu: General · Providers · Jira · AI agent · Diagnostics.
+ * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings; expands for AI agent tabs with the live JSON editor.
  */
 export function SettingsView({
   realtime = null,
@@ -77,25 +47,20 @@ export function SettingsView({
   onSectionChange,
   focusProjectsToken = 0,
 }: Props) {
-  const projectActive = isProjectSection(section)
-  const projectSplitActive = projectActive && currentProject !== null
+  const agentActive = isAgentSection(section)
+  const splitLayoutActive = agentActive && currentProject !== null
 
   const navItemClass = (active: boolean) =>
     `flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-[14px] transition-colors duration-150 ease-out ${
       active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
     }`
 
-  const subItemClass = (active: boolean) =>
-    `flex h-8 w-full cursor-pointer items-center gap-2 rounded-pill pl-8 pr-3 text-left text-[13px] transition-colors duration-150 ease-out ${
-      active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-    }`
-
   return (
     <div className="@container flex h-full flex-col overflow-auto">
-      <div className={`mx-auto flex w-full flex-1 flex-col gap-6 p-6 ${projectSplitActive ? 'max-w-[1320px]' : 'max-w-[1000px]'}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col gap-6 p-6 ${splitLayoutActive ? 'max-w-[1320px]' : 'max-w-[1000px]'}`}>
         <header className="flex flex-col gap-1">
           <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>
-          <p className="text-[14px] text-muted-foreground">Configure workspace appearance, projects, AI providers, Jira, and runtime diagnostics.</p>
+          <p className="text-[14px] text-muted-foreground">Configure workspace appearance, projects, AI providers, Jira, AI agent settings, and runtime diagnostics.</p>
         </header>
 
         <div className="flex flex-col gap-6 @[720px]:flex-row @[720px]:items-start">
@@ -140,36 +105,17 @@ export function SettingsView({
               <li>
                 <button
                   type="button"
-                  aria-current={projectActive ? 'true' : undefined}
+                  aria-current={agentActive ? 'location' : undefined}
                   onClick={() => {
-                    if (!projectActive) {
-                      onSectionChange('verification')
+                    if (!agentActive) {
+                      onSectionChange('agent')
                     }
                   }}
-                  className={navItemClass(projectActive)}
+                  className={navItemClass(agentActive)}
                 >
-                  <FolderCog aria-hidden="true" className={`size-4 shrink-0 ${projectActive ? 'text-primary' : ''}`} />
-                  <span>Project</span>
+                  <Cpu aria-hidden="true" className={`size-4 shrink-0 ${agentActive ? 'text-primary' : ''}`} />
+                  <span>AI agent</span>
                 </button>
-                <ul aria-label="Project settings" className="mt-1 flex flex-col gap-0.5">
-                  {PROJECT_SECTIONS.map(({ id, label, icon: Icon }) => {
-                    const active = section === id
-
-                    return (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          aria-current={active ? 'location' : undefined}
-                          onClick={() => onSectionChange(id)}
-                          className={subItemClass(active)}
-                        >
-                          <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${active ? 'text-primary' : ''}`} />
-                          <span>{label}</span>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
               </li>
 
               <li>
@@ -186,7 +132,7 @@ export function SettingsView({
             </ul>
           </nav>
 
-          <div className={`min-w-0 flex-1 ${projectSplitActive ? '' : 'max-w-[720px]'}`}>
+          <div className={`min-w-0 flex-1 ${splitLayoutActive ? '' : 'max-w-[720px]'}`}>
             {section === 'general' && (
               <GeneralSettings
                 theme={theme}
@@ -209,14 +155,22 @@ export function SettingsView({
                   </div>
                 </CardHeader>
                 <div className="p-4">
-                  <ProvidersSettings realtime={realtime} embedded projectId={currentProject?.id ?? null} projectName={currentProject?.name ?? null} />
+                  <ProvidersSettings realtime={realtime} embedded />
                 </div>
               </Card>
             )}
 
             {section === 'jira' && <JiraSettings project={currentProject} realtime={realtime} />}
 
-            {isProjectSection(section) && <ProjectSettings project={currentProject} section={section} onAddProject={onAddProject} />}
+            {isAgentSection(section) && (
+              <ProjectSettings
+                project={currentProject}
+                section={section}
+                realtime={realtime}
+                onSectionChange={onSectionChange}
+                onAddProject={onAddProject}
+              />
+            )}
 
             {section === 'diagnostics' && <DiagnosticsSettings connection={connection} system={system} />}
           </div>
