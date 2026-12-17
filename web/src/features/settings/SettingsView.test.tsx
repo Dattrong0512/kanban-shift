@@ -242,14 +242,17 @@ describe('SettingsView', () => {
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
     fireEvent.click(within(nav).getByRole('button', { name: 'Verification' }))
     expect(screen.getByRole('heading', { name: 'Verification' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('textbox', { name: 'Verification JSON' })).toBeInTheDocument()
     expect(await screen.findByText('Unit tests')).toBeInTheDocument()
 
     fireEvent.click(within(nav).getByRole('button', { name: 'Permissions' }))
     expect(screen.getByRole('heading', { name: 'Permissions' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('textbox', { name: 'Permissions JSON' })).toBeInTheDocument()
     expect(await screen.findByText('git push')).toBeInTheDocument()
 
     fireEvent.click(within(nav).getByRole('button', { name: 'Automation' }))
     expect(screen.getByRole('heading', { name: 'Automation' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
+    expect(screen.getByRole('textbox', { name: 'Automation JSON' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Save for review' })).toBeInTheDocument()
   })
 
