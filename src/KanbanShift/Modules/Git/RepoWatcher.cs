@@ -9,7 +9,7 @@ namespace KanbanShift.Modules.Git;
 
 /// <summary>
 /// Watches each project's working tree and pushes a realtime-only <c>GitChanged</c> event (debounced 500 ms) so the UI
-/// refreshes status and diff (plan §13). It never computes fingerprints or invalidates results by itself (D6).
+/// refreshes status and diff. It never computes fingerprints or invalidates results by itself (D6).
 /// </summary>
 internal sealed class RepoWatcher(IProjectsFacade projects, RealtimeBatcher realtime, ILogger<RepoWatcher> logger)
     : BackgroundService, IEventHandler

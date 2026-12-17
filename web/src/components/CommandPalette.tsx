@@ -18,7 +18,7 @@ interface Props {
 
 const MAX = 50
 
-/** §17.3/§17.4: Ctrl+K palette. Unmounts when closed so query and selection reset cleanly on every reopen. */
+/** UI guidelines: Ctrl+K palette. Unmounts when closed so query and selection reset cleanly on every reopen. */
 export function CommandPalette({ open, commands, onClose }: Props) {
   if (!open) {
     return null

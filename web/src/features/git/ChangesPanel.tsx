@@ -66,7 +66,7 @@ function toFailure(e: unknown, fallback: string, retry?: () => void): Failure {
   return { message: fallback, retry }
 }
 
-/** Changes tab (plan §13, D26): working-tree files with commit selection, diff in two modes, commit and push. */
+/** Changes tab (D26): working-tree files with commit selection, diff in two modes, commit and push. */
 export function TicketChanges({ projectId, ticketId, branch, running }: { projectId: string; ticketId: string; branch: string; running: boolean }) {
   const git = useGitStatus(projectId, null, ticketId)
 

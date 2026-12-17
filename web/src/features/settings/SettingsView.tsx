@@ -58,7 +58,7 @@ interface Props {
 }
 
 /**
- * Unified 2-column Settings view (plan §17.2, UI redesign §3):
+ * Unified 2-column Settings view (UI guidelines):
  * Left menu: General · Providers · Jira · Project (Verification, Permissions, Memory, Automation) · Diagnostics.
  * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings.
  */

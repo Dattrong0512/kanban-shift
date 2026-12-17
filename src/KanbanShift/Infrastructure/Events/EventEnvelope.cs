@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace KanbanShift.Infrastructure.Events;
 
-/// <summary>Event envelope shared by the in-process bus and SignalR (plan §12.1).</summary>
+/// <summary>Event envelope shared by the in-process bus and SignalR.</summary>
 public sealed record EventEnvelope(
     string Id,
     string Type,

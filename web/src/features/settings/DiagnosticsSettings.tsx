@@ -15,7 +15,7 @@ interface Props {
   system: SystemStatus | null
 }
 
-/** Settings -> Diagnostics: runtime telemetry moved out of the removed bottom status bar (D3, plan §17.2). */
+/** Settings -> Diagnostics: runtime telemetry moved out of the removed bottom status bar (D3, UI guidelines). */
 export function DiagnosticsSettings({ connection, system }: Props) {
   const connected = connection === 'connected'
 

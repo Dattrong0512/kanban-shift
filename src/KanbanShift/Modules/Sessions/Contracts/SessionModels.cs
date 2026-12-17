@@ -3,7 +3,7 @@ using KanbanShift.Modules.Providers.Contracts;
 
 namespace KanbanShift.Modules.Sessions.Contracts;
 
-/// <summary>Plan §9 lifecycle. Idle = the process is alive and waits for the next message.</summary>
+/// <summary>Session lifecycle. Idle = the process is alive and waits for the next message.</summary>
 public enum SessionStatus
 {
     Queued,
@@ -17,7 +17,7 @@ public enum SessionStatus
     Interrupted,
 }
 
-/// <summary>How a message sent while a turn runs is delivered (plan §8: no faked capability).</summary>
+/// <summary>How a message sent while a turn runs is delivered (no faked capability).</summary>
 public enum MessageDelivery
 {
     /// <summary>Wait until the current turn ends.</summary>

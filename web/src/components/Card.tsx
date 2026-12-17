@@ -17,7 +17,7 @@ const PADDING_CLASS: Record<CardPadding, string> = {
 }
 
 /**
- * Shared Warm Paper surface card (plan §17.2/§17.3): 12px radius, 1px border, subtle warm shadow.
+ * Shared Warm Paper surface card (UI guidelines): 12px radius, 1px border, subtle warm shadow.
  * Primary indigo highlight applies only when `selected` is true (D3-b).
  */
 export function Card({ as = 'div', padding = 'md', selected = false, dragging = false, className, children, ...rest }: CardProps) {

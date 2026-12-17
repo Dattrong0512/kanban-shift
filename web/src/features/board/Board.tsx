@@ -23,7 +23,7 @@ interface Props {
   workflows?: Map<string, WorkflowCard>
   selectedId?: string | null
   onSelect?: (ticketId: string) => void
-  /** Enter on a focused card (§17.4): open the ticket's chat. */
+  /** Enter on a focused card (UI guidelines): open the ticket's chat. */
   onOpenChat?: (ticketId: string) => void
   /** Drag-and-drop or "Move to…": the server decides; Backlog cards open the start form instead. */
   onMove?: (ticketId: string, target: Column) => void
@@ -66,14 +66,14 @@ function ProviderGlyph({ meta }: { meta: ProviderMeta }) {
   )
 }
 
-/** Kanban board (§17.3/§17.4): drag cards between columns, or use "Move to…" / J, K, Enter from the keyboard. */
+/** Kanban board (UI guidelines): drag cards between columns, or use "Move to…" / J, K, Enter from the keyboard. */
 export const Board = memo(function Board({ tickets = [], workflows, selectedId = null, onSelect, onOpenChat, onMove }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const boardRef = useRef<HTMLDivElement>(null)
   const columnOf = (t: TicketCard): Column => (workflows?.get(t.id)?.column ?? t.column) as Column
   const ordered = COLUMNS.flatMap((c) => tickets.filter((t) => columnOf(t) === c.id))
 
-  // §17.4: J / K move focus between cards in reading order (column by column).
+  // UI guidelines: J / K move focus between cards in reading order (column by column).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'j' && e.key !== 'k')) {

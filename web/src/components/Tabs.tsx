@@ -22,7 +22,7 @@ export interface TabsProps<T extends string = string> {
 }
 
 /**
- * Shared Warm Paper horizontal tabs primitive (plan §17.3).
+ * Shared Warm Paper horizontal tabs primitive (UI guidelines).
  * Supports up to 3 tabs with a 2px `--primary` active underline and roving keyboard navigation.
  */
 export function Tabs<T extends string>({ label, items, value, onChange, idPrefix, className }: TabsProps<T>) {
