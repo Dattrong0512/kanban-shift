@@ -76,7 +76,7 @@ internal sealed class AgentConfigPreviewService(
     {
         var providerWire = ProviderWireNames.ToWireName(provider);
 
-        var resolvedSkills = await automation.ResolveSkillsAsync(projectId, step.Name, providerWire, ct).ConfigureAwait(false);
+        var resolvedSkills = await automation.ResolveSkillsAsync(projectId, step.Name, providerWire, readOnly: true, ct).ConfigureAwait(false);
         var catalogEntries = resolvedSkills.Select(s => s.Entry).ToList();
         var layout = SkillCatalogFormatter.Build(catalogEntries);
         var previewSkillEntries = new List<AgentConfigPreviewSkillEntry>(layout.IncludedCount);
