@@ -68,6 +68,23 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
     /// <summary>All issues known to the fake, by key; search returns them in pages of maxResults.</summary>
     public Dictionary<string, object> Issues { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Visible Jira projects returned by executeRead(getVisibleJiraProjects).</summary>
+    public List<object> Projects { get; } =
+    [
+        new
+        {
+            key = "ABC",
+            name = "Alpha Board",
+        },
+    ];
+
+    /// <summary>When false, executeRead(getVisibleJiraProjects) responds with an unsupported-operation error.</summary>
+    public bool SupportListProjects { get; set; } = true;
+
+    public int UnsupportedProjectsStatus { get; set; } = StatusCodes.Status404NotFound;
+
+    public string UnsupportedProjectsMessage { get; set; } = "Unknown operation 'getVisibleJiraProjects'.";
+
     public int RateLimitRemaining { get; set; } = 99;
 
     /// <summary>Comments returned by listJiraIssueComments, by issue key.</summary>
@@ -395,12 +412,35 @@ public sealed class FakeAtlassianMcp : IAsyncDisposable
                 total = (Comments.GetValueOrDefault(Str(args, "issueIdOrKey") ?? "") ?? []).Count,
                 isLast = true,
             }),
-            "executeRead" => Ok(new
-            {
-                values = Array.Empty<object>(),
-            }),
+            "executeRead" => HandleExecuteRead(args),
             _ => Error(403, "Forbidden in fake."),
         };
+    }
+
+    private CallToolResult HandleExecuteRead(JsonElement args)
+    {
+        if (Str(args, "name") == "getVisibleJiraProjects")
+        {
+            if (Str(args, "cloudId") != "cloud-1" && Str(args, "cloudId") != "cloud-2")
+            {
+                return Error(400, "cloudId is required.");
+            }
+
+            if (!SupportListProjects)
+            {
+                return Error(UnsupportedProjectsStatus, UnsupportedProjectsMessage);
+            }
+
+            return Ok(new
+            {
+                values = Projects,
+            });
+        }
+
+        return Ok(new
+        {
+            values = Array.Empty<object>(),
+        });
     }
 
     private CallToolResult Search(JsonElement args)

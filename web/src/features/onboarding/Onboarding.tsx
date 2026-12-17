@@ -1,10 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
+  ArrowLeft,
+  Check,
   CheckCircle2,
   CircleAlert,
+  CircleMinus,
+  Copy,
   FolderGit2,
   FolderOpen,
+  Link2,
   Loader2,
   Plus,
   Rocket,
@@ -12,11 +17,25 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
-import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS } from '../../components'
+import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS, type ChipTone } from '../../components'
 import { apiErrorMessage } from '../../lib/api'
+import { getJiraConnection, type JiraConnection } from '../../lib/jira'
 import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../../lib/projects'
-import { isProviderReady, listProviders, type ProviderStatus } from '../../lib/providers'
+import {
+  isProviderReady,
+  listAdditionalProviders,
+  listProviders,
+  type AdditionalCliReadiness,
+  type ProviderStatus,
+} from '../../lib/providers'
+import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import type { CheckState, EnvironmentCheck, OnboardingState, Project } from '../../lib/types'
+import { JiraConnectPanel } from '../jira/JiraConnectPanel'
+import { ProvidersSettings } from '../providers/ProvidersSettings'
+
+const AGENT_CLI_IDS = new Set(['claude', 'codex', 'gemini'])
+const PROVIDER_EVENTS = ['ProviderChanged'] as const
+const JIRA_EVENTS = ['JiraConnectionChanged'] as const
 
 const STATE: Record<CheckState, { icon: LucideIcon; tone: string }> = {
   ok: { icon: CheckCircle2, tone: 'text-success' },
@@ -25,73 +44,143 @@ const STATE: Record<CheckState, { icon: LucideIcon; tone: string }> = {
   error: { icon: XCircle, tone: 'text-danger' },
 }
 
-interface Props {
+export interface OnboardingProps {
   projects: Project[]
   onProjectAdded: (p: Project) => void
   onLaunch: () => void
-  onOpenProviders?: () => void
+  realtime?: Realtime | null
+  fromWorkspace?: boolean
+  onCancel?: () => void
   /** Injected in tests. */
   load?: () => Promise<OnboardingState>
   loadProviders?: () => Promise<ProviderStatus[]>
+  loadAdditionalProviders?: () => Promise<AdditionalCliReadiness[]>
+  loadJira?: () => Promise<JiraConnection>
+}
+
+interface ChipSummary {
+  icon: LucideIcon
+  tone: ChipTone
+  text: string
+  spin?: boolean
+}
+
+function getReadyProviderNames(
+  providers: ProviderStatus[] | null,
+  additionalProviders: AdditionalCliReadiness[] | null,
+): string[] {
+  const names: string[] = []
+
+  if (providers) {
+    for (const provider of providers) {
+      if (isProviderReady(provider) && !names.includes(provider.displayName)) {
+        names.push(provider.displayName)
+      }
+    }
+  }
+
+  if (additionalProviders) {
+    for (const additional of additionalProviders) {
+      if (additional.readyForAsk === true && !names.includes(additional.name)) {
+        names.push(additional.name)
+      }
+    }
+  }
+
+  return names
 }
 
 function summarizeProviders(
   providers: ProviderStatus[] | null,
-  checks: EnvironmentCheck[] | undefined,
-): { icon: LucideIcon; tone: 'neutral' | 'success' | 'warning'; text: string; spin?: boolean } {
-  if (providers !== null) {
-    const ready = providers.filter(isProviderReady)
+  additionalProviders: AdditionalCliReadiness[] | null,
+  allLoaded: boolean,
+): ChipSummary {
+  const readyNames = getReadyProviderNames(providers, additionalProviders)
 
-    if (ready.length > 0) {
-      return {
-        icon: CheckCircle2,
-        tone: 'success',
-        text: `Ready: ${ready.map((p) => p.displayName).join(', ')}`,
-      }
-    }
-
-    const installed = providers.filter((p) => p.installed)
-
-    if (installed.length > 0) {
-      return {
-        icon: AlertTriangle,
-        tone: 'warning',
-        text: `${installed.map((p) => p.displayName).join(', ')} detected · sign in or configure in Settings → Providers`,
-      }
-    }
-
-    if (providers.some((p) => p.detectedAt !== null)) {
-      return {
-        icon: CircleAlert,
-        tone: 'warning',
-        text: 'No provider CLI detected · configure in Settings → Providers',
-      }
+  if (readyNames.length > 0) {
+    return {
+      icon: CheckCircle2,
+      tone: 'success',
+      text: `Ready: ${readyNames.join(', ')}`,
     }
   }
 
-  if (checks) {
-    const detected = checks.filter((c) => (c.id === 'claude' || c.id === 'codex') && c.state === 'ok')
-
-    if (detected.length > 0) {
-      return {
-        icon: CheckCircle2,
-        tone: 'success',
-        text: `${detected.map((c) => c.label).join(', ')} detected · manage in Settings → Providers`,
-      }
-    }
-
+  if (!allLoaded) {
     return {
-      icon: CircleAlert,
-      tone: 'warning',
-      text: 'Configure CLI sign-in and profiles in Settings → Providers',
+      icon: Loader2,
+      tone: 'neutral',
+      text: 'Checking…',
+      spin: true,
     }
   }
 
   return {
-    icon: Loader2,
+    icon: AlertTriangle,
+    tone: 'warning',
+    text: 'Not set up',
+  }
+}
+
+function getJiraSiteName(connection: JiraConnection): string {
+  const matched = connection.cloudId ? connection.sites.find((s) => s.cloudId === connection.cloudId) : undefined
+
+  if (matched?.name?.trim()) {
+    return matched.name.trim()
+  }
+
+  if (connection.siteUrl?.trim()) {
+    try {
+      const hostname = new URL(connection.siteUrl).hostname
+
+      if (hostname) {
+        return hostname
+      }
+    } catch {
+      try {
+        const hostname = new URL(`https://${connection.siteUrl.trim()}`).hostname
+
+        if (hostname) {
+          return hostname
+        }
+      } catch {
+        return connection.siteUrl.trim()
+      }
+    }
+  }
+
+  return 'Atlassian'
+}
+
+function summarizeJira(connection: JiraConnection | null, loaded: boolean): ChipSummary {
+  if (!loaded) {
+    return {
+      icon: Loader2,
+      tone: 'neutral',
+      text: 'Checking…',
+      spin: true,
+    }
+  }
+
+  if (connection?.status === 'connected') {
+    return {
+      icon: CheckCircle2,
+      tone: 'success',
+      text: `Connected to ${getJiraSiteName(connection)}`,
+    }
+  }
+
+  if (connection?.status === 'reconnectRequired' || connection?.status === 'error') {
+    return {
+      icon: AlertTriangle,
+      tone: 'warning',
+      text: 'Not connected',
+    }
+  }
+
+  return {
+    icon: CircleAlert,
     tone: 'neutral',
-    text: 'Checking providers…',
-    spin: true,
+    text: 'Not connected',
   }
 }
 
@@ -100,8 +189,11 @@ function summarizeEnvironment(state: OnboardingState | null): string {
     return 'Checking environment…'
   }
 
-  const total = state.checks.length
-  const okCount = state.checks.filter((c) => c.state === 'ok').length
+  const agentChecks = state.checks.filter((c) => AGENT_CLI_IDS.has(c.id))
+  const nonAgentChecks = state.checks.filter((c) => !AGENT_CLI_IDS.has(c.id))
+  const anyAgentCliInstalled = agentChecks.some((c) => c.state === 'ok')
+  const total = nonAgentChecks.length + (agentChecks.length > 0 ? 1 : 0)
+  const okCount = nonAgentChecks.filter((c) => c.state === 'ok').length + (anyAgentCliInstalled ? 1 : 0)
 
   if (okCount === total) {
     return `${okCount}/${total} checks passed`
@@ -111,14 +203,61 @@ function summarizeEnvironment(state: OnboardingState | null): string {
   return `${okCount}/${total} passed · ${issues} ${issues === 1 ? 'note' : 'notes'}`
 }
 
-/** Warm Paper onboarding screen: 24px serif heading, one concise sentence, one primary pill action, doctor checks behind Disclosure. */
-export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders, load = getOnboarding, loadProviders = listProviders }: Props) {
+/**
+ * Warm Paper two-step onboarding wizard (D3, D5, D13):
+ * Step 1 adds a local Git repository and surfaces environment checks behind a Disclosure.
+ * Step 2 optionally configures Agent CLIs and Jira inline via accordions before launching the workspace.
+ */
+export function Onboarding({
+  projects,
+  onProjectAdded,
+  onLaunch,
+  realtime = null,
+  fromWorkspace = false,
+  onCancel,
+  load = getOnboarding,
+  loadProviders = listProviders,
+  loadAdditionalProviders = listAdditionalProviders,
+  loadJira = getJiraConnection,
+}: OnboardingProps) {
+  const [step, setStep] = useState<'project' | 'tools'>('project')
+  const [addedProject, setAddedProject] = useState<Project | null>(null)
+  const [openPanel, setOpenPanel] = useState<'providers' | 'jira' | null>(null)
   const [state, setState] = useState<OnboardingState | null>(null)
-  const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
+  const [providersLoaded, setProvidersLoaded] = useState(false)
+  const [additionalProviders, setAdditionalProviders] = useState<AdditionalCliReadiness[] | null>(null)
+  const [additionalLoaded, setAdditionalLoaded] = useState(false)
+  const [jira, setJira] = useState<JiraConnection | null>(null)
+  const [jiraLoaded, setJiraLoaded] = useState(false)
   const [path, setPath] = useState('')
   const [busy, setBusy] = useState<'add' | 'browse' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [copiedCheckId, setCopiedCheckId] = useState<string | null>(null)
+  const [copyAnnouncement, setCopyAnnouncement] = useState('')
+
+  const mountedRef = useRef(true)
+  const step2HeadingRef = useRef<HTMLHeadingElement>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const providersRef = useRef<ProviderStatus[] | null>(null)
+  const additionalRef = useRef<AdditionalCliReadiness[] | null>(null)
+  const jiraRef = useRef<JiraConnection | null>(null)
+  const providersLoadRef = useRef<Promise<ProviderStatus[]> | null>(null)
+  const additionalLoadRef = useRef<Promise<AdditionalCliReadiness[]> | null>(null)
+  const jiraLoadRef = useRef<Promise<JiraConnection | null> | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -146,39 +285,156 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
     }
   }, [load])
 
-  useEffect(() => {
-    let cancelled = false
-
-    loadProviders()
+  const reloadProviders = useCallback(() => {
+    const providersPromise = loadProviders()
       .then((list) => {
-        if (!cancelled && Array.isArray(list)) {
-          setProviders(list)
-        }
-      })
-      .catch(() => undefined)
+        const normalized = Array.isArray(list) ? list : []
 
-    return () => {
-      cancelled = true
+        if (mountedRef.current) {
+          providersRef.current = normalized
+          setProviders(normalized)
+          setProvidersLoaded(true)
+        }
+
+        return normalized
+      })
+      .catch(() => {
+        if (mountedRef.current) {
+          setProvidersLoaded(true)
+        }
+
+        return providersRef.current ?? []
+      })
+
+    const additionalPromise = loadAdditionalProviders()
+      .then((list) => {
+        const normalized = Array.isArray(list) ? list : []
+
+        if (mountedRef.current) {
+          additionalRef.current = normalized
+          setAdditionalProviders(normalized)
+          setAdditionalLoaded(true)
+        }
+
+        return normalized
+      })
+      .catch(() => {
+        if (mountedRef.current) {
+          setAdditionalLoaded(true)
+        }
+
+        return additionalRef.current ?? []
+      })
+
+    providersLoadRef.current = providersPromise
+    additionalLoadRef.current = additionalPromise
+  }, [loadProviders, loadAdditionalProviders])
+
+  const reloadJira = useCallback(() => {
+    const jiraPromise = loadJira()
+      .then((connection) => {
+        if (mountedRef.current) {
+          jiraRef.current = connection
+          setJira(connection)
+          setJiraLoaded(true)
+        }
+
+        return connection
+      })
+      .catch(() => {
+        if (mountedRef.current) {
+          setJiraLoaded(true)
+        }
+
+        return jiraRef.current
+      })
+
+    jiraLoadRef.current = jiraPromise
+  }, [loadJira])
+
+  useEffect(() => {
+    reloadProviders()
+  }, [reloadProviders])
+
+  useEffect(() => {
+    reloadJira()
+  }, [reloadJira])
+
+  useRealtimeEvents(realtime, PROVIDER_EVENTS, null, reloadProviders)
+  useRealtimeEvents(realtime, JIRA_EVENTS, null, reloadJira)
+
+  useEffect(() => {
+    if (step === 'tools') {
+      step2HeadingRef.current?.focus()
     }
-  }, [loadProviders])
+  }, [step])
+
+  const handleProvidersChange = useCallback((next: ProviderStatus[]) => {
+    providersRef.current = next
+    setProviders(next)
+    setProvidersLoaded(true)
+  }, [])
+
+  const handleJiraChange = useCallback((next: JiraConnection | null) => {
+    jiraRef.current = next
+    setJira(next)
+    setJiraLoaded(true)
+  }, [])
+
+  const resolveToolsReady = async (): Promise<boolean> => {
+    const [latestProviders, latestAdditional, latestJira] = await Promise.all([
+      providersRef.current !== null ? Promise.resolve(providersRef.current) : (providersLoadRef.current ?? Promise.resolve([])),
+      additionalRef.current !== null ? Promise.resolve(additionalRef.current) : (additionalLoadRef.current ?? Promise.resolve([])),
+      jiraRef.current !== null ? Promise.resolve(jiraRef.current) : (jiraLoadRef.current ?? Promise.resolve(null)),
+    ])
+
+    const readyNames = getReadyProviderNames(latestProviders, latestAdditional)
+    return readyNames.length > 0 && latestJira?.status === 'connected'
+  }
 
   const submit = async (value: string) => {
-    if (!value.trim()) {
+    const trimmed = value.trim()
+
+    if (!trimmed) {
       return
     }
 
     setBusy('add')
     setError(null)
+    setPath(trimmed)
 
     try {
-      const p = await addProject(value.trim())
-      onProjectAdded(p)
+      const project = await addProject(trimmed)
+
+      if (!mountedRef.current) {
+        return
+      }
+
+      onProjectAdded(project)
+      setAddedProject(project)
       setPath('')
       setState((s) => (s ? { ...s, pendingProject: null, projectCount: s.projectCount + 1 } : s))
+
+      if (fromWorkspace && (await resolveToolsReady())) {
+        if (mountedRef.current) {
+          onLaunch()
+        }
+
+        return
+      }
+
+      if (mountedRef.current) {
+        setOpenPanel(null)
+        setStep('tools')
+      }
     } catch (e) {
-      setError(apiErrorMessage(e, 'Could not add the project.'))
+      if (mountedRef.current) {
+        setError(apiErrorMessage(e, 'Could not add the project.'))
+      }
     } finally {
-      setBusy(null)
+      if (mountedRef.current) {
+        setBusy(null)
+      }
     }
   }
 
@@ -186,23 +442,207 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
     setBusy('browse')
     setError(null)
 
-    try {
-      const { path: picked } = await pickFolder()
+    let picked: string | null
 
-      if (picked) {
-        setPath(picked)
-      }
+    try {
+      const result = await pickFolder()
+      picked = result.path
     } catch {
-      setError('Could not open the folder picker. Paste the path instead.')
-    } finally {
+      if (mountedRef.current) {
+        setError('Could not open the folder picker. Paste the path instead.')
+        setBusy(null)
+      }
+
+      return
+    }
+
+    if (!mountedRef.current) {
+      return
+    }
+
+    if (!picked) {
       setBusy(null)
+      return
+    }
+
+    setPath(picked)
+    await submit(picked)
+  }
+
+  const handleCopyFix = async (check: EnvironmentCheck) => {
+    if (!check.fix) {
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(check.fix)
+
+      if (!mountedRef.current) {
+        return
+      }
+
+      setCopiedCheckId(check.id)
+      setCopyAnnouncement(`Copied ${check.label} command`)
+
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+      }
+
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) {
+          setCopiedCheckId(null)
+          setCopyAnnouncement('')
+        }
+
+        copyTimerRef.current = null
+      }, 2000)
+    } catch {
+      if (mountedRef.current) {
+        setCopyAnnouncement('Could not copy command to clipboard')
+      }
     }
   }
 
   const pending = state?.pendingProject
   const showSuggestion = Boolean(pending && pending.repoRoot && !pending.alreadyAdded)
-  const providerSummary = summarizeProviders(providers, state?.checks)
   const envSummary = summarizeEnvironment(state)
+  const agentChecks = state?.checks.filter((c) => AGENT_CLI_IDS.has(c.id)) ?? []
+  const anyAgentCliInstalled = agentChecks.some((c) => c.state === 'ok')
+  const noAgentCliInstalled = agentChecks.length > 0 && !anyAgentCliInstalled
+  const activeProject = addedProject ?? projects[0] ?? null
+  const providerChip = summarizeProviders(providers, additionalProviders, providersLoaded && additionalLoaded)
+  const jiraChip = summarizeJira(jira, jiraLoaded)
+
+  if (step === 'tools') {
+    return (
+      <main className="flex min-h-full items-start justify-center overflow-y-auto p-6 sm:items-center">
+        <Card as="section" aria-labelledby="onboarding-title" padding="none" className="w-full max-w-[640px] bg-surface p-6 sm:p-8">
+          <div className="flex flex-col gap-6">
+            <header className="flex items-start gap-3.5">
+              <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <p className="text-[13px] font-medium text-muted-foreground">Step 2 of 2 · Optional</p>
+                <h1
+                  ref={step2HeadingRef}
+                  id="onboarding-title"
+                  tabIndex={-1}
+                  className="font-serif text-[24px] font-medium leading-tight text-foreground"
+                >
+                  Connect your tools
+                </h1>
+                <p className="text-[14px] text-muted-foreground">
+                  Set up an agent CLI and Atlassian Jira now, or launch the workspace and configure them later in Settings.
+                </p>
+              </div>
+            </header>
+
+            {activeProject && (
+              <div className="flex flex-col gap-2 rounded-card border border-border bg-card px-3.5 py-3">
+                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
+                  <span className="font-semibold text-foreground">{activeProject.name}</span>
+                  <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted-foreground" title={activeProject.repoPath}>
+                    {activeProject.repoPath}
+                  </code>
+                  <Button
+                    variant="ghost"
+                    className="ml-auto h-8 px-3 text-[13px]"
+                    onClick={() => {
+                      setOpenPanel(null)
+                      setError(null)
+                      setStep('project')
+                    }}
+                  >
+                    Change
+                  </Button>
+                </div>
+                {activeProject.inSyncedFolder && (
+                  <p className="flex items-center gap-1.5 text-[12px] text-warning">
+                    <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span>Synced folder (OneDrive/Dropbox) — git may be slow or hit file locks</span>
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-3">
+              <div className="overflow-hidden rounded-card border border-border bg-card">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="text-[14px] font-semibold text-foreground">Agent CLI</span>
+                    <Chip tone={providerChip.tone} icon={providerChip.icon} spin={providerChip.spin}>
+                      {providerChip.text}
+                    </Chip>
+                  </div>
+                  <Button
+                    id="onboarding-providers-trigger"
+                    variant="secondary"
+                    aria-expanded={openPanel === 'providers'}
+                    aria-controls="onboarding-providers-panel"
+                    onClick={() => setOpenPanel((current) => (current === 'providers' ? null : 'providers'))}
+                  >
+                    <Settings aria-hidden="true" className="size-4" />
+                    Provider settings
+                  </Button>
+                </div>
+                {openPanel === 'providers' && (
+                  <div
+                    id="onboarding-providers-panel"
+                    role="region"
+                    aria-labelledby="onboarding-providers-trigger"
+                    className="border-t border-border bg-surface p-3.5"
+                  >
+                    <ProvidersSettings realtime={realtime} compact onProvidersChange={handleProvidersChange} />
+                  </div>
+                )}
+              </div>
+
+              <div className="overflow-hidden rounded-card border border-border bg-card">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="text-[14px] font-semibold text-foreground">Jira (Atlassian)</span>
+                    <Chip tone={jiraChip.tone} icon={jiraChip.icon} spin={jiraChip.spin}>
+                      {jiraChip.text}
+                    </Chip>
+                  </div>
+                  <Button
+                    id="onboarding-jira-trigger"
+                    variant="secondary"
+                    aria-expanded={openPanel === 'jira'}
+                    aria-controls="onboarding-jira-panel"
+                    onClick={() => setOpenPanel((current) => (current === 'jira' ? null : 'jira'))}
+                  >
+                    <Link2 aria-hidden="true" className="size-4" />
+                    Connect to Atlassian
+                  </Button>
+                </div>
+                {openPanel === 'jira' && (
+                  <div
+                    id="onboarding-jira-panel"
+                    role="region"
+                    aria-labelledby="onboarding-jira-trigger"
+                    className="border-t border-border bg-surface p-3.5"
+                  >
+                    <JiraConnectPanel realtime={realtime} compact onConnectionChange={handleJiraChange} />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <footer className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+              <Button variant="primary" onClick={onLaunch} disabled={activeProject === null}>
+                <Rocket aria-hidden="true" className="size-4" />
+                Launch workspace
+              </Button>
+              <Button variant="secondary" onClick={onLaunch} disabled={activeProject === null}>
+                Set up later
+              </Button>
+            </footer>
+          </div>
+        </Card>
+      </main>
+    )
+  }
 
   return (
     <main className="flex min-h-full items-start justify-center overflow-y-auto p-6 sm:items-center">
@@ -210,12 +650,23 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
         <div className="flex flex-col gap-6">
           <header className="flex items-start gap-3.5">
             <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13px] font-medium text-muted-foreground">Step 1 of 2 · Add a project</p>
+                {fromWorkspace && onCancel && (
+                  <Button variant="ghost" className="h-8 px-3 text-[13px]" onClick={onCancel}>
+                    <ArrowLeft aria-hidden="true" className="size-4" />
+                    Back
+                  </Button>
+                )}
+              </div>
               <h1 id="onboarding-title" className="font-serif text-[24px] font-medium leading-tight text-foreground">
-                Welcome to KanbanShift
+                {fromWorkspace ? 'Add a project' : 'Welcome to KanbanShift'}
               </h1>
               <p className="text-[14px] text-muted-foreground">
-                Add a local Git repository to turn Jira tickets into verified code with your installed AI agent.
+                {fromWorkspace
+                  ? 'Select a local Git repository folder to add to your workspace.'
+                  : 'Add a local Git repository to turn Jira tickets into verified code with your installed AI agent.'}
               </p>
             </div>
           </header>
@@ -255,78 +706,55 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
             )}
 
             <form
-              className="flex flex-wrap items-center gap-2"
+              className="flex flex-col gap-3"
               onSubmit={(e: FormEvent) => {
                 e.preventDefault()
                 void submit(path)
               }}
             >
-              <label htmlFor="project-path" className="sr-only">
-                Repository folder
-              </label>
-              <input
-                id="project-path"
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                placeholder="C:\src\my-repo"
-                spellCheck={false}
-                autoComplete="off"
-                className={`${FIELD_INPUT_CLASS} min-w-0 flex-1 font-mono text-[12.5px]`}
-              />
-              <Button variant="secondary" disabled={busy !== null} onClick={() => void browse()}>
-                {busy === 'browse' ? (
-                  <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <FolderOpen aria-hidden="true" className="size-4" />
-                )}
-                Browse
-              </Button>
-              <Button type="submit" variant="secondary" disabled={busy !== null || !path.trim()}>
-                {busy === 'add' ? (
-                  <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <Plus aria-hidden="true" className="size-4" />
-                )}
-                Add
-              </Button>
-            </form>
-
-            {error && (
-              <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
-                <XCircle aria-hidden="true" className="size-4 shrink-0" />
-                <span>{error}</span>
-              </p>
-            )}
-
-            {projects.length > 0 && (
-              <ul aria-label="Projects" className="flex flex-col gap-2">
-                {projects.map((p) => (
-                  <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-card px-3.5 py-2.5 text-[13px]">
-                    <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-                    <span className="font-semibold text-foreground">{p.name}</span>
-                    <code className="truncate font-mono text-[12.5px] text-muted-foreground">{p.repoPath}</code>
-                    {p.inSyncedFolder && (
-                      <span className="ml-auto inline-flex items-center gap-1 text-[12px] text-warning">
-                        <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-                        <span>Synced folder (OneDrive/Dropbox) — git may be slow or hit file locks</span>
-                      </span>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="project-path" className="text-[13px] font-medium text-foreground">
+                  Repository folder
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="project-path"
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                    placeholder="C:\src\my-repo"
+                    spellCheck={false}
+                    autoComplete="off"
+                    className={`${FIELD_INPUT_CLASS} min-w-0 flex-1 font-mono text-[12.5px]`}
+                  />
+                  <Button variant="secondary" disabled={busy !== null} onClick={() => void browse()}>
+                    {busy === 'browse' ? (
+                      <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                    ) : (
+                      <FolderOpen aria-hidden="true" className="size-4" />
                     )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                    Browse
+                  </Button>
+                </div>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-card px-3.5 py-3">
-            <Chip tone={providerSummary.tone} icon={providerSummary.icon} spin={providerSummary.spin}>
-              {providerSummary.text}
-            </Chip>
-            {onOpenProviders && (
-              <Button variant="secondary" onClick={onOpenProviders}>
-                <Settings aria-hidden="true" className="size-4" />
-                Provider settings
-              </Button>
-            )}
+              {error && (
+                <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+                  <XCircle aria-hidden="true" className="size-4 shrink-0" />
+                  <span>{error}</span>
+                </p>
+              )}
+
+              <div>
+                <Button type="submit" variant="primary" disabled={busy !== null || !path.trim()}>
+                  {busy === 'add' ? (
+                    <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                  ) : (
+                    <Plus aria-hidden="true" className="size-4" />
+                  )}
+                  Add project
+                </Button>
+              </div>
+            </form>
           </div>
 
           <div className="flex flex-col gap-2">
@@ -337,6 +765,9 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
               </p>
             )}
             <Disclosure title="Show details" summary={envSummary}>
+              <span role="status" className="sr-only">
+                {copyAnnouncement}
+              </span>
               {!state && !loadError && (
                 <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
                   <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
@@ -344,21 +775,27 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
                 </p>
               )}
               {state && (
-                <ul className="flex flex-col gap-2 text-[13px]" aria-label="Environment checks">
-                  {state.checks.map((c) => (
-                    <CheckRow key={c.id} check={c} />
-                  ))}
-                </ul>
+                <div className="flex flex-col gap-3">
+                  {noAgentCliInstalled && (
+                    <p className="flex items-center gap-1.5 text-[13px] text-warning">
+                      <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+                      <span>No agent CLI is installed — install at least one below.</span>
+                    </p>
+                  )}
+                  <ul className="flex flex-col gap-2.5 text-[13px]" aria-label="Environment checks">
+                    {state.checks.map((c) => (
+                      <CheckRow
+                        key={c.id}
+                        check={c}
+                        neutralMissing={AGENT_CLI_IDS.has(c.id) && anyAgentCliInstalled}
+                        copied={copiedCheckId === c.id}
+                        onCopy={(target) => void handleCopyFix(target)}
+                      />
+                    ))}
+                  </ul>
+                </div>
               )}
             </Disclosure>
-          </div>
-
-          <div className="flex flex-col items-start gap-2">
-            <Button variant="primary" onClick={onLaunch} disabled={projects.length === 0}>
-              <Rocket aria-hidden="true" className="size-4" />
-              Launch Workspace
-            </Button>
-            {projects.length === 0 && <p className="text-[13px] text-muted-foreground">Add a project to continue. Jira can be connected later in Settings.</p>}
           </div>
         </div>
       </Card>
@@ -366,19 +803,52 @@ export function Onboarding({ projects, onProjectAdded, onLaunch, onOpenProviders
   )
 }
 
-function CheckRow({ check }: { check: EnvironmentCheck }) {
-  const { icon: Icon, tone } = STATE[check.state]
+function CheckRow({
+  check,
+  neutralMissing,
+  copied,
+  onCopy,
+}: {
+  check: EnvironmentCheck
+  neutralMissing: boolean
+  copied: boolean
+  onCopy: (check: EnvironmentCheck) => void
+}) {
+  const isNeutral = neutralMissing && check.state === 'missing'
+  const Icon = isNeutral ? CircleMinus : STATE[check.state].icon
+  const tone = isNeutral ? 'text-muted-foreground' : STATE[check.state].tone
+  const showFix = check.state !== 'ok' && Boolean(check.fix)
 
   return (
-    <li className="flex flex-col">
+    <li aria-label={check.label} className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
         <Icon aria-hidden="true" className={`size-4 shrink-0 ${tone}`} />
         <span className="text-foreground">{check.label}</span>
-        {check.detail && <span className="truncate font-mono text-[12px] text-muted-foreground">{check.detail}</span>}
+        {check.state === 'ok' && check.detail && (
+          <span className="truncate font-mono text-[12px] text-muted-foreground">{check.detail}</span>
+        )}
         <span className={`ml-auto shrink-0 ${check.state === 'ok' ? 'text-muted-foreground' : tone}`}>{check.summary}</span>
       </div>
-      {check.fix && check.state !== 'ok' && (
-        <code className="ml-6 mt-0.5 select-all break-all font-mono text-[12px] text-muted-foreground">{check.fix}</code>
+      {check.state !== 'ok' && check.detail && (
+        <p className="ml-6 text-[12px] text-muted-foreground">{check.detail}</p>
+      )}
+      {showFix && check.fix && (
+        <div className="ml-6 flex flex-wrap items-center gap-2 rounded-input border border-border bg-card px-2.5 py-1.5">
+          <code className="min-w-0 flex-1 select-all break-all font-mono text-[12.5px] text-foreground">{check.fix}</code>
+          <Button
+            variant="secondary"
+            className="h-8 px-3 text-[13px]"
+            aria-label={copied ? `Copied ${check.label} command` : `Copy ${check.label} command`}
+            onClick={() => onCopy(check)}
+          >
+            {copied ? (
+              <Check aria-hidden="true" className="size-3.5 text-success" />
+            ) : (
+              <Copy aria-hidden="true" className="size-3.5" />
+            )}
+            {copied ? 'Copied' : 'Copy'}
+          </Button>
+        </div>
       )}
     </li>
   )

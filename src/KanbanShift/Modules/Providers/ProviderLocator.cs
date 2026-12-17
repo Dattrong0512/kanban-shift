@@ -12,12 +12,23 @@ internal static class ProviderCatalog
 
     public static readonly ProviderKind[] All = [ProviderKind.ClaudeCode, ProviderKind.Codex];
 
-    public static string DisplayName(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? "Claude Code" : "Codex";
+    public static string DisplayName(ProviderKind kind) => kind switch
+    {
+        ProviderKind.ClaudeCode => "Claude Code",
+        ProviderKind.Codex => "Codex",
+        ProviderKind.GeminiCli => "Gemini CLI",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported provider."),
+    };
 
     public static string VerifiedVersion(ProviderKind kind) => kind == ProviderKind.ClaudeCode ? ClaudeVerifiedVersion : CodexVerifiedVersion;
 
-    public static string InstallHint(ProviderKind kind) =>
-        kind == ProviderKind.ClaudeCode ? "npm install -g @anthropic-ai/claude-code" : "npm install -g @openai/codex";
+    public static string InstallHint(ProviderKind kind) => kind switch
+    {
+        ProviderKind.ClaudeCode => "npm install -g @anthropic-ai/claude-code",
+        ProviderKind.Codex => "npm install -g @openai/codex",
+        ProviderKind.GeminiCli => "npm install -g @google/gemini-cli",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported provider."),
+    };
 
     public static string Db(ProviderKind kind) => kind switch
     {
