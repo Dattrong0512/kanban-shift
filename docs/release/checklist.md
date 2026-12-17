@@ -35,17 +35,17 @@ npx --yes license-checker-rseidelsohn@5.0.1 --production --onlyAllow "MIT;ISC;BS
 Pop-Location
 
 pwsh -File tools/release/check-nuget-licenses.ps1
-pwsh -File tools/release/package.ps1 -Version 0.1.0-rc.1 -OutDir dist
-pwsh -File tools/release/measure.ps1 -Exe dist/kanban-shift-0.1.0-rc.1-win-x64.exe -Report dist/perf.json
+pwsh -File tools/release/package.ps1 -Version 0.1.0-rc.1 -OutDir .artifacts/dist
+pwsh -File tools/release/measure.ps1 -Exe .artifacts/dist/kanban-shift-0.1.0-rc.1-win-x64.exe -Report .artifacts/perf.json
 
 Push-Location packaging/npm
-$env:KANBANSHIFT_E2E_EXE = (Resolve-Path ../../dist/kanban-shift-0.1.0-rc.1-win-x64.exe).Path
+$env:KANBANSHIFT_E2E_EXE = (Resolve-Path ../../.artifacts/dist/kanban-shift-0.1.0-rc.1-win-x64.exe).Path
 npm test
 npm pack --dry-run
 Remove-Item Env:KANBANSHIFT_E2E_EXE
 Pop-Location
 
-Remove-Item -Recurse -Force dist, out
+Remove-Item -Recurse -Force .artifacts
 ```
 
 **Pass criteria:**
@@ -54,7 +54,7 @@ Remove-Item -Recurse -Force dist, out
 - [ ] `measure.ps1` reports all 6 metrics within [performance budget](performance.md).
 - [ ] `THIRD_PARTY_NOTICES.md` lists every shipped dependency and versions are pinned in `Directory.Packages.props` and `web/package-lock.json`.
 - [ ] Re-check Anthropic, OpenAI, and Google subscription policies for third-party CLI orchestration ([D5](../decisions.md#d5-subscription-authentication-and-safeguards)); update defaults or README if policies changed.
-- [ ] No generated binaries (`dist/`, `out/`, `publish/`) remain tracked or committed in Git.
+- [ ] No generated binaries (`.artifacts/`, `dist/`, `out/`, `publish/`) remain tracked or committed in Git.
 
 ---
 
@@ -100,7 +100,7 @@ Choose one of the two options below before tagging:
   - Secret `WINDOWS_SIGNING_CERT_BASE64`: Base64 contents of the `.pfx` file.
   - Secret `WINDOWS_SIGNING_CERT_PASSWORD`: PFX passphrase.
   - Optional variable `WINDOWS_SIGNING_TIMESTAMP_URL`: RFC 3161 timestamp server URL (defaults to `http://timestamp.digicert.com`).
-- When both secrets are set, `.github/workflows/release.yml` automatically signs `out/publish/kanban-shift.exe` with `signtool sign /fd SHA256 /td SHA256 /tr <timestamp-url>` and verifies it with `signtool verify /pa` **before** packaging the `.zip` and computing `SHA256SUMS.txt` and npm `checksums.json`.
+- When both secrets are set, `.github/workflows/release.yml` automatically signs `.artifacts/publish/kanban-shift.exe` with `signtool sign /fd SHA256 /td SHA256 /tr <timestamp-url>` and verifies it with `signtool verify /pa` **before** packaging the `.zip` and computing `SHA256SUMS.txt` and npm `checksums.json`.
 
 **Pass criteria:**
 - [ ] Decision recorded (Option A unsigned for 0.1, or Option B secrets configured and `Get-AuthenticodeSignature .\kanban-shift-<v>-win-x64.exe` returns `Status: Valid`).
