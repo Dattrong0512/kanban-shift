@@ -610,7 +610,7 @@ describe('Onboarding', () => {
   })
 
   it('shows all three CLIs with neutral missing siblings when one CLI is installed, copyable commands, and no command on ok rows', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
+    const writeText = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
     vi.stubGlobal('navigator', { clipboard: { writeText } })
 
     const allHealthyExceptMissingSiblings: OnboardingState = {
@@ -661,13 +661,15 @@ describe('Onboarding', () => {
     const copyButton = within(geminiRow).getByRole('button', { name: /Copy Gemini CLI command/i })
     fireEvent.click(copyButton)
 
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('npm install -g @google/gemini-cli'))
-    expect(within(geminiRow).getByRole('button', { name: /Copied Gemini CLI command/i })).toHaveTextContent('Copied')
-    expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('npm install -g @google/gemini-cli')
+      expect(within(geminiRow).getByRole('button', { name: /Copied Gemini CLI command/i })).toHaveTextContent('Copied')
+      expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    })
   })
 
   it('shows a copyable PowerShell command for disabled Windows long paths', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
+    const writeText = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
     vi.stubGlobal('navigator', { clipboard: { writeText } })
 
     render(
@@ -691,12 +693,12 @@ describe('Onboarding', () => {
     expect(fixCmd).toHaveClass('font-mono', 'text-[12.5px]')
 
     fireEvent.click(within(longPathsRow).getByRole('button', { name: /Copy Long paths command/i }))
-    await waitFor(() =>
+    await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(
         "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem' -Name LongPathsEnabled -Value 1",
-      ),
-    )
-    expect(screen.getByRole('status')).toHaveTextContent('Copied')
+      )
+      expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    })
   })
 
   it('shows warning styling and a warning note when zero agent CLIs are installed', async () => {
