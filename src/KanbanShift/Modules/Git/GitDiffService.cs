@@ -5,7 +5,7 @@ using KanbanShift.Modules.Git.Contracts;
 namespace KanbanShift.Modules.Git;
 
 /// <summary>
-/// Diff in two modes (plan §13):
+/// Diff in two modes:
 /// - Current: HEAD ↔ working tree (staged + unstaged), untracked files listed separately;
 /// - Base: merge-base(base, HEAD) ↔ working tree — "everything this branch changes".
 /// Never fetches. Files over 1 MB or 5 000 lines only report stats.

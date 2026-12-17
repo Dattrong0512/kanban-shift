@@ -9,7 +9,7 @@ export interface StatusMeta {
   spin?: boolean
 }
 
-/** §17.3 / D3: status is always icon + text; icon carries status colour, text stays ink. */
+/** UI guidelines / D3: status is always icon + text; icon carries status colour, text stays ink. */
 const SUBSTATE_MAP: Record<Substate, StatusMeta> = {
   idle: { icon: CircleDot, label: 'Idle', tone: 'neutral' },
   running: { icon: Loader2, label: 'Running', tone: 'running', spin: true },

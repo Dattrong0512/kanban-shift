@@ -2,10 +2,10 @@ namespace KanbanShift.Tests;
 
 /// <summary>
 /// Consolidated Vietnamese test fixtures exercising Vietnamese-aware product features:
-/// diacritic folding (<see cref="KanbanShift.Infrastructure.Text.VietFold"/>, SPEC D22/D29),
-/// branch slugging (<see cref="KanbanShift.Infrastructure.Text.BranchSlug"/>, SPEC D29),
-/// diacritic-insensitive FTS5 memory recall and acceptance criteria matching (SPEC D22/D30),
-/// and multilingual embedding tokenization and cross-lingual recall (SPEC D22).
+/// diacritic folding (<see cref="KanbanShift.Infrastructure.Text.VietFold"/>, D22/D29),
+/// branch slugging (<see cref="KanbanShift.Infrastructure.Text.BranchSlug"/>, D29),
+/// diacritic-insensitive FTS5 memory recall and acceptance criteria matching (D22/D30),
+/// and multilingual embedding tokenization and cross-lingual recall (D22).
 /// Kept in this single allowlisted file so the rest of the codebase stays 100% English.
 /// </summary>
 internal static class VietnameseSamples

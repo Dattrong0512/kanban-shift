@@ -24,7 +24,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 }
 
 /**
- * Shared Warm Paper button primitive (plan §17.3).
+ * Shared Warm Paper button primitive (UI guidelines).
  * Always 36px tall and pill-shaped; the `icon` variant requires `aria-label` and supplies a matching tooltip.
  */
 export function Button({ variant = 'secondary', type = 'button', className, title, 'aria-label': ariaLabel, ...rest }: ButtonProps) {

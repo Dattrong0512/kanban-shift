@@ -3,7 +3,7 @@ using KanbanShift.Modules.Workflow.Contracts;
 
 namespace KanbanShift.Tests;
 
-/// <summary>Plan §7.3: the pure state machine, rule by rule.</summary>
+/// <summary>The pure state machine, rule by rule.</summary>
 public sealed class WorkflowDeciderTests
 {
     private static readonly DecideContext WithAc = new(true, new RetryLimits(), true);

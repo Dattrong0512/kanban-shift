@@ -15,7 +15,7 @@ public sealed record CommitRequest(string? Message, IReadOnlyList<string>? Paths
 
 public sealed record RemoveWorktreeRequest(string? Path);
 
-/// <summary>REST surface of the Git module: <c>/api/projects/{projectId}/git/...</c> (plan §11).</summary>
+/// <summary>REST surface of the Git module: <c>/api/projects/{projectId}/git/...</c>.</summary>
 internal static class GitEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)

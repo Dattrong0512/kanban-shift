@@ -40,7 +40,7 @@ interface Input {
 }
 
 /**
- * The ONE contextual primary action of the sticky ticket header (plan §5).
+ * The ONE contextual primary action of the sticky ticket header.
  * Done never offers "Commit 0 files": Commit needs uncommitted files, Push needs commits ahead.
  */
 export function resolvePrimaryAction({ column, substate, workflow, delivery, startFormVisible }: Input): PrimaryAction | null {

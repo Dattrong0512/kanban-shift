@@ -6,7 +6,7 @@ using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
 
-/// <summary>Status, branches, fetch, switch, publish/push and commit for one working tree (plan §13, D26).</summary>
+/// <summary>Status, branches, fetch, switch, publish/push and commit for one working tree (D26).</summary>
 internal sealed class GitService(SecretRedactor redactor)
 {
     private const int MaxSecretWarnings = 10;
@@ -92,7 +92,7 @@ internal sealed class GitService(SecretRedactor redactor)
         return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags);
     }
 
-    /// <summary>On-demand fetch of all remotes (never polled, plan §13).</summary>
+    /// <summary>On-demand fetch of all remotes (never polled).</summary>
     public async Task FetchAsync(string repo, CancellationToken ct = default)
     {
         await GitRunner
@@ -102,7 +102,7 @@ internal sealed class GitService(SecretRedactor redactor)
 
     /// <summary>
     /// Switches the main working tree to a local branch, or creates a local tracking branch for a remote one.
-    /// Refuses when tracked files are modified (no auto stash, plan §13) or the branch is checked out in another worktree.
+    /// Refuses when tracked files are modified (no auto stash) or the branch is checked out in another worktree.
     /// </summary>
     public async Task<WorkingTreeStatus> SwitchAsync(string repo, string branch, string? fromRemote, CancellationToken ct = default)
     {
@@ -498,7 +498,7 @@ internal sealed class GitService(SecretRedactor redactor)
         return matched;
     }
 
-    /// <summary>Quick scan of added lines in outgoing commits with the app's secret patterns (plan §13).</summary>
+    /// <summary>Quick scan of added lines in outgoing commits with the app's secret patterns.</summary>
     private async Task<(IReadOnlyList<string> Warnings, bool Failed)> ScanOutgoingForSecretsAsync(string repo, string[] rangeArgs, CancellationToken ct)
     {
         string[] args = ["log", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", .. rangeArgs];

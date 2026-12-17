@@ -12,7 +12,7 @@ export interface DisclosureProps {
 }
 
 /**
- * Shared Warm Paper expandable / Advanced block (plan §17.3).
+ * Shared Warm Paper expandable / Advanced block (UI guidelines).
  * Keyboard-accessible button with `aria-expanded` and `aria-controls`; smooth 150ms ease-out chevron rotation.
  */
 export function Disclosure({ title, summary, defaultOpen = false, open, onOpenChange, className, children }: DisclosureProps) {

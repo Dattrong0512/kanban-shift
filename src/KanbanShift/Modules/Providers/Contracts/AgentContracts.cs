@@ -23,7 +23,7 @@ public enum ApprovalMode
     ReadOnly,
 }
 
-/// <summary>How a message sent during a running turn reaches the agent (plan §8: never faked).</summary>
+/// <summary>How a message sent during a running turn reaches the agent (never faked).</summary>
 public enum SteeringMode
 {
     None,
@@ -117,7 +117,7 @@ public enum ApprovalDecision
     AllowForSession,
 }
 
-/// <summary>One running provider process (plan §8). Events end with <see cref="AgentEventKind.Exited"/>.</summary>
+/// <summary>One running provider process. Events end with <see cref="AgentEventKind.Exited"/>.</summary>
 public interface IAgentSession : IAsyncDisposable
 {
     AgentCapabilities Capabilities { get; }

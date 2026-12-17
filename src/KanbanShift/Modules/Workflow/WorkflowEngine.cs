@@ -30,7 +30,7 @@ public sealed class WorkflowOptions
 }
 
 /// <summary>
-/// Plan §7: executes workflow commands. Each command = load state → <see cref="WorkflowDecider.Decide"/> → one write transaction
+/// Executes workflow commands. Each command = load state → <see cref="WorkflowDecider.Decide"/> → one write transaction
 /// (state, transition, step-run bookkeeping, WorkflowChanged event) → effects (start/stop steps) after commit.
 /// Commands of one ticket are serialized.
 /// </summary>

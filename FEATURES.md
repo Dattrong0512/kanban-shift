@@ -8,7 +8,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 | Release | Date | Highlights |
 | --- | --- | --- |
-| `v0.1.0` | TBD | Full 7-step Kanban workflow, Claude Code, Codex, and Gemini CLI (ACP) support with three approval levels, read-only Jira/Confluence MCP integration, Git worktrees and delivery tracking, project memory, Ticket Watcher, automation rules, Warm Paper UI, single-file `kanban-shift.exe`, and `npx kanban-shift` launcher. |
+| `v0.1.0` | 2026-12-17 | Full 7-step Kanban workflow, Claude Code, Codex, and Gemini CLI (ACP) support with three approval levels, read-only Jira/Confluence MCP integration, Git worktrees and delivery tracking, project memory, Ticket Watcher, automation rules, Warm Paper UI, single-file `kanban-shift.exe`, and `npx kanban-shift` launcher. |
 | `v0.1.0-rc.1` | 2026-12-15 | First pre-release candidate covering the core workflow, Git delivery, Jira MCP import, Claude Code and Codex sessions, and single-file packaging. |
 
 ## Planned
@@ -19,7 +19,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 ## Unreleased
 
-- [x] **On-demand `kanbanshift_get_skill` MCP tool and skill catalog brief**: step briefs carry only a bounded skill catalog (name, version, and single-line description within 1,500 characters) and agents fetch full trusted skill bodies via `kanbanshift_get_skill`, scoped to project, provider, and workflow step ([automation](docs/automation.md), [D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
+<!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
 
 ## v0.1.0
 
@@ -58,6 +58,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 - [x] **Verified project memory**: captures step learnings without extra LLM calls, checks for duplicates, and supports offline keyword search across English and Vietnamese (with or without diacritics) plus opt-in local Model2Vec or OpenAI-compatible hybrid search ([D22](docs/decisions.md#d22-project-memory-and-optional-local-embeddings)).
 - [x] **Project skills, hooks, and MCP read tools**: review and trust project or global skills, 14-event lifecycle hooks (including repository `.kanbanshift/hooks.json` suggestions), and read-only project MCP tools before they run ([docs](docs/automation.md)).
 - [x] **Ticket version history**: compares requirements, acceptance criteria, plans, and reviewed code/doc diffs across ticket versions.
+- [x] **On-demand `kanbanshift_get_skill` MCP tool and skill catalog brief**: step briefs carry only a bounded skill catalog (name, version, and single-line description within 1,500 characters) and agents fetch full trusted skill bodies via `kanbanshift_get_skill`, scoped to project, provider, and workflow step ([automation](docs/automation.md), [D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
 
 ### App
 - [x] **Single `kanban-shift.exe` and `npx kanban-shift` launcher**: self-contained Windows x64 binary with embedded React UI, self-hosted fonts, SQLite on disk (~77 MB idle RAM), SHA-256 verification, and CLI commands (`doctor`, `status`, `stop`, `update`, `.`) ([install](docs/release/INSTALL.md), [performance](docs/release/performance.md)).

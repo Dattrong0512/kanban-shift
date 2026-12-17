@@ -26,7 +26,7 @@ public sealed record SendSessionMessageRequest(
 
 public sealed record ResolveApprovalRequest(ApprovalDecision Decision, ApprovalScope? Scope);
 
-/// <summary>Agent sessions (M4): REST surface for the ticket chat (plan §11) and the <see cref="ISessions"/> facade.</summary>
+/// <summary>Agent sessions (M4): REST surface for the ticket chat and the <see cref="ISessions"/> facade.</summary>
 public sealed class SessionsModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)

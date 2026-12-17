@@ -7,7 +7,7 @@ const PHRASE: Partial<Record<WorkflowCard['substate'], string>> = {
   interrupted: 'was interrupted',
 }
 
-/** §17.4: one sentence for the screen-reader status region when a card starts needing attention or reaches Done; null otherwise. */
+/** UI guidelines: one sentence for the screen-reader status region when a card starts needing attention or reaches Done; null otherwise. */
 export function announcement(prev: Map<string, WorkflowCard>, next: Map<string, WorkflowCard>, tickets: TicketCard[]): string | null {
   if (prev.size === 0) {
     return null // First load: nothing changed for the user.
