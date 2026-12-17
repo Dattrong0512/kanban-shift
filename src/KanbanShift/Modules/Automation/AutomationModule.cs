@@ -25,6 +25,7 @@ public sealed class AutomationModule : IAppModule
         services.AddSingleton<AutomationStore>();
         services.AddSingleton<IAutomation>(sp => sp.GetRequiredService<AutomationStore>());
         services.AddSingleton<AgentConfigPreviewService>();
+        services.AddSingleton<GlobalAgentConfigService>();
         services.AddSingleton<RepositoryManifestService>();
     }
 
@@ -129,5 +130,46 @@ public sealed class AutomationModule : IAppModule
         });
 
         api.MapGet("/agent-config/schema", () => Results.Text(ManifestSchema.Json, "application/json; charset=utf-8"));
+
+        api.MapGet("/agent-config/global", async (GlobalAgentConfigService globalConfig, CancellationToken ct) =>
+            Results.Ok(await globalConfig.GetGlobalAsync(ct).ConfigureAwait(false)));
+
+        api.MapPut("/agent-config/global", async (
+            SaveGlobalRuleRequest body,
+            GlobalAgentConfigService globalConfig,
+            CancellationToken ct) =>
+        {
+            var outcome = await globalConfig.SaveGlobalAsync(body, ct).ConfigureAwait(false);
+            return Results.Json(outcome.Body, statusCode: outcome.StatusCode);
+        });
+
+        api.MapPost("/agent-config/global/{id}", async (
+            string id,
+            RuleAction body,
+            GlobalAgentConfigService globalConfig,
+            CancellationToken ct) =>
+        {
+            var outcome = await globalConfig.ActGlobalAsync(id, body, ct).ConfigureAwait(false);
+            return Results.Json(outcome.Body, statusCode: outcome.StatusCode);
+        });
+
+        api.MapPost("/agent-config/{id}/copy", async (
+            string id,
+            CopyRuleRequest body,
+            GlobalAgentConfigService globalConfig,
+            CancellationToken ct) =>
+        {
+            var outcome = await globalConfig.CopyRuleAsync(id, body, ct).ConfigureAwait(false);
+            return Results.Json(outcome.Body, statusCode: outcome.StatusCode);
+        });
+
+        api.MapPost("/agent-config/{id}/promote", async (
+            string id,
+            GlobalAgentConfigService globalConfig,
+            CancellationToken ct) =>
+        {
+            var outcome = await globalConfig.PromoteRuleAsync(id, ct).ConfigureAwait(false);
+            return Results.Json(outcome.Body, statusCode: outcome.StatusCode);
+        });
     }
 }
