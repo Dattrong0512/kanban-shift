@@ -35,6 +35,7 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<IHookPolicy, HookPolicy>();
         services.AddSingleton<PermissionRules>();
         services.AddSingleton<IPermissionPolicyQuery>(sp => sp.GetRequiredService<PermissionRules>());
+        services.AddSingleton<IPermissionManifestStore>(sp => sp.GetRequiredService<PermissionRules>());
         services.AddSingleton<ApprovalPreferences>();
         services.AddSingleton<IApprovalPreferences>(sp => sp.GetRequiredService<ApprovalPreferences>());
         services.AddSingleton<WorkspaceLeases>();

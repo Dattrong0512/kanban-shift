@@ -24,6 +24,7 @@ public sealed class WorkflowModule : IAppModule
     {
         services.TryAddSingleton(new WorkflowOptions());
         services.AddSingleton<VerificationCommands>();
+        services.AddSingleton<IVerificationManifestStore>(sp => sp.GetRequiredService<VerificationCommands>());
         services.AddSingleton<IApprovedCommandSource, ApprovedVerificationCommands>();
         services.AddSingleton<ITicketWorkspaceLookup, TicketWorkspaceLookup>();
         services.AddSingleton<WorkflowEngine>();

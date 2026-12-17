@@ -1,57 +1,128 @@
 using Dapper;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Automation.Contracts;
+using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Sessions;
 
 /// <summary>Store for the user's D15 rules (<c>permission_rules</c>, owned by Sessions).</summary>
-internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time) : IPermissionPolicyQuery
+internal sealed class PermissionRules(
+    SqliteDatabase db,
+    IProjectsFacade projects,
+    IHookPolicy hookPolicy,
+    IRepositoryManifestReader manifestReader,
+    TimeProvider time) : IPermissionPolicyQuery, IPermissionManifestStore
 {
     public const int MaxPatternLength = 500;
 
-    private const string Columns = "id, project_id, ticket_id, kind, pattern, decision, source, created_at";
+    private const string Columns = "id, project_id, ticket_id, kind, pattern, decision, source, source_hash, enabled, created_at";
 
     public BuiltInPermissionTiersDto BuiltInTiers => PermissionPolicy.BuiltInSummary;
 
     /// <summary>Rules that apply to a session: the project's, plus the ticket's own.</summary>
     public async Task<IReadOnlyList<PermissionRuleDto>> ForSessionAsync(string projectId, string? ticketId, CancellationToken ct = default)
     {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var rows = await c.QueryAsync<Row>(new CommandDefinition(
-            $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId AND (ticket_id IS NULL OR ticket_id = @ticketId)",
-            new
-            {
-                projectId,
-                ticketId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
+        var rows = await LoadRowsAsync(projectId, ticketId, projectOnly: false, includeDisabled: false, readOnly: false, ct).ConfigureAwait(false);
         return rows.Select(r => r.ToDto()).ToList();
     }
 
     public async Task<IReadOnlyList<PermissionRuleDto>> ListAsync(string projectId, CancellationToken ct = default)
     {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var rows = await c.QueryAsync<Row>(new CommandDefinition(
-            $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId ORDER BY ticket_id IS NOT NULL, created_at",
-            new
-            {
-                projectId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
+        var rows = await LoadRowsAsync(projectId, null, projectOnly: false, includeDisabled: false, readOnly: false, ct).ConfigureAwait(false);
         return rows.Select(r => r.ToDto()).ToList();
     }
 
     /// <summary>Returns project-scoped custom rules only (<c>ticket_id IS NULL</c>), excluding ticket-specific rules.</summary>
     public async Task<IReadOnlyList<PermissionRuleDto>> ListProjectRulesAsync(string projectId, CancellationToken ct = default)
     {
-        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var rows = await c.QueryAsync<Row>(new CommandDefinition(
-            $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId AND ticket_id IS NULL ORDER BY created_at",
-            new
-            {
-                projectId,
-            }, cancellationToken: ct)).ConfigureAwait(false);
+        var rows = await LoadRowsAsync(projectId, null, projectOnly: true, includeDisabled: false, readOnly: true, ct).ConfigureAwait(false);
         return rows.Select(r => r.ToDto()).ToList();
     }
+
+    public async Task<IReadOnlyList<PermissionManifestRule>> ListProjectRulesForManifestAsync(string projectId, CancellationToken ct = default)
+    {
+        var rows = await LoadRowsAsync(projectId, null, projectOnly: true, includeDisabled: true, readOnly: false, ct).ConfigureAwait(false);
+        return rows.Select(r => r.ToManifestRule()).ToList();
+    }
+
+    private async Task<List<Row>> LoadRowsAsync(
+        string projectId,
+        string? ticketId,
+        bool projectOnly,
+        bool includeDisabled,
+        bool readOnly,
+        CancellationToken ct)
+    {
+        List<Row> rows;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            string sql;
+            object param;
+            if (projectOnly)
+            {
+                sql = $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId AND ticket_id IS NULL ORDER BY created_at";
+                param = new
+                {
+                    projectId,
+                };
+            }
+            else if (ticketId is not null)
+            {
+                sql = $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId AND (ticket_id IS NULL OR ticket_id = @ticketId)";
+                param = new
+                {
+                    projectId,
+                    ticketId,
+                };
+            }
+            else
+            {
+                sql = $"SELECT {Columns} FROM permission_rules WHERE project_id = @projectId ORDER BY ticket_id IS NOT NULL, created_at";
+                param = new
+                {
+                    projectId,
+                };
+            }
+
+            rows = [.. await c.QueryAsync<Row>(new CommandDefinition(sql, param, cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        if (rows.Any(r => r.Ticket_Id is null && r.Enabled == 1 && r.Source_Hash is not null))
+        {
+            var suggestions = await manifestReader.ReadValidPermissionSuggestionsAsync(projectId, ct).ConfigureAwait(false);
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (row.Ticket_Id is null && row.Enabled == 1 && row.Source_Hash is not null && !suggestions.Any(s => MatchesRepoSuggestion(row, s)))
+                {
+                    if (!readOnly)
+                    {
+                        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                            "UPDATE permission_rules SET enabled = 0 WHERE id = @id AND source_hash = @sourceHash", new
+                            {
+                                id = row.Id,
+                                sourceHash = row.Source_Hash,
+                            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+                    }
+
+                    rows[i] = row with
+                    {
+                        Enabled = 0,
+                    };
+                }
+            }
+        }
+
+        return includeDisabled ? rows : [.. rows.Where(r => r.Enabled == 1)];
+    }
+
+    private static bool MatchesRepoSuggestion(Row row, RepoPermissionSuggestion suggestion) =>
+        string.Equals(row.Kind, suggestion.Kind, StringComparison.Ordinal)
+        && string.Equals(row.Pattern, suggestion.Pattern, StringComparison.Ordinal)
+        && string.Equals(row.Decision, suggestion.Decision, StringComparison.Ordinal)
+        && string.Equals(row.Source_Hash, suggestion.SourceHash, StringComparison.Ordinal);
 
     /// <summary>Adds a rule (idempotent: the same rule twice is stored once).</summary>
     public async Task<PermissionRuleDto> AddAsync(string projectId, string? ticketId, PermissionRuleKind kind, string pattern,
@@ -59,21 +130,41 @@ internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time) : IP
     {
         var normalized = Validate(kind, pattern);
         var id = Ulid.NewUlid(time.GetUtcNow());
-        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
-            """
-            INSERT OR IGNORE INTO permission_rules(id, project_id, ticket_id, kind, pattern, decision, source, created_at)
-            VALUES (@id, @projectId, @ticketId, @kind, @pattern, @decision, @source, @now)
-            """, new
-            {
-                id,
-                projectId,
-                ticketId,
-                kind = Kind(kind),
-                pattern = normalized,
-                decision = Decision(decision),
-                source,
-                now = time.GetUtcNow().ToUnixTimeMilliseconds(),
-            }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+        var kindWire = Kind(kind);
+        var decisionWire = Decision(decision);
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT OR IGNORE INTO permission_rules(id, project_id, ticket_id, kind, pattern, decision, source, source_hash, enabled, created_at)
+                VALUES (@id, @projectId, @ticketId, @kind, @pattern, @decision, @source, NULL, 1, @now)
+                """, new
+                {
+                    id,
+                    projectId,
+                    ticketId,
+                    kind = kindWire,
+                    pattern = normalized,
+                    decision = decisionWire,
+                    source,
+                    now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE permission_rules
+                SET enabled = 1, source = @source, source_hash = NULL
+                WHERE project_id = @projectId AND coalesce(ticket_id, '') = coalesce(@ticketId, '')
+                  AND kind = @kind AND pattern = @pattern AND decision = @decision AND enabled = 0
+                """, new
+                {
+                    projectId,
+                    ticketId,
+                    kind = kindWire,
+                    pattern = normalized,
+                    decision = decisionWire,
+                    source,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
         await using var r = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var row = await r.QuerySingleAsync<Row>(new CommandDefinition(
             $"""
@@ -83,9 +174,78 @@ internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time) : IP
             {
                 projectId,
                 ticketId,
-                kind = Kind(kind),
+                kind = kindWire,
                 pattern = normalized,
-                decision = Decision(decision),
+                decision = decisionWire,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return row.ToDto();
+    }
+
+    public async Task<PermissionRuleDto> TrustRepoRuleAsync(string projectId, TrustRepoPermissionRequest request, CancellationToken ct = default)
+    {
+        var normalized = Validate(request.Kind, request.Pattern);
+        var sourceHash = (request.SourceHash ?? string.Empty).Trim();
+        if (sourceHash.Length == 0)
+        {
+            throw new SessionException("invalid_rule", "Repository permission rule is missing a source hash.");
+        }
+
+        if (request.Decision == PermissionRuleDecision.Allow && request.Kind == PermissionRuleKind.Command)
+        {
+            var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false);
+            var probe = normalized.EndsWith('*') ? normalized[..^1].TrimEnd() : normalized;
+            if (!string.IsNullOrEmpty(probe) && !hookPolicy.CanRun(probe, project?.RepoPath ?? string.Empty))
+            {
+                throw new SessionException("forbidden_rule", "Built-in D15 always-denied commands cannot be overridden by a project allow rule.");
+            }
+        }
+
+        var id = Ulid.NewUlid(time.GetUtcNow());
+        var kindWire = Kind(request.Kind);
+        var decisionWire = Decision(request.Decision);
+        var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT OR IGNORE INTO permission_rules(id, project_id, ticket_id, kind, pattern, decision, source, source_hash, enabled, created_at)
+                VALUES (@id, @projectId, NULL, @kind, @pattern, @decision, 'repo', @sourceHash, 1, @now)
+                """, new
+                {
+                    id,
+                    projectId,
+                    kind = kindWire,
+                    pattern = normalized,
+                    decision = decisionWire,
+                    sourceHash,
+                    now,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE permission_rules
+                SET source = 'repo', source_hash = @sourceHash, enabled = 1
+                WHERE project_id = @projectId AND ticket_id IS NULL AND kind = @kind AND pattern = @pattern AND decision = @decision
+                """, new
+                {
+                    projectId,
+                    kind = kindWire,
+                    pattern = normalized,
+                    decision = decisionWire,
+                    sourceHash,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+
+        await using var r = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var row = await r.QuerySingleAsync<Row>(new CommandDefinition(
+            $"""
+            SELECT {Columns} FROM permission_rules
+            WHERE project_id = @projectId AND ticket_id IS NULL AND kind = @kind AND pattern = @pattern AND decision = @decision
+            """, new
+            {
+                projectId,
+                kind = kindWire,
+                pattern = normalized,
+                decision = decisionWire,
             }, cancellationToken: ct)).ConfigureAwait(false);
         return row.ToDto();
     }
@@ -144,10 +304,24 @@ internal sealed class PermissionRules(SqliteDatabase db, TimeProvider time) : IP
 
     private static string Decision(PermissionRuleDecision decision) => decision == PermissionRuleDecision.Allow ? "allow" : "deny";
 
-    private sealed record Row(string Id, string Project_Id, string? Ticket_Id, string Kind, string Pattern, string Decision, string Source, long Created_At)
+    private sealed record Row(
+        string Id,
+        string Project_Id,
+        string? Ticket_Id,
+        string Kind,
+        string Pattern,
+        string Decision,
+        string Source,
+        string? Source_Hash,
+        long Enabled,
+        long Created_At)
     {
         public PermissionRuleDto ToDto() => new(Id, Project_Id, Ticket_Id,
             Kind == "command" ? PermissionRuleKind.Command : PermissionRuleKind.Tool, Pattern,
             Decision == "allow" ? PermissionRuleDecision.Allow : PermissionRuleDecision.Deny, Source, Created_At);
+
+        public PermissionManifestRule ToManifestRule() => new(Id, Project_Id,
+            Kind == "command" ? PermissionRuleKind.Command : PermissionRuleKind.Tool, Pattern,
+            Decision == "allow" ? PermissionRuleDecision.Allow : PermissionRuleDecision.Deny, Source, Enabled == 1, Source_Hash, Created_At);
     }
 }
