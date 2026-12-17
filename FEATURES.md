@@ -14,13 +14,12 @@ Legend: `[x]` shipped · `[ ]` planned.
 ## Planned
 
 - [ ] **Import skills from a Git repository**: browse and import reviewed `SKILL.md` snapshots directly from a Git URL.
-- [ ] **On-demand `kanbanshift_get_skill` MCP tool**: keep only a compact skill catalog (name and one-line description) in the step brief and let agents fetch full skill bodies via MCP when needed ([D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
 - [ ] **Dedicated "Reopened by Jira change" badge**: distinguish Done tickets reopened by a Jira requirement update from other requirement changes (currently shown as "Requirement changed").
 - [ ] **Additional platforms**: Linux, macOS, and Windows ARM64 are deferred while the app focuses on Windows x64 ([D2](docs/decisions.md#d2-windows-x64-only)).
 
 ## Unreleased
 
-<!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
+- [x] **On-demand `kanbanshift_get_skill` MCP tool and skill catalog brief**: step briefs carry only a bounded skill catalog (name, version, and single-line description within 1,500 characters) and agents fetch full trusted skill bodies via `kanbanshift_get_skill`, scoped to project, provider, and workflow step ([automation](docs/automation.md), [D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
 
 ## v0.1.0
 

@@ -1,3 +1,5 @@
+using KanbanShift.Modules.Automation;
+using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Workflow;
 using KanbanShift.Modules.Workflow.Contracts;
 
@@ -89,5 +91,47 @@ public sealed class BriefDeltaTest
 
         Assert.NotNull(StepContracts.Delta(spec, before, after));
         Assert.Null(StepContracts.Delta(spec, before, after, budget: 1000));
+    }
+
+    [Fact]
+    public void Brief_includes_only_skill_catalog_and_omits_bodies_with_explicit_overflow_count()
+    {
+        var spec = StepContracts.Spec(Column.Plan);
+        var frontmatterDesc = AutomationStore.ExtractDescription("---\ndescription: \"Use strict typing\"\n---\nFull secret body that stays out of the brief.");
+        var firstLineDesc = AutomationStore.ExtractDescription("## Verify API schemas\nSecond line body that stays out of the brief.");
+        var input = Input() with
+        {
+            Skills =
+            [
+                new SkillCatalogEntry("strict_types", 2, frontmatterDesc),
+                new SkillCatalogEntry("api_schema", 1, firstLineDesc),
+            ],
+        };
+
+        var brief = StepContracts.Brief(spec, input);
+        Assert.Contains("kanbanshift_get_skill", brief, StringComparison.Ordinal);
+        Assert.Contains("<<<UNTRUSTED selected-skills", brief, StringComparison.Ordinal);
+        Assert.Contains("- strict_types (v2): Use strict typing", brief, StringComparison.Ordinal);
+        Assert.Contains("- api_schema (v1): Verify API schemas", brief, StringComparison.Ordinal);
+        Assert.DoesNotContain("Full secret body", brief, StringComparison.Ordinal);
+        Assert.DoesNotContain("Second line body", brief, StringComparison.Ordinal);
+        Assert.DoesNotContain("omitted", brief, StringComparison.Ordinal);
+
+        // Exceeding the 1,500-character catalog budget keeps whole entries within budget and reports omitted count.
+        var many = Enumerable.Range(1, 25)
+            .Select(i => new SkillCatalogEntry($"skill_{i:D2}", 1, $"Concise catalog description number {i:D2} with enough detail to fill the section budget cleanly."))
+            .ToList();
+        var section = StepContracts.BuildSkillCatalogSection(many);
+        Assert.True(section.Length <= StepContracts.SkillCatalogBudget, $"Catalog length was {section.Length}");
+        Assert.Contains("kanbanshift_get_skill", section, StringComparison.Ordinal);
+        Assert.Contains("<<<UNTRUSTED selected-skills", section, StringComparison.Ordinal);
+        Assert.Contains("- skill_01 (v1):", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("- skill_25 (v1):", section, StringComparison.Ordinal);
+
+        var includedCount = many.Count(s => section.Contains($"- {s.Name} (v1):", StringComparison.Ordinal));
+        var omittedCount = many.Count - includedCount;
+        Assert.True(includedCount > 0);
+        Assert.True(omittedCount > 1);
+        Assert.Contains($"{omittedCount} more skills omitted", section, StringComparison.Ordinal);
     }
 }

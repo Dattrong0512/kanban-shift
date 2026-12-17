@@ -408,9 +408,9 @@ public sealed class CodexReviewSessionSecurityTests
     private sealed class CapturingMcpProxy(AgentTokens tokens, LocalEndpoint endpoint, Action<string> onToken)
         : IAgentMcpProxy
     {
-        public AgentMcpAccess Grant(string sessionId, string projectId, string? ticketId)
+        public AgentMcpAccess Grant(string sessionId, string projectId, string? ticketId, string? workflowStep = null, string? provider = null)
         {
-            var token = tokens.Issue(sessionId, projectId, ticketId);
+            var token = tokens.Issue(sessionId, projectId, ticketId, step: workflowStep, provider: provider);
             onToken(token);
             return new AgentMcpAccess(new Uri(endpoint.Origin + LocalSecurityMiddleware.AgentPath), token);
         }

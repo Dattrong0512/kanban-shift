@@ -34,15 +34,20 @@ internal sealed class AgentMcpHandlers(
     public const string PlanTool = "kanbanshift_get_plan";
     public const string FindingsTool = "kanbanshift_get_findings";
     public const string TestOutputTool = "kanbanshift_get_test_output";
+    public const string GetSkillTool = "kanbanshift_get_skill";
+
+    private const string EmptyObjectSchema = """{"type":"object","properties":{},"additionalProperties":false}""";
+    private const string GetSkillInputSchema = """{"type":"object","properties":{"name":{"type":"string","description":"Exact skill name from the skill catalog."}},"required":["name"],"additionalProperties":false}""";
 
     /// <summary>D24 channel 2: KanbanShift's own artifacts of the session's ticket, read-only.</summary>
-    private static readonly (string Name, string Description)[] OwnTools =
+    private static readonly (string Name, string Description, string InputSchema)[] OwnTools =
     [
-        ("kanbanshift_search_memory", "Verified memories relevant to this ticket."),
-        (TicketContextTool, "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids."),
-        (PlanTool, "The current KanbanShift plan of this ticket (version, status, markdown and how each acceptance criterion is addressed)."),
-        (FindingsTool, "The latest plan/code review results of this ticket: verdict, gate problems and findings with file/line."),
-        (TestOutputTool, "The latest verification run KanbanShift made for this ticket: status and each command's exit code and output."),
+        ("kanbanshift_search_memory", "Verified memories relevant to this ticket.", EmptyObjectSchema),
+        (TicketContextTool, "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids.", EmptyObjectSchema),
+        (PlanTool, "The current KanbanShift plan of this ticket (version, status, markdown and how each acceptance criterion is addressed).", EmptyObjectSchema),
+        (FindingsTool, "The latest plan/code review results of this ticket: verdict, gate problems and findings with file/line.", EmptyObjectSchema),
+        (TestOutputTool, "The latest verification run KanbanShift made for this ticket: status and each command's exit code and output.", EmptyObjectSchema),
+        (GetSkillTool, "Read the full body of an active, trusted KanbanShift skill by exact name from the skill catalog.", GetSkillInputSchema),
     ];
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
     private const int MaxCacheEntries = 256;
@@ -67,7 +72,7 @@ internal sealed class AgentMcpHandlers(
             {
                 Name = t.Name,
                 Description = t.Description,
-                InputSchema = JsonElement.Parse("""{"type":"object","properties":{},"additionalProperties":false}"""),
+                InputSchema = JsonElement.Parse(t.InputSchema),
                 Annotations = new ToolAnnotations
                 {
                     ReadOnlyHint = true,
@@ -130,6 +135,13 @@ internal sealed class AgentMcpHandlers(
                     outcome = "upstream_error";
                     return Error("Project tool unavailable.");
                 }
+            }
+
+            if (name == GetSkillTool)
+            {
+                var (skillResult, skillOutcome) = await GetSkillAsync(grant, request?.Arguments, ct).ConfigureAwait(false);
+                outcome = skillOutcome;
+                return skillResult;
             }
 
             if (name == TicketContextTool)
@@ -252,6 +264,34 @@ internal sealed class AgentMcpHandlers(
         {
             return false;
         }
+    }
+
+    private async Task<(CallToolResult Result, string Outcome)> GetSkillAsync(
+        AgentGrant grant,
+        IDictionary<string, JsonElement>? arguments,
+        CancellationToken ct)
+    {
+        if (arguments is null
+            || arguments.Count != 1
+            || !arguments.TryGetValue("name", out var nameElement)
+            || nameElement.ValueKind != JsonValueKind.String)
+        {
+            return (Error("Skill not available."), "rejected");
+        }
+
+        var skillName = nameElement.GetString();
+        if (string.IsNullOrWhiteSpace(skillName))
+        {
+            return (Error("Skill not available."), "rejected");
+        }
+
+        var skill = await automation.GetSkillAsync(grant.ProjectId, skillName, grant.Step, grant.Provider, ct).ConfigureAwait(false);
+        if (skill is null)
+        {
+            return (Error("Skill not available."), "not_available");
+        }
+
+        return (Ok(Wrap(GetSkillTool, $"{skill.Name} v{skill.Version}", skill.Body)), "ok");
     }
 
     private async Task<CallToolResult> TicketContextAsync(AgentGrant grant, CancellationToken ct)

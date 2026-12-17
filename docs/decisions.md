@@ -56,7 +56,7 @@ KanbanShift connects directly to the official Atlassian Remote MCP Server (`http
 
 ## D14. Read-only KanbanShift MCP Proxy for agents
 
-KanbanShift holds the sole Atlassian credential and exposes a loopback Streamable HTTP MCP proxy (`/mcp/agent`) authenticated with per-session in-memory bearer tokens scoped to the session's project and ticket. The proxy enforces an explicit tool and `executeRead` operation allowlist (hiding `discover`, `executeWrite`, `executeDestructive`, Rovo `search`, and beta tools), exposes read-only KanbanShift artifact tools (`kanbanshift_get_ticket_context`, `kanbanshift_get_plan`, `kanbanshift_get_findings`, `kanbanshift_get_test_output`, `kanbanshift_search_memory`) and approved read-only project MCP tools, forces compact/evidence views, truncates and redacts responses, and wraps all output as untrusted data. Agents are launched with strict/isolated MCP configuration so only the `kanbanshift` proxy is visible.
+KanbanShift holds the sole Atlassian credential and exposes a loopback Streamable HTTP MCP proxy (`/mcp/agent`) authenticated with per-session in-memory bearer tokens scoped to the session's project, ticket, provider, and workflow step. The proxy enforces an explicit tool and `executeRead` operation allowlist (hiding `discover`, `executeWrite`, `executeDestructive`, Rovo `search`, and beta tools), exposes read-only KanbanShift artifact tools (`kanbanshift_get_ticket_context`, `kanbanshift_get_plan`, `kanbanshift_get_findings`, `kanbanshift_get_test_output`, `kanbanshift_search_memory`, `kanbanshift_get_skill`) and approved read-only project MCP tools, forces compact/evidence views, truncates and redacts responses, and wraps all output as untrusted data. Agents are launched with strict/isolated MCP configuration so only the `kanbanshift` proxy is visible.
 
 ## D15. Two-layer agent permission policy and approval modes
 
@@ -96,7 +96,7 @@ Ticket Watcher is opt-in per ticket (`Disabled` by default, with `Notify Only` a
 
 ## D24. Two-channel context injection without workspace files
 
-Agents receive context through two channels: (1) a concise step brief containing trusted KanbanShift rules plus untrusted Jira/plan/feedback/memory/skills data wrapped in neutralized `<<<UNTRUSTED ... UNTRUSTED>>>` delimiters (with delta-only follow-ups on compatible same-revision resumes), and (2) read-only on-demand MCP Proxy tools (`kanbanshift_get_ticket_context`, `kanbanshift_get_plan`, `kanbanshift_get_findings`, `kanbanshift_get_test_output`, `kanbanshift_search_memory`, plus allowlisted Jira/Confluence tools). KanbanShift never writes context files (`.claude/skills/`, `AGENTS.md`, `CONTEXT.md`) into the repository workspace so diffs and fingerprints remain clean.
+Agents receive context through two channels: (1) a concise step brief containing trusted KanbanShift rules plus untrusted Jira/plan/feedback/memory data and a bounded skill catalog (name, version, and single-line description within 1,500 characters) wrapped in neutralized `<<<UNTRUSTED ... UNTRUSTED>>>` delimiters (with delta-only follow-ups on compatible same-revision resumes), and (2) read-only on-demand MCP Proxy tools (`kanbanshift_get_ticket_context`, `kanbanshift_get_plan`, `kanbanshift_get_findings`, `kanbanshift_get_test_output`, `kanbanshift_search_memory`, `kanbanshift_get_skill`, plus allowlisted Jira/Confluence tools). KanbanShift never writes context files (`.claude/skills/`, `AGENTS.md`, `CONTEXT.md`) into the repository workspace so diffs and fingerprints remain clean.
 
 ## D25. Provider-agnostic Hook Engine
 

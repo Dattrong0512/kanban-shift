@@ -4,14 +4,16 @@ using System.Text;
 
 namespace KanbanShift.Infrastructure.Security;
 
-/// <summary>What an agent bearer token allows: one agent session, scoped to a project, optionally a ticket and Jira site identity.</summary>
+/// <summary>What an agent bearer token allows: one agent session, scoped to a project, optionally a ticket, Jira site identity, workflow step, and provider.</summary>
 public sealed record AgentGrant(
     string SessionId,
     string ProjectId,
     string? TicketId,
     DateTimeOffset ExpiresAt,
     string? JiraCloudId = null,
-    string? JiraSiteUrl = null);
+    string? JiraSiteUrl = null,
+    string? Step = null,
+    string? Provider = null);
 
 /// <summary>
 /// Per-session bearer tokens for the Agent MCP Proxy (D14). In memory only (a restart revokes everything); only the
@@ -30,7 +32,9 @@ public sealed class AgentTokens(TimeProvider time)
         string? ticketId,
         TimeSpan? lifetime = null,
         string? jiraCloudId = null,
-        string? jiraSiteUrl = null)
+        string? jiraSiteUrl = null,
+        string? step = null,
+        string? provider = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
         ArgumentException.ThrowIfNullOrEmpty(projectId);
@@ -42,7 +46,9 @@ public sealed class AgentTokens(TimeProvider time)
             ticketId,
             time.GetUtcNow() + (lifetime ?? DefaultLifetime),
             jiraCloudId,
-            jiraSiteUrl);
+            jiraSiteUrl,
+            step,
+            provider);
         return token;
     }
 
