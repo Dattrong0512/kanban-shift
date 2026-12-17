@@ -262,4 +262,74 @@ describe('AppShell', () => {
     expect(await screen.findByRole('button', { name: 'Connect with Atlassian' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Project Jira settings' })).toBeInTheDocument()
   })
+
+  it('opens the Jira Board source card when clicking the empty Backlog CTA while Jira is connected', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/jira/connection')) {
+          return Promise.resolve(
+            Response.json({
+              status: 'connected',
+              authKind: 'oauth',
+              accountEmail: 'dev@example.com',
+              cloudId: 'cloud-1',
+              siteUrl: 'https://your-site.atlassian.net',
+              sites: [{ cloudId: 'cloud-1', name: 'your-site', url: 'https://your-site.atlassian.net' }],
+              authorizeUrl: null,
+              error: null,
+              lastTestedAt: 1,
+            }),
+          )
+        }
+
+        if (url.includes('/jira/board-source')) {
+          return Promise.resolve(Response.json(null))
+        }
+
+        if (url.includes('/jira/projects')) {
+          return Promise.resolve(Response.json([{ key: 'ABC', name: 'Alpha' }]))
+        }
+
+        if (url.endsWith('/jira')) {
+          return Promise.resolve(
+            Response.json({
+              jiraProjectKey: null,
+              acSource: { kind: 'heading', headings: ['Acceptance Criteria'] },
+              requirementAuthors: [],
+            }),
+          )
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            Response.json({
+              branch: 'main',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: 'origin/main',
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+              files: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+
+    const cta = await screen.findByRole('button', { name: 'Load tickets from a Jira board' })
+    fireEvent.click(cta)
+
+    expect(await screen.findByRole('heading', { name: 'Board source' })).toBeInTheDocument()
+  })
 })

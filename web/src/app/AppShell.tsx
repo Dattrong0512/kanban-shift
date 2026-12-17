@@ -38,7 +38,7 @@ import { ChatPanel } from '../features/chat/ChatPanel'
 import { BranchMenu } from '../features/git/BranchMenu'
 import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
-import { JiraView } from '../features/jira/JiraView'
+import { JiraView, useJiraConnection } from '../features/jira/JiraView'
 import { SetupNotice } from '../features/onboarding/SetupNotice'
 import { SettingsView, type SettingsSection } from '../features/settings/SettingsView'
 import { TicketPanel, type TicketPanelTab } from '../features/tickets/TicketPanel'
@@ -100,6 +100,7 @@ export function AppShell({
   const [view, setView] = useState<View>(initialView)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialSettingsSection)
   const [focusProjectsToken, setFocusProjectsToken] = useState(0)
+  const [focusBoardSourceToken, setFocusBoardSourceToken] = useState(0)
   const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState(true)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
@@ -109,6 +110,8 @@ export function AppShell({
   const git = useGitStatus(currentProject?.id ?? null, realtime)
   const board = useTickets(currentProject?.id ?? null, realtime)
   const workflows = useWorkflowCards(currentProject?.id ?? null, realtime)
+  const jira = useJiraConnection(realtime)
+  const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)
   const [boardError, setBoardError] = useState<string | null>(null)
   const [announced, setAnnounced] = useState('')
   const previousCards = useRef(workflows)
@@ -146,6 +149,11 @@ export function AppShell({
   const openJiraSettings = useCallback(() => {
     openSettingsSection('jira')
   }, [openSettingsSection])
+
+  const openJiraBoardSource = useCallback(() => {
+    setView('jira')
+    setFocusBoardSourceToken((n) => n + 1)
+  }, [])
 
   const openTicketTab = useCallback(
     (ticketId: string, tab: TicketPanelTab) => {
@@ -437,11 +445,19 @@ export function AppShell({
                       onSelect={openTicket}
                       onOpenChat={openChat}
                       onMove={moveTicket}
+                      jiraConnected={jiraConnected}
+                      onLoadFromJira={openJiraBoardSource}
                     />
                   </div>
                 </div>
               ) : view === 'jira' ? (
-                <JiraView project={currentProject} realtime={realtime} importedKeys={importedKeys} onOpenTicket={openTicket} />
+                <JiraView
+                  project={currentProject}
+                  realtime={realtime}
+                  importedKeys={importedKeys}
+                  onOpenTicket={openTicket}
+                  focusBoardSourceToken={focusBoardSourceToken}
+                />
               ) : (
                 <SettingsView
                   realtime={realtime}
