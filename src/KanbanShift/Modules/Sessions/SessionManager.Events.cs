@@ -38,7 +38,8 @@ internal sealed partial class SessionManager
                 break;
             case AgentEventKind.ToolStarted:
                 var redactedInput = RedactJson(e.Input);
-                if (live.Agent?.Capabilities.ApprovalRequests == false)
+                if (live.Agent?.Capabilities.ApprovalRequests == false
+                    || (live.Kind == ProviderKind.GeminiCli && live.ApprovalMode == ApprovalMode.ReadOnly))
                 {
                     // Headless tool events are observations, never pending host approvals.
                     var context = await PolicyContextAsync(live, default).ConfigureAwait(false);

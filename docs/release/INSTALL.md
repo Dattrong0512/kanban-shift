@@ -11,7 +11,7 @@ server. It runs a local server on `127.0.0.1` and opens the UI in your browser.
 
 - Windows 10 or 11, **x64** only, and a modern browser (Edge, Chrome or Firefox).
 - [Git for Windows](https://git-scm.com/download/win).
-- At least one agent CLI, installed and signed in: Claude Code or Codex.
+- At least one agent CLI, installed and signed in: Claude Code, Codex, or Gemini CLI.
 
 `kanban-shift doctor` checks Windows x64, SQLite + FTS5, `sqlite-vec`, Win32 long paths, Git, Claude Code and Codex, and
 prints a fix hint for anything missing.
@@ -101,6 +101,6 @@ cd my-project; npx kanban-shift@latest .
 
 - Unsigned builds trigger Windows SmartScreen on first launch (see step 3 for SHA-256 and SmartScreen verification guidance).
 - Windows x64 only (Linux, macOS and ARM64 are deferred).
-- Gemini CLI supports read-only Ask sessions only; write and workflow steps remain blocked (`--acp` is unverified locally on Windows x64 and native structured output is unavailable).
+- Gemini CLI 0.74.0+ supports Ask, Write, workflow steps, and all three approval levels over `--acp` (older Gemini CLI versions without `--acp` fall back to read-only Ask sessions).
 - Local semantic search (`Model2Vec` opt-in download) is available; larger multilingual retrieval benchmarks remain open
   ([docs/poc/memory.md](../poc/memory.md)).

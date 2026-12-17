@@ -1,5 +1,6 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 
 namespace KanbanShift.Modules.Providers.Agents;
 
@@ -11,6 +12,7 @@ namespace KanbanShift.Modules.Providers.Agents;
 /// </summary>
 internal static class PrivateFile
 {
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private static readonly Lock CleanLock = new();
     private static readonly HashSet<string> Cleaned = new(StringComparer.OrdinalIgnoreCase);
 
@@ -24,7 +26,7 @@ internal static class PrivateFile
         var user = WindowsIdentity.GetCurrent().User ?? throw new InvalidOperationException("The current Windows user has no SID.");
         security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
         using (var stream = new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.Read, 4096, FileOptions.None, security))
-        using (var writer = new StreamWriter(stream))
+        using (var writer = new StreamWriter(stream, Utf8NoBom))
         {
             writer.Write(content);
         }
@@ -63,7 +65,9 @@ internal static class PrivateFile
         foreach (var file in Directory.EnumerateFiles(directory))
         {
             var ext = Path.GetExtension(file);
-            if (!ext.Equals(".json", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".md", StringComparison.OrdinalIgnoreCase))
+            if (!ext.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                && !ext.Equals(".md", StringComparison.OrdinalIgnoreCase)
+                && !ext.Equals(".toml", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
