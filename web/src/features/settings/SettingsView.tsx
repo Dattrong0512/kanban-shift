@@ -1,4 +1,4 @@
-import { Activity, Bot, Cpu, Plug, SlidersHorizontal } from 'lucide-react'
+import { Activity, Bot, Cpu, Globe, Plug, SlidersHorizontal } from 'lucide-react'
 import { Card, CardHeader, CardTitle } from '../../components'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../../lib/realtime'
 import type { Theme } from '../../lib/theme'
@@ -6,10 +6,11 @@ import type { Project } from '../../lib/types'
 import { ProvidersSettings } from '../providers/ProvidersSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { GeneralSettings } from './GeneralSettings'
+import { GlobalAgentSettings } from './GlobalAgentSettings'
 import { JiraSettings } from './JiraSettings'
 import { ProjectSettings, isAgentSection, type ProjectSubSection } from './ProjectSettings'
 
-export type SettingsSection = 'general' | 'providers' | 'jira' | ProjectSubSection | 'diagnostics'
+export type SettingsSection = 'general' | 'providers' | 'jira' | 'global' | ProjectSubSection | 'diagnostics'
 
 interface Props {
   realtime?: Realtime | null
@@ -29,7 +30,7 @@ interface Props {
 
 /**
  * Unified 2-column Settings view (UI guidelines):
- * Left menu: General · Providers · Jira · AI agent · Diagnostics.
+ * Left menu: General · Providers · Jira · Global defaults · AI agent · Diagnostics.
  * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings; expands for AI agent tabs with the live JSON editor.
  */
 export function SettingsView({
@@ -60,7 +61,9 @@ export function SettingsView({
       <div className={`mx-auto flex w-full flex-1 flex-col gap-6 p-6 ${splitLayoutActive ? 'max-w-[1320px]' : 'max-w-[1000px]'}`}>
         <header className="flex flex-col gap-1">
           <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Settings</h1>
-          <p className="text-[14px] text-muted-foreground">Configure workspace appearance, projects, AI providers, Jira, AI agent settings, and runtime diagnostics.</p>
+          <p className="text-[14px] text-muted-foreground">
+            Configure workspace appearance, projects, AI providers, Jira, global defaults, AI agent settings, and runtime diagnostics.
+          </p>
         </header>
 
         <div className="flex flex-col gap-6 @[720px]:flex-row @[720px]:items-start">
@@ -99,6 +102,18 @@ export function SettingsView({
                 >
                   <Plug aria-hidden="true" className={`size-4 shrink-0 ${section === 'jira' ? 'text-primary' : ''}`} />
                   <span>Jira</span>
+                </button>
+              </li>
+
+              <li>
+                <button
+                  type="button"
+                  aria-current={section === 'global' ? 'location' : undefined}
+                  onClick={() => onSectionChange('global')}
+                  className={navItemClass(section === 'global')}
+                >
+                  <Globe aria-hidden="true" className={`size-4 shrink-0 ${section === 'global' ? 'text-primary' : ''}`} />
+                  <span>Global defaults</span>
                 </button>
               </li>
 
@@ -161,6 +176,8 @@ export function SettingsView({
             )}
 
             {section === 'jira' && <JiraSettings project={currentProject} realtime={realtime} />}
+
+            {section === 'global' && <GlobalAgentSettings />}
 
             {isAgentSection(section) && (
               <ProjectSettings

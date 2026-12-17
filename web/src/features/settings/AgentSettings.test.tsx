@@ -296,6 +296,58 @@ describe('Skills tab & uniform item row', () => {
           return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules, runs: [] }))
         }
 
+        if (method === 'GET' && url.endsWith('/api/agent-config/global')) {
+          return Promise.resolve(
+            Response.json({
+              projects: [
+                { id: 'p1', name: 'shop-api' },
+                { id: 'p2', name: 'docs-site' },
+              ],
+              events: ['BeforeStepStart'],
+              skills: [],
+              hooks: [],
+            }),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/api/agent-config/s-proj/copy')) {
+          return Promise.resolve(
+            Response.json({
+              copied: [
+                { projectId: 'p2', ruleId: 's-copy', kind: 'skill', name: 'my-skill', version: 1, hash: 'h-copy', enabled: false, trusted: false },
+              ],
+            }),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/api/agent-config/s-proj/promote')) {
+          return Promise.resolve(
+            Response.json({
+              id: 's-global',
+              version: 2,
+              hash: 'hash-promoted',
+              enabled: false,
+              trusted: false,
+              rule: {
+                sourceHash: null,
+                kind: 'skill',
+                name: 'my-skill',
+                body: '# Project override',
+                event: 'BeforeStepStart',
+                step: 'implement',
+                provider: 'claudeCode',
+                order: 10,
+                timeout: 60,
+                blocking: false,
+                global: true,
+                repoRoot: false,
+              },
+              usedBy: [],
+              overriddenBy: [],
+            }),
+          )
+        }
+
         if (method === 'POST' && url.endsWith('/api/projects/p1/automation/s-proj')) {
           if (body.action === 'trust') {
             rules = rules.map((r) => (r.id === 's-proj' ? { ...r, enabled: true, trusted: true } : r))
@@ -328,12 +380,12 @@ describe('Skills tab & uniform item row', () => {
 
     render(<ProjectSettings project={sampleProject} section="skills" />)
 
-    // Form contains only skill fields — no Kind select and no hook fields.
+    // Form contains only project skill fields — no Kind select, no hook fields, and no All projects / Global checkbox.
     const form = screen.getByRole('form', { name: 'Skill form' })
     expect(within(form).getByLabelText('Name')).toBeInTheDocument()
     expect(within(form).getByLabelText('Step')).toBeInTheDocument()
     expect(within(form).getByLabelText('Provider')).toBeInTheDocument()
-    expect(within(form).getByLabelText('All projects')).toBeInTheDocument()
+    expect(within(form).queryByLabelText(/All projects|Global/i)).not.toBeInTheDocument()
     expect(within(form).getByLabelText('Skill instructions / SKILL.md')).toBeInTheDocument()
     expect(within(form).queryByLabelText(/Entry type|Kind/i)).not.toBeInTheDocument()
     expect(within(form).queryByLabelText(/Event|Order|Timeout|Blocking|Repository root/i)).not.toBeInTheDocument()
@@ -345,12 +397,17 @@ describe('Skills tab & uniform item row', () => {
     expect(within(projectSkillRow).getByText('v2')).toBeInTheDocument()
     expect(within(projectSkillRow).getByText('Step: implement · Provider: Claude Code')).toBeInTheDocument()
     expect(within(projectSkillRow).getByText('overrides Global my-skill')).toBeInTheDocument()
+    expect(within(projectSkillRow).getByRole('button', { name: 'Copy to projects…' })).toBeInTheDocument()
+    expect(within(projectSkillRow).getByRole('button', { name: 'Promote to global' })).toBeInTheDocument()
 
     const globalSkillRow = screen.getByRole('article', { name: 'my-skill (Global)' })
     expect(within(globalSkillRow).getByText('Global')).toBeInTheDocument()
     expect(within(globalSkillRow).getByText('Enabled')).toBeInTheDocument()
     expect(within(globalSkillRow).getByText('v1')).toBeInTheDocument()
     expect(within(globalSkillRow).queryByText(/overrides Global/)).not.toBeInTheDocument()
+    expect(within(globalSkillRow).getByText('Inherited from Settings → Global defaults.')).toBeInTheDocument()
+    expect(within(globalSkillRow).queryByRole('button', { name: 'Promote to global' })).not.toBeInTheDocument()
+    expect(within(globalSkillRow).getByRole('button', { name: 'Copy to projects…' })).toBeInTheDocument()
 
     // Different kind (global hook named "disabled-skill") does NOT trigger an override indicator on the skill.
     const disabledSkillRow = screen.getByRole('article', { name: 'disabled-skill (Project)' })
@@ -358,6 +415,33 @@ describe('Skills tab & uniform item row', () => {
     expect(within(disabledSkillRow).getByText('Step: plan · Provider: Gemini CLI')).toBeInTheDocument()
     expect(within(disabledSkillRow).queryByText(/overrides Global/)).not.toBeInTheDocument()
     expect(screen.queryByText('git status --short')).not.toBeInTheDocument()
+
+    // Copy project skill to another project (excludes current project shop-api).
+    fireEvent.click(within(projectSkillRow).getByRole('button', { name: 'Copy to projects…' }))
+    const copyDialog = await screen.findByRole('dialog', { name: 'Copy to projects' })
+    expect(await within(copyDialog).findByRole('checkbox', { name: 'docs-site' })).toBeInTheDocument()
+    expect(within(copyDialog).queryByRole('checkbox', { name: 'shop-api' })).not.toBeInTheDocument()
+    fireEvent.click(within(copyDialog).getByRole('checkbox', { name: 'docs-site' }))
+    fireEvent.click(within(copyDialog).getByRole('button', { name: 'Copy' }))
+    await waitFor(() =>
+      expect(actions).toContainEqual({
+        url: '/api/agent-config/s-proj/copy',
+        method: 'POST',
+        body: { targetProjectIds: ['p2'] },
+      }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Copied to 1 project as disabled and untrusted.')
+
+    // Promote project skill to global defaults.
+    fireEvent.click(within(projectSkillRow).getByRole('button', { name: 'Promote to global' }))
+    await waitFor(() =>
+      expect(actions).toContainEqual({
+        url: '/api/agent-config/s-proj/promote',
+        method: 'POST',
+        body: undefined,
+      }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Promoted to Global defaults (disabled until reviewed and trusted).')
 
     // Trust and enable -> Disable -> Delete on project skill.
     fireEvent.click(within(projectSkillRow).getByRole('button', { name: 'Trust and enable' }))
@@ -370,7 +454,7 @@ describe('Skills tab & uniform item row', () => {
     expect(confirmSpy).toHaveBeenCalled()
     await waitFor(() => expect(screen.queryByRole('article', { name: 'my-skill (Project)' })).not.toBeInTheDocument())
 
-    // Save a new skill from the dedicated form.
+    // Save a new project-scoped skill from the dedicated form (always global: false).
     fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'review-checklist' } })
     fireEvent.change(within(form).getByLabelText('Step'), { target: { value: 'codeReview' } })
     fireEvent.change(within(form).getByLabelText('Provider'), { target: { value: 'codex' } })
@@ -382,9 +466,10 @@ describe('Skills tab & uniform item row', () => {
       actions.some(
         (call) =>
           call.method === 'PUT' &&
-          (call.body as { kind?: string; name?: string; provider?: string })?.kind === 'skill' &&
+          (call.body as { kind?: string; name?: string; provider?: string; global?: boolean })?.kind === 'skill' &&
           (call.body as { name?: string })?.name === 'review-checklist' &&
-          (call.body as { provider?: string })?.provider === 'codex',
+          (call.body as { provider?: string })?.provider === 'codex' &&
+          (call.body as { global?: boolean })?.global === false,
       ),
     ).toBe(true)
   })
@@ -451,10 +536,15 @@ describe('Hooks tab', () => {
       },
     ]
 
+    const hookCalls: Array<{ url: string; method: string; body?: unknown }> = []
+
     vi.stubGlobal(
       'fetch',
-      vi.fn((input: string | URL | Request) => {
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined
+        hookCalls.push({ url, method, body })
 
         if (url.endsWith('/api/projects/p1/automation')) {
           return Promise.resolve(
@@ -463,6 +553,45 @@ describe('Hooks tab', () => {
               suggestions: [repoSuggestion],
               rules,
               runs: [{ name: 'repo-check', event: 'BeforeTesting', status: 'passed', output: 'clean tree', at: 1_765_700_000_000 }],
+            }),
+          )
+        }
+
+        if (method === 'GET' && url.endsWith('/api/agent-config/global')) {
+          return Promise.resolve(
+            Response.json({
+              projects: [
+                { id: 'p1', name: 'shop-api' },
+                { id: 'p2', name: 'docs-site' },
+              ],
+              events: ['BeforeStepStart', 'BeforeTesting', 'AfterStepComplete'],
+              skills: [],
+              hooks: [],
+            }),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/api/agent-config/h-repo/copy')) {
+          return Promise.resolve(
+            Response.json({
+              copied: [
+                { projectId: 'p2', ruleId: 'h-copy', kind: 'hook', name: 'repo-check', version: 1, hash: 'h-copy', enabled: false, trusted: false },
+              ],
+            }),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/api/agent-config/h-repo/promote')) {
+          return Promise.resolve(
+            Response.json({
+              id: 'h-global',
+              version: 2,
+              hash: 'hash-promoted-hook',
+              enabled: false,
+              trusted: false,
+              rule: { ...repoSuggestion, sourceHash: null, global: true },
+              usedBy: [],
+              overriddenBy: [],
             }),
           )
         }
@@ -520,7 +649,7 @@ describe('Hooks tab', () => {
 
     render(<ProjectSettings project={sampleProject} section="hooks" />)
 
-    // Form contains only hook fields — no Kind or Provider select.
+    // Form contains only project hook fields — no Kind, Provider, or All projects / Global checkbox.
     const form = screen.getByRole('form', { name: 'Hook form' })
     expect(within(form).getByLabelText('Name')).toBeInTheDocument()
     expect(within(form).getByLabelText('Event')).toBeInTheDocument()
@@ -529,7 +658,7 @@ describe('Hooks tab', () => {
     expect(within(form).getByLabelText('Timeout (s)')).toBeInTheDocument()
     expect(within(form).getByLabelText('Blocking')).toBeInTheDocument()
     expect(within(form).getByLabelText('Run from repository root')).toBeInTheDocument()
-    expect(within(form).getByLabelText('All projects')).toBeInTheDocument()
+    expect(within(form).queryByLabelText(/All projects|Global/i)).not.toBeInTheDocument()
     expect(within(form).getByLabelText('Command / script')).toBeInTheDocument()
     expect(within(form).queryByLabelText(/Entry type|Kind|Provider/i)).not.toBeInTheDocument()
 
@@ -542,14 +671,45 @@ describe('Hooks tab', () => {
     expect(blockingCheckbox).toBeDisabled()
     expect(blockingCheckbox).not.toBeChecked()
 
-    // Repository scope badge, SHA-256, no Edit button, and overrides Global indicator.
+    // Repository scope badge, SHA-256, no Edit button, Copy/Promote buttons, and overrides Global indicator.
     const repoHookRow = await screen.findByRole('article', { name: 'repo-check (Repository)' })
     expect(within(repoHookRow).getByText('Repository')).toBeInTheDocument()
     expect(within(repoHookRow).getByText('Enabled')).toBeInTheDocument()
     expect(within(repoHookRow).getByText('overrides Global repo-check')).toBeInTheDocument()
     expect(within(repoHookRow).getByText(/Repository SHA-256 abc123def456/)).toBeInTheDocument()
     expect(within(repoHookRow).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(within(repoHookRow).getByRole('button', { name: 'Copy to projects…' })).toBeInTheDocument()
+    expect(within(repoHookRow).getByRole('button', { name: 'Promote to global' })).toBeInTheDocument()
     expect(screen.queryByText('ignored-skill')).not.toBeInTheDocument()
+
+    // Inherited global hook is read-only and never shows Promote to global.
+    const globalHookRow = screen.getByRole('article', { name: 'repo-check (Global)' })
+    expect(within(globalHookRow).getByText('Inherited from Settings → Global defaults.')).toBeInTheDocument()
+    expect(within(globalHookRow).queryByRole('button', { name: 'Promote to global' })).not.toBeInTheDocument()
+
+    // Copy & Promote actions on project hook row call backend copy/promote endpoints.
+    fireEvent.click(within(repoHookRow).getByRole('button', { name: 'Copy to projects…' }))
+    const copyDialog = await screen.findByRole('dialog', { name: 'Copy to projects' })
+    fireEvent.click(await within(copyDialog).findByRole('checkbox', { name: 'docs-site' }))
+    fireEvent.click(within(copyDialog).getByRole('button', { name: 'Copy' }))
+    await waitFor(() =>
+      expect(hookCalls).toContainEqual({
+        url: '/api/agent-config/h-repo/copy',
+        method: 'POST',
+        body: { targetProjectIds: ['p2'] },
+      }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Copied to 1 project as disabled and untrusted.')
+
+    fireEvent.click(within(repoHookRow).getByRole('button', { name: 'Promote to global' }))
+    await waitFor(() =>
+      expect(hookCalls).toContainEqual({
+        url: '/api/agent-config/h-repo/promote',
+        method: 'POST',
+        body: undefined,
+      }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('Promoted to Global defaults (disabled until reviewed and trusted).')
 
     // Repository suggestions section & recent hook runs remain available.
     const fromRepoSection = await screen.findByRole('region', { name: 'From repository' })

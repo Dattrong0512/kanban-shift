@@ -41,6 +41,43 @@ export interface AutomationOverview {
   runs: HookRunEntry[]
 }
 
+export interface GlobalProjectOption {
+  id: string
+  name: string
+}
+
+export interface GlobalRuleProjectRef {
+  projectId: string
+  projectName: string
+}
+
+export interface GlobalRuleEntry extends AutomationEntry {
+  usedBy: GlobalRuleProjectRef[]
+  overriddenBy: GlobalRuleProjectRef[]
+}
+
+export interface GlobalAgentConfigResponse {
+  projects: GlobalProjectOption[]
+  events: string[]
+  skills: GlobalRuleEntry[]
+  hooks: GlobalRuleEntry[]
+}
+
+export interface CopiedRuleItem {
+  projectId: string
+  ruleId: string
+  kind: AutomationKind
+  name: string
+  version: number
+  hash: string
+  enabled: boolean
+  trusted: boolean
+}
+
+export interface CopyRuleResponse {
+  copied: CopiedRuleItem[]
+}
+
 export interface SkillJsonItem {
   name: string
   body: string
@@ -208,6 +245,96 @@ export async function actAutomationRule(projectId: string, entry: AutomationEntr
   })
 }
 
+export function normalizeGlobalAgentConfig(raw: unknown): GlobalAgentConfigResponse {
+  if (!isPlainObject(raw)) {
+    return { projects: [], events: [], skills: [], hooks: [] }
+  }
+
+  const projects: GlobalProjectOption[] = Array.isArray(raw.projects)
+    ? raw.projects
+        .filter((item): item is Record<string, unknown> => isPlainObject(item) && typeof item.id === 'string' && typeof item.name === 'string')
+        .map((item) => ({ id: item.id as string, name: item.name as string }))
+    : []
+
+  const normalizeGlobalEntries = (value: unknown): GlobalRuleEntry[] => {
+    if (!Array.isArray(value)) {
+      return []
+    }
+
+    return value.map((item) => {
+      const entry = item as Partial<GlobalRuleEntry>
+      return {
+        ...(entry as AutomationEntry),
+        usedBy: Array.isArray(entry.usedBy) ? entry.usedBy : [],
+        overriddenBy: Array.isArray(entry.overriddenBy) ? entry.overriddenBy : [],
+      }
+    })
+  }
+
+  return {
+    projects,
+    events: Array.isArray(raw.events) ? (raw.events as string[]) : [],
+    skills: normalizeGlobalEntries(raw.skills),
+    hooks: normalizeGlobalEntries(raw.hooks),
+  }
+}
+
+export async function fetchGlobalAgentConfig(signal?: AbortSignal): Promise<GlobalAgentConfigResponse> {
+  const data = await api<unknown>('/api/agent-config/global', { signal })
+  return normalizeGlobalAgentConfig(data)
+}
+
+export async function saveGlobalRule(rule: AutomationRule): Promise<GlobalRuleEntry> {
+  const data = await api<GlobalRuleEntry>('/api/agent-config/global', {
+    method: 'PUT',
+    body: {
+      ...rule,
+      global: true,
+      sourceHash: null,
+    },
+  })
+  return {
+    ...data,
+    usedBy: Array.isArray(data?.usedBy) ? data.usedBy : [],
+    overriddenBy: Array.isArray(data?.overriddenBy) ? data.overriddenBy : [],
+  }
+}
+
+export async function actGlobalRule(
+  entry: Pick<AutomationEntry, 'id' | 'version' | 'hash'>,
+  action: 'trust' | 'disable' | 'delete',
+): Promise<GlobalAgentConfigResponse> {
+  const data = await api<unknown>(`/api/agent-config/global/${encodeURIComponent(entry.id)}`, {
+    method: 'POST',
+    body: { action, version: entry.version, hash: entry.hash },
+  })
+  return normalizeGlobalAgentConfig(data)
+}
+
+export async function copyAgentRule(ruleId: string, targetProjectIds: readonly string[]): Promise<CopyRuleResponse> {
+  const data = await api<unknown>(`/api/agent-config/${encodeURIComponent(ruleId)}/copy`, {
+    method: 'POST',
+    body: { targetProjectIds },
+  })
+
+  if (!isPlainObject(data) || !Array.isArray(data.copied)) {
+    return { copied: [] }
+  }
+
+  return { copied: data.copied as CopiedRuleItem[] }
+}
+
+export async function promoteAgentRule(ruleId: string): Promise<GlobalRuleEntry> {
+  const data = await api<GlobalRuleEntry>(`/api/agent-config/${encodeURIComponent(ruleId)}/promote`, {
+    method: 'POST',
+  })
+  return {
+    ...data,
+    usedBy: Array.isArray(data?.usedBy) ? data.usedBy : [],
+    overriddenBy: Array.isArray(data?.overriddenBy) ? data.overriddenBy : [],
+  }
+}
+
 export function agentConfigBasePath(projectId: string): string {
   return `/api/projects/${encodeURIComponent(projectId)}/agent-config`
 }
@@ -314,7 +441,6 @@ export function serializeSkill(rule: AutomationRule): SkillJsonItem {
     body: rule.body,
     step: rule.step,
     provider: rule.provider,
-    global: rule.global,
   }
 }
 
@@ -327,7 +453,6 @@ export function serializeHook(rule: AutomationRule): HookJsonItem {
     order: rule.order,
     timeout: rule.timeout,
     blocking: rule.blocking,
-    global: rule.global,
     repoRoot: rule.repoRoot,
   }
 }
