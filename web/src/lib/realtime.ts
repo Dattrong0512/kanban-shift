@@ -1,5 +1,6 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { useEffect, useState } from 'react'
+import type { TerminalOutputChunk } from './terminals'
 
 /** Event envelope as serialized by the backend (camelCase, nulls omitted). */
 export interface EventEnvelope<T = unknown> {
@@ -25,11 +26,13 @@ export interface SystemStatus {
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'unauthorized'
 
 type Listener = (events: EventEnvelope[]) => void
+type TerminalOutputListener = (chunk: TerminalOutputChunk) => void
 
 /** One SignalR connection per tab; events arrive batched (50 ms, P-4). */
 export class Realtime {
   private readonly connection: HubConnection
   private readonly listeners = new Set<Listener>()
+  private readonly terminalListeners = new Map<string, Set<TerminalOutputListener>>()
   private readonly statusListeners = new Set<(s: ConnectionStatus) => void>()
   private readonly reconnectedListeners = new Set<() => void>()
   status: ConnectionStatus = 'disconnected'
@@ -46,6 +49,17 @@ export class Realtime {
     this.connection.on('events', (batch: EventEnvelope[]) => {
       this.listeners.forEach((l) => {
         l(batch)
+      })
+    })
+    this.connection.on('terminalOutput', (chunk: TerminalOutputChunk) => {
+      const listeners = this.terminalListeners.get(chunk.terminalId)
+
+      if (!listeners) {
+        return
+      }
+
+      listeners.forEach((listener) => {
+        listener(chunk)
       })
     })
     this.connection.onreconnecting(() => {
@@ -68,6 +82,7 @@ export class Realtime {
   private stopped = false
   private readonly projects = new Map<string, number>()
   private readonly tickets = new Map<string, number>()
+  private readonly terminals = new Map<string, number>()
   private retry: ReturnType<typeof setTimeout> | undefined
 
   private scheduleRetry() {
@@ -171,6 +186,77 @@ export class Realtime {
     }
   }
 
+  /** Join a terminal's raw output group (`terminal:{id}`). Reference-counted; survives reconnects. */
+  subscribeTerminal(terminalId: string, listener: TerminalOutputListener) {
+    let set = this.terminalListeners.get(terminalId)
+
+    if (!set) {
+      set = new Set<TerminalOutputListener>()
+      this.terminalListeners.set(terminalId, set)
+    }
+
+    set.add(listener)
+    const count = this.terminals.get(terminalId) ?? 0
+    this.terminals.set(terminalId, count + 1)
+
+    if (count === 0 && this.connection.state === HubConnectionState.Connected) {
+      void this.connection.invoke('SubscribeTerminal', terminalId).catch(() => undefined)
+    }
+
+    return () => {
+      const activeSet = this.terminalListeners.get(terminalId)
+
+      if (activeSet) {
+        activeSet.delete(listener)
+
+        if (activeSet.size === 0) {
+          this.terminalListeners.delete(terminalId)
+        }
+      }
+
+      const left = (this.terminals.get(terminalId) ?? 1) - 1
+
+      if (left > 0) {
+        this.terminals.set(terminalId, left)
+        return
+      }
+
+      this.terminals.delete(terminalId)
+
+      if (this.connection.state === HubConnectionState.Connected) {
+        void this.connection.invoke('UnsubscribeTerminal', terminalId).catch(() => undefined)
+      }
+    }
+  }
+
+  /** Send raw keystrokes over the active SignalR connection. Returns false when disconnected so callers fall back to REST. */
+  async sendTerminalInput(terminalId: string, data: string): Promise<boolean> {
+    if (this.connection.state !== HubConnectionState.Connected) {
+      return false
+    }
+
+    try {
+      await this.connection.invoke('SendTerminalInput', terminalId, data)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Notify the backend ConPTY of a terminal size change over SignalR when connected. */
+  async resizeTerminal(terminalId: string, cols: number, rows: number): Promise<boolean> {
+    if (this.connection.state !== HubConnectionState.Connected) {
+      return false
+    }
+
+    try {
+      await this.connection.invoke('ResizeTerminal', terminalId, cols, rows)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   private async resubscribe() {
     for (const id of this.projects.keys()) {
       await this.connection.invoke('SubscribeProject', id).catch(() => undefined)
@@ -178,6 +264,10 @@ export class Realtime {
 
     for (const id of this.tickets.keys()) {
       await this.connection.invoke('SubscribeTicket', id).catch(() => undefined)
+    }
+
+    for (const id of this.terminals.keys()) {
+      await this.connection.invoke('SubscribeTerminal', id).catch(() => undefined)
     }
   }
 

@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
+  BarChart3,
   Blocks,
   BookOpen,
   Bot,
   CheckCircle2,
-  ChevronsLeft,
-  ChevronsRight,
+  Filter,
   FolderGit2,
   GitCompare,
   Globe,
   KanbanSquare,
   LogOut,
-  MessageSquare,
   Monitor,
   Moon,
   PanelRightClose,
@@ -23,9 +22,11 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  Terminal,
   Ticket,
   WifiOff,
   Workflow as WorkflowIcon,
+  X,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '../components/Button'
@@ -33,20 +34,24 @@ import { CommandPalette, type Command } from '../components/CommandPalette'
 import { InlineCodeText } from '../components/InlineCodeText'
 import { ResizeHandle } from '../components/ResizeHandle'
 import { Tabs, type TabItem } from '../components/Tabs'
+import { AgentDock, DOCK } from '../features/agents/AgentDock'
+import { TerminalLaunchDialog } from '../features/agents/TerminalLaunchDialog'
+import { useProjectTerminals } from '../features/agents/useProjectTerminals'
 import { announcement } from '../features/board/announce'
 import { Board } from '../features/board/Board'
 import { useWorkflowCards } from '../features/board/useWorkflowCards'
-import { ChatPanel } from '../features/chat/ChatPanel'
 import { BranchMenu } from '../features/git/BranchMenu'
 import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatus } from '../features/git/useGitStatus'
 import { JiraView, useJiraConnection } from '../features/jira/JiraView'
 import { SetupNotice } from '../features/onboarding/SetupNotice'
 import { SettingsView, type SettingsSection } from '../features/settings/SettingsView'
-import { TicketPanel, type TicketPanelTab } from '../features/tickets/TicketPanel'
+import { TicketPanel } from '../features/tickets/TicketPanel'
 import { useTickets } from '../features/tickets/useTickets'
+import { UsageView } from '../features/usage/UsageView'
 import { apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
+import { isTerminalActive, type StartTerminalRequest } from '../lib/terminals'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
 import { dragTicket, type Column } from '../lib/workflow'
@@ -70,19 +75,35 @@ function savePanelOpen(open: boolean): void {
   }
 }
 
-export type View = 'board' | 'jira' | 'settings'
+export type View = 'board' | 'jira' | 'usage' | 'settings'
+type BoardFilter = 'all' | 'needsAttention' | 'running' | 'blocked'
 
-const NAV: { id: View; label: string; icon: LucideIcon }[] = [
+const TOP_NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: 'Board', icon: KanbanSquare },
   { id: 'jira', label: 'Jira', icon: Ticket },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'usage', label: 'Usage', icon: BarChart3 },
 ]
+
+const SETTINGS_NAV: { id: View; label: string; icon: LucideIcon } = {
+  id: 'settings',
+  label: 'Settings',
+  icon: Settings,
+}
+
+const ALL_NAV: { id: View; label: string; icon: LucideIcon }[] = [...TOP_NAV, SETTINGS_NAV]
 
 const NEXT_THEME: Record<Theme, { next: Theme; label: string; icon: LucideIcon }> = {
   light: { next: 'dark', label: 'Switch to dark theme', icon: Sun },
   dark: { next: 'system', label: 'Use system theme', icon: Moon },
   system: { next: 'light', label: 'Switch to light theme', icon: Monitor },
 }
+
+const FILTER_OPTIONS: { id: BoardFilter; label: string }[] = [
+  { id: 'all', label: 'All tickets' },
+  { id: 'needsAttention', label: 'Needs attention' },
+  { id: 'running', label: 'Running' },
+  { id: 'blocked', label: 'Blocked' },
+]
 
 interface Props {
   connection: ConnectionStatus
@@ -98,15 +119,8 @@ interface Props {
   realtime?: Realtime | null
 }
 
-function isTyping(target: EventTarget | null) {
-  const el = target as HTMLElement | null
-  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
-}
-
-/** Board view: the board, or the selected ticket's Chat and Changes in the wide main area (the right panel shows Overview and Logs). */
-type MainTab = 'board' | 'chat' | 'changes'
-
-const isMainTab = (tab: TicketPanelTab): tab is MainTab => tab === 'chat' || tab === 'changes'
+/** Board view: Board or Changes above the bottom terminal dock; right panel holds Overview and Logs. */
+type MainTab = 'board' | 'changes'
 
 export function AppShell({
   connection,
@@ -125,15 +139,27 @@ export function AppShell({
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialSettingsSection)
   const [focusProjectsToken, setFocusProjectsToken] = useState(0)
   const [focusBoardSourceToken, setFocusBoardSourceToken] = useState(0)
-  const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState<boolean>(loadPanelOpen)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
+  const [dockHeight, setDockHeight] = useState<number>(DOCK.initial)
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false)
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [mainTab, setMainTab] = useState<MainTab>('board')
+  const [boardQuery, setBoardQuery] = useState('')
+  const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
+  const [focusedColumn, setFocusedColumn] = useState<Column | null>(null)
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [startRequest, setStartRequest] = useState<{ ticketId: string; nonce: number } | null>(null)
-  const git = useGitStatus(currentProject?.id ?? null, realtime)
-  const board = useTickets(currentProject?.id ?? null, realtime)
-  const workflows = useWorkflowCards(currentProject?.id ?? null, realtime)
+  const [launchDialogTicketId, setLaunchDialogTicketId] = useState<string | null>(null)
+
+  const filterMenuRef = useRef<HTMLDivElement>(null)
+  const filterTriggerRef = useRef<HTMLButtonElement>(null)
+
+  const projectId = currentProject?.id ?? null
+  const git = useGitStatus(projectId, realtime)
+  const board = useTickets(projectId, realtime)
+  const workflows = useWorkflowCards(projectId, realtime)
+  const terminals = useProjectTerminals(projectId, board.tickets, realtime)
   const jira = useJiraConnection(realtime)
   const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)
   const jiraLoaded = jira.connection !== null || jira.error !== null
@@ -144,6 +170,7 @@ export function AppShell({
     setPanelOpen(open)
     savePanelOpen(open)
   }, [])
+
   const [boardError, setBoardError] = useState<string | null>(null)
   const [announced, setAnnounced] = useState('')
   const previousCards = useRef(workflows)
@@ -157,64 +184,80 @@ export function AppShell({
     }
   }, [workflows, board.tickets])
 
+  useEffect(() => {
+    if (!filterMenuOpen) {
+      return undefined
+    }
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (!filterMenuRef.current?.contains(e.target as Node)) {
+        setFilterMenuOpen(false)
+      }
+    }
+
+    window.addEventListener('mousedown', onMouseDown)
+    return () => window.removeEventListener('mousedown', onMouseDown)
+  }, [filterMenuOpen])
+
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
-  const selectedTicketId = selection && selection.projectId === currentProject?.id ? selection.ticketId : null
+  const selectedTicketId = selection && selection.projectId === projectId ? selection.ticketId : null
   const selectedWorkflow = selectedTicketId ? workflows.get(selectedTicketId) : undefined
   const ticketBranch = selectedWorkflow?.column !== 'backlog' ? selectedWorkflow?.branch : null
   const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
 
-  const projectId = currentProject?.id ?? null
   const selectedTicket = selectedTicketId ? board.tickets.find((t) => t.id === selectedTicketId) : undefined
+  const selectedTicketTerminal = selectedTicketId ? (terminals.findTicketTerminal(selectedTicketId) ?? null) : null
+  const launchTicket = launchDialogTicketId ? board.tickets.find((t) => t.id === launchDialogTicketId) : undefined
+  const launchWorkflow = launchDialogTicketId ? workflows.get(launchDialogTicketId) : undefined
+
+  const attentionCount = useMemo(() => {
+    let count = 0
+
+    for (const ticket of board.tickets) {
+      const substate = workflows.get(ticket.id)?.substate ?? ticket.substate
+
+      if (substate === 'awaitingUser' || substate === 'blocked' || substate === 'interrupted') {
+        count += 1
+      }
+    }
+
+    return count
+  }, [board.tickets, workflows])
+
+  const filteredTickets = useMemo(() => {
+    const q = boardQuery.trim().toLowerCase()
+    return board.tickets.filter((t) => {
+      if (q.length > 0 && !`${t.issueKey} ${t.title}`.toLowerCase().includes(q)) {
+        return false
+      }
+
+      if (boardFilter === 'all') {
+        return true
+      }
+
+      const substate = workflows.get(t.id)?.substate ?? t.substate
+
+      if (boardFilter === 'needsAttention') {
+        return substate === 'awaitingUser' || substate === 'blocked' || substate === 'interrupted'
+      }
+
+      if (boardFilter === 'running') {
+        return substate === 'running'
+      }
+
+      return substate === 'blocked'
+    })
+  }, [board.tickets, boardQuery, boardFilter, workflows])
+
   const projectChangesBadge = !ticketBranch && git.status && git.status.files.length > 0 ? new Set(git.status.files.map((f) => f.path)).size : undefined
 
-  const mainTabItems = useMemo<readonly [TabItem<MainTab>, TabItem<MainTab>, TabItem<MainTab>]>(
+  const mainTabItems = useMemo<readonly [TabItem<MainTab>, TabItem<MainTab>]>(
     () => [
       { id: 'board', label: 'Board' },
-      { id: 'chat', label: 'Chat' },
       { id: 'changes', label: 'Changes', badge: projectChangesBadge },
     ],
     [projectChangesBadge],
   )
-
-  const renderMainTab = () => {
-    if (mainTab === 'changes') {
-      if (!currentProject) {
-        return (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-            <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
-            <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
-            {onAddProject && (
-              <Button variant="primary" onClick={onAddProject} className="mt-1">
-                Add project
-              </Button>
-            )}
-          </div>
-        )
-      }
-
-      return selectedTicketId && ticketBranch ? (
-        <TicketChanges
-          key={selectedTicketId}
-          projectId={currentProject.id}
-          ticketId={selectedTicketId}
-          branch={ticketBranch}
-          running={selectedWorkflow?.substate === 'running'}
-        />
-      ) : (
-        <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
-      )
-    }
-
-    if (!currentProject || !selectedTicketId) {
-      return (
-        <div className="flex flex-1 items-center justify-center p-6 text-center text-[14px] text-muted-foreground">
-          Select a ticket on the Board to chat with its agent.
-        </div>
-      )
-    }
-
-    return <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
-  }
 
   const openSettingsSection = useCallback((section: SettingsSection, focusProjects = false) => {
     setView('settings')
@@ -243,26 +286,86 @@ export function AppShell({
     setFocusBoardSourceToken((n) => n + 1)
   }, [])
 
-  const openTicketTab = useCallback(
-    (ticketId: string, tab: TicketPanelTab) => {
+  const selectTicket = useCallback(
+    (ticketId: string) => {
       if (!projectId) {
         return
       }
 
       setView('board')
       setSelection({ projectId, ticketId })
-
-      if (isMainTab(tab)) {
-        setMainTab(tab)
-      }
-
       setRightPanelOpen(true)
+
+      const existingTerminal = terminals.findTicketTerminal(ticketId)
+
+      if (existingTerminal) {
+        terminals.setActiveTab(existingTerminal.terminalId)
+      }
     },
-    [projectId, setRightPanelOpen],
+    [projectId, setRightPanelOpen, terminals],
   )
 
-  const openTicket = useCallback((ticketId: string) => openTicketTab(ticketId, 'overview'), [openTicketTab])
-  const openChat = useCallback((ticketId: string) => openTicketTab(ticketId, 'chat'), [openTicketTab])
+  const openTicketTerminal = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
+        return
+      }
+
+      setView('board')
+      setSelection({ projectId, ticketId })
+      setRightPanelOpen(true)
+
+      const existingTerminal = terminals.findTicketTerminal(ticketId)
+
+      if (existingTerminal && isTerminalActive(existingTerminal.status)) {
+        setDockCollapsed(false)
+        terminals.focusTab(existingTerminal.terminalId)
+        return
+      }
+
+      const column = workflows.get(ticketId)?.column ?? board.tickets.find((t) => t.id === ticketId)?.column ?? 'backlog'
+
+      if (column === 'backlog') {
+        setStartRequest((prev) => ({ ticketId, nonce: (prev?.nonce ?? 0) + 1 }))
+        return
+      }
+
+      setLaunchDialogTicketId(ticketId)
+    },
+    [projectId, setRightPanelOpen, terminals, workflows, board.tickets],
+  )
+
+  const handleResumeSessionInTerminal = useCallback(
+    async (ticketId: string, request: StartTerminalRequest) => {
+      await terminals.openNewTerminal(ticketId, request)
+      setDockCollapsed(false)
+    },
+    [terminals],
+  )
+
+  const handleLaunchTerminal = useCallback(
+    async (ticketId: string, request: StartTerminalRequest) => {
+      await terminals.openNewTerminal(ticketId, request)
+      setDockCollapsed(false)
+    },
+    [terminals],
+  )
+
+  const handleHandBackTerminal = useCallback(
+    async (terminalId: string) => {
+      await terminals.handBack(terminalId)
+    },
+    [terminals],
+  )
+
+  const handleStopTerminal = useCallback(
+    (terminalId: string) => {
+      void terminals.stop(terminalId).catch((e: unknown) => {
+        setBoardError(apiErrorMessage(e, 'Could not stop the terminal.'))
+      })
+    },
+    [terminals],
+  )
 
   // Drag-and-drop and "Move to…" both go through the workflow engine; it refuses forward moves (Testing/Code Review are never skipped).
   const moveTicket = useCallback(
@@ -271,7 +374,7 @@ export function AppShell({
 
       if (from === 'backlog') {
         // Starting needs the workspace and agent choices (BeforeTicketStart).
-        openTicketTab(ticketId, 'overview')
+        selectTicket(ticketId)
         setStartRequest((prev) => ({ ticketId, nonce: (prev?.nonce ?? 0) + 1 }))
         return
       }
@@ -279,7 +382,7 @@ export function AppShell({
       setBoardError(null)
       dragTicket(ticketId, target).catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
     },
-    [workflows, openTicketTab],
+    [workflows, selectTicket],
   )
 
   useEffect(() => {
@@ -309,7 +412,7 @@ export function AppShell({
   }, [])
 
   const commands = useMemo<Command[]>(() => {
-    const list: Command[] = NAV.map((n) => ({
+    const list: Command[] = ALL_NAV.map((n) => ({
       id: `nav-${n.id}`,
       label: `Go to ${n.label}`,
       icon: n.icon,
@@ -361,8 +464,8 @@ export function AppShell({
     })
 
     if (selectedTicketId) {
-      list.push({ id: 'overview', label: 'Open overview of selected ticket', icon: WorkflowIcon, run: () => openTicketTab(selectedTicketId, 'overview') })
-      list.push({ id: 'chat', label: 'Open chat of selected ticket', icon: MessageSquare, run: () => openTicketTab(selectedTicketId, 'chat') })
+      list.push({ id: 'overview', label: 'Open overview of selected ticket', icon: WorkflowIcon, run: () => selectTicket(selectedTicketId) })
+      list.push({ id: 'terminal', label: 'Open terminal for selected ticket', icon: Terminal, run: () => openTicketTerminal(selectedTicketId) })
     }
 
     for (const t of board.tickets) {
@@ -373,38 +476,59 @@ export function AppShell({
         icon: Ticket,
         run: () => {
           setView('board')
-          openTicket(t.id)
+          selectTicket(t.id)
         },
       })
     }
 
     return list
-  }, [theme, isBoardView, panelOpen, selectedTicketId, board.tickets, openSettingsSection, openTicketTab, openTicket, setRightPanelOpen])
+  }, [theme, isBoardView, panelOpen, selectedTicketId, board.tickets, openSettingsSection, selectTicket, openTicketTerminal, setRightPanelOpen])
 
-  // UI guidelines: `[` collapses, `]` expands the sidebar.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) {
-        return
-      }
-
-      if (e.key === '[') {
-        setCollapsed(true)
-      } else if (e.key === ']') {
-        setCollapsed(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  const current = NAV.find((n) => n.id === view) ?? NAV[0]!
+  const current = ALL_NAV.find((n) => n.id === view) ?? TOP_NAV[0]!
   const themeAction = NEXT_THEME[theme]
   const ThemeIcon = themeAction.icon
+  const activeFilterCount = (boardFilter !== 'all' ? 1 : 0) + (focusedColumn !== null ? 1 : 0)
+
+  const renderChangesView = () => {
+    if (!currentProject) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+          <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
+          <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
+          {onAddProject && (
+            <Button variant="primary" onClick={onAddProject} className="mt-1">
+              Add project
+            </Button>
+          )}
+        </div>
+      )
+    }
+
+    return selectedTicketId && ticketBranch ? (
+      <TicketChanges
+        key={selectedTicketId}
+        projectId={currentProject.id}
+        ticketId={selectedTicketId}
+        branch={ticketBranch}
+        running={selectedWorkflow?.substate === 'running'}
+      />
+    ) : (
+      <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
+    )
+  }
 
   return (
     <>
       <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
+      {launchTicket && (
+        <TerminalLaunchDialog
+          open
+          ticketKey={launchTicket.issueKey}
+          defaultProvider={launchWorkflow?.codeProvider ?? null}
+          onCancel={() => setLaunchDialogTicketId(null)}
+          onLaunch={(req) => handleLaunchTerminal(launchTicket.id, req)}
+        />
+      )}
       <p role="status" aria-label="Ticket updates" className="sr-only">
         {announced}
       </p>
@@ -487,45 +611,56 @@ export function AppShell({
         </header>
 
         <div className="flex min-h-0">
-          {/* Left sidebar: 3 items (Board, Jira, Settings) */}
+          {/* Fixed 64px left icon rail: Board, Jira, Usage, spacer, Settings */}
           <nav
             aria-label="Main"
-            className={`flex shrink-0 flex-col border-r border-border bg-surface py-3 transition-[width] duration-150 ease-out ${
-              collapsed ? 'w-[var(--layout-sidebar-collapsed)]' : 'w-[var(--layout-sidebar)]'
-            }`}
+            className="flex w-[var(--layout-rail)] shrink-0 flex-col items-stretch gap-1 border-r border-border bg-surface px-1.5 py-2.5"
           >
-            <ul className="flex flex-1 flex-col gap-1 px-2">
-              {NAV.map(({ id, label, icon: Icon }) => {
-                const active = view === id
+            {TOP_NAV.map(({ id, label, icon: Icon }) => {
+              const active = view === id
+              const showBadge = id === 'board' && attentionCount > 0
 
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      onClick={() => setView(id)}
-                      aria-current={active ? 'page' : undefined}
-                      title={collapsed ? label : undefined}
-                      aria-label={collapsed ? label : undefined}
-                      className={`flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-[14px] transition-colors duration-150 ease-out ${
-                        active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                      } ${collapsed ? 'justify-center px-0' : ''}`}
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setView(id)}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={showBadge ? `${label} (${attentionCount} needing attention)` : undefined}
+                  className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-[12px] leading-tight transition-colors duration-150 ease-out ${
+                    active ? 'bg-muted font-semibold text-foreground' : 'font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+                  }`}
+                >
+                  <Icon aria-hidden="true" className={`size-5 shrink-0 ${active ? 'text-primary' : ''}`} />
+                  <span>{label}</span>
+                  {showBadge && (
+                    <span
+                      aria-hidden="true"
+                      data-testid="board-attention-badge"
+                      className="absolute right-1.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-pill bg-warning px-1 font-mono text-[12px] font-semibold leading-none text-primary-foreground"
                     >
-                      <Icon aria-hidden="true" className={`size-4 shrink-0 ${active ? 'text-primary' : ''}`} />
-                      {!collapsed && <span className="truncate">{label}</span>}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-            <div className="flex justify-center px-2">
-              <Button
-                variant="icon"
-                aria-label={collapsed ? 'Expand sidebar ( ] )' : 'Collapse sidebar ( [ )'}
-                onClick={() => setCollapsed(!collapsed)}
-              >
-                {collapsed ? <ChevronsRight aria-hidden="true" className="size-4" /> : <ChevronsLeft aria-hidden="true" className="size-4" />}
-              </Button>
-            </div>
+                      {attentionCount}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+
+            <div className="flex-1" />
+
+            <button
+              type="button"
+              onClick={() => setView(SETTINGS_NAV.id)}
+              aria-current={view === SETTINGS_NAV.id ? 'page' : undefined}
+              className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-[12px] leading-tight transition-colors duration-150 ease-out ${
+                view === SETTINGS_NAV.id
+                  ? 'bg-muted font-semibold text-foreground'
+                  : 'font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground'
+              }`}
+            >
+              <SETTINGS_NAV.icon aria-hidden="true" className={`size-5 shrink-0 ${view === SETTINGS_NAV.id ? 'text-primary' : ''}`} />
+              <span>{SETTINGS_NAV.label}</span>
+            </button>
           </nav>
 
           {/* Main */}
@@ -534,57 +669,182 @@ export function AppShell({
             <div className="min-h-0 flex-1">
               {view === 'board' ? (
                 <div className="flex h-full min-h-0 flex-col">
-                  <div className="flex shrink-0 items-center gap-3 border-b border-border px-4">
+                  {/* Board toolbar: Board · Changes tabs, Search board… pill, Filter button */}
+                  <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4">
                     <Tabs label="Board view" idPrefix="main" items={mainTabItems} value={mainTab} onChange={setMainTab} className="border-b-0" />
-                    {selectedTicket && mainTab !== 'board' && (
-                      <span className="truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
+
+                    <label className="ml-2 flex h-8 w-56 items-center gap-1.5 rounded-pill border border-input bg-card px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/40">
+                      <Search aria-hidden="true" className="size-3.5 shrink-0" />
+                      <input
+                        type="search"
+                        value={boardQuery}
+                        onChange={(e) => {
+                          setBoardQuery(e.target.value)
+
+                          if (mainTab !== 'board') {
+                            setMainTab('board')
+                          }
+                        }}
+                        placeholder="Search board…"
+                        aria-label="Search board"
+                        className="w-full min-w-0 border-0 bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      />
+                      {boardQuery.length > 0 && (
+                        <button
+                          type="button"
+                          aria-label="Clear board search"
+                          onClick={() => setBoardQuery('')}
+                          className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted-foreground hover:text-foreground"
+                        >
+                          <X aria-hidden="true" className="size-3" />
+                        </button>
+                      )}
+                    </label>
+
+                    <div ref={filterMenuRef} className="relative">
+                      <Button
+                        ref={filterTriggerRef}
+                        variant="secondary"
+                        aria-haspopup="menu"
+                        aria-expanded={filterMenuOpen}
+                        onClick={() => setFilterMenuOpen((o) => !o)}
+                        className="h-8 px-3 text-[13px]"
+                      >
+                        <Filter aria-hidden="true" className="size-3.5" />
+                        <span>Filter</span>
+                        {activeFilterCount > 0 && (
+                          <span className="rounded-pill bg-primary px-1.5 font-mono text-[12px] text-primary-foreground">
+                            {activeFilterCount}
+                          </span>
+                        )}
+                      </Button>
+
+                      {filterMenuOpen && (
+                        <div
+                          role="menu"
+                          aria-label="Board filters"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setFilterMenuOpen(false)
+                              filterTriggerRef.current?.focus()
+                            }
+                          }}
+                          className="absolute left-0 z-30 mt-1.5 w-48 rounded-card border border-border bg-card p-1.5 shadow-card-drag"
+                        >
+                          {FILTER_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={boardFilter === opt.id}
+                              onClick={() => {
+                                setBoardFilter(opt.id)
+                                setFilterMenuOpen(false)
+                                setMainTab('board')
+                              }}
+                              className={`flex w-full cursor-pointer items-center justify-between rounded-input px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 hover:bg-muted ${
+                                boardFilter === opt.id ? 'bg-muted font-semibold text-foreground' : 'text-foreground'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                            </button>
+                          ))}
+                          {activeFilterCount > 0 && (
+                            <div className="mt-1 border-t border-border pt-1">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setBoardFilter('all')
+                                  setFocusedColumn(null)
+                                  setFilterMenuOpen(false)
+                                }}
+                                className="flex w-full cursor-pointer items-center rounded-input px-2.5 py-1.5 text-left text-[12.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                              >
+                                Reset filters
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedTicket && mainTab === 'changes' && (
+                      <span className="ml-auto truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
                         {selectedTicket.issueKey}
                       </span>
                     )}
                   </div>
-                  {mainTab === 'board' ? (
-                    <>
-                      {boardError && (
-                        <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
-                          <span>
-                            <InlineCodeText text={boardError} />
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setBoardError(null)}
-                            className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground"
-                          >
-                            Dismiss
-                          </button>
-                        </p>
-                      )}
-                      <div className="min-h-0 flex-1">
-                        <Board
-                          tickets={board.tickets}
-                          workflows={workflows}
-                          selectedId={selectedTicketId}
-                          onSelect={openTicket}
-                          onOpenChat={openChat}
-                          onMove={moveTicket}
-                          jiraConnected={jiraConnected}
-                          onLoadFromJira={openJiraBoardSource}
-                          onConnectJira={jiraDisconnected ? openJiraSettings : undefined}
-                        />
+
+                  {/* Workarea: Board/Changes canvas above the resizable/collapsible terminal dock */}
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    {mainTab === 'board' ? (
+                      <div className="flex min-h-0 flex-1 flex-col">
+                        {boardError && (
+                          <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
+                            <span>
+                              <InlineCodeText text={boardError} />
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setBoardError(null)}
+                              className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground"
+                            >
+                              Dismiss
+                            </button>
+                          </p>
+                        )}
+                        <div className="min-h-0 flex-1">
+                          <Board
+                            tickets={filteredTickets}
+                            workflows={workflows}
+                            selectedId={selectedTicketId}
+                            onSelect={selectTicket}
+                            onOpenTerminal={openTicketTerminal}
+                            onMove={moveTicket}
+                            jiraConnected={jiraConnected}
+                            onLoadFromJira={openJiraBoardSource}
+                            onConnectJira={jiraDisconnected ? openJiraSettings : undefined}
+                            focusedColumn={focusedColumn}
+                            onFocusColumn={setFocusedColumn}
+                          />
+                        </div>
                       </div>
-                    </>
-                  ) : (
-                    <div className="flex min-h-0 flex-1 flex-col">{renderMainTab()}</div>
-                  )}
+                    ) : (
+                      <div className="flex min-h-0 flex-1 flex-col">{renderChangesView()}</div>
+                    )}
+
+                    <AgentDock
+                      terminals={terminals.terminals}
+                      activeTab={terminals.activeTab}
+                      onSelectTab={terminals.focusTab}
+                      collapsed={dockCollapsed}
+                      onCollapsedChange={setDockCollapsed}
+                      height={dockHeight}
+                      onHeightChange={setDockHeight}
+                      activities={terminals.activities}
+                      realtime={realtime}
+                      focusRequest={terminals.focusRequest}
+                      onSelectTicket={selectTicket}
+                      onTerminalInput={terminals.sendInput}
+                      onTerminalResize={terminals.resize}
+                      onHandBack={(id) => void handleHandBackTerminal(id)}
+                      onStopTerminal={handleStopTerminal}
+                      onDismissTerminal={terminals.dismiss}
+                    />
+                  </div>
                 </div>
               ) : view === 'jira' ? (
                 <JiraView
                   project={currentProject}
                   realtime={realtime}
                   importedKeys={importedKeys}
-                  onOpenTicket={openTicket}
+                  onOpenTicket={selectTicket}
                   focusBoardSourceToken={focusBoardSourceToken}
                   onOpenJiraSettings={openJiraSettings}
                 />
+              ) : view === 'usage' ? (
+                <UsageView realtime={realtime} onOpenTicket={selectTicket} />
               ) : (
                 <SettingsView
                   realtime={realtime}
@@ -625,15 +885,13 @@ export function AppShell({
                     ticketId={selectedTicketId}
                     projectId={currentProject.id}
                     realtime={realtime}
-                    sideTabsOnly
-                    onTabChange={(tab) => {
-                      if (isMainTab(tab)) {
-                        setMainTab(tab)
-                      }
-                    }}
                     initialStartOpen={startRequest?.ticketId === selectedTicketId}
                     startRequestKey={startRequest?.ticketId === selectedTicketId ? startRequest.nonce : 0}
                     onRemoved={() => setSelection(null)}
+                    activeTerminal={selectedTicketTerminal}
+                    onOpenTerminal={() => openTicketTerminal(selectedTicketId)}
+                    onResumeSessionInTerminal={(req) => handleResumeSessionInTerminal(selectedTicketId, req)}
+                    onHandBackTerminal={handleHandBackTerminal}
                   />
                 ) : (
                   <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">

@@ -6,39 +6,62 @@ interface Props {
   max: number
   onChange: (value: number) => void
   label: string
+  orientation?: 'vertical' | 'horizontal'
 }
 
-/** Vertical splitter on the left edge of the right panel: drag, or Arrow keys (16px, Shift = 64px), Home/End. */
-export function ResizeHandle({ value, min, max, onChange, label }: Props) {
-  const start = useRef<{ x: number; value: number } | null>(null)
+/**
+ * Accessible splitter handle:
+ * - `vertical` (default): left edge of the right panel — drag left/right or ArrowLeft/ArrowRight (16px, Shift = 64px), Home/End.
+ * - `horizontal`: top edge of the bottom terminal dock — drag up/down or ArrowUp/ArrowDown (16px, Shift = 64px), Home/End.
+ */
+export function ResizeHandle({ value, min, max, onChange, label, orientation = 'vertical' }: Props) {
+  const start = useRef<{ coord: number; value: number } | null>(null)
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)))
+  const isHorizontal = orientation === 'horizontal'
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId)
-    start.current = { x: e.clientX, value }
+    start.current = { coord: isHorizontal ? e.clientY : e.clientX, value }
   }
+
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!start.current) return
-    // Panel sits on the right: dragging left makes it wider.
-    onChange(clamp(start.current.value + (start.current.x - e.clientX)))
+    if (!start.current) {
+      return
+    }
+
+    // Right panel grows when dragging left; bottom dock grows when dragging up.
+    const coord = isHorizontal ? e.clientY : e.clientX
+    onChange(clamp(start.current.value + (start.current.coord - coord)))
   }
+
   const onPointerUp = () => {
     start.current = null
   }
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 64 : 16
-    if (e.key === 'ArrowLeft') onChange(clamp(value + step))
-    else if (e.key === 'ArrowRight') onChange(clamp(value - step))
-    else if (e.key === 'Home') onChange(max)
-    else if (e.key === 'End') onChange(min)
-    else return
+    const growKey = isHorizontal ? 'ArrowUp' : 'ArrowLeft'
+    const shrinkKey = isHorizontal ? 'ArrowDown' : 'ArrowRight'
+
+    if (e.key === growKey) {
+      onChange(clamp(value + step))
+    } else if (e.key === shrinkKey) {
+      onChange(clamp(value - step))
+    } else if (e.key === 'Home') {
+      onChange(max)
+    } else if (e.key === 'End') {
+      onChange(min)
+    } else {
+      return
+    }
+
     e.preventDefault()
   }
 
   return (
     <div
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-label={label}
       aria-valuenow={value}
       aria-valuemin={min}
@@ -48,7 +71,11 @@ export function ResizeHandle({ value, min, max, onChange, label }: Props) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onKeyDown={onKeyDown}
-      className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors duration-150 hover:bg-primary/40 focus-visible:bg-primary/60"
+      className={
+        isHorizontal
+          ? 'h-1.5 w-full shrink-0 cursor-row-resize bg-transparent transition-colors duration-150 hover:bg-primary/35 focus-visible:bg-primary/60'
+          : 'w-1 shrink-0 cursor-col-resize bg-transparent transition-colors duration-150 hover:bg-primary/40 focus-visible:bg-primary/60'
+      }
     />
   )
 }

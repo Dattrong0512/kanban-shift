@@ -12,6 +12,57 @@ internal static partial class Kernel32
     internal const uint SYNCHRONIZE = 0x100000;
     internal const uint STILL_ACTIVE = 259;
     internal const uint CTRL_BREAK_EVENT = 1;
+    internal const uint CREATE_SUSPENDED = 0x00000004;
+    internal const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+    internal const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+    internal const int STARTF_USESTDHANDLES = 0x00000100;
+    internal static readonly nint PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct COORD
+    {
+        public short X;
+        public short Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct STARTUPINFOW
+    {
+        public int cb;
+        public nint lpReserved;
+        public nint lpDesktop;
+        public nint lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public nint lpReserved2;
+        public nint hStdInput;
+        public nint hStdOutput;
+        public nint hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct STARTUPINFOEXW
+    {
+        public STARTUPINFOW StartupInfo;
+        public nint lpAttributeList;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PROCESS_INFORMATION
+    {
+        public nint hProcess;
+        public nint hThread;
+        public uint dwProcessId;
+        public uint dwThreadId;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct JOBOBJECT_BASIC_LIMIT_INFORMATION
@@ -85,4 +136,42 @@ internal static partial class Kernel32
 
     [LibraryImport("kernel32.dll")]
     internal static partial nint GetConsoleWindow();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CreatePipe(out nint hReadPipe, out nint hWritePipe, nint lpPipeAttributes, uint nSize);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial int CreatePseudoConsole(COORD size, nint hInput, nint hOutput, uint dwFlags, out nint phPC);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial int ResizePseudoConsole(nint hPC, COORD size);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial void ClosePseudoConsole(nint hPC);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool InitializeProcThreadAttributeList(nint lpAttributeList, int dwAttributeCount, int dwFlags, ref nint lpSize);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UpdateProcThreadAttribute(nint lpAttributeList, uint dwFlags, nint attribute, nint lpValue, nint cbSize,
+        nint lpPreviousValue, nint lpReturnSize);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial void DeleteProcThreadAttributeList(nint lpAttributeList);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CreateProcessW(string? lpApplicationName, nint lpCommandLine, nint lpProcessAttributes, nint lpThreadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles, uint dwCreationFlags, nint lpEnvironment, string? lpCurrentDirectory,
+        ref STARTUPINFOEXW lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    internal static partial uint ResumeThread(nint hThread);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool TerminateProcess(nint hProcess, uint uExitCode);
 }

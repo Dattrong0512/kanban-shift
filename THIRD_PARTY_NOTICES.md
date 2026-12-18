@@ -12,6 +12,8 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | ModelContextProtocol.Core, ModelContextProtocol, ModelContextProtocol.AspNetCore (official C# MCP SDK) | Apache-2.0 |
 | React, React DOM | MIT |
 | @microsoft/signalr | MIT |
+| @xterm/xterm 6.0.0 | MIT |
+| @xterm/addon-fit 0.11.0 | MIT |
 | lucide-react | ISC |
 | @dnd-kit/core, @dnd-kit/accessibility, @dnd-kit/utilities | MIT |
 | tslib (dependency of @dnd-kit) | 0BSD |

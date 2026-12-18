@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Loader2, RefreshCw, XCircle } from 'lucide-react'
+import { Eye, Loader2, RefreshCw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Disclosure } from '../../components/Disclosure'
 import { formatProviderScope } from '../../lib/agentLabels'
 import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { getSession, listTicketSessions, type Session, type SessionEvent } from '../../lib/sessions'
-import { getWorkflow, type Workflow } from '../../lib/workflow'
+import type { StartTerminalRequest } from '../../lib/terminals'
+import { getWorkflow, type StepRun, type Workflow } from '../../lib/workflow'
 import { StepHistoryList } from '../workflow/WorkflowResults'
 
 const SESSION_EVENTS = ['SessionChanged'] as const
@@ -37,6 +38,18 @@ function text(value: unknown): string | null {
   return null
 }
 
+function isReviewSession(session: Session): boolean {
+  return session.mode === 'review' || session.workflowStep === 'planReview' || session.workflowStep === 'codeReview'
+}
+
+function canResumeInTerminal(session: Session): boolean {
+  if (session.provider !== 'claudeCode' && session.provider !== 'codex') {
+    return false
+  }
+
+  return Boolean(session.cliSessionId)
+}
+
 /** One readable line per event: the fields that explain what happened, in a fixed order. */
 export function summarizeEvent(event: SessionEvent): string {
   const d = event.data ?? {}
@@ -50,7 +63,13 @@ export function summarizeEvent(event: SessionEvent): string {
   return parts.join(' · ')
 }
 
-function SessionLog({ session }: { session: Session }) {
+function SessionLog({
+  session,
+  onOpenInTerminal,
+}: {
+  session: Session
+  onOpenInTerminal?: (req: StartTerminalRequest) => void | Promise<void>
+}) {
   const [events, setEvents] = useState<SessionEvent[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(session.status === 'failed')
@@ -80,39 +99,91 @@ function SessionLog({ session }: { session: Session }) {
     }
   }, [open, session.id, session.lastSeq])
 
-  const title = `${time(session.createdAt)} · ${formatProviderScope(null, session.provider)} · ${session.mode}`
+  const review = isReviewSession(session)
+  const roleLabel = review ? 'Review agent' : 'Code agent'
+  const title = `${time(session.createdAt)} · ${formatProviderScope(null, session.provider)} · ${roleLabel}`
   const summary = session.statusCode ? `${session.status} (${session.statusCode})` : session.status
+  const resumable = Boolean(onOpenInTerminal) && canResumeInTerminal(session)
+
+  const handleOpenInTerminal = () => {
+    if (!onOpenInTerminal) {
+      return
+    }
+
+    const request: StartTerminalRequest = review
+      ? {
+          provider: session.provider,
+          role: 'review',
+          permissionMode: 'readOnly',
+          resumeSessionId: session.id,
+          cliSessionId: session.cliSessionId ?? undefined,
+        }
+      : {
+          provider: session.provider,
+          role: 'code',
+          resumeSessionId: session.id,
+          cliSessionId: session.cliSessionId ?? undefined,
+        }
+
+    void onOpenInTerminal(request)
+  }
 
   return (
-    <Disclosure title={title} summary={summary} open={open} onOpenChange={setOpen}>
-      <div className="flex flex-col gap-2 text-[12.5px]">
-        {session.statusDetail && <p className={session.status === 'failed' ? 'text-danger' : 'text-muted-foreground'}>{session.statusDetail}</p>}
-        {error && (
-          <p role="alert" className="flex items-center gap-1.5 text-danger">
-            <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>{error}</span>
-          </p>
-        )}
-        {!events && !error && <p className="text-muted-foreground">Loading…</p>}
-        {events && events.length === 0 && <p className="text-muted-foreground">No events.</p>}
-        {events && events.length > 0 && (
-          <ol aria-label={`Session ${session.id} events`} className="flex flex-col gap-0.5 font-mono text-[12px]">
-            {events.map((e) => (
-              <li key={e.seq} className={`flex gap-2 ${e.type === 'error' || e.data?.isError === true ? 'text-danger' : ''}`}>
-                <span className="shrink-0 text-muted-foreground">{time(e.at)}</span>
-                <span className="shrink-0 font-semibold">{e.type}</span>
-                <span className="min-w-0 break-words">{summarizeEvent(e)}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </div>
-    </Disclosure>
+    <div className="flex flex-col gap-1.5">
+      <Disclosure title={title} summary={summary} open={open} onOpenChange={setOpen}>
+        <div className="flex flex-col gap-2 text-[12.5px]">
+          {resumable && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" onClick={handleOpenInTerminal} className="h-7 px-2.5 text-[12px]">
+                <Terminal aria-hidden="true" className="size-3.5" />
+                Open in terminal
+              </Button>
+              {review && (
+                <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+                  <Eye aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+                  <span>Read-only · does not change the verdict</span>
+                </span>
+              )}
+            </div>
+          )}
+          {session.statusDetail && <p className={session.status === 'failed' ? 'text-danger' : 'text-muted-foreground'}>{session.statusDetail}</p>}
+          {error && (
+            <p role="alert" className="flex items-center gap-1.5 text-danger">
+              <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>{error}</span>
+            </p>
+          )}
+          {!events && !error && <p className="text-muted-foreground">Loading…</p>}
+          {events && events.length === 0 && <p className="text-muted-foreground">No events.</p>}
+          {events && events.length > 0 && (
+            <ol aria-label={`Session ${session.id} events`} className="flex flex-col gap-0.5 font-mono text-[12px]">
+              {events.map((e) => (
+                <li key={e.seq} className={`flex gap-2 ${e.type === 'error' || e.data?.isError === true ? 'text-danger' : ''}`}>
+                  <span className="shrink-0 text-muted-foreground">{time(e.at)}</span>
+                  <span className="shrink-0 font-semibold">{e.type}</span>
+                  <span className="min-w-0 break-words">{summarizeEvent(e)}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </Disclosure>
+    </div>
   )
 }
 
-/** Ticket Logs tab: workflow step results and every agent session's events (tools, approvals, errors), newest first. */
-export function TicketLogs({ ticketId, projectId, realtime }: { ticketId: string; projectId: string | null; realtime: Realtime | null }) {
+/** Ticket Logs tab: workflow step results and every Code & Review agent session's events, with `Open in terminal` resume. */
+export function TicketLogs({
+  ticketId,
+  projectId,
+  realtime,
+  onOpenInTerminal,
+}: {
+  ticketId: string
+  projectId: string | null
+  realtime: Realtime | null
+  onOpenInTerminal?: (req: StartTerminalRequest) => void | Promise<void>
+}) {
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
   const [sessions, setSessions] = useState<Session[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -150,6 +221,36 @@ export function TicketLogs({ ticketId, projectId, realtime }: { ticketId: string
   useRealtimeEvents(realtime, SESSION_EVENTS, projectId, load)
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
 
+  const handleOpenStepInTerminal = useCallback(
+    (step: StepRun) => {
+      if (!onOpenInTerminal || !step.sessionId) {
+        return
+      }
+
+      const matched = sessions?.find((s) => s.id === step.sessionId)
+      const isReview = step.step === 'planReview' || step.step === 'codeReview' || (matched ? isReviewSession(matched) : false)
+      const provider = matched?.provider ?? (isReview ? workflow?.reviewProvider ?? workflow?.codeProvider : workflow?.codeProvider) ?? undefined
+
+      const request: StartTerminalRequest = isReview
+        ? {
+            provider,
+            role: 'review',
+            permissionMode: 'readOnly',
+            resumeSessionId: step.sessionId,
+            cliSessionId: matched?.cliSessionId ?? undefined,
+          }
+        : {
+            provider,
+            role: 'code',
+            resumeSessionId: step.sessionId,
+            cliSessionId: matched?.cliSessionId ?? undefined,
+          }
+
+      void onOpenInTerminal(request)
+    },
+    [onOpenInTerminal, sessions, workflow],
+  )
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
       <div className="flex items-center justify-between gap-2">
@@ -174,7 +275,10 @@ export function TicketLogs({ ticketId, projectId, realtime }: { ticketId: string
       {workflow && workflow.steps.length > 0 && (
         <section aria-label="Step log" className="flex flex-col gap-2">
           <h4 className="text-[13px] font-semibold text-muted-foreground">Steps</h4>
-          <StepHistoryList steps={workflow.steps} />
+          <StepHistoryList
+            steps={workflow.steps}
+            onOpenStepInTerminal={onOpenInTerminal ? handleOpenStepInTerminal : undefined}
+          />
         </section>
       )}
 
@@ -183,7 +287,7 @@ export function TicketLogs({ ticketId, projectId, realtime }: { ticketId: string
         {sessions === null && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
         {sessions && sessions.length === 0 && <p className="text-[13px] text-muted-foreground">No agent sessions yet.</p>}
         {sessions?.map((s) => (
-          <SessionLog key={s.id} session={s} />
+          <SessionLog key={s.id} session={s} onOpenInTerminal={onOpenInTerminal} />
         ))}
       </section>
     </div>

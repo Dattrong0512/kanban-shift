@@ -19,8 +19,7 @@ internal static class FakeCodex
 
         if (args.Length == 0 || args[0] != "app-server")
         {
-            Console.Error.WriteLine("fake codex: unsupported arguments");
-            return 2;
+            return await FakeTerminal.RunAsync("codex", args).ConfigureAwait(false);
         }
 
         await new Server().RunAsync().ConfigureAwait(false);

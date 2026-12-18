@@ -53,10 +53,12 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 ## Layout and navigation
 
 - **Top bar (`--layout-topbar: 52px`):** Logo, project switcher (with "Manage projects…"), branch selector, `Ctrl+K` search trigger, minimal connection status dot (with text on disconnect), theme toggle, and right-panel toggle.
-- **Left sidebar (`--layout-sidebar: 200px`, collapsed `56px`):** Three primary views — **Board**, **Jira**, and **Settings** (collapsible via `[` / `]`).
+- **Left icon rail (`--layout-rail: 64px`):** Fixed rail with Lucide icon and label underneath — **Board** (with warning attention count badge when tickets need user action), **Jira**, **Usage**, spacer, and **Settings** pinned to the bottom. Clicking the `KanbanShift` brand logo in the top bar always returns to the **Board** view.
 - **No bottom status bar:** System telemetry (RAM, active agents, queue length, version) lives under **Settings → Diagnostics**.
-- **Right ticket panel:** Default `480px`, resizable between `360px` and `760px`, with a sticky header (one contextual primary button plus `⋯` overflow menu) and four tabs: **Overview**, **Chat**, **Changes**, and **Logs**.
-- **Kanban board (`--layout-column: 296px`):** Horizontally scrollable borderless `--surface` column trays (`12px` radius); empty columns display a single muted `"No tickets"` line.
+- **Board toolbar:** Contains `Board · Changes` tabs (with modified file count badge on `Changes`), `Search board…` pill input, and `Filter` button.
+- **Right ticket panel (Board view only):** Default `480px`, resizable between `360px` and `760px`, with a sticky header (contextual primary action, `Open terminal` / `Hand back to workflow`, and `⋯` overflow menu) and two tabs: **Overview** and **Logs**. Hidden on **Jira**, **Usage**, and **Settings**.
+- **Bottom terminal dock (Board view):** Sits below the Board/Changes canvas, resizable vertically and collapsible down to its tab bar, with an **Activity** event feed tab plus one interactive xterm.js tab per ticket terminal (`<KEY> · <Provider>` for coding/interactive terminals and `<KEY> · <Provider> review` for read-only review sessions).
+- **Kanban board (`--layout-column: 296px`):** Horizontally scrollable `--surface` column trays (`12px` radius) with `1px` `--border`, a `3px` top accent border per workflow stage, accent-colored Lucide icon, monospace count pill, and `⋯` column menu; empty columns display a single muted `"No tickets"` line.
 
 ## Components and patterns
 
@@ -77,11 +79,8 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 
 - **Keyboard shortcuts:**
   - `J` / `K`: move focus between board cards in reading order.
-  - `Enter` on a focused card: open the ticket chat.
-  - `[` / `]`: collapse or expand the left sidebar.
+  - `Enter` on a focused card: open or focus the ticket terminal (or select the ticket overview).
   - `Ctrl+K`: open the command palette (reaches all views, Settings sections, themes, and tickets).
-  - `Ctrl+Enter`: send a chat message.
-  - `Alt+M`: cycle composer chat mode (leaves `Tab` free for standard focus traversal per WCAG 2.1.2).
   - `Esc`: close dialogs and menus, returning focus to the trigger.
 - **Drag-and-drop alternative (WCAG 2.5.7):** Every board card provides a keyboard-accessible `"Move to…"` menu alongside pointer drag-and-drop.
 - **Live announcements:** Real-time status updates announce through a contextual `role="status"` region rather than turning every badge into a live region.

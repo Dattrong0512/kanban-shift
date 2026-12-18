@@ -33,6 +33,9 @@ public sealed class SessionsModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.TryAddSingleton(new SessionOptions());
+        services.TryAddSingleton<IAgentLimitsProvider, SessionOptionsLimitsProvider>();
+        services.AddSingleton<AgentSlotCoordinator>();
+        services.AddSingleton<IAgentSlotCoordinator>(sp => sp.GetRequiredService<AgentSlotCoordinator>());
         services.AddSingleton<IHookPolicy, HookPolicy>();
         services.AddSingleton<PermissionRules>();
         services.AddSingleton<IPermissionPolicyQuery>(sp => sp.GetRequiredService<PermissionRules>());

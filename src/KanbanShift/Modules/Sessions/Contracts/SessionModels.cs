@@ -50,7 +50,24 @@ public sealed record SessionDto(
     int? QueuePosition,
     ApprovalMode ApprovalMode = ApprovalMode.Ask,
     ApprovalMode? PendingApprovalMode = null,
-    string? Effort = null);
+    string? Effort = null,
+    string? CliSessionId = null,
+    string? WorkflowStep = null);
+
+/// <summary>Structured session metadata needed by the Terminals module to resume a session interactively (D33).</summary>
+public sealed record SessionResumeInfo(
+    string SessionId,
+    string ProjectId,
+    string? TicketId,
+    ProviderKind Provider,
+    string? ProfileId,
+    string? Model,
+    string? Effort,
+    AgentMode Mode,
+    string? WorkflowStep,
+    string WorkspacePath,
+    string? CliSessionId,
+    SessionStatus Status);
 
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
 
@@ -148,4 +165,7 @@ public interface ISessions
 
     Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, ApprovalScope scope = ApprovalScope.Once,
         CancellationToken ct = default);
+
+    Task<SessionResumeInfo?> GetResumeInfoAsync(string sessionId, CancellationToken ct = default) =>
+        Task.FromResult<SessionResumeInfo?>(null);
 }

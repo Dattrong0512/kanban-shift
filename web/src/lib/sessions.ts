@@ -38,6 +38,8 @@ export interface Session {
   approvalMode?: ApprovalMode
   pendingApprovalMode?: ApprovalMode | null
   effort?: string | null
+  cliSessionId?: string | null
+  workflowStep?: string | null
 }
 
 export interface SessionMessage {

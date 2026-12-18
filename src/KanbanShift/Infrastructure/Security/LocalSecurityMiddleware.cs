@@ -21,6 +21,8 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
 
     public const string CsrfHeader = "X-CSRF-Token";
 
+    public const string CspNonceItemKey = "ks:cspNonce";
+
     public async Task InvokeAsync(HttpContext ctx)
     {
         var req = ctx.Request;
@@ -101,9 +103,22 @@ public sealed class LocalSecurityMiddleware(RequestDelegate next, LocalEndpoint 
 
     internal static void ApplyHeaders(HttpContext ctx, LocalEndpoint endpoint)
     {
+        var path = ctx.Request.Path;
+        var styleSrc = "'self'";
+        if (HttpMethods.IsGet(ctx.Request.Method)
+            && !path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+            && !path.StartsWithSegments("/hubs", StringComparison.OrdinalIgnoreCase)
+            && !path.StartsWithSegments("/mcp", StringComparison.OrdinalIgnoreCase)
+            && !path.StartsWithSegments("/assets", StringComparison.OrdinalIgnoreCase))
+        {
+            var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+            ctx.Items[CspNonceItemKey] = nonce;
+            styleSrc = $"'self' 'nonce-{nonce}'";
+        }
+
         var h = ctx.Response.Headers;
         h.ContentSecurityPolicy =
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+            $"default-src 'self'; script-src 'self'; style-src {styleSrc}; img-src 'self' data:; font-src 'self'; " +
             $"connect-src 'self' ws://{endpoint.Host}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; " +
             "form-action 'self'; frame-ancestors 'none'";
         h.XContentTypeOptions = "nosniff";

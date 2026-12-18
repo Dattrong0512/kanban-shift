@@ -605,9 +605,9 @@ internal sealed partial class SessionManager
     }
 
     /// <summary>D17: records why a queued session waits (its status code) and announces it once per change.</summary>
-    private async Task MarkQueuedAsync(SessionRow row, string code)
+    private async Task MarkQueuedAsync(SessionRow row, string code, string? detail = null)
     {
-        if (row.Status_Code == code)
+        if (row.Status_Code == code && row.Status_Detail == detail)
         {
             return;
         }
@@ -615,35 +615,18 @@ internal sealed partial class SessionManager
         await db.WriteAsync(async (c, tx) =>
         {
             var n = await c.ExecuteAsync(new CommandDefinition(
-                "UPDATE agent_sessions SET status_code = @code WHERE id = @id AND status = 'queued' AND status_code IS NOT @code", new
+                "UPDATE agent_sessions SET status_code = @code, status_detail = @detail WHERE id = @id AND status = 'queued' AND (status_code IS NOT @code OR status_detail IS NOT @detail)", new
                 {
                     id = row.Id,
                     code,
+                    detail,
                 }, tx)).ConfigureAwait(false);
             if (n > 0)
             {
-                await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, "queued", code, default).ConfigureAwait(false);
+                await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, "queued", code, default, detail).ConfigureAwait(false);
             }
         }).ConfigureAwait(false);
         outbox.Notify();
-    }
-
-    private async Task MarkAllQueuedAsync(string code)
-    {
-        List<SessionRow> queued;
-        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
-        {
-            queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
-                $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND status_code IS NOT @code ORDER BY queued_at, id", new
-                {
-                    code,
-                })).ConfigureAwait(false)];
-        }
-
-        foreach (var row in queued)
-        {
-            await MarkQueuedAsync(row, code).ConfigureAwait(false);
-        }
     }
 
     /// <summary>A finished session continues: its CLI session is resumed with the new message queued.</summary>

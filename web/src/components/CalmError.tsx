@@ -1,7 +1,7 @@
 import { XCircle, type LucideIcon } from 'lucide-react'
-import { AnsiText } from '../../components/AnsiText'
-import { Disclosure } from '../../components/Disclosure'
-import { InlineCodeText } from '../../components/InlineCodeText'
+import { AnsiText } from './AnsiText'
+import { Disclosure } from './Disclosure'
+import { InlineCodeText } from './InlineCodeText'
 
 interface ParsedError {
   summary: string
@@ -48,7 +48,7 @@ function splitError(message: string, explicitDetail?: string | null): ParsedErro
   return { summary, detail }
 }
 
-interface CalmErrorProps {
+export interface CalmErrorProps {
   message: string
   detail?: string | null
   actionLabel?: string

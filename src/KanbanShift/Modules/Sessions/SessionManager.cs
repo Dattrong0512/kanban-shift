@@ -60,6 +60,7 @@ internal sealed partial class SessionManager(
     PermissionRules permissionRules,
     ApprovalPreferences approvalPreferences,
     WorkspaceLeases leases,
+    IAgentSlotCoordinator slots,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
     IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     TimeProvider time,
@@ -74,6 +75,8 @@ internal sealed partial class SessionManager(
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new();
     private readonly SemaphoreSlim _slotLock = new(1, 1);
     private volatile bool _stopping;
+    private Action? _onLeaseReleased;
+    private Action? _onCapacityChanged;
 
     private sealed class Live(string id, string projectId, string? ticketId, ProviderKind kind, int ringCapacity, SecretRedactor redactor)
     {
@@ -153,9 +156,12 @@ internal sealed partial class SessionManager(
     /// <summary>D9 crash recovery: nothing resumes on its own; running work becomes Interrupted, partial text stays partial.</summary>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        // D17: leases of the previous (dead) process are void; a released lease may unblock a queued write session.
+        // D17: leases of the previous (dead) process are void; a released lease or slot may unblock queued work.
         await leases.RecoverAsync(cancellationToken).ConfigureAwait(false);
-        leases.Released += () => _ = Task.Run(PumpQueueAsync);
+        _onLeaseReleased = () => _ = Task.Run(PumpQueueAsync);
+        _onCapacityChanged = () => _ = Task.Run(PumpQueueAsync);
+        leases.Released += _onLeaseReleased;
+        slots.CapacityChanged += _onCapacityChanged;
         var now = Now();
         var recovered = await db.WriteAsync(async (c, tx) =>
         {
@@ -205,6 +211,18 @@ internal sealed partial class SessionManager(
 
     public void Dispose()
     {
+        if (_onLeaseReleased is not null)
+        {
+            leases.Released -= _onLeaseReleased;
+            _onLeaseReleased = null;
+        }
+
+        if (_onCapacityChanged is not null)
+        {
+            slots.CapacityChanged -= _onCapacityChanged;
+            _onCapacityChanged = null;
+        }
+
         _slotLock.Dispose();
         foreach (var gate in _gates.Values)
         {
@@ -327,6 +345,31 @@ internal sealed partial class SessionManager(
     {
         var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false);
         return row is null ? null : await ToDtoAsync(row, ct).ConfigureAwait(false);
+    }
+
+    public async Task<SessionResumeInfo?> GetResumeInfoAsync(string sessionId, CancellationToken ct = default)
+    {
+        var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var status = _live.TryGetValue(row.Id, out var live) ? live.Status : StatusOf(row.Status);
+        var cliSessionId = _live.TryGetValue(row.Id, out var active) ? active.Agent?.CliSessionId ?? row.Cli_Session_Id : row.Cli_Session_Id;
+        return new SessionResumeInfo(
+            row.Id,
+            row.Project_Id,
+            row.Ticket_Id,
+            KindOf(row.Provider_Kind),
+            row.Profile_Id,
+            row.Model,
+            row.Effort,
+            ModeOf(row.Mode),
+            row.Workflow_Step,
+            row.Workspace_Path,
+            cliSessionId,
+            status);
     }
 
     public async Task<IReadOnlyList<SessionDto>> ListForTicketAsync(string ticketId, CancellationToken ct = default)

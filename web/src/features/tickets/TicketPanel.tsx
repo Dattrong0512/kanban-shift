@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { CheckCircle2, Hourglass, Loader2, XCircle } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Hourglass, Loader2, RotateCcw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
+import { Card } from '../../components/Card'
 import { Chip } from '../../components/Chip'
 import { Disclosure } from '../../components/Disclosure'
 import { Tabs, type TabItem } from '../../components/Tabs'
 import { api, apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
 import {
   answerReview,
   COLUMNS,
@@ -22,6 +24,8 @@ import {
   workflowAction,
   type Column,
   type Delivery,
+  type ReviewResult,
+  type StepRun,
   type Substate,
   type Workflow,
   type WorkflowAction,
@@ -34,14 +38,14 @@ import { StepProgressBar } from '../workflow/StepProgressBar'
 import { SummaryRows } from '../workflow/SummaryRows'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
 import { StepHistoryList } from '../workflow/WorkflowResults'
-import { TicketLogs } from './TicketLogs'
 import { CompareVersions } from './CompareVersions'
 import { isJiraConnectedEvent, RequirementsSection, TicketAlert, type PanelAlert } from './RequirementsSection'
+import { TicketLogs } from './TicketLogs'
 import { TicketOverflowMenu } from './TicketOverflowMenu'
 import { TicketWatch, type TicketWatchSettings } from './TicketWatch'
 import { TICKET_EVENTS } from './useTickets'
 
-export type TicketPanelTab = 'overview' | 'chat' | 'changes' | 'logs'
+export type TicketPanelTab = 'overview' | 'logs'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
 const JIRA_CONNECTION_EVENTS = ['JiraConnectionChanged'] as const
@@ -72,15 +76,18 @@ export interface TicketPanelProps {
   onTabChange?: (tab: TicketPanelTab) => void
   initialStartOpen?: boolean
   startRequestKey?: number
-  changesBadge?: string | number
   onRemoved?: () => void
-  renderChat?: () => ReactNode
-  renderChanges?: () => ReactNode
-  /** The app shell shows Chat and Changes in the wide main area: the panel keeps Overview and Logs and forwards the other tab requests. */
-  sideTabsOnly?: boolean
+  /** Active or recent terminal open for this ticket in the dock. */
+  activeTerminal?: TerminalDescriptor | null
+  /** Focuses the ticket's open terminal tab or opens the launch terminal dialog. */
+  onOpenTerminal?: () => void
+  /** Resumes a structured workflow step or read-only review session in the terminal dock. */
+  onResumeSessionInTerminal?: (request: StartTerminalRequest) => Promise<void>
+  /** Stops an editing terminal holding the workspace writer lease and wakes the workflow queue. */
+  onHandBackTerminal?: (terminalId: string) => Promise<void>
 }
 
-/** Ticket Panel: sticky header, 1 contextual primary action, Overview (and, standalone, Chat · Changes · Logs tabs). */
+/** Right ticket panel: sticky header (Start / Open terminal / Hand back to workflow + ⋯) and Overview · Logs tabs. */
 export function TicketPanel({
   ticketId,
   projectId,
@@ -89,34 +96,24 @@ export function TicketPanel({
   onTabChange,
   initialStartOpen = false,
   startRequestKey = 0,
-  changesBadge,
   onRemoved,
-  renderChat,
-  renderChanges,
-  sideTabsOnly = false,
+  activeTerminal = null,
+  onOpenTerminal,
+  onResumeSessionInTerminal,
+  onHandBackTerminal,
 }: TicketPanelProps) {
   const [uncontrolledTab, setUncontrolledTab] = useState<TicketPanelTab>('overview')
-  const [sideTab, setSideTab] = useState<'overview' | 'logs'>('overview')
-  const tab: TicketPanelTab = sideTabsOnly ? sideTab : (activeTab ?? uncontrolledTab)
+  const tab: TicketPanelTab = activeTab ?? uncontrolledTab
+
   const setTab = useCallback(
     (next: TicketPanelTab) => {
-      if (sideTabsOnly) {
-        if (next === 'overview' || next === 'logs') {
-          setSideTab(next)
-        } else {
-          onTabChange?.(next)
-        }
-
-        return
-      }
-
       if (activeTab === undefined) {
         setUncontrolledTab(next)
       }
 
       onTabChange?.(next)
     },
-    [activeTab, onTabChange, sideTabsOnly],
+    [activeTab, onTabChange],
   )
 
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
@@ -189,7 +186,7 @@ export function TicketPanel({
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
   useRealtimeEvents(realtime, JIRA_CONNECTION_EVENTS, null, loadWatchStatus)
 
-  // Clear stale Refresh-from-Jira Reconnect required alerts when Jira reconnects (PR #2).
+  // Clear stale Refresh-from-Jira Reconnect required alerts when Jira reconnects.
   useEffect(() => {
     if (!realtime) {
       return undefined
@@ -202,7 +199,6 @@ export function TicketPanel({
     })
   }, [realtime])
 
-  // Keep Done delivery status in sync for the sticky header primary action even while Chat/Changes is active (PR #9).
   const isDoneWithWorkspace = workflow?.column === 'done' && !!workflow.workspacePath
   const deliveryRefreshKey = workflow ? `${workflow.revision}:${workflow.column}:${workflow.substate}` : 'none'
 
@@ -216,7 +212,6 @@ export function TicketPanel({
       .catch(() => undefined)
   }, [ticketId])
 
-  // On Overview the Git delivery card loads and reports the delivery; on Chat/Changes the header keeps its own summary.
   useEffect(() => {
     if (isDoneWithWorkspace && tab !== 'overview') {
       loadDeliverySummary()
@@ -277,6 +272,96 @@ export function TicketPanel({
       setBusy(false)
     }
   }, [])
+
+  const handleResumeSession = useCallback(
+    async (request: StartTerminalRequest) => {
+      if (!onResumeSessionInTerminal) {
+        return
+      }
+
+      setBusy(true)
+      setActionAlert(null)
+      setNotice(null)
+
+      try {
+        await onResumeSessionInTerminal(request)
+      } catch (e) {
+        setActionAlert({
+          message: apiErrorMessage(e, 'Could not open session in terminal.'),
+          reauthRequired: false,
+        })
+      } finally {
+        setBusy(false)
+      }
+    },
+    [onResumeSessionInTerminal],
+  )
+
+  const handleHandBack = useCallback(async () => {
+    if (!activeTerminal || !onHandBackTerminal) {
+      return
+    }
+
+    setBusy(true)
+    setActionAlert(null)
+    setNotice(null)
+
+    try {
+      await onHandBackTerminal(activeTerminal.terminalId)
+      setNotice('Handed back to workflow.')
+      loadWorkflow()
+    } catch (e) {
+      setActionAlert({
+        message: apiErrorMessage(e, 'Could not hand back to workflow.'),
+        reauthRequired: false,
+      })
+    } finally {
+      setBusy(false)
+    }
+  }, [activeTerminal, onHandBackTerminal, loadWorkflow])
+
+  const handleOpenReviewInTerminal = useCallback(
+    (_review: ReviewResult, step: StepRun) => {
+      if (!step.sessionId || !onResumeSessionInTerminal) {
+        return
+      }
+
+      const provider = workflow?.reviewProvider ?? workflow?.codeProvider ?? undefined
+      void handleResumeSession({
+        provider,
+        role: 'review',
+        permissionMode: 'readOnly',
+        resumeSessionId: step.sessionId,
+      })
+    },
+    [workflow, onResumeSessionInTerminal, handleResumeSession],
+  )
+
+  const handleOpenStepInTerminal = useCallback(
+    (step: StepRun) => {
+      if (!step.sessionId || !onResumeSessionInTerminal) {
+        return
+      }
+
+      const isReview = step.step === 'planReview' || step.step === 'codeReview'
+      const provider = (isReview ? workflow?.reviewProvider ?? workflow?.codeProvider : workflow?.codeProvider) ?? undefined
+      void handleResumeSession(
+        isReview
+          ? {
+              provider,
+              role: 'review',
+              permissionMode: 'readOnly',
+              resumeSessionId: step.sessionId,
+            }
+          : {
+              provider,
+              role: 'code',
+              resumeSessionId: step.sessionId,
+            },
+      )
+    },
+    [workflow, onResumeSessionInTerminal, handleResumeSession],
+  )
 
   const handleRefresh = useCallback(async () => {
     setBusy(true)
@@ -393,17 +478,7 @@ export function TicketPanel({
     }
   }
 
-  const tabItems = useMemo<readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]>(
-    () => [
-      { id: 'overview', label: 'Overview' },
-      { id: 'chat', label: 'Chat' },
-      { id: 'changes', label: 'Changes', badge: changesBadge },
-      { id: 'logs', label: 'Logs' },
-    ],
-    [changesBadge],
-  )
-
-  const sideTabItems = useMemo<readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]>(
+  const tabItems = useMemo<readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]>(
     () => [
       { id: 'overview', label: 'Overview' },
       { id: 'logs', label: 'Logs' },
@@ -431,7 +506,6 @@ export function TicketPanel({
   const colIndex = COLUMNS.findIndex((c) => c.id === column)
   const moveBackTargets = column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []
 
-  // The ONE contextual primary pill Button of the sticky header.
   const headerDelivery = isDoneWithWorkspace ? delivery : null
   const primaryAction = resolvePrimaryAction({
     column,
@@ -440,6 +514,14 @@ export function TicketPanel({
     delivery: headerDelivery,
     startFormVisible: startFormOpen && tab === 'overview',
   })
+
+  const hasEditingLease =
+    !!activeTerminal &&
+    isTerminalActive(activeTerminal.status) &&
+    activeTerminal.holdsWorkspaceLease &&
+    !activeTerminal.isReadOnly
+
+  const canOpenTerminal = !!onOpenTerminal && column !== 'backlog'
 
   const runPrimary = (id: PrimaryActionId) => {
     switch (id) {
@@ -499,18 +581,45 @@ export function TicketPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Sticky Ticket Panel Header */}
       <header className="sticky top-0 z-10 flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-4 pt-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-[12.5px] text-muted-foreground">{ticket.issueKey}</span>
           <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
             {status.label}
           </Chip>
           <div className="ml-auto flex items-center gap-1.5">
-            {primaryAction && (
-              <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)}>
-                <primaryAction.icon aria-hidden="true" className="size-4" />
-                {primaryAction.label}
+            {hasEditingLease && onHandBackTerminal ? (
+              <>
+                {canOpenTerminal && (
+                  <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
+                    <Terminal aria-hidden="true" className="size-3.5" />
+                    Open terminal
+                  </Button>
+                )}
+                <Button variant="primary" disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-[13px]">
+                  <RotateCcw aria-hidden="true" className="size-3.5" />
+                  Hand back to workflow
+                </Button>
+              </>
+            ) : primaryAction ? (
+              <>
+                {canOpenTerminal && (
+                  <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
+                    <Terminal aria-hidden="true" className="size-3.5" />
+                    Open terminal
+                  </Button>
+                )}
+                <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)}>
+                  <primaryAction.icon aria-hidden="true" className="size-4" />
+                  {primaryAction.label}
+                </Button>
+              </>
+            ) : canOpenTerminal ? (
+              <Button variant="primary" disabled={busy} onClick={onOpenTerminal}>
+                <Terminal aria-hidden="true" className="size-4" />
+                Open terminal
               </Button>
-            )}
+            ) : null}
+
             <TicketOverflowMenu
               busy={busy}
               jiraUrl={ticket.jiraUrl}
@@ -544,7 +653,7 @@ export function TicketPanel({
 
         {actionAlert && (!actionAlert.reauthRequired || tab !== 'overview') && <TicketAlert alert={actionAlert} />}
 
-        <Tabs label="Panel" idPrefix="ticket-panel" items={sideTabsOnly ? sideTabItems : tabItems} value={tab} onChange={setTab} className="border-b-0" />
+        <Tabs label="Panel" idPrefix="ticket-panel" items={tabItems} value={tab} onChange={setTab} className="border-b-0" />
       </header>
 
       {/* Active Tab Content */}
@@ -561,6 +670,35 @@ export function TicketPanel({
             )}
           </div>
 
+          {/* Editing terminal workspace lease banner (D17 / D33) */}
+          {hasEditingLease && (
+            <Card as="section" padding="md" aria-label="Workspace paused by terminal" className="border-warning/45">
+              <div className="flex flex-col gap-2">
+                <p className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+                  <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
+                  <span>Terminal open · workflow paused</span>
+                </p>
+                <p className="text-[12.5px] text-muted-foreground">
+                  This editing terminal holds the workspace writer lease. Workflow steps wait until you close it or hand back.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {onOpenTerminal && (
+                    <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
+                      <Terminal aria-hidden="true" className="size-3.5" />
+                      Open terminal
+                    </Button>
+                  )}
+                  {onHandBackTerminal && (
+                    <Button variant="primary" disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-[13px]">
+                      <RotateCcw aria-hidden="true" className="size-3.5" />
+                      Hand back to workflow
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
+          )}
+
           {/* 2. Needs your input (rendered ONLY when action is required) */}
           <NeedsInputSection
             ticketId={ticketId}
@@ -576,7 +714,7 @@ export function TicketPanel({
             onConfirmAc={(items) => runWorkflow(() => confirmAc(ticketId, items))}
             onAnswerReview={(answers) => runWorkflow(() => answerReview(ticketId, answers))}
             onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
-            onOpenChat={() => setTab('chat')}
+            onOpenTerminal={canOpenTerminal ? onOpenTerminal : undefined}
           />
 
           {/* 3. Three expandable summary rows: Plan · Tests · Code review */}
@@ -587,6 +725,7 @@ export function TicketPanel({
             exportRequested={exportRequested}
             onSavePlan={(markdown) => runWorkflow(() => editPlan(ticketId, markdown))}
             onMarkFinding={(reviewId, findingId, resolved) => void runWorkflow(() => markFinding(ticketId, reviewId, findingId, resolved))}
+            onOpenReviewInTerminal={onResumeSessionInTerminal ? handleOpenReviewInTerminal : undefined}
           />
 
           {/* 4. Jira requirements & AC (collapsed to 4 lines by default) */}
@@ -680,34 +819,22 @@ export function TicketPanel({
               {workflow && workflow.steps.length > 0 && (
                 <section aria-label="Step history" className="flex flex-col gap-2">
                   <h4 className="text-[13px] font-semibold text-muted-foreground">Step history</h4>
-                  <StepHistoryList steps={workflow.steps} />
+                  <StepHistoryList
+                    steps={workflow.steps}
+                    onOpenStepInTerminal={onResumeSessionInTerminal ? handleOpenStepInTerminal : undefined}
+                  />
                 </section>
               )}
             </div>
           </Disclosure>
         </div>
-      ) : tab === 'chat' ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {renderChat ? (
-            renderChat()
-          ) : (
-            <div className="flex flex-1 items-center justify-center p-6 text-center text-[13px] text-muted-foreground">
-              Open a ticket from the board to chat with an agent.
-            </div>
-          )}
-        </div>
-      ) : tab === 'logs' ? (
-        <TicketLogs ticketId={ticket.id} projectId={projectId} realtime={realtime} />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {renderChanges ? (
-            renderChanges()
-          ) : (
-            <div className="flex flex-1 items-center justify-center p-6 text-center text-[13px] text-muted-foreground">
-              No workspace changes available.
-            </div>
-          )}
-        </div>
+        <TicketLogs
+          ticketId={ticket.id}
+          projectId={projectId}
+          realtime={realtime}
+          onOpenInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
+        />
       )}
     </div>
   )

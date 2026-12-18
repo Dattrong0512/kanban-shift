@@ -19,7 +19,7 @@ import {
   type PublishPreview,
 } from '../../lib/git'
 import { commitDelivery, pushDelivery } from '../../lib/workflow'
-import { CalmError } from '../chat/CalmError'
+import { CalmError } from '../../components/CalmError'
 import { DiffView } from './DiffView'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
 
