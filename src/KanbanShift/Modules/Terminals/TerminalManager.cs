@@ -57,6 +57,8 @@ internal sealed class TerminalManager(
     ILogger<TerminalManager> log) : ITerminalsModule, ITerminalHubHandler, ITicketRemovalHook, IHostedService, IDisposable
 {
     private const int ImmediateFlushChars = 32 * 1024;
+    internal static readonly TimeSpan RecentInputWindow = TimeSpan.FromMilliseconds(250);
+    private static readonly Encoding Utf8Safe = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private readonly ConcurrentDictionary<string, LiveTerminal> _terminals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _activeByTicket = new(StringComparer.Ordinal);
@@ -143,11 +145,14 @@ internal sealed class TerminalManager(
         public bool HasMcpGrant { get; set; }
         public ConPtyProcess? Process { get; set; }
         public ScrollbackRingBuffer Scrollback { get; }
-        public Decoder StreamDecoder { get; } = Encoding.UTF8.GetDecoder();
         public Lock OutputLock { get; } = new();
         public StringBuilder PendingOutput { get; } = new();
         public long PendingStartOffset { get; set; } = -1;
         public long PendingEndOffset { get; set; }
+        private readonly byte[] _utf8Tail = new byte[3];
+        private int _utf8TailLength;
+        private long _lastRawEndOffset;
+        private long _lastInputUtcTicks;
         public Channel<bool> OutputSignal { get; } = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
         {
             FullMode = BoundedChannelFullMode.DropWrite,
@@ -156,6 +161,18 @@ internal sealed class TerminalManager(
         public Task? OutputFlushTask { get; set; }
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int FinishedFlag;
+
+        public void RecordInput(DateTimeOffset utcNow) =>
+            Interlocked.Exchange(ref _lastInputUtcTicks, utcNow.UtcTicks);
+
+        public DateTimeOffset? LastInputUtc
+        {
+            get
+            {
+                var ticks = Interlocked.Read(ref _lastInputUtcTicks);
+                return ticks > 0 ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
+            }
+        }
 
         public bool IsActive => Status is TerminalStatus.Queued or TerminalStatus.Starting or TerminalStatus.Running;
 
@@ -187,17 +204,76 @@ internal sealed class TerminalManager(
             StartedAt,
             EndedAt);
 
-        public void AppendPendingOutput(ReadOnlySpan<char> chars, long chunkStart, long chunkEnd)
+        public bool AppendUtf8Output(ReadOnlySpan<byte> bytes, long chunkStart, long chunkEnd)
         {
             lock (OutputLock)
             {
-                if (PendingStartOffset < 0)
+                _lastRawEndOffset = chunkEnd;
+                var prevTailLength = _utf8TailLength;
+                var totalLength = prevTailLength + bytes.Length;
+                byte[]? rentedBytes = null;
+                ReadOnlySpan<byte> combined;
+                if (prevTailLength == 0)
                 {
-                    PendingStartOffset = chunkStart;
+                    combined = bytes;
+                }
+                else
+                {
+                    rentedBytes = ArrayPool<byte>.Shared.Rent(totalLength);
+                    _utf8Tail.AsSpan(0, prevTailLength).CopyTo(rentedBytes);
+                    bytes.CopyTo(rentedBytes.AsSpan(prevTailLength));
+                    combined = rentedBytes.AsSpan(0, totalLength);
                 }
 
-                PendingOutput.Append(chars);
-                PendingEndOffset = chunkEnd;
+                try
+                {
+                    var newTailLength = ScrollbackRingBuffer.CountTrailingIncompleteUtf8Bytes(combined);
+                    var completeLength = combined.Length - newTailLength;
+                    if (newTailLength > 0)
+                    {
+                        combined[completeLength..].CopyTo(_utf8Tail);
+                    }
+
+                    _utf8TailLength = newTailLength;
+                    if (completeLength <= 0)
+                    {
+                        return false;
+                    }
+
+                    var completeBytes = combined[..completeLength];
+                    var maxChars = Utf8Safe.GetMaxCharCount(completeLength);
+                    var rentedChars = ArrayPool<char>.Shared.Rent(maxChars);
+                    try
+                    {
+                        var charCount = Utf8Safe.GetChars(completeBytes, rentedChars);
+                        if (charCount <= 0)
+                        {
+                            return false;
+                        }
+
+                        var validStart = chunkStart - prevTailLength;
+                        var validEnd = chunkEnd - newTailLength;
+                        if (PendingStartOffset < 0)
+                        {
+                            PendingStartOffset = validStart;
+                        }
+
+                        PendingOutput.Append(rentedChars, 0, charCount);
+                        PendingEndOffset = validEnd;
+                        return true;
+                    }
+                    finally
+                    {
+                        ArrayPool<char>.Shared.Return(rentedChars);
+                    }
+                }
+                finally
+                {
+                    if (rentedBytes is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(rentedBytes);
+                    }
+                }
             }
         }
 
@@ -205,19 +281,21 @@ internal sealed class TerminalManager(
         {
             lock (OutputLock)
             {
-                if (flushDecoderTail)
+                if (flushDecoderTail && _utf8TailLength > 0)
                 {
-                    Span<char> tail = stackalloc char[4];
-                    var count = StreamDecoder.GetChars(ReadOnlySpan<byte>.Empty, tail, flush: true);
-                    if (count > 0)
+                    var tailText = Utf8Safe.GetString(_utf8Tail, 0, _utf8TailLength);
+                    if (tailText.Length > 0)
                     {
                         if (PendingStartOffset < 0)
                         {
-                            PendingStartOffset = PendingEndOffset;
+                            PendingStartOffset = _lastRawEndOffset - _utf8TailLength;
                         }
 
-                        PendingOutput.Append(tail[..count]);
+                        PendingOutput.Append(tailText);
+                        PendingEndOffset = _lastRawEndOffset;
                     }
+
+                    _utf8TailLength = 0;
                 }
 
                 if (PendingOutput.Length == 0)
@@ -521,7 +599,7 @@ internal sealed class TerminalManager(
         }
     }
 
-    public TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null)
+    public TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null, int? tailBytes = null)
     {
         if (!_terminals.TryGetValue(terminalId, out var live))
         {
@@ -534,7 +612,8 @@ internal sealed class TerminalManager(
             descriptor = live.ToDescriptor();
         }
 
-        var (text, startOffset, endOffset, truncated) = live.Scrollback.ReadSince(afterOffset);
+        var effectiveTailBytes = tailBytes is > 0 ? tailBytes : null;
+        var (text, startOffset, endOffset, truncated) = live.Scrollback.ReadSince(afterOffset, effectiveTailBytes);
         return new TerminalSnapshotDto(descriptor, text, startOffset, endOffset, truncated);
     }
 
@@ -567,6 +646,8 @@ internal sealed class TerminalManager(
         {
             throw new TerminalException("not_running", "Terminal is not running.");
         }
+
+        live.RecordInput(time.GetUtcNow());
 
         // D33: terminal input is never logged or stored.
         await process.WriteInputAsync(data, ct).ConfigureAwait(false);
@@ -885,30 +966,56 @@ internal sealed class TerminalManager(
         }
 
         var (chunkStart, chunkEnd) = live.Scrollback.Append(bytes.Span);
-        var maxChars = Encoding.UTF8.GetMaxCharCount(bytes.Length);
-        var rented = ArrayPool<char>.Shared.Rent(maxChars);
-        try
+        if (live.AppendUtf8Output(bytes.Span, chunkStart, chunkEnd))
         {
-            int count;
-            lock (live.OutputLock)
-            {
-                count = live.StreamDecoder.GetChars(bytes.Span, rented, flush: false);
-            }
+            live.OutputSignal.Writer.TryWrite(true);
+        }
+    }
 
-            if (count > 0)
+    internal static TimeSpan ComputeFlushDelay(
+        int pendingChars,
+        TimeSpan flushInterval,
+        DateTimeOffset nowUtc,
+        DateTimeOffset? lastFlushUtc,
+        DateTimeOffset? lastInputUtc)
+    {
+        if (pendingChars >= ImmediateFlushChars || flushInterval <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        if (lastFlushUtc is null)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var sinceLastFlush = nowUtc - lastFlushUtc.Value;
+        if (sinceLastFlush >= flushInterval)
+        {
+            return TimeSpan.Zero;
+        }
+
+        if (lastInputUtc is { } inputAt)
+        {
+            var sinceInput = nowUtc - inputAt;
+            if (sinceInput >= TimeSpan.Zero && sinceInput <= RecentInputWindow)
             {
-                live.AppendPendingOutput(rented.AsSpan(0, count), chunkStart, chunkEnd);
-                live.OutputSignal.Writer.TryWrite(true);
+                return TimeSpan.Zero;
             }
         }
-        finally
+
+        if (sinceLastFlush < TimeSpan.Zero)
         {
-            ArrayPool<char>.Shared.Return(rented);
+            return flushInterval;
         }
+
+        var remaining = flushInterval - sinceLastFlush;
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
 
     private async Task FlushOutputLoopAsync(LiveTerminal live)
     {
+        DateTimeOffset? lastFlushUtc = null;
         try
         {
             while (await live.OutputSignal.Reader.WaitToReadAsync().ConfigureAwait(false))
@@ -923,14 +1030,21 @@ internal sealed class TerminalManager(
                     pendingLength = live.PendingOutput.Length;
                 }
 
-                if (pendingLength < ImmediateFlushChars && options.OutputFlushInterval > TimeSpan.Zero)
+                var delay = ComputeFlushDelay(
+                    pendingLength,
+                    options.OutputFlushInterval,
+                    time.GetUtcNow(),
+                    lastFlushUtc,
+                    live.LastInputUtc);
+                if (delay > TimeSpan.Zero)
                 {
-                    await Task.Delay(options.OutputFlushInterval).ConfigureAwait(false);
+                    await Task.Delay(delay, time).ConfigureAwait(false);
                 }
 
                 var chunk = live.DrainPendingOutput(flushDecoderTail: false);
                 if (chunk is not null)
                 {
+                    lastFlushUtc = time.GetUtcNow();
                     await SendOutputChunkAsync(chunk).ConfigureAwait(false);
                 }
             }

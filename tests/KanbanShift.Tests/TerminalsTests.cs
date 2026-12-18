@@ -779,6 +779,125 @@ public sealed partial class TerminalsTests
         Assert.Equal(7, proc.ExitCode);
     }
 
+    [Fact]
+    public void Scrollback_ring_buffer_preserves_utf8_character_boundaries_across_vietnamese_box_drawing_and_emoji_cuts()
+    {
+        var sample = $"{VietnameseSamples.TerminalUtf8Result} | ┌──┐ | \U0001F680\U0001F525";
+        var utf8 = Encoding.UTF8.GetBytes(sample);
+        Assert.True(utf8.Length > sample.Length, "Sample must contain multi-byte UTF-8 sequences.");
+
+        for (var cut = 1; cut < utf8.Length; cut++)
+        {
+            var ring = new ScrollbackRingBuffer(4096);
+            ring.Append(utf8.AsSpan(0, cut));
+
+            var first = ring.ReadSince(null);
+            Assert.False(first.Truncated);
+            Assert.DoesNotContain('\uFFFD', first.Text);
+            Assert.Equal(Encoding.UTF8.GetByteCount(first.Text), first.EndOffset);
+            Assert.True(first.EndOffset <= cut, $"Cut {cut}: EndOffset {first.EndOffset} exceeded appended byte count.");
+
+            ring.Append(utf8.AsSpan(cut));
+            var second = ring.ReadSince(first.EndOffset);
+            Assert.False(second.Truncated);
+            Assert.DoesNotContain('\uFFFD', second.Text);
+            Assert.Equal(utf8.Length, second.EndOffset);
+            Assert.Equal(sample, first.Text + second.Text);
+        }
+    }
+
+    [Fact]
+    public void Scrollback_ring_buffer_tail_bytes_truncates_cleanly_on_newline_boundary()
+    {
+        var ring = new ScrollbackRingBuffer(256 * 1024);
+        var builder = new StringBuilder();
+        for (var i = 0; i < 80; i++)
+        {
+            builder.Append("line-");
+            builder.Append(i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture));
+            builder.Append(" ┌──┐ ");
+            builder.Append(VietnameseSamples.TerminalUtf8Result);
+            builder.Append(" \U0001F680\n");
+        }
+
+        var fullText = builder.ToString();
+        var fullBytes = Encoding.UTF8.GetBytes(fullText);
+        ring.Append(fullBytes);
+
+        // Request a tail that lands in the middle of a multi-byte line.
+        const int tailBytes = 300;
+        var tail = ring.ReadSince(afterOffset: null, tailBytes: tailBytes);
+        Assert.True(tail.Truncated);
+        Assert.Equal(fullBytes.Length, tail.EndOffset);
+        Assert.True(tail.StartOffset > 0);
+        Assert.DoesNotContain('\uFFFD', tail.Text);
+        Assert.StartsWith("line-", tail.Text, StringComparison.Ordinal);
+        Assert.EndsWith("line-079 ┌──┐ " + VietnameseSamples.TerminalUtf8Result + " \U0001F680\n", tail.Text, StringComparison.Ordinal);
+        Assert.True(Encoding.UTF8.GetByteCount(tail.Text) <= tailBytes);
+        Assert.Equal(tail.EndOffset - tail.StartOffset, Encoding.UTF8.GetByteCount(tail.Text));
+
+        // Exact line-boundary tail must keep the line starting at that boundary.
+        var lastLine = "line-079 ┌──┐ " + VietnameseSamples.TerminalUtf8Result + " \U0001F680\n";
+        var exactLineBytes = Encoding.UTF8.GetByteCount(lastLine);
+        var exactTail = ring.ReadSince(afterOffset: null, tailBytes: exactLineBytes);
+        Assert.True(exactTail.Truncated);
+        Assert.Equal(lastLine, exactTail.Text);
+    }
+
+    [Fact]
+    public async Task Rest_terminal_snapshot_supports_tail_bytes_query_parameter()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "default",
+        });
+        var terminalId = started.GetProperty("terminalId").GetString()!;
+        await WaitScrollbackContainsAsync(env, terminalId, "FAKE_TERM_READY");
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
+        {
+            data = "BURST:4000\r",
+        }, HttpStatusCode.NoContent);
+        await WaitScrollbackContainsAsync(env, terminalId, "BURST_DONE:");
+
+        var full = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
+        var fullLen = Encoding.UTF8.GetByteCount(full.GetProperty("scrollback").GetString()!);
+        Assert.True(fullLen > 1024);
+
+        var tailed = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}?tailBytes=512");
+        Assert.True(tailed.GetProperty("truncated").GetBoolean());
+        var tailedText = tailed.GetProperty("scrollback").GetString()!;
+        Assert.True(Encoding.UTF8.GetByteCount(tailedText) <= 512);
+        Assert.Contains("BURST_DONE:", tailedText, StringComparison.Ordinal);
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
+    }
+
+    [Fact]
+    public void Flush_delay_flushes_immediately_on_recent_input_or_interval_and_coalesces_otherwise()
+    {
+        var interval = TimeSpan.FromMilliseconds(16);
+        var t0 = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+        // First flush always goes out immediately.
+        Assert.Equal(TimeSpan.Zero, TerminalManager.ComputeFlushDelay(128, interval, t0, lastFlushUtc: null, lastInputUtc: null));
+
+        // >= 16 ms since last flush -> immediate.
+        Assert.Equal(TimeSpan.Zero, TerminalManager.ComputeFlushDelay(128, interval, t0.AddMilliseconds(16), t0, lastInputUtc: null));
+
+        // < 16 ms since last flush, but keystroke arrived within 250 ms -> immediate.
+        Assert.Equal(TimeSpan.Zero, TerminalManager.ComputeFlushDelay(128, interval, t0.AddMilliseconds(4), t0, lastInputUtc: t0.AddMilliseconds(-200)));
+
+        // < 16 ms since last flush and no recent keystroke (> 250 ms) -> coalesce for remaining window.
+        var coalesceDelay = TerminalManager.ComputeFlushDelay(128, interval, t0.AddMilliseconds(4), t0, lastInputUtc: t0.AddMilliseconds(-300));
+        Assert.Equal(TimeSpan.FromMilliseconds(12), coalesceDelay);
+
+        // Large pending output always flushes immediately.
+        Assert.Equal(TimeSpan.Zero, TerminalManager.ComputeFlushDelay(32 * 1024, interval, t0.AddMilliseconds(1), t0, lastInputUtc: null));
+    }
+
     private sealed class MapWorkspaceLookup(ConcurrentDictionary<string, string> map) : ITicketWorkspaceLookup
     {
         public Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default) =>

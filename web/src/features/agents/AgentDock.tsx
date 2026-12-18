@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -29,6 +29,7 @@ import { TicketLogs } from '../tickets/TicketLogs'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
 import { useBroadcastGroup } from './broadcastGroup'
 import { BroadcastToggleButton } from './BroadcastToggleButton'
+import { defaultTerminalPool } from './terminalPool'
 import { TerminalView } from './TerminalView'
 
 export const DOCK = { min: 120, max: 760, initial: 300, collapsedHeight: 40 } as const
@@ -131,6 +132,33 @@ export function AgentDock({
 
   const [maximized, setMaximized] = useState(false)
   const restoreHeightRef = useRef<number>(height)
+  const dockRef = useRef<HTMLElement | null>(null)
+  const prevTerminalIdsRef = useRef<Set<string>>(new Set())
+
+  useLayoutEffect(() => {
+    if (dockRef.current) {
+      dockRef.current.style.height = `${collapsed ? DOCK.collapsedHeight : height}px`
+    }
+  }, [collapsed, height])
+
+  useEffect(() => {
+    const currentSet = new Set(openTerminalIds)
+
+    for (const id of prevTerminalIdsRef.current) {
+      if (!currentSet.has(id)) {
+        defaultTerminalPool.dispose(id)
+      }
+    }
+
+    prevTerminalIdsRef.current = currentSet
+  }, [openTerminalIds])
+
+  const handleDragHeightChange = useCallback((nextHeight: number) => {
+    // Mutate dock height directly on the DOM during pointer drag so React does not re-render per pointermove.
+    if (dockRef.current) {
+      dockRef.current.style.height = `${nextHeight}px`
+    }
+  }, [])
 
   const handleManualHeightChange = useCallback(
     (nextHeight: number) => {
@@ -173,6 +201,8 @@ export function AgentDock({
 
   const handleCloseTerminal = useCallback(
     (terminalId: string) => {
+      defaultTerminalPool.dispose(terminalId)
+
       if (onDismissTerminal) {
         onDismissTerminal(terminalId)
         return
@@ -222,6 +252,8 @@ export function AgentDock({
     <section
       aria-label="Agent terminals"
       ref={(el) => {
+        dockRef.current = el
+
         // Height via CSSOM (CSP style-src 'self' compatible; no inline style attribute).
         if (el) {
           el.style.height = `${collapsed ? DOCK.collapsedHeight : height}px`
@@ -236,6 +268,7 @@ export function AgentDock({
           value={height}
           min={DOCK.min}
           max={DOCK.max}
+          onDragChange={handleDragHeightChange}
           onChange={handleManualHeightChange}
           onDoubleClick={handleToggleMaximize}
         />
