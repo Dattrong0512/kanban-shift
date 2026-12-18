@@ -528,7 +528,7 @@ public sealed class AgentConfigPreviewTests
             }, HttpStatusCode.NoContent);
         }
 
-        var list = await env.Ctx.JsonAsync(HttpMethod.Get, memoryPath);
+        var list = (await env.Ctx.JsonAsync(HttpMethod.Get, memoryPath)).GetProperty("items");
         var byBody = list.EnumerateArray().ToDictionary(m => m.GetProperty("body").GetString()!, StringComparer.Ordinal);
 
         foreach (var body in new[] { VerifiedAlpha, VerifiedBeta, ArchivedDelta })
@@ -544,6 +544,7 @@ public sealed class AgentConfigPreviewTests
         }
 
         var afterVerify = (await env.Ctx.JsonAsync(HttpMethod.Get, memoryPath))
+            .GetProperty("items")
             .EnumerateArray()
             .Single(m => m.GetProperty("body").GetString() == ArchivedDelta);
         await env.Ctx.JsonAsync(HttpMethod.Post, memoryPath, new

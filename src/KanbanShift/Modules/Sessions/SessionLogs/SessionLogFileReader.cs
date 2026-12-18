@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace KanbanShift.Modules.Sessions.SessionLogs;
 
@@ -184,6 +185,121 @@ internal sealed class SessionLogFileReader(string filePath)
             return 0;
         }
     }
+
+    internal static async Task<OffsetReadResult> ReadLinesFromOffsetAsync(string filePath, long startOffset, CancellationToken ct)
+    {
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 16 * 1024,
+                useAsync: true);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new OffsetReadResult([], startOffset, FileMissing: true, WasReset: false, FileLastWriteMs: 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new OffsetReadResult([], startOffset, FileMissing: false, WasReset: false, FileLastWriteMs: 0);
+        }
+
+        await using (stream.ConfigureAwait(false))
+        {
+            var offset = Math.Max(0, startOffset);
+            var length = stream.Length;
+            var wasReset = false;
+            if (length < offset)
+            {
+                offset = 0;
+                wasReset = true;
+            }
+
+            var lastWriteMs = GetLastWriteMs(filePath);
+            if (length == offset)
+            {
+                return new OffsetReadResult([], offset, FileMissing: false, wasReset, lastWriteMs);
+            }
+
+            stream.Seek(offset, SeekOrigin.Begin);
+            var toRead = (int)Math.Min(length - offset, MaxChunkBytes);
+            var buffer = new byte[toRead];
+            var totalRead = 0;
+            while (totalRead < toRead)
+            {
+                var n = await stream.ReadAsync(buffer.AsMemory(totalRead, toRead - totalRead), ct).ConfigureAwait(false);
+                if (n == 0)
+                {
+                    break;
+                }
+
+                totalRead += n;
+            }
+
+            if (totalRead == 0)
+            {
+                return new OffsetReadResult([], offset, FileMissing: false, wasReset, lastWriteMs);
+            }
+
+            var lastNewline = Array.LastIndexOf(buffer, (byte)'\n', totalRead - 1);
+            int usableBytes;
+            if (lastNewline == totalRead - 1)
+            {
+                usableBytes = totalRead;
+            }
+            else
+            {
+                var tailStart = lastNewline + 1;
+                var tailText = Encoding.UTF8.GetString(buffer, tailStart, totalRead - tailStart).Trim();
+                if (tailText.Length > 0 && IsCompleteJsonObject(tailText))
+                {
+                    usableBytes = totalRead;
+                }
+                else if (lastNewline >= 0)
+                {
+                    usableBytes = lastNewline + 1;
+                }
+                else
+                {
+                    return new OffsetReadResult([], offset, FileMissing: false, wasReset, lastWriteMs);
+                }
+            }
+
+            var newOffset = offset + usableBytes;
+            var text = Encoding.UTF8.GetString(buffer, 0, usableBytes);
+            var lines = SplitLines(text);
+            return new OffsetReadResult(lines, newOffset, FileMissing: false, wasReset, lastWriteMs);
+        }
+    }
+
+    private static bool IsCompleteJsonObject(string line)
+    {
+        if (line.Length < 2 || line[0] != '{' || line[^1] != '}')
+        {
+            return false;
+        }
+
+        try
+        {
+            using var _ = JsonDocument.Parse(line);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    internal sealed record OffsetReadResult(
+        IReadOnlyList<string> Lines,
+        long NewByteOffset,
+        bool FileMissing,
+        bool WasReset,
+        long FileLastWriteMs);
 
     internal sealed record ReadLinesResult(IReadOnlyList<string> Lines, bool WasReset, long FileLastWriteMs)
     {

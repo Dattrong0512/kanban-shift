@@ -37,6 +37,7 @@ import { useSyncAgentSummaries } from '../features/board/useAgentSummaries'
 import { getWorkflowCardSnapshot, useSyncWorkflowCards, useWorkflowCard, useWorkflowCardsMap } from '../features/board/useWorkflowCards'
 import { useSyncGitStatus } from '../features/git/useGitStatus'
 import { useJiraConnection } from '../features/jira/useJiraConnection'
+import type { ResumeConversationRequest } from '../features/memory/ConversationsTab'
 import { SetupNotice } from '../features/onboarding/SetupNotice'
 import type { SettingsSection } from '../features/settings/SettingsView'
 import {
@@ -66,6 +67,7 @@ export type { View }
 export const RIGHT_PANEL_OPEN_KEY = 'kanbanshift.rightPanelOpen'
 
 const LazyJiraView = lazy(() => import('../features/jira/JiraView').then((m) => ({ default: m.JiraView })))
+const LazyMemoryView = lazy(() => import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView })))
 const LazyUsageView = lazy(() => import('../features/usage/UsageView').then((m) => ({ default: m.UsageView })))
 const LazySettingsView = lazy(() => import('../features/settings/SettingsView').then((m) => ({ default: m.SettingsView })))
 
@@ -378,6 +380,10 @@ export function AppShell({
   const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
   const [launchDialogTicketId, setLaunchDialogTicketId] = useState<string | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
+  const [memoryPending, setMemoryPending] = useState<{ projectId: string | null; count: number }>({
+    projectId: null,
+    count: 0,
+  })
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
 
@@ -597,6 +603,34 @@ export function AppShell({
     [projectId, expandDock],
   )
 
+  const handleResumeConversationInTerminal = useCallback(
+    async (request: ResumeConversationRequest) => {
+      if (!projectId) {
+        return
+      }
+
+      setView('board')
+      setSelection({ projectId, ticketId: request.ticketId })
+      setRightPanelOpen(true)
+      await openNewProjectTerminal(projectId, request.ticketId, {
+        provider: request.provider,
+        cliSessionId: request.cliSessionId,
+        role: 'code',
+      })
+      expandDock()
+    },
+    [projectId, setRightPanelOpen, expandDock],
+  )
+
+  const handleMemoryPendingCountChange = useCallback(
+    (count: number) => {
+      setMemoryPending({ projectId, count })
+    },
+    [projectId],
+  )
+
+  const memoryPendingCount = memoryPending.projectId === projectId ? memoryPending.count : null
+
   const handleLaunchTerminal = useCallback(
     async (ticketId: string, request: StartTerminalRequest) => {
       await openNewProjectTerminal(projectId, ticketId, request)
@@ -734,7 +768,13 @@ export function AppShell({
         />
 
         <div className="flex min-h-0">
-          <IconRail view={view} projectId={projectId} onSelectView={setView} />
+          <IconRail
+            view={view}
+            projectId={projectId}
+            realtime={realtime}
+            memoryPendingCount={memoryPendingCount}
+            onSelectView={setView}
+          />
 
           <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={current.label}>
             <SetupNotice realtime={realtime} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
@@ -779,6 +819,17 @@ export function AppShell({
                   onOpenTicket={selectTicket}
                   onOpenJiraSettings={openJiraSettings}
                 />
+              ) : view === 'memory' ? (
+                <Suspense fallback={ViewLoadingFallback}>
+                  <LazyMemoryView
+                    project={currentProject}
+                    realtime={realtime}
+                    onOpenTicket={selectTicket}
+                    onResumeInTerminal={handleResumeConversationInTerminal}
+                    onPendingCountChange={handleMemoryPendingCountChange}
+                    onAddProject={onAddProject}
+                  />
+                </Suspense>
               ) : view === 'usage' ? (
                 <Suspense fallback={ViewLoadingFallback}>
                   <LazyUsageView realtime={realtime} onOpenTicket={selectTicket} />

@@ -51,4 +51,9 @@ internal static class VietnameseSamples
 
     // UTF-8 scrollback boundary test sample ("Correct result: mapping complete").
     public const string TerminalUtf8Result = "KẾT QUẢ ĐÚNG: ánh xạ hoàn tất";
+
+    // Conversation FTS5 diacritic-insensitive search samples ("Director").
+    public const string DirectorTitle = "giám đốc";
+    public const string DirectorSentence = "Phê duyệt quyền giám đốc điều hành cho hệ thống nội bộ.";
+    public const string DirectorFoldedQuery = "giam doc";
 }

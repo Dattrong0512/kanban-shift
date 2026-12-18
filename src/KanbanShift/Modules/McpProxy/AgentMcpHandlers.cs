@@ -5,6 +5,7 @@ using System.Text.Json;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.IssueTracking.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
@@ -31,6 +32,8 @@ internal sealed class AgentMcpHandlers(
     ILogger<AgentMcpHandlers> log) : IEventHandler, IAgentMcpToolCatalog
 {
     public const int MaxOutputChars = 20_000;
+    public const string SearchMemoryTool = "kanbanshift_search_memory";
+    public const string SearchConversationsTool = "kanbanshift_search_conversations";
     public const string TicketContextTool = "kanbanshift_get_ticket_context";
     public const string PlanTool = "kanbanshift_get_plan";
     public const string FindingsTool = "kanbanshift_get_findings";
@@ -38,6 +41,8 @@ internal sealed class AgentMcpHandlers(
     public const string GetSkillTool = "kanbanshift_get_skill";
 
     private const string EmptyObjectSchema = """{"type":"object","properties":{},"additionalProperties":false}""";
+    private const string SearchMemoryInputSchema = """{"type":"object","properties":{"query":{"type":"string","description":"Optional search query for verified project memory. Defaults to the current ticket's title and description when omitted."}},"additionalProperties":false}""";
+    private const string SearchConversationsInputSchema = """{"type":"object","properties":{"query":{"type":"string","description":"Search query across past project conversations (supports English and Vietnamese with or without diacritics)."},"ticketKey":{"type":"string","description":"Optional Jira ticket key (for example PROJ-123) to limit results to one ticket."}},"required":["query"],"additionalProperties":false}""";
     private const string GetSkillInputSchema = """{"type":"object","properties":{"name":{"type":"string","description":"Exact skill name from the skill catalog."}},"required":["name"],"additionalProperties":false}""";
 
     /// <summary>D24 channel 2: KanbanShift's own artifacts of the session's ticket, read-only.</summary>
@@ -53,13 +58,24 @@ internal sealed class AgentMcpHandlers(
     private static readonly OwnToolDefinition[] OwnTools =
     [
         new(
-            "kanbanshift_search_memory",
-            "Verified memories relevant to this ticket.",
-            EmptyObjectSchema,
-            "Searches verified project memory notes that match the current ticket's title and description.",
+            SearchMemoryTool,
+            "Search verified project memory notes by query, or recall memories relevant to this ticket.",
+            SearchMemoryInputSchema,
+            "Searches verified project memory notes using an optional query string, or defaults to matching the current ticket's title and description.",
             "Current project's verified memories only; read-only.",
             "Agents call this to recall repository conventions, architecture decisions, and past lessons learned.",
-            []),
+            [new("query", "string", false, "Optional search query for verified project memory. Defaults to the current ticket's title and description when omitted.")]),
+        new(
+            SearchConversationsTool,
+            "Search redacted past agent conversations in this project (at most 5 snippets).",
+            SearchConversationsInputSchema,
+            "Searches redacted user prompts, assistant replies, and concise tool-call summaries from past conversations in this project (at most 5 snippets).",
+            "Current project's redacted conversation index only; read-only, never raw terminal output.",
+            "Agents call this to check how a similar issue, convention, or decision was discussed in earlier sessions for this project.",
+            [
+                new("query", "string", true, "Search query across past conversation turns (supports English and Vietnamese with or without diacritics)."),
+                new("ticketKey", "string", false, "Optional Jira ticket key (for example PROJ-123) to limit results to one ticket."),
+            ]),
         new(
             TicketContextTool,
             "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids.",
@@ -313,15 +329,18 @@ internal sealed class AgentMcpHandlers(
         var outcome = "ok";
         try
         {
-            if (name == "kanbanshift_search_memory")
+            if (name == SearchMemoryTool)
             {
-                if (grant.TicketId is null || await tickets.GetAsync(grant.TicketId, ct).ConfigureAwait(false) is not { } ticket || ticket.ProjectId != grant.ProjectId)
-                {
-                    return Error("Ticket not available.");
-                }
+                var (memResult, memOutcome) = await SearchMemoryAsync(grant, request?.Arguments, ct).ConfigureAwait(false);
+                outcome = memOutcome;
+                return memResult;
+            }
 
-                var facts = await memory.RecallAsync(grant.ProjectId, ticket.Title + " " + ticket.Description, ct).ConfigureAwait(false);
-                return Ok(Wrap(name, ticket.IssueKey, string.Join('\n', facts)));
+            if (name == SearchConversationsTool)
+            {
+                var (convResult, convOutcome) = await SearchConversationsAsync(grant, request?.Arguments, ct).ConfigureAwait(false);
+                outcome = convOutcome;
+                return convResult;
             }
 
             if (name.StartsWith("project_", StringComparison.Ordinal))
@@ -466,6 +485,139 @@ internal sealed class AgentMcpHandlers(
         {
             return false;
         }
+    }
+
+    private async Task<(CallToolResult Result, string Outcome)> SearchMemoryAsync(
+        AgentGrant grant,
+        IDictionary<string, JsonElement>? arguments,
+        CancellationToken ct)
+    {
+        string? customQuery = null;
+        if (arguments is { Count: > 0 })
+        {
+            foreach (var key in arguments.Keys)
+            {
+                if (!string.Equals(key, "query", StringComparison.Ordinal))
+                {
+                    return (Error($"Unknown argument '{key}'."), "rejected");
+                }
+            }
+
+            if (arguments.TryGetValue("query", out var queryElement) && queryElement.ValueKind != JsonValueKind.Null)
+            {
+                if (queryElement.ValueKind != JsonValueKind.String)
+                {
+                    return (Error("'query' must be a string."), "rejected");
+                }
+
+                var trimmed = queryElement.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(trimmed))
+                {
+                    customQuery = trimmed.Length > 500 ? trimmed[..500] : trimmed;
+                }
+            }
+        }
+
+        TicketDetailDto? ticket = null;
+        if (grant.TicketId is not null)
+        {
+            ticket = await tickets.GetAsync(grant.TicketId, ct).ConfigureAwait(false);
+            if (ticket is null || ticket.ProjectId != grant.ProjectId)
+            {
+                return (Error("Ticket not available."), "ticket_unavailable");
+            }
+        }
+
+        if (customQuery is null && ticket is null)
+        {
+            return (Error("Ticket not available."), "ticket_unavailable");
+        }
+
+        var query = customQuery ?? (ticket!.Title + " " + ticket.Description);
+        var reference = ticket?.IssueKey ?? (customQuery!.Length > 80 ? customQuery[..80] + "…" : customQuery);
+        var facts = await memory.RecallAsync(grant.ProjectId, query, grant.TicketId, ct).ConfigureAwait(false);
+        return (Ok(Wrap(SearchMemoryTool, reference, string.Join('\n', facts))), "ok");
+    }
+
+    private async Task<(CallToolResult Result, string Outcome)> SearchConversationsAsync(
+        AgentGrant grant,
+        IDictionary<string, JsonElement>? arguments,
+        CancellationToken ct)
+    {
+        if (arguments is null)
+        {
+            return (Error("Missing required argument 'query'."), "rejected");
+        }
+
+        foreach (var key in arguments.Keys)
+        {
+            if (!string.Equals(key, "query", StringComparison.Ordinal)
+                && !string.Equals(key, "ticketKey", StringComparison.Ordinal))
+            {
+                return (Error($"Unknown argument '{key}'."), "rejected");
+            }
+        }
+
+        if (!arguments.TryGetValue("query", out var queryElement) || queryElement.ValueKind != JsonValueKind.String)
+        {
+            return (Error("Missing required argument 'query'."), "rejected");
+        }
+
+        var query = queryElement.GetString()?.Trim();
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return (Error("Argument 'query' must not be empty."), "rejected");
+        }
+
+        if (query.Length > 500)
+        {
+            query = query[..500];
+        }
+
+        string? ticketKey = null;
+        if (arguments.TryGetValue("ticketKey", out var ticketKeyElement) && ticketKeyElement.ValueKind != JsonValueKind.Null)
+        {
+            if (ticketKeyElement.ValueKind != JsonValueKind.String)
+            {
+                return (Error("'ticketKey' must be a string."), "rejected");
+            }
+
+            var trimmedKey = ticketKeyElement.GetString()?.Trim();
+            if (!string.IsNullOrEmpty(trimmedKey))
+            {
+                ticketKey = trimmedKey;
+            }
+        }
+
+        var snippets = await memory.SearchConversationsAsync(grant.ProjectId, query, ticketKey, 5, ct).ConfigureAwait(false);
+        string body;
+        if (snippets.Count == 0)
+        {
+            body = "No matching past conversations found in this project.";
+        }
+        else
+        {
+            var sb = new StringBuilder();
+            foreach (var item in snippets.Take(5))
+            {
+                var meta = string.Join(" · ", new[] { item.TicketKey, item.Provider, item.WorkflowStep, item.Role }
+                    .Where(x => !string.IsNullOrWhiteSpace(x)));
+                sb.Append('[').Append(meta).AppendLine("]");
+                sb.AppendLine(item.Snippet);
+                sb.AppendLine();
+            }
+
+            body = sb.ToString().TrimEnd();
+        }
+
+        var reference = ticketKey is not null ? $"{ticketKey} ({query})" : query;
+        if (reference.Length > 100)
+        {
+            reference = reference[..100] + "…";
+        }
+
+        var framed = UntrustedData.Wrap(SearchConversationsTool, body);
+        return (Ok(Wrap(SearchConversationsTool, reference, framed)), "ok");
     }
 
     private async Task<(CallToolResult Result, string Outcome)> GetSkillAsync(

@@ -257,7 +257,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         {
             OpenFindings = openFindings,
             Decisions = decisions,
-            Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description).ConfigureAwait(false),
+            Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description, ticketId).ConfigureAwait(false),
             Skills = await automation.SkillCatalogAsync(row.Project_Id, row.Col, KindDb(provider)).ConfigureAwait(false),
         });
         var brief = StepContracts.Join(sections);

@@ -7,7 +7,12 @@ using KanbanShift.Modules.Projects.Contracts;
 
 namespace KanbanShift.Modules.Projects;
 
-internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, GitFacade git, TimeProvider time) : IProjectsFacade
+internal sealed class ProjectsService(
+    SqliteDatabase db,
+    OutboxSignal outbox,
+    GitFacade git,
+    TimeProvider time,
+    IEnumerable<IProjectRemovalHook>? removalHooks = null) : IProjectsFacade
 {
     private sealed record Row(
         string Id,
@@ -219,6 +224,13 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
         if (removed)
         {
             outbox.Notify();
+            if (removalHooks is not null)
+            {
+                foreach (var hook in removalHooks)
+                {
+                    await hook.OnProjectRemovedAsync(id, ct).ConfigureAwait(false);
+                }
+            }
         }
 
         return removed;
