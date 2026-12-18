@@ -121,6 +121,12 @@ internal sealed partial class WorkflowEngine
             Tests = tests,
             Waiting = waiting.Waiting,
             WaitingDetail = waiting.Detail,
+            BaseBranch = row.Base_Branch,
+            BaseSha = row.Base_Sha,
+            CodeModel = row.Code_Model,
+            CodeEffort = row.Code_Effort,
+            ReviewModel = row.Review_Model,
+            ReviewEffort = row.Review_Effort,
         };
     }
 

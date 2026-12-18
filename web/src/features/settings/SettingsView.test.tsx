@@ -115,6 +115,45 @@ describe('SettingsView', () => {
     await waitFor(() => expect(onRemoveProject).toHaveBeenCalledWith('p2'))
   })
 
+  it('saves a project default base branch in General -> Projects', async () => {
+    const calls: Array<{ url: string; method?: string; body?: unknown }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+        return Promise.resolve(Response.json({ ...sampleProjects[0], defaultBaseBranch: 'origin/develop' }))
+      }),
+    )
+
+    render(
+      <SettingsView
+        connection="connected"
+        system={sampleSystem}
+        theme="dark"
+        onThemeChange={vi.fn()}
+        projects={sampleProjects}
+        currentProject={sampleProjects[0]}
+        section="general"
+        onSectionChange={vi.fn()}
+      />,
+    )
+
+    const baseInputs = screen.getAllByLabelText('Default base branch')
+    fireEvent.change(baseInputs[0]!, { target: { value: 'origin/develop' } })
+    const saveButtons = screen.getAllByRole('button', { name: 'Save' })
+    fireEvent.click(saveButtons[0]!)
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        url: '/api/projects/p1/default-base-branch',
+        method: 'PUT',
+        body: { defaultBaseBranch: 'origin/develop' },
+      }),
+    )
+    expect(await screen.findByText('Default base set to origin/develop.')).toBeInTheDocument()
+  })
+
   it('shows a calm empty state in Project sections when no project is selected', () => {
     const onAddProject = vi.fn()
     render(

@@ -58,7 +58,8 @@ internal sealed partial class WorkflowEngine
         var (row, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
         var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
                       ?? throw new WorkflowException("not_found", "Project not found.");
-        return await DeliveryGitAsync(() => workspaces.BranchesAsync(project.RepoPath, ct)).ConfigureAwait(false);
+        var preferredBase = !string.IsNullOrWhiteSpace(row.Base_Branch) ? row.Base_Branch : project.DefaultBaseBranch;
+        return await DeliveryGitAsync(() => workspaces.BranchesAsync(project.RepoPath, preferredBase, ct)).ConfigureAwait(false);
     }
 
     public async Task<MergeResult> MergeDeliveryAsync(string ticketId, CancellationToken ct = default)
@@ -255,6 +256,20 @@ internal sealed partial class WorkflowEngine
 
         var ticket = await tickets.GetAsync(row.Ticket_Id, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
         var workflow = await GetAsync(row.Ticket_Id, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Ticket not found.");
+        var effectiveBase = workflow.BaseBranch;
+        if (string.IsNullOrWhiteSpace(effectiveBase))
+        {
+            var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false);
+            try
+            {
+                effectiveBase = await workspaces.DetectDefaultBaseAsync(path, project?.DefaultBaseBranch, ct).ConfigureAwait(false);
+            }
+            catch (WorkspaceException)
+            {
+                effectiveBase = null;
+            }
+        }
+
         var files = state.Tree.Files
             .GroupBy(f => f.Path, StringComparer.Ordinal)
             .Select(g => new DeliveryFileDto(
@@ -265,7 +280,7 @@ internal sealed partial class WorkflowEngine
 
         return new DeliveryDto(state.Status, path, state.Tree.Branch, files, state.Tree.Upstream, state.Push?.CommitsToPush ?? 0, state.Push?.Command,
             state.Push?.SecretWarnings ?? [], state.PushProblem, workflow.Substate == Substate.Running, redactor.Redact(CommitMessage(ticket, workflow.Plan)),
-            redactor.Redact(PrDescription(ticket, workflow)))
+            redactor.Redact(PrDescription(ticket, workflow, effectiveBase)))
         {
             PreviewToken = state.Push?.PreviewToken,
             SecretScanFailed = state.Push?.SecretScanFailed ?? false,
@@ -455,14 +470,31 @@ internal sealed partial class WorkflowEngine
         return text[..cut].TrimEnd() + "…";
     }
 
-    /// <summary>Copy PR description (D26): Markdown from the ticket, AC status, plan, latest test run and code review.</summary>
-    internal static string PrDescription(TicketDetailDto ticket, WorkflowDto workflow)
+    /// <summary>Copy PR description (D26): Markdown from the ticket, base branch, AC status, plan, latest test run and code review.</summary>
+    internal static string PrDescription(TicketDetailDto ticket, WorkflowDto workflow, string? fallbackBaseBranch = null)
     {
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture, $"## {ticket.IssueKey}: {ticket.Title.Trim()}\n\n");
         if (!string.IsNullOrEmpty(ticket.JiraUrl))
         {
             sb.Append(CultureInfo.InvariantCulture, $"Jira: {ticket.JiraUrl}\n\n");
+        }
+
+        var baseBranch = !string.IsNullOrWhiteSpace(workflow.BaseBranch)
+            ? workflow.BaseBranch.Trim()
+            : string.IsNullOrWhiteSpace(fallbackBaseBranch)
+                ? null
+                : fallbackBaseBranch.Trim();
+        if (baseBranch is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(workflow.Branch))
+            {
+                sb.Append(CultureInfo.InvariantCulture, $"Branch: `{workflow.Branch}` → `{baseBranch}`\n\n");
+            }
+            else
+            {
+                sb.Append(CultureInfo.InvariantCulture, $"Base: `{baseBranch}`\n\n");
+            }
         }
 
         var review = workflow.Reviews.Where(r => r.Kind == "code").MaxBy(r => r.CreatedAt);

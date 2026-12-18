@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Rocket, X, XCircle } from 'lucide-react'
+import { Rocket, X } from 'lucide-react'
 import { Button } from '../../components/Button'
-import { InlineCodeText } from '../../components/InlineCodeText'
 import { apiErrorMessage } from '../../lib/api'
 import { getTicket, refreshTicket } from '../../lib/jira'
 import { startTicket, type Column, type StartTicketBody, type Workflow } from '../../lib/workflow'
@@ -228,15 +227,6 @@ export function StartTicketModal({
           </Button>
         </div>
 
-        {error && (
-          <p role="alert" className="flex items-start gap-1.5 text-[12.5px] text-danger">
-            <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>
-              <InlineCodeText text={error} />
-            </span>
-          </p>
-        )}
-
         <StartTicketForm
           projectId={projectId}
           ticketId={ticketId}
@@ -244,10 +234,12 @@ export function StartTicketModal({
           busy={busy}
           embedded
           previewRefreshKey={previewRefreshKey}
+          startError={error}
           defaultOpenTerminal={defaultOpenTerminal}
           targetColumn={targetColumn}
           onStart={handleStart}
           onCancel={onClose}
+          onClearStartError={() => setError(null)}
         />
       </section>
     </div>,

@@ -70,5 +70,12 @@ public sealed class WorkflowDeliveryTest
         Assert.Contains("Verdict: **passed**: Looks good.", md, StringComparison.Ordinal);
         Assert.Contains("- **minor** Rename variable (`src/login.ts:12`) (resolved)\n", md, StringComparison.Ordinal);
         Assert.Equal(md, WorkflowEngine.PrDescription(Ticket, workflow));
+
+        var withBase = workflow with { BaseBranch = "origin/develop" };
+        var mdWithBase = WorkflowEngine.PrDescription(Ticket, withBase);
+        Assert.Contains("Branch: `PROJ-102-sign-in` → `origin/develop`\n", mdWithBase, StringComparison.Ordinal);
+
+        var withFallbackBase = WorkflowEngine.PrDescription(Ticket, workflow, "origin/main");
+        Assert.Contains("Branch: `PROJ-102-sign-in` → `origin/main`\n", withFallbackBase, StringComparison.Ordinal);
     }
 }

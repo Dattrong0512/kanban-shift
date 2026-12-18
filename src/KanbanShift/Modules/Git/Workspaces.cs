@@ -30,6 +30,12 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
     public Task<BranchList> BranchesAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.GetBranchesAsync(workspacePath, ct));
 
+    public Task<BranchList> BranchesAsync(string workspacePath, string? preferredBase, CancellationToken ct = default) =>
+        Wrap(() => git.GetBranchesAsync(workspacePath, preferredBase, ct));
+
+    public Task<string> DetectDefaultBaseAsync(string workspacePath, string? preferredBase = null, CancellationToken ct = default) =>
+        Wrap(() => GitDiffService.DetectDefaultBaseAsync(workspacePath, preferredBase, ct));
+
     public Task<WorkingTreeStatus> StageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default) =>
         Wrap(() => git.StageAsync(workspacePath, paths, ct));
 
