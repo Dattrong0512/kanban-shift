@@ -74,6 +74,10 @@ function terminalStatusChip(terminal: TerminalDescriptor): { tone: ChipTone; ico
     return { tone: 'danger', icon: XCircle, label: 'Failed' }
   }
 
+  if (terminal.status === 'interrupted') {
+    return { tone: 'warning', icon: AlertTriangle, label: 'Interrupted' }
+  }
+
   if (terminal.status === 'stopped') {
     return { tone: 'neutral', icon: Square, label: 'Stopped' }
   }

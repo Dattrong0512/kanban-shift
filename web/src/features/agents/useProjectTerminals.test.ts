@@ -304,6 +304,7 @@ describe('useProjectTerminals', () => {
 
     const startCall = calls.filter((c) => c.url === '/api/tickets/t1/terminals' && c.method === 'POST').at(-1)
     expect(startCall?.body?.cliSessionId).toBe('cli-keep-123')
+    expect(startCall?.body?.replaceTerminalId).toBe('term-old')
     const startIdx = calls.lastIndexOf(startCall!)
     const deleteIdx = calls.findIndex((c) => c.method === 'DELETE' && c.url === '/api/terminals/term-old')
     expect(deleteIdx).toBeGreaterThan(startIdx)
