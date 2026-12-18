@@ -614,6 +614,35 @@ internal sealed class TerminalManager(
         return await StopInternalAsync(live, string.IsNullOrWhiteSpace(reason) ? "stopped_by_user" : reason.Trim(), ct).ConfigureAwait(false);
     }
 
+    public async Task<TerminalDescriptor?> DismissAsync(string terminalId, CancellationToken ct = default)
+    {
+        if (!_terminals.TryGetValue(terminalId, out var live))
+        {
+            return null;
+        }
+
+        if (live.IsActive)
+        {
+            await StopInternalAsync(live, "dismissed_by_user", ct).ConfigureAwait(false);
+        }
+
+        TerminalDescriptor descriptor;
+        lock (_stateLock)
+        {
+            if (_activeByTicket.TryGetValue(live.TicketId, out var activeId)
+                && string.Equals(activeId, live.Id, StringComparison.Ordinal))
+            {
+                _activeByTicket.Remove(live.TicketId);
+            }
+
+            _terminals.TryRemove(terminalId, out _);
+            descriptor = live.ToDescriptor();
+        }
+
+        EmitDismissed(descriptor);
+        return descriptor;
+    }
+
     public (int Active, int Queued) GetLiveCounts()
     {
         lock (_stateLock)
@@ -808,13 +837,30 @@ internal sealed class TerminalManager(
                 exitCode => _ = Task.Run(() => FinishTerminalAsync(live, exitCode, errorDetail: null)),
                 CancellationToken.None).ConfigureAwait(false);
 
-            TerminalDescriptor startedDescriptor;
+            TerminalDescriptor? startedDescriptor = null;
             lock (_stateLock)
             {
-                live.Process = process;
                 live.StartedAt = Now();
-                live.Status = TerminalStatus.Running;
-                startedDescriptor = live.ToDescriptor();
+                if (Volatile.Read(ref live.FinishedFlag) == 0)
+                {
+                    live.Process = process;
+                    live.Status = TerminalStatus.Running;
+                    startedDescriptor = live.ToDescriptor();
+                }
+            }
+
+            if (startedDescriptor is null)
+            {
+                try
+                {
+                    await process.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+                {
+                    log.LogDebug("Disposing early-exited ConPTY process for terminal {Terminal}: {Type}", live.Id, ex.GetType().Name);
+                }
+
+                return;
             }
 
             var providerLabel = live.Provider == ProviderKind.Codex ? "Codex" : "Claude Code";
@@ -946,7 +992,7 @@ internal sealed class TerminalManager(
         }
         catch (TimeoutException)
         {
-            await FinishTerminalAsync(live, exitCode: null, errorDetail: null).ConfigureAwait(false);
+            await FinishTerminalAsync(live, exitCode: process?.ExitCode, errorDetail: null).ConfigureAwait(false);
         }
 
         lock (_stateLock)
@@ -1101,6 +1147,39 @@ internal sealed class TerminalManager(
             descriptor.TicketId,
             descriptor.TerminalId,
             at: time.GetUtcNow()));
+        Changed?.Invoke(descriptor);
+    }
+
+    private void EmitDismissed(TerminalDescriptor descriptor)
+    {
+        const string summary = "Terminal closed";
+        var now = time.GetUtcNow();
+        realtime.Enqueue(EventEnvelope.Create(
+            TerminalEventTypes.Changed,
+            new
+            {
+                terminal = descriptor,
+                action = "dismissed",
+                summary,
+            },
+            descriptor.ProjectId,
+            descriptor.TicketId,
+            descriptor.TerminalId,
+            at: now));
+        realtime.Enqueue(EventEnvelope.Create(
+            TerminalEventTypes.Dismissed,
+            new
+            {
+                terminalId = descriptor.TerminalId,
+                ticketId = descriptor.TicketId,
+                terminal = descriptor,
+                action = "dismissed",
+                summary,
+            },
+            descriptor.ProjectId,
+            descriptor.TicketId,
+            descriptor.TerminalId,
+            at: now));
         Changed?.Invoke(descriptor);
     }
 

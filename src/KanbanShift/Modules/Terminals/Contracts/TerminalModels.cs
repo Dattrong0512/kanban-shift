@@ -100,6 +100,9 @@ public static class TerminalEventTypes
 
     /// <summary>EventEnvelope type emitted to project + ticket groups on lifecycle changes (never carries raw PTY bytes).</summary>
     public const string Changed = "TerminalChanged";
+
+    /// <summary>EventEnvelope type emitted to project + ticket groups when a terminal tab is dismissed.</summary>
+    public const string Dismissed = "TerminalDismissed";
 }
 
 public sealed class TerminalException(string code, string message) : Exception(message)
@@ -127,6 +130,8 @@ public interface ITerminalsModule
     Task ResizeAsync(string terminalId, int cols, int rows, CancellationToken ct = default);
 
     Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default);
+
+    Task<TerminalDescriptor?> DismissAsync(string terminalId, CancellationToken ct = default);
 
     (int Active, int Queued) GetLiveCounts();
 

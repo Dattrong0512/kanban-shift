@@ -9,7 +9,7 @@ public sealed class WorkflowAuthRetryTests
     private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(45);
 
     [Fact]
-    public async Task False_auth_expired_auto_retries_at_most_twice_when_cli_still_reports_signed_in()
+    public async Task False_auth_expired_auto_retries_at_most_once_when_cli_still_reports_signed_in()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
         var authError = JsonElement.Parse(
@@ -28,7 +28,7 @@ public sealed class WorkflowAuthRetryTests
         {
             wf = await WorkflowTests.GetAsync(env);
             var steps = wf.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "explain");
-            if (wf.GetProperty("substate").GetString() == "blocked" && steps >= 3)
+            if (wf.GetProperty("substate").GetString() == "blocked" && steps >= 2)
             {
                 break;
             }
@@ -36,12 +36,81 @@ public sealed class WorkflowAuthRetryTests
             await Task.Delay(100);
         }
 
+        // Wait briefly to ensure no 3rd automatic attempt is spawned.
+        await Task.Delay(300);
+        wf = await WorkflowTests.GetAsync(env);
+
         Assert.Equal("explain", wf.GetProperty("column").GetString());
         Assert.Equal("blocked", wf.GetProperty("substate").GetString());
         Assert.Equal(WorkflowReasons.ProviderUnavailable, wf.GetProperty("reason").GetString());
 
         var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
-        Assert.Equal(3, explainRuns.Count);
+        Assert.Equal(2, explainRuns.Count);
+    }
+
+    [Fact]
+    public async Task Start_with_open_terminal_moves_ticket_without_headless_session_and_allows_reusing_current_branch()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 2, description: WorkflowTests.WithAc);
+        env.Repo.Write("README.md", "dirty local change on main");
+
+        var previewCustom = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start/preview", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            branchName = "SHOP-1010-Custom-Name",
+        });
+        Assert.Equal("SHOP-1010-Custom-Name", previewCustom.GetProperty("branch").GetString());
+        Assert.Empty(previewCustom.GetProperty("problems").EnumerateArray());
+
+        // Ticket 0 starts in LocalBranch + ReuseExisting (dirty main) with OpenTerminal=true: no headless Explain session fires.
+        var started0 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = true,
+            branchName = "main",
+            codeProvider = "claudeCode",
+            codeModel = "claude-opus-4-6",
+            codeEffort = "high",
+            reviewProvider = "codex",
+            reviewModel = "gpt-6.2-sol",
+            reviewEffort = "medium",
+            openTerminal = true,
+            targetColumn = "explain",
+        });
+        Assert.Equal("explain", started0.GetProperty("column").GetString());
+        Assert.Equal("idle", started0.GetProperty("substate").GetString());
+        Assert.Equal("main", started0.GetProperty("branch").GetString());
+        Assert.Empty(started0.GetProperty("steps").EnumerateArray());
+
+        await Task.Delay(250);
+        var sessions0 = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        Assert.Empty(sessions0.EnumerateArray());
+
+        // Ticket 1 can also reuse the same current branch (main) in LocalBranch mode without hitting local_branch_busy.
+        var previewReuse = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start/preview", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = true,
+            branchName = "main",
+        });
+        Assert.Equal("main", previewReuse.GetProperty("branch").GetString());
+        Assert.True(previewReuse.GetProperty("canReuse").GetBoolean());
+        Assert.Empty(previewReuse.GetProperty("problems").EnumerateArray());
+
+        var started1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = true,
+            branchName = "main",
+            codeProvider = "claudeCode",
+            openTerminal = true,
+            targetColumn = "implement",
+        });
+        Assert.Equal("implement", started1.GetProperty("column").GetString());
+        Assert.Equal("idle", started1.GetProperty("substate").GetString());
+        Assert.Equal("main", started1.GetProperty("branch").GetString());
+        Assert.Empty(started1.GetProperty("steps").EnumerateArray());
     }
 
     [Fact]

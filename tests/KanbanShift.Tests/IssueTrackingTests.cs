@@ -530,6 +530,64 @@ public class IssueTrackingTests
         Assert.Equal("Restore imported ticket summary and description", detail.GetProperty("title").GetString());
         Assert.Contains("Details about the fix.", detail.GetProperty("description").GetString(), StringComparison.Ordinal);
         Assert.Equal(2, detail.GetProperty("acceptanceCriteria").GetArrayLength());
+
+        // Preamble containing brackets before JSON + evidence wrapper + object summary/description values must still parse cleanly.
+        var bracketPreamble = JiraGateway.ParseJson(
+            "[SHOP-1052] Evidence view payload:\n" +
+            """{"evidence":{"key":"SHOP-1052","summary":{"value":"Evidence wrapped summary"},"description":{"markdown":"Body text\n\n## Acceptance Criteria\n- Extracts evidence summary"}}}""");
+        var unwrappedEvidence = JiraJson.UnwrapIssue(bracketPreamble);
+        var evidenceFields = JiraJson.Fields(unwrappedEvidence);
+        Assert.Equal("Evidence wrapped summary", JiraJson.Summary(unwrappedEvidence, evidenceFields));
+        Assert.Contains("Body text", JiraJson.Description(unwrappedEvidence, evidenceFields), StringComparison.Ordinal);
+
+        var fenced = JiraGateway.ParseJson("Here is the issue:\n```json\n{\"key\":\"SHOP-1053\",\"summary\":\"Fenced summary\"}\n```");
+        Assert.Equal("Fenced summary", JiraJson.Summary(JiraJson.UnwrapIssue(fenced), JiraJson.Fields(fenced)));
+
+        // Auto-heal: a pre-v0.4.1 ticket stored with title == issueKey heals offline from its stored snapshot on GET,
+        // and also updates title/description/AC cleanly on POST /refresh.
+        ctx.Fake.Issues["SHOP-1054"] = new
+        {
+            evidence = new
+            {
+                key = "SHOP-1054",
+                summary = "Healed from stored snapshot",
+                description = "Snapshot body\n\n## Acceptance Criteria\n- Restored AC",
+            },
+        };
+        var imported2 = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "SHOP-1054" },
+        });
+        var ticket2Id = imported2[0].GetProperty("ticketId").GetString()!;
+
+        // Simulate legacy pre-v0.4.1 row where title had fallen back to issueKey while raw snapshot holds the evidence payload.
+        var db = ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Sqlite.SqliteDatabase>();
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE tickets SET title = 'SHOP-1054' WHERE id = @id; UPDATE ticket_versions SET title = 'SHOP-1054', description = '' WHERE ticket_id = @id;";
+            cmd.Parameters.AddWithValue("@id", ticket2Id);
+            await cmd.ExecuteNonQueryAsync();
+        });
+
+        var healedDetail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticket2Id}");
+        Assert.Equal("Healed from stored snapshot", healedDetail.GetProperty("title").GetString());
+        Assert.Contains("Snapshot body", healedDetail.GetProperty("description").GetString(), StringComparison.Ordinal);
+
+        // Now simulate a refresh pulling an updated summary/description/AC from Jira.
+        ctx.Fake.Issues["SHOP-1054"] = new
+        {
+            key = "SHOP-1054",
+            summary = "Refreshed flat summary",
+            description = "Updated description\n\n## Acceptance Criteria\n- Restored AC\n- Added AC",
+        };
+        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticket2Id}/refresh");
+        Assert.Equal("updated", refreshed.GetProperty("outcome").GetString());
+        var afterRefresh = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticket2Id}");
+        Assert.Equal("Refreshed flat summary", afterRefresh.GetProperty("title").GetString());
+        Assert.Contains("Updated description", afterRefresh.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.Equal(2, afterRefresh.GetProperty("acceptanceCriteria").GetArrayLength());
     }
 
     [Fact]

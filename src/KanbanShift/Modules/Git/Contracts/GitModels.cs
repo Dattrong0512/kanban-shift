@@ -92,7 +92,8 @@ public enum WorkspaceMode
     LocalBranch,
 }
 
-public sealed record WorkspaceRequest(string IssueKey, string? Title, WorkspaceMode Mode, string? BaseBranch, bool ReuseExisting);
+public sealed record WorkspaceRequest(string IssueKey, string? Title, WorkspaceMode Mode, string? BaseBranch, bool ReuseExisting,
+    string? BranchName = null);
 
 public sealed record WorkspacePreview(
     string Branch,
