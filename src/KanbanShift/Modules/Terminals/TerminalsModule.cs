@@ -75,6 +75,18 @@ public sealed class TerminalsModule : IAppModule
             }));
         terminal.MapPost("/hand-back", (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
             Run(() => terminals.StopAsync(terminalId, "hand_back", ct)));
+        terminal.MapDelete("", async (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
+        {
+            try
+            {
+                var dismissed = await terminals.DismissAsync(terminalId, ct).ConfigureAwait(false);
+                return dismissed is null ? NotFound() : Results.NoContent();
+            }
+            catch (TerminalException ex)
+            {
+                return Error(ex);
+            }
+        });
     }
 
     private static async Task<T?> ReadOptionalJsonAsync<T>(HttpContext ctx, CancellationToken ct)

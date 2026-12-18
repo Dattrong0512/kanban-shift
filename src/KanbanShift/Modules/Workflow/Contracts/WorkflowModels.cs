@@ -181,7 +181,7 @@ public sealed record WorkflowDto(
 
 /// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot).</summary>
 /// <summary>What the Start form would create (BeforeTicketStart preview); nothing is created.</summary>
-public sealed record StartPreviewRequest(WorkspaceMode WorkspaceMode, string? BaseBranch, bool ReuseExisting);
+public sealed record StartPreviewRequest(WorkspaceMode WorkspaceMode, string? BaseBranch, bool ReuseExisting, string? BranchName = null);
 
 public sealed record StartTicketRequest(
     WorkspaceMode WorkspaceMode,
@@ -194,7 +194,10 @@ public sealed record StartTicketRequest(
     string? CodeModel = null,
     string? CodeEffort = null,
     string? ReviewModel = null,
-    string? ReviewEffort = null);
+    string? ReviewEffort = null,
+    string? BranchName = null,
+    bool OpenTerminal = false,
+    Column? TargetColumn = null);
 
 public sealed class WorkflowException(string code, string message, string? detail = null) : Exception(message)
 {

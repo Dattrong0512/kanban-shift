@@ -44,6 +44,40 @@ internal sealed partial class JiraConnectionService
         var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
         var site = row.Site_Url;
         var raw = await GetIssueOnSiteAsync(row, auth, cloudId, issueKey, ct).ConfigureAwait(false);
+        var content = BuildIssueContent(raw, issueKey, settings, site, cloudId);
+
+        // Parse AC first. A requirement comment can change the brief but cannot supply acceptance criteria.
+        if (content.CommentCount > 0)
+        {
+            var extra = await RequirementCommentsAsync(row, auth, cloudId, content.Key, settings.RequirementAuthors ?? [], ct).ConfigureAwait(false);
+            content = content with
+            {
+                Description = content.Description + extra,
+            };
+        }
+
+        return content;
+    }
+
+    public async Task<JiraIssueContent?> ParseSnapshotAsync(string projectId, string issueKey, string payloadJson, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson))
+        {
+            return null;
+        }
+
+        var raw = JiraGateway.ParseJson(payloadJson);
+        if (raw.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var settings = await GetProjectSettingsAsync(projectId, ct).ConfigureAwait(false);
+        return BuildIssueContent(raw, issueKey, settings, site: null, cloudId: null);
+    }
+
+    private static JiraIssueContent BuildIssueContent(JsonElement raw, string issueKey, ProjectJiraSettingsDto settings, string? site, string? cloudId)
+    {
         var issue = JiraJson.UnwrapIssue(raw);
         var fields = JiraJson.Fields(issue);
         var key = JiraJson.String(issue, "key") ?? JiraJson.String(raw, "key") ?? JiraJson.String(fields, "key") ?? issueKey;
@@ -54,12 +88,6 @@ internal sealed partial class JiraConnectionService
         if (commentCount == 0)
         {
             commentCount = JiraJson.CommentTotal(issue);
-        }
-
-        // Parse AC first. A requirement comment can change the brief but cannot supply acceptance criteria.
-        if (commentCount > 0)
-        {
-            description += await RequirementCommentsAsync(row, auth, cloudId, key, settings.RequirementAuthors ?? [], ct).ConfigureAwait(false);
         }
 
         var labels = ReadLabels(fields);

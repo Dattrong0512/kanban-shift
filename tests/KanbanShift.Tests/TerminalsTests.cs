@@ -621,6 +621,164 @@ public sealed partial class TerminalsTests
         Assert.Equal(HttpStatusCode.BadRequest, stopRes.StatusCode);
     }
 
+    [Fact]
+    public async Task Realtime_terminal_changed_and_rest_serialize_enums_as_camel_case_strings_and_delete_dismisses_terminal()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var events = new ConcurrentQueue<JsonElement>();
+
+        await using var boardHub = CreateHub(env);
+        boardHub.On<JsonElement[]>("events", batch =>
+        {
+            foreach (var item in batch)
+            {
+                events.Enqueue(item.Clone());
+            }
+        });
+        await boardHub.StartAsync(TestContext.Current.CancellationToken);
+        await boardHub.InvokeAsync("SubscribeProject", env.ProjectId, TestContext.Current.CancellationToken);
+        await boardHub.InvokeAsync("SubscribeTicket", env.Tickets[0], TestContext.Current.CancellationToken);
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            model = "claude-opus-4-6",
+            effort = "high",
+            permissionMode = "acceptEdits",
+        });
+        var terminalId = started.GetProperty("terminalId").GetString()!;
+        await WaitScrollbackContainsAsync(env, terminalId, "FAKE_TERM_READY");
+
+        // REST list must serialize enums as camelCase strings, never integers.
+        var projectTerminals = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/terminals");
+        var listed = projectTerminals.EnumerateArray().Single(t => t.GetProperty("terminalId").GetString() == terminalId);
+        Assert.Equal(JsonValueKind.String, listed.GetProperty("provider").ValueKind);
+        Assert.Equal("claudeCode", listed.GetProperty("provider").GetString());
+        Assert.Equal(JsonValueKind.String, listed.GetProperty("status").ValueKind);
+        Assert.Equal("running", listed.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.String, listed.GetProperty("role").ValueKind);
+        Assert.Equal("code", listed.GetProperty("role").GetString());
+        Assert.Equal(JsonValueKind.String, listed.GetProperty("permissionMode").ValueKind);
+        Assert.Equal("acceptEdits", listed.GetProperty("permissionMode").GetString());
+
+        // SignalR RealtimeBatcher TerminalChanged event must also serialize enums as camelCase strings, never numbers (0 / 2).
+        JsonElement startedEvent = default;
+        await WaitConditionAsync(() =>
+        {
+            foreach (var e in events)
+            {
+                if (e.GetProperty("type").GetString() == TerminalEventTypes.Changed
+                    && e.GetProperty("payload").GetProperty("action").GetString() == "started"
+                    && e.GetProperty("payload").GetProperty("terminal").GetProperty("terminalId").GetString() == terminalId)
+                {
+                    startedEvent = e;
+                    return true;
+                }
+            }
+
+            return false;
+        }, "SignalR TerminalChanged(started) event");
+
+        var rtTerm = startedEvent.GetProperty("payload").GetProperty("terminal");
+        Assert.Equal(JsonValueKind.String, rtTerm.GetProperty("provider").ValueKind);
+        Assert.Equal("claudeCode", rtTerm.GetProperty("provider").GetString());
+        Assert.Equal(JsonValueKind.String, rtTerm.GetProperty("status").ValueKind);
+        Assert.Equal("running", rtTerm.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.String, rtTerm.GetProperty("role").ValueKind);
+        Assert.Equal("code", rtTerm.GetProperty("role").GetString());
+        Assert.Equal(JsonValueKind.String, rtTerm.GetProperty("permissionMode").ValueKind);
+        Assert.Equal("acceptEdits", rtTerm.GetProperty("permissionMode").GetString());
+
+        // DELETE /api/terminals/{terminalId} stops the active terminal, removes it from in-memory listings, and broadcasts dismissal.
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/terminals/{terminalId}", expected: HttpStatusCode.NoContent);
+
+        var afterDismiss = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/terminals");
+        Assert.DoesNotContain(afterDismiss.EnumerateArray(), t => t.GetProperty("terminalId").GetString() == terminalId);
+        await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}", expected: HttpStatusCode.NotFound);
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/terminals/{terminalId}", expected: HttpStatusCode.NotFound);
+
+        await WaitConditionAsync(() =>
+        {
+            var sawChangedDismissed = false;
+            var sawDismissedEvent = false;
+            foreach (var e in events)
+            {
+                var type = e.GetProperty("type").GetString();
+                var payload = e.GetProperty("payload");
+                if (type == TerminalEventTypes.Changed
+                    && payload.GetProperty("action").GetString() == "dismissed"
+                    && payload.GetProperty("terminal").GetProperty("terminalId").GetString() == terminalId)
+                {
+                    Assert.Equal(JsonValueKind.String, payload.GetProperty("terminal").GetProperty("provider").ValueKind);
+                    Assert.Equal("claudeCode", payload.GetProperty("terminal").GetProperty("provider").GetString());
+                    sawChangedDismissed = true;
+                }
+                else if (type == TerminalEventTypes.Dismissed
+                         && payload.GetProperty("terminalId").GetString() == terminalId)
+                {
+                    sawDismissedEvent = true;
+                }
+            }
+
+            return sawChangedDismissed && sawDismissedEvent;
+        }, "SignalR TerminalChanged(dismissed) and TerminalDismissed events");
+    }
+
+    [Fact]
+    public async Task Conpty_batch_shim_stays_attached_to_child_tree_and_captures_exit_code()
+    {
+        using var tmp = new TempDir();
+        using var fakeClaude = FakeAgent.Create(ProviderKind.ClaudeCode);
+        var shimPath = Path.Combine(tmp.Path, "claude-shim.cmd");
+        await File.WriteAllTextAsync(shimPath, $"@echo off\r\n\"{fakeClaude.Exe}\" %*\r\n", TestContext.Current.CancellationToken);
+
+        var (appName, cmdLine) = ConPtyLauncher.BuildProcessCommand(shimPath, ["--model", "claude-opus-4-6"]);
+        Assert.NotNull(appName);
+        Assert.EndsWith("cmd.exe", appName, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("/d /s /c", cmdLine, StringComparison.Ordinal);
+
+        await using var env = await SessionsTests.SetupAsync();
+        var conPtyLauncher = env.Ctx.F.App.Services.GetRequiredService<ConPtyLauncher>();
+        var output = new StringBuilder();
+        var outputLock = new Lock();
+        var exitCodeTcs = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var proc = await conPtyLauncher.StartAsync(
+            new ConPtySpec(shimPath, ["--model", "claude-opus-4-6"], tmp.Path, "terminal", 100, 30),
+            bytes =>
+            {
+                var text = Encoding.UTF8.GetString(bytes.Span);
+                lock (outputLock)
+                {
+                    output.Append(text);
+                }
+            },
+            code => exitCodeTcs.TrySetResult(code),
+            TestContext.Current.CancellationToken);
+
+        await WaitConditionAsync(() =>
+        {
+            lock (outputLock)
+            {
+                return output.ToString().Contains("FAKE_TERM_READY", StringComparison.Ordinal);
+            }
+        }, "batch shim FAKE_TERM_READY");
+
+        await proc.WriteInputAsync("ECHO via-cmd-shim\r", TestContext.Current.CancellationToken);
+        await WaitConditionAsync(() =>
+        {
+            lock (outputLock)
+            {
+                return output.ToString().Contains("ECHOED:via-cmd-shim", StringComparison.Ordinal);
+            }
+        }, "batch shim ECHO response");
+
+        await proc.WriteInputAsync("EXIT:7\r", TestContext.Current.CancellationToken);
+        var captured = await exitCodeTcs.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
+        Assert.Equal(7, captured);
+        Assert.Equal(7, proc.ExitCode);
+    }
+
     private sealed class MapWorkspaceLookup(ConcurrentDictionary<string, string> map) : ITicketWorkspaceLookup
     {
         public Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default) =>

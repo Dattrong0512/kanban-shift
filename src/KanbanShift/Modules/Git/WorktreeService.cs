@@ -91,7 +91,22 @@ internal sealed partial class WorktreeService(GitService git)
             throw new GitOperationException("invalid_issue_key", "Ticket keys look like PROJ-102.");
         }
 
-        var branch = await GitRefs.ValidateBranchNameAsync(repo, BranchSlug.ForTicket(issueKey, request.Title), ct).ConfigureAwait(false);
+        var branches = await git.GetBranchesAsync(repo, ct).ConfigureAwait(false);
+        string rawBranch;
+        if (!string.IsNullOrWhiteSpace(request.BranchName))
+        {
+            rawBranch = request.BranchName.Trim();
+        }
+        else if (request.Mode == WorkspaceMode.LocalBranch && request.ReuseExisting && !string.IsNullOrWhiteSpace(branches.Current))
+        {
+            rawBranch = branches.Current;
+        }
+        else
+        {
+            rawBranch = BranchSlug.ForTicket(issueKey, request.Title);
+        }
+
+        var branch = await GitRefs.ValidateBranchNameAsync(repo, rawBranch, ct).ConfigureAwait(false);
         var baseBranch = string.IsNullOrWhiteSpace(request.BaseBranch)
             ? await GitDiffService.DetectDefaultBaseAsync(repo, ct).ConfigureAwait(false)
             : request.BaseBranch.Trim();
@@ -106,7 +121,6 @@ internal sealed partial class WorktreeService(GitService git)
             .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", baseBranch + "^{commit}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
 
-        var branches = await git.GetBranchesAsync(repo, ct).ConfigureAwait(false);
         var existing = branches.Local.FirstOrDefault(b => b.Name == branch);
 
         if (existing is null && !baseExists.Ok)
@@ -157,18 +171,29 @@ internal sealed partial class WorktreeService(GitService git)
         {
             var status = await git.GetStatusAsync(repo, ct).ConfigureAwait(false);
             mainDirty = status.HasTrackedChanges;
+            var onCurrentBranch = !status.Detached
+                                  && !string.IsNullOrEmpty(status.Branch)
+                                  && string.Equals(status.Branch, branch, StringComparison.Ordinal);
 
-            if (mainDirty)
+            if (onCurrentBranch && request.ReuseExisting)
             {
-                problems.Add("The main working tree has uncommitted changes. Commit them or use a worktree.");
+                canReuse = true;
+                commands.Add($"(use current branch {branch} in {path})");
             }
-
-            if (checkedOutAt is not null && !SamePath(checkedOutAt, repo))
+            else
             {
-                problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
-            }
+                if (mainDirty)
+                {
+                    problems.Add("The main working tree has uncommitted changes. Commit them or use a worktree.");
+                }
 
-            commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} --no-track {baseBranch}");
+                if (checkedOutAt is not null && !SamePath(checkedOutAt, repo))
+                {
+                    problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
+                }
+
+                commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} --no-track {baseBranch}");
+            }
         }
 
         return new WorkspacePreview(branch, path, request.Mode, baseBranch, existing is not null, pathExists, checkedOutAt, canReuse,

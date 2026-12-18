@@ -12,7 +12,7 @@ namespace KanbanShift.Modules.Workflow;
 /// </summary>
 internal sealed partial class WorkflowEngine
 {
-    private const int MaxAuthRetries = 2;
+    private const int MaxAuthRetries = 1;
 
     private readonly ConcurrentDictionary<string, int> _authRetries = new(StringComparer.Ordinal);
 
@@ -42,7 +42,7 @@ internal sealed partial class WorkflowEngine
             var profile = session.ProfileId is null
                 ? status.Profiles.FirstOrDefault(p => p.IsDefault)
                 : status.Profiles.FirstOrDefault(p => p.Id == session.ProfileId);
-            if (profile?.AuthMode == ProfileAuthMode.ApiKey)
+            if (profile is null || profile.AuthMode != ProfileAuthMode.Subscription)
             {
                 return false;
             }
