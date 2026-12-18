@@ -9,9 +9,15 @@ namespace KanbanShift.Modules.Git;
 
 public sealed record SwitchRequest(string? Branch, string? FromRemote);
 
+public sealed record StageRequest(IReadOnlyList<string>? Paths);
+
 public sealed record PushRequest(string? Remote, bool AcknowledgeSecrets, string? PreviewToken = null);
 
-public sealed record CommitRequest(string? Message, IReadOnlyList<string>? Paths);
+public sealed record CommitRequest(string? Message, IReadOnlyList<string>? Paths, bool StagedOnly = false);
+
+public sealed record GenerateCommitMessageRequest(string? TicketKey = null, string? TicketTitle = null);
+
+public sealed record MergeRequest(string? SourceBranch);
 
 public sealed record RemoveWorktreeRequest(string? Path);
 
@@ -39,6 +45,24 @@ internal static class GitEndpoints
             WithProjectAsync(projectId, projects, async p =>
                 Results.Ok(await git.SwitchAsync(p.RepoPath, body.Branch ?? "", body.FromRemote, ct).ConfigureAwait(false)), ct));
 
+        g.MapPost("/stage", (string projectId, StageRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await git.StageAsync(p.RepoPath, body.Paths ?? [], ct).ConfigureAwait(false)), ct));
+
+        g.MapPost("/unstage", (string projectId, StageRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await git.UnstageAsync(p.RepoPath, body.Paths ?? [], ct).ConfigureAwait(false)), ct));
+
+        g.MapPost("/commit-message", async (string projectId, HttpRequest request, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+        {
+            var body = request.HasJsonContentType()
+                ? await request.ReadFromJsonAsync<GenerateCommitMessageRequest>(ct).ConfigureAwait(false)
+                : null;
+            return await WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await git.GenerateCommitMessageAsync(p.RepoPath, body?.TicketKey, body?.TicketTitle, null, ct).ConfigureAwait(false)), ct)
+                .ConfigureAwait(false);
+        });
+
         g.MapGet("/publish/preview", (string projectId, string? remote, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p => Results.Ok(await git.PreviewPublishAsync(p.RepoPath, remote, ct).ConfigureAwait(false)), ct));
 
@@ -48,7 +72,13 @@ internal static class GitEndpoints
 
         g.MapPost("/commit", (string projectId, CommitRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await git.CommitAsync(p.RepoPath, body.Message ?? "", body.Paths ?? [], ct).ConfigureAwait(false)), ct));
+                Results.Ok(body.StagedOnly || body.Paths is null
+                    ? await git.CommitStagedAsync(p.RepoPath, body.Message ?? "", ct).ConfigureAwait(false)
+                    : await git.CommitAsync(p.RepoPath, body.Message ?? "", body.Paths, ct).ConfigureAwait(false)), ct));
+
+        g.MapPost("/merge", (string projectId, MergeRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await git.MergeAsync(p.RepoPath, body.SourceBranch ?? "", ct).ConfigureAwait(false)), ct));
 
         g.MapGet("/diff", (string projectId, string? mode, string? @base, IProjectsFacade projects, GitDiffService diff, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
@@ -124,7 +154,8 @@ internal static class GitEndpoints
 
     private static int StatusFor(string code)
     {
-        if (code.StartsWith("invalid_", StringComparison.Ordinal) || code is "message_required" or "message_too_long" or "nothing_selected")
+        if (code.StartsWith("invalid_", StringComparison.Ordinal)
+            || code is "message_required" or "message_too_long" or "nothing_selected" or "nothing_staged" or "nothing_to_summarize")
         {
             return StatusCodes.Status400BadRequest;
         }

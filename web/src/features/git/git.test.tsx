@@ -1,7 +1,8 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChangesPanel } from './ChangesPanel'
 import { DiffView, parsePatch } from './DiffView'
+import { buildUntrackedTree } from './untrackedTree'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
 import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from '../../lib/git'
 
@@ -13,6 +14,7 @@ const status: WorkingTreeStatus = {
   ahead: 0,
   behind: 0,
   hasCommits: true,
+  hasRemote: true,
   lastFetchedAt: null,
   hasTrackedChanges: true,
   isClean: false,
@@ -20,6 +22,9 @@ const status: WorkingTreeStatus = {
     { path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: '.', kind: 'staged' },
     { path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: 'M', kind: 'unstaged' },
     { path: 'src/b.ts', originalPath: null, indexStatus: '.', worktreeStatus: 'D', kind: 'unstaged' },
+    { path: 'gstack/SKILL.md', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
+    { path: 'gstack/README.md', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
+    { path: 'gstack/config.json', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
     { path: 'new.txt', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
   ],
 }
@@ -28,13 +33,37 @@ function gitState(overrides: Partial<GitStatusState> = {}): GitStatusState {
   return { status, error: null, version: 1, refresh: vi.fn(), setStatus: vi.fn(), ...overrides }
 }
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const json = (body: unknown, statusCode = 200) =>
+  new Response(JSON.stringify(body), { status: statusCode, headers: { 'Content-Type': 'application/json' } })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('changedPaths', () => {
   it('lists each path once in group order', () => {
-    expect(changedPaths(status)).toEqual(['src/a.ts', 'src/b.ts', 'new.txt'])
+    expect(changedPaths(status)).toEqual([
+      'src/a.ts',
+      'src/b.ts',
+      'gstack/SKILL.md',
+      'gstack/README.md',
+      'gstack/config.json',
+      'new.txt',
+    ])
+  })
+})
+
+describe('buildUntrackedTree', () => {
+  it('groups nested untracked paths into folders sorted ahead of files', () => {
+    const untracked = status.files.filter((f) => f.kind === 'untracked')
+    const tree = buildUntrackedTree(untracked)
+
+    expect(tree).toHaveLength(2)
+    expect(tree[0]).toMatchObject({ kind: 'folder', name: 'gstack', path: 'gstack', fileCount: 3 })
+    if (tree[0]?.kind === 'folder') {
+      expect(tree[0].children.map((c) => c.name)).toEqual(['config.json', 'README.md', 'SKILL.md'])
+    }
+    expect(tree[1]).toMatchObject({ kind: 'file', name: 'new.txt', path: 'new.txt' })
   })
 })
 
@@ -125,20 +154,136 @@ describe('DiffView', () => {
 })
 
 describe('ChangesPanel', () => {
-  it('commits only the checked files with the message', async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(json({ sha: 'deadbeef00', summary: 'PROJ-1: fix', hookOutput: '' }))
+  it('renders Staged changes, Changes, and expandable Untracked folder tree with stage and unstage actions', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url.endsWith('/git/stage') || url.endsWith('/git/unstage')) {
+        return json(status)
+      }
+
+      return json({})
+    })
     vi.stubGlobal('fetch', fetchMock)
     const state = gitState()
     render(<ChangesPanel projectId="p1" git={state} />)
 
-    fireEvent.click(screen.getByLabelText('Include new.txt in commit'))
-    fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'PROJ-1: fix' } })
-    fireEvent.click(screen.getByRole('button', { name: /Commit 2 files/ }))
+    const stagedSection = screen.getByRole('region', { name: 'Staged changes' })
+    const changesSection = screen.getByRole('region', { name: 'Changes' })
+    const untrackedSection = screen.getByRole('region', { name: 'Untracked' })
 
+    expect(within(stagedSection).getByText('src/a.ts')).toBeInTheDocument()
+    expect(within(changesSection).getByText('src/b.ts')).toBeInTheDocument()
+    expect(within(untrackedSection).getByText('gstack/')).toBeInTheDocument()
+    expect(within(untrackedSection).getByText('SKILL.md')).toBeInTheDocument()
+    expect(within(untrackedSection).getByText('README.md')).toBeInTheDocument()
+    expect(within(untrackedSection).getByText('config.json')).toBeInTheDocument()
+
+    // Collapse and re-expand the untracked folder.
+    const toggleBtn = within(untrackedSection).getByRole('button', { name: 'Toggle folder gstack/' })
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(toggleBtn)
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(within(untrackedSection).queryByText('SKILL.md')).not.toBeInTheDocument()
+    fireEvent.click(toggleBtn)
+    expect(within(untrackedSection).getByText('SKILL.md')).toBeInTheDocument()
+
+    // Stage the entire untracked folder.
+    const stageFileBox = within(changesSection).getByLabelText('Stage src/b.ts')
+    const unstageFileBox = within(stagedSection).getByLabelText('Unstage src/a.ts')
+
+    fireEvent.click(within(untrackedSection).getByLabelText('Stage folder gstack/'))
+    await waitFor(() => {
+      expect(state.setStatus).toHaveBeenCalledTimes(1)
+      expect(stageFileBox).toBeEnabled()
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/projects/p1/git/stage')
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ paths: ['gstack'] })
+
+    // Stage an unstaged file.
+    fireEvent.click(stageFileBox)
+    await waitFor(() => {
+      expect(state.setStatus).toHaveBeenCalledTimes(2)
+      expect(unstageFileBox).toBeEnabled()
+    })
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ paths: ['src/b.ts'] })
+
+    // Unstage a staged file.
+    fireEvent.click(unstageFileBox)
+    await waitFor(() => expect(state.setStatus).toHaveBeenCalledTimes(3))
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/projects/p1/git/unstage')
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({ paths: ['src/a.ts'] })
+  })
+
+  it('shows the branch switcher pill and displays a clear error when switching on a dirty tree is refused', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url === '/api/projects/p1/git/branches') {
+        return json({
+          current: 'feature/login',
+          local: [
+            { name: 'feature/login', isCurrent: true, upstream: null, ahead: 0, behind: 0, upstreamGone: false, subject: 'wip', worktreePath: null },
+            { name: 'main', isCurrent: false, upstream: 'origin/main', ahead: 0, behind: 0, upstreamGone: false, subject: 'init', worktreePath: null },
+          ],
+          remote: [],
+        })
+      }
+
+      if (url === '/api/projects/p1/git/switch') {
+        return json({ error: 'Commit or discard your changes before switching branches.', code: 'dirty' }, 409)
+      }
+
+      return json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /feature\/login/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' })
+    expect(within(dialog).getByText(/Tracked files have uncommitted changes/)).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^main$/ }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Commit or discard your changes before switching branches.')
+  })
+
+  it('generates a commit message into the textarea without committing, then commits staged files only on explicit click', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url === '/api/projects/p1/git/commit-message') {
+        return json({ message: 'feat(login): update a.ts', fileCount: 1, fromStaged: true })
+      }
+
+      if (url === '/api/projects/p1/git/commit') {
+        return json({ sha: 'deadbeef00', summary: 'feat(login): update a.ts', hookOutput: '' })
+      }
+
+      return json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const state = gitState()
+    render(<ChangesPanel projectId="p1" git={state} />)
+
+    const commitBtn = screen.getByRole('button', { name: 'Commit 1 file' })
+    expect(commitBtn).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate commit message' }))
+    const textarea = screen.getByLabelText('Commit message') as HTMLTextAreaElement
+    await waitFor(() => expect(textarea.value).toBe('feat(login): update a.ts'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/projects/p1/git/commit-message')
+    expect(commitBtn).toBeEnabled()
+
+    fireEvent.click(commitBtn)
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Committed deadbee'))
-    const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe('/api/projects/p1/git/commit')
-    expect(JSON.parse(String(init?.body))).toEqual({ message: 'PROJ-1: fix', paths: ['src/a.ts', 'src/b.ts'] })
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/projects/p1/git/commit')
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      message: 'feat(login): update a.ts',
+      paths: null,
+      stagedOnly: true,
+    })
     expect(state.refresh).toHaveBeenCalled()
   })
 
@@ -150,7 +295,7 @@ describe('ChangesPanel', () => {
     render(<ChangesPanel projectId="p1" git={gitState()} />)
 
     fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'x' } })
-    fireEvent.click(screen.getByRole('button', { name: /Commit 3 files/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Commit 1 file' }))
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The commit did not go through')
@@ -163,18 +308,81 @@ describe('ChangesPanel', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
   })
 
-  it('hides the Commit button when 0 files are available or selected', () => {
-    const cleanStatus: WorkingTreeStatus = { ...status, isClean: true, hasTrackedChanges: false, files: [] }
-    const { rerender } = render(<ChangesPanel projectId="p1" git={gitState({ status: cleanStatus })} />)
+  it('disables Commit when 0 files are staged and shows Push ↑n badge and disabled no-remote state', () => {
+    const unstagedOnly: WorkingTreeStatus = {
+      ...status,
+      upstream: 'origin/feature/login',
+      ahead: 2,
+      files: [{ path: 'src/b.ts', originalPath: null, indexStatus: '.', worktreeStatus: 'M', kind: 'unstaged' }],
+    }
+    const { rerender } = render(<ChangesPanel projectId="p1" git={gitState({ status: unstagedOnly })} />)
 
-    expect(screen.queryByRole('button', { name: /Commit/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Publish' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'has message' } })
+    expect(screen.getByRole('button', { name: 'Commit 0 files' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Push ↑2' })).toBeEnabled()
 
-    rerender(<ChangesPanel projectId="p1" git={gitState()} />)
-    expect(screen.getByRole('button', { name: /Commit 3 files/ })).toBeInTheDocument()
+    // No remote configured disables Push and shows calm hint.
+    rerender(<ChangesPanel projectId="p1" git={gitState({ status: { ...unstagedOnly, hasRemote: false } })} />)
+    expect(screen.getByRole('button', { name: 'Push ↑2' })).toBeDisabled()
+    expect(screen.getByText(/No remote configured/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByLabelText(/Select all for commit/))
-    expect(screen.queryByRole('button', { name: /Commit/ })).not.toBeInTheDocument()
+    // Up to date with upstream disables Push.
+    rerender(<ChangesPanel projectId="p1" git={gitState({ status: { ...unstagedOnly, ahead: 0 } })} />)
+    expect(screen.getByRole('button', { name: 'Push' })).toBeDisabled()
+  })
+
+  it('opens the Merge into current confirmation dialog and merges only on explicit confirmation', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url === '/api/projects/p1/git/branches') {
+        return json({
+          current: 'main',
+          local: [
+            { name: 'main', isCurrent: true, upstream: 'origin/main', ahead: 0, behind: 0, upstreamGone: false, subject: 'init', worktreePath: null },
+            { name: 'feature/login', isCurrent: false, upstream: null, ahead: 1, behind: 0, upstreamGone: false, subject: 'login', worktreePath: null },
+          ],
+          remote: [],
+        })
+      }
+
+      if (url === '/api/projects/p1/git/merge') {
+        return json({
+          sourceBranch: 'feature/login',
+          targetBranch: 'main',
+          headSha: 'cafebabe12',
+          alreadyUpToDate: false,
+          output: 'Updating...',
+        })
+      }
+
+      return json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const cleanMain: WorkingTreeStatus = {
+      ...status,
+      branch: 'main',
+      hasTrackedChanges: false,
+      isClean: true,
+      files: [],
+    }
+    const state = gitState({ status: cleanMain })
+    render(<ChangesPanel projectId="p1" git={state} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into current…' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Merge into main?')
+    const branchSelect = await within(dialog).findByLabelText('Branch to merge')
+    expect(branchSelect).toHaveValue('feature/login')
+
+    // No merge call yet before confirmation.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Merge branch' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Merged feature/login into main (cafebab).'))
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/projects/p1/git/merge')
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ sourceBranch: 'feature/login' })
+    expect(state.refresh).toHaveBeenCalled()
   })
 
   it('renders a calm status error with Retry and Details when Git status fails', () => {

@@ -201,8 +201,12 @@ internal sealed partial class SessionManager
             var profile = await providers.ResolveAsync(live.Kind, row.Profile_Id, ct).ConfigureAwait(false);
             var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId, row.Workflow_Step, row.Provider_Kind);
             var effectiveApproval = mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
+            var disabledBuiltInRules = await permissionRules.GetDisabledBuiltInRulesAsync(live.ProjectId, ct).ConfigureAwait(false);
             var spec = new AgentSessionSpec(live.Id, row.Workspace_Path, mode, profile, row.Model ?? profile.Model, row.System_Prompt,
-                row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval, row.Effort);
+                row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval, row.Effort)
+            {
+                DisabledBuiltInRules = disabledBuiltInRules,
+            };
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

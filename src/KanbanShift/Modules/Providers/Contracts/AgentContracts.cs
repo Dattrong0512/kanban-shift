@@ -48,6 +48,26 @@ public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, b
         ApprovalRequests ? WriteApprovalModes : ReadOnlyApprovalModes;
 }
 
+/// <summary>Canonical IDs of built-in D15 rules enforced in structured agent runs (all enabled by default).</summary>
+public static class BuiltInPermissionRuleIds
+{
+    public const string DenyGitHistoryMutations = "deny.git_history_mutations";
+    public const string DenyGitBranchWorktree = "deny.git_branch_worktree";
+    public const string DenyGitRefRewrite = "deny.git_ref_rewrite";
+    public const string DenyCredentials = "deny.credentials";
+    public const string DenyDownloadAndRun = "deny.download_and_run";
+    public const string DenyWorkspaceBoundary = "deny.workspace_boundary";
+
+    public const string AllowWorkspaceReads = "allow.workspace_reads";
+    public const string AllowReadOnlyCommands = "allow.readonly_commands";
+    public const string AllowApprovedVerification = "allow.approved_verification";
+    public const string AllowDefaultBuildTest = "allow.default_build_test";
+    public const string AllowKanbanShiftMcp = "allow.kanbanshift_mcp";
+
+    public static bool IsEnabled(IReadOnlySet<string>? disabledRuleIds, string ruleId) =>
+        disabledRuleIds is null || !disabledRuleIds.Contains(ruleId);
+}
+
 /// <summary>Everything needed to spawn one provider process for a session.</summary>
 public sealed record AgentSessionSpec(
     string SessionId,
@@ -61,7 +81,11 @@ public sealed record AgentSessionSpec(
     string? McpToken,
     string? ResumeCliSessionId,
     ApprovalMode ApprovalMode = ApprovalMode.Ask,
-    string? Effort = null);
+    string? Effort = null)
+{
+    /// <summary>Built-in D15 rule IDs explicitly turned off for this project's structured runs (null/empty = all ON).</summary>
+    public IReadOnlySet<string>? DisabledBuiltInRules { get; init; }
+}
 
 public enum AgentEventKind
 {

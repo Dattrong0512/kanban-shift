@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -20,6 +19,7 @@ import {
 import { Button, Card, CardHeader, CardTitle, Chip } from '../../../components'
 import { APPROVAL_MODES } from '../../../lib/approvals'
 import type { ProviderKind } from '../../../lib/providers'
+import { McpToolCatalogGroups } from './McpToolCatalogView'
 import {
   formatProviderLabel,
   formatWorkflowStepLabel,
@@ -28,7 +28,6 @@ import {
   type AgentConfigPreviewMemory,
   type AgentConfigPreviewPermissions,
   type AgentConfigPreviewSkills,
-  type AgentMcpToolDescriptor,
   type WorkflowStepId,
 } from './OverviewPreviewApi'
 import type { AgentTabId } from './types'
@@ -372,43 +371,6 @@ export function PermissionsSection({
   )
 }
 
-function McpToolGroup({
-  title,
-  tools,
-  emptyText,
-  statusChip,
-}: {
-  title: string
-  tools: readonly AgentMcpToolDescriptor[]
-  emptyText: string
-  statusChip?: ReactNode
-}) {
-  return (
-    <section aria-label={title} className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h4 className="text-[13px] font-semibold text-muted-foreground">{title}</h4>
-          <span className="font-mono text-[12.5px] text-muted-foreground">{tools.length}</span>
-        </div>
-        {statusChip}
-      </div>
-
-      {tools.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">{emptyText}</p>
-      ) : (
-        <ul className="flex flex-col gap-1.5">
-          {tools.map((tool) => (
-            <li key={tool.name} className="flex flex-col gap-0.5 text-[13px]">
-              <code className="font-mono text-[12.5px] font-medium text-foreground">{tool.name}</code>
-              {tool.description && <span className="text-muted-foreground">{tool.description}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
 export function McpToolsSection({
   mcpTools,
   onSelectTab,
@@ -436,38 +398,8 @@ export function McpToolsSection({
       </CardHeader>
 
       <div className="flex flex-col gap-3 p-4">
-        <McpToolGroup
-          title="KanbanShift tools"
-          tools={mcpTools.kanbanshift}
-          emptyText="No KanbanShift MCP tools granted for this step."
-        />
-
-        <McpToolGroup
-          title="Jira tools"
-          tools={availableJiraTools}
-          emptyText={
-            mcpTools.jiraConnected
-              ? 'No allowlisted Jira read tools available.'
-              : 'Jira is unavailable because Atlassian is not connected. Connect Jira in Settings to enable read-only Jira tools.'
-          }
-          statusChip={
-            mcpTools.jiraConnected ? (
-              <Chip tone="success" icon={CheckCircle2}>
-                Connected
-              </Chip>
-            ) : (
-              <Chip tone="warning" icon={AlertTriangle}>
-                Unavailable
-              </Chip>
-            )
-          }
-        />
-
-        <McpToolGroup
-          title="Project read tools"
-          tools={mcpTools.project}
-          emptyText="No trusted project read tools enabled."
-        />
+        <p className="text-[13px] text-muted-foreground">Click any tool to inspect what it reads, its parameters, and when agents use it.</p>
+        <McpToolCatalogGroups mcpTools={mcpTools} />
       </div>
     </Card>
   )

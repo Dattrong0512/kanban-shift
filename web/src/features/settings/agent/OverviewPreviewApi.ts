@@ -8,7 +8,7 @@ import {
 } from '../../../lib/agentLabels'
 import { api } from '../../../lib/api'
 import type { ApprovalMode } from '../../../lib/approvals'
-import type { PermissionRule } from '../../../lib/permissions'
+import type { BuiltInPermissionRule, PermissionRule } from '../../../lib/permissions'
 import type { ProviderKind } from '../../../lib/providers'
 
 export type WorkflowStepId = WorkflowStepKey
@@ -74,13 +74,28 @@ export interface AgentConfigPreviewPermissions {
   builtIn: {
     alwaysDenied: string[]
     alwaysAllowed: string[]
+    rules?: BuiltInPermissionRule[]
   }
   projectRules: PermissionRule[]
+}
+
+export interface AgentMcpToolParameter {
+  name: string
+  type: string
+  required: boolean
+  description: string
 }
 
 export interface AgentMcpToolDescriptor {
   name: string
   description: string
+  readsData?: string | null
+  scope?: string | null
+  whenUsed?: string | null
+  parameters?: AgentMcpToolParameter[]
+  source?: string | null
+  available?: boolean
+  availabilityNote?: string | null
 }
 
 export interface AgentConfigPreviewMcpTools {
@@ -136,6 +151,21 @@ function asStringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string')
 }
 
+function asMcpToolParameters(value: unknown): AgentMcpToolParameter[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  return value
+    .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.name === 'string')
+    .map((item) => ({
+      name: item.name as string,
+      type: typeof item.type === 'string' ? item.type : 'string',
+      required: Boolean(item.required),
+      description: typeof item.description === 'string' ? item.description : '',
+    }))
+}
+
 function asMcpToolList(value: unknown): AgentMcpToolDescriptor[] {
   if (!Array.isArray(value)) {
     return []
@@ -146,7 +176,46 @@ function asMcpToolList(value: unknown): AgentMcpToolDescriptor[] {
     .map((item) => ({
       name: item.name as string,
       description: typeof item.description === 'string' ? item.description : '',
+      readsData: typeof item.readsData === 'string' ? item.readsData : null,
+      scope: typeof item.scope === 'string' ? item.scope : null,
+      whenUsed: typeof item.whenUsed === 'string' ? item.whenUsed : null,
+      parameters: Array.isArray(item.parameters) ? asMcpToolParameters(item.parameters) : [],
+      source: typeof item.source === 'string' ? item.source : null,
+      available: typeof item.available === 'boolean' ? item.available : true,
+      availabilityNote: typeof item.availabilityNote === 'string' ? item.availabilityNote : null,
     }))
+}
+
+function asBuiltInRules(value: unknown): BuiltInPermissionRule[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  return value
+    .filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.id === 'string' && typeof item.title === 'string')
+    .map((item) => ({
+      id: item.id as string,
+      tier: item.tier === 'allow' ? 'allow' : 'deny',
+      title: item.title as string,
+      description: typeof item.description === 'string' ? item.description : '',
+      riskWarning: typeof item.riskWarning === 'string' ? item.riskWarning : null,
+      enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
+    }))
+}
+
+export function normalizeMcpToolCatalog(raw: unknown): AgentConfigPreviewMcpTools {
+  const root = isRecord(raw) ? raw : {}
+  return {
+    jiraConnected: Boolean(root.jiraConnected),
+    kanbanshift: asMcpToolList(root.kanbanshift),
+    jira: asMcpToolList(root.jira),
+    project: asMcpToolList(root.project),
+  }
+}
+
+export async function fetchMcpToolCatalog(projectId: string, signal?: AbortSignal): Promise<AgentConfigPreviewMcpTools> {
+  const raw = await api<unknown>(`/api/projects/${encodeURIComponent(projectId)}/mcp-tools`, { signal })
+  return normalizeMcpToolCatalog(raw)
 }
 
 export function normalizeAgentConfigPreview(
@@ -225,6 +294,7 @@ export function normalizeAgentConfigPreview(
       builtIn: {
         alwaysDenied: asStringArray(rawBuiltIn.alwaysDenied),
         alwaysAllowed: asStringArray(rawBuiltIn.alwaysAllowed),
+        rules: Array.isArray(rawBuiltIn.rules) ? asBuiltInRules(rawBuiltIn.rules) : undefined,
       },
       projectRules,
     },

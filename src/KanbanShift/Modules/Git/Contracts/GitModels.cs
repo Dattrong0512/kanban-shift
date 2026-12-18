@@ -64,6 +64,10 @@ public sealed record PushResult(string Branch, string Remote, string Output);
 
 public sealed record CommitResult(string Sha, string Summary, string HookOutput);
 
+public sealed record CommitMessageSuggestion(string Message, int FileCount, bool FromStaged);
+
+public sealed record MergeResult(string SourceBranch, string TargetBranch, string HeadSha, bool AlreadyUpToDate, string Output);
+
 public enum DiffMode
 {
     Current,

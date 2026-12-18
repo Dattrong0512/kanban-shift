@@ -267,7 +267,7 @@ internal sealed partial class SessionManager
         await InsertApprovalRequestAsync(live, requestId, e.ToolName, input, "pending", null, policy.Reason, resolved: false).ConfigureAwait(false);
         var rememberKind = PermissionPolicy.IsShellTool(e.ToolName) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
         var rememberPatterns = live.TicketId is not null ? PermissionPolicy.RulePatterns(e.ToolName, input, context) : [];
-        var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p));
+        var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p, context.DisabledBuiltInRules));
         await EmitAsync(live, "approvalRequested", new
         {
             requestId,
@@ -321,8 +321,9 @@ internal sealed partial class SessionManager
         }
 
         var rules = await permissionRules.ForSessionAsync(live.ProjectId, live.TicketId, ct).ConfigureAwait(false);
+        var disabledBuiltInRules = await permissionRules.GetDisabledBuiltInRulesAsync(live.ProjectId, ct).ConfigureAwait(false);
         var effectiveMode = live.Mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
-        return new PolicyContext(live.Workspace, approved, rules, effectiveMode);
+        return new PolicyContext(live.Workspace, approved, rules, effectiveMode, disabledBuiltInRules);
     }
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)

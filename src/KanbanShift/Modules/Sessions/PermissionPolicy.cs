@@ -20,7 +20,8 @@ internal sealed record PolicyContext(
     string Workspace,
     IReadOnlyCollection<string> ApprovedCommands,
     IReadOnlyList<PermissionRuleDto> Rules,
-    ApprovalMode ApprovalMode = ApprovalMode.Ask);
+    ApprovalMode ApprovalMode = ApprovalMode.Ask,
+    IReadOnlySet<string>? DisabledBuiltInRules = null);
 
 /// <summary>
 /// D15 permission policy, three tiers, evaluated by KanbanShift when the CLI asks for permission (Claude
@@ -76,28 +77,119 @@ internal static partial class PermissionPolicy
         "gradlew test", "gradlew build",
     ];
 
-    /// <summary>The built-in tiers in words, for the settings screen and agent-config preview.</summary>
-    public static readonly BuiltInPermissionTiersDto BuiltInSummary = new(
-        [
+    internal sealed record BuiltInRuleDefinition(
+        string Id,
+        string Tier,
+        string Title,
+        string Description,
+        string? RiskWarning);
+
+    /// <summary>Every built-in D15 rule enforced in structured runs (all enabled by default per project).</summary>
+    public static readonly IReadOnlyList<BuiltInRuleDefinition> BuiltInCatalog =
+    [
+        new(
+            BuiltInPermissionRuleIds.DenyGitHistoryMutations,
+            "deny",
+            "Block Git commit, push, merge, rebase, and destructive reset/clean",
             "git push, git commit, git merge, git rebase, git cherry-pick, git reset --hard, git clean",
+            "Disabling this rule lets structured agents run git commit, git push, git merge, git rebase, git cherry-pick, git reset --hard, and git clean (subject to your approval mode and custom rules). Agents could push unfinished code or discard uncommitted work without using the Changes view."),
+        new(
+            BuiltInPermissionRuleIds.DenyGitBranchWorktree,
+            "deny",
+            "Block branch switching, deletion, renaming, and worktree removal",
             "switching branches (git checkout <branch>, git switch), deleting or renaming branches, removing worktrees",
+            "Disabling this rule lets structured agents switch, delete, or rename branches and remove Git worktrees. Switching branches mid-run can write ticket edits onto the wrong branch."),
+        new(
+            BuiltInPermissionRuleIds.DenyGitRefRewrite,
+            "deny",
+            "Block rewriting Git refs and repository history",
             "rewriting refs or history (git update-ref, filter-branch)",
+            "Disabling this rule lets structured agents rewrite Git references and history using git update-ref, git filter-branch, or git filter-repo, which can permanently corrupt commit history."),
+        new(
+            BuiltInPermissionRuleIds.DenyCredentials,
+            "deny",
+            "Block access to credential folders, files, and stores",
             "credential folders and stores (.ssh, .aws, .azure, .git-credentials, .npmrc, Credential Manager)",
+            "Disabling this rule lets structured agents read or write sensitive credential locations (.ssh, .aws, .azure, .npmrc, .git-credentials, provider auth files) and run credential tools (cmdkey, vaultcmd, git credential), risking credential exposure."),
+        new(
+            BuiltInPermissionRuleIds.DenyDownloadAndRun,
+            "deny",
+            "Block downloading and piping remote scripts to a shell",
             "downloading and running a script (curl … | sh, iwr … | iex)",
+            "Disabling this rule allows structured agents to pipe downloaded remote scripts directly into a shell (such as curl | sh or iwr | iex), which can execute unreviewed remote code."),
+        new(
+            BuiltInPermissionRuleIds.DenyWorkspaceBoundary,
+            "deny",
+            "Block writes outside the ticket workspace or into .git",
             "writing outside the ticket workspace or into .git",
-        ],
-        [
+            "Disabling this rule lets structured agents write files outside the ticket workspace or directly edit repository .git metadata and hooks (subject to provider sandboxes and your approval mode)."),
+        new(
+            BuiltInPermissionRuleIds.AllowWorkspaceReads,
+            "allow",
+            "Auto-allow reading files inside the ticket workspace",
             "reading files inside the ticket workspace (edits depend on the project's approval level)",
+            null),
+        new(
+            BuiltInPermissionRuleIds.AllowReadOnlyCommands,
+            "allow",
+            "Auto-allow read-only shell commands",
             "read-only commands (ls, cat, rg, git status/diff/log/show, Get-ChildItem …)",
+            null),
+        new(
+            BuiltInPermissionRuleIds.AllowApprovedVerification,
+            "allow",
+            "Auto-allow approved project verification commands",
             "approved verification commands of this project",
+            null),
+        new(
+            BuiltInPermissionRuleIds.AllowDefaultBuildTest,
+            "allow",
+            "Auto-allow default build and test commands",
             "default build and test commands (dotnet build/test, npm test, npm run build/lint, cargo, go, pytest, mvn, gradle)",
+            null),
+        new(
+            BuiltInPermissionRuleIds.AllowKanbanShiftMcp,
+            "allow",
+            "Auto-allow KanbanShift read-only MCP tools",
             "KanbanShift's read-only MCP tools",
-        ]);
+            null),
+    ];
+
+    public static BuiltInRuleDefinition? FindBuiltInRule(string? ruleId) =>
+        string.IsNullOrWhiteSpace(ruleId)
+            ? null
+            : BuiltInCatalog.FirstOrDefault(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
+
+    public static BuiltInPermissionTiersDto BuiltInSummaryFor(IReadOnlySet<string>? disabledRuleIds)
+    {
+        var rules = BuiltInCatalog
+            .Select(r => new BuiltInPermissionRuleDto(
+                r.Id,
+                r.Tier,
+                r.Title,
+                r.Description,
+                r.RiskWarning,
+                BuiltInPermissionRuleIds.IsEnabled(disabledRuleIds, r.Id)))
+            .ToList();
+        var denied = rules.Where(r => r.Tier == "deny" && r.Enabled).Select(r => r.Description).ToList();
+        var allowed = rules.Where(r => r.Tier == "allow" && r.Enabled).Select(r => r.Description).ToList();
+        return new BuiltInPermissionTiersDto(denied, allowed)
+        {
+            Rules = rules,
+        };
+    }
+
+    /// <summary>The default built-in tiers in words (all enabled), for the settings screen and agent-config preview.</summary>
+    public static readonly BuiltInPermissionTiersDto BuiltInSummary = BuiltInSummaryFor(null);
+
+    private static bool IsBuiltInEnabled(PolicyContext context, string ruleId) =>
+        BuiltInPermissionRuleIds.IsEnabled(context.DisabledBuiltInRules, ruleId);
 
     public static PolicyDecision Evaluate(string? toolName, JsonNode? input, PolicyContext context)
     {
         var tool = toolName ?? string.Empty;
-        if (IsKanbanShiftMcpTool(tool))
+
+        if (IsKanbanShiftMcpTool(tool) && IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowKanbanShiftMcp))
         {
             return new PolicyDecision(PolicyVerdict.Allow, "KanbanShift's read-only MCP tools are always allowed.");
         }
@@ -123,14 +215,30 @@ internal static partial class PermissionPolicy
         if (ReadTools.Contains(tool))
         {
             var path = Str(input?["file_path"]) ?? Str(input?["filePath"]) ?? Str(input?["notebook_path"]) ?? Str(input?["path"]);
-            if (path is not null && IsCredentialPath(path))
+
+            if (path is not null && IsBuiltInEnabled(context, BuiltInPermissionRuleIds.DenyCredentials) && IsCredentialPath(path))
             {
                 return new PolicyDecision(PolicyVerdict.Deny, "Agents may not read credential folders or files.");
             }
 
             if (path is null || IsInside(path, context.Workspace))
             {
-                return new PolicyDecision(PolicyVerdict.Allow, "Reading inside the ticket workspace is allowed.");
+                if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowWorkspaceReads))
+                {
+                    return new PolicyDecision(PolicyVerdict.Allow, "Reading inside the ticket workspace is allowed.");
+                }
+
+                if (context.ApprovalMode == ApprovalMode.FullAccess)
+                {
+                    return ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Allow, "Allowed under Full access.");
+                }
+
+                if (context.ApprovalMode == ApprovalMode.ReadOnly)
+                {
+                    return ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Deny, "Automatic workspace reads are disabled for this project.");
+                }
+
+                return ToolRules(tool, context) ?? new PolicyDecision(PolicyVerdict.Ask, "Reading files inside the ticket workspace needs your approval.");
             }
 
             if (context.ApprovalMode == ApprovalMode.ReadOnly)
@@ -160,7 +268,7 @@ internal static partial class PermissionPolicy
     public static PolicyDecision EvaluateCommand(string commandLine, PolicyContext context)
     {
         var whole = ShellCommand.Unwrap(commandLine);
-        var forbidden = Forbidden(whole, context.Workspace);
+        var forbidden = Forbidden(whole, context.Workspace, context.DisabledBuiltInRules);
         if (forbidden is not null)
         {
             return new PolicyDecision(PolicyVerdict.Deny, forbidden);
@@ -195,6 +303,12 @@ internal static partial class PermissionPolicy
                 return new PolicyDecision(PolicyVerdict.Deny, "Read-only sessions may only run read-only commands.");
             }
 
+            if (!IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowReadOnlyCommands))
+            {
+                return AllowedByRules(segments, context)
+                    ?? new PolicyDecision(PolicyVerdict.Deny, "Automatic read-only shell commands are disabled for this project.");
+            }
+
             return new PolicyDecision(PolicyVerdict.Allow, "Allowed: read-only.");
         }
 
@@ -206,7 +320,8 @@ internal static partial class PermissionPolicy
         }
 
         var normalizedWhole = string.Join(" && ", segments);
-        if (context.ApprovedCommands.Any(c => Same(c, normalizedWhole) || Same(c, whole)))
+        if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowApprovedVerification)
+            && context.ApprovedCommands.Any(c => Same(c, normalizedWhole) || Same(c, whole)))
         {
             return new PolicyDecision(PolicyVerdict.Allow, "Approved verification command of this project.");
         }
@@ -221,19 +336,20 @@ internal static partial class PermissionPolicy
         var reasons = new List<string>();
         foreach (var (raw, segment) in pairs)
         {
-            if (IsReadOnly(raw))
+            if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowReadOnlyCommands) && IsReadOnly(raw))
             {
                 reasons.Add("read-only");
                 continue;
             }
 
-            if (IsBuildOrTest(segment))
+            if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowDefaultBuildTest) && IsBuildOrTest(segment))
             {
                 reasons.Add("build/test");
                 continue;
             }
 
-            if (context.ApprovedCommands.Any(c => Same(c, segment)))
+            if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowApprovedVerification)
+                && context.ApprovedCommands.Any(c => Same(c, segment)))
             {
                 reasons.Add("approved verification command");
                 continue;
@@ -301,20 +417,25 @@ internal static partial class PermissionPolicy
             return new PolicyDecision(PolicyVerdict.Ask, $"{tool} did not say which file it changes.");
         }
 
-        if (paths.Any(IsCredentialPath))
+        if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.DenyCredentials) && paths.Any(IsCredentialPath))
         {
             return new PolicyDecision(PolicyVerdict.Deny, "Agents may not write to credential folders or files.");
         }
 
         var outside = paths.FirstOrDefault(p => !IsInside(p, context.Workspace));
-        if (outside is not null)
-        {
-            return new PolicyDecision(PolicyVerdict.Deny, $"Writing outside the ticket workspace is not allowed ({outside}).");
-        }
+        var inGitDir = paths.Any(p => IsInGitDir(p, context.Workspace));
 
-        if (paths.Any(p => IsInGitDir(p, context.Workspace)))
+        if (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.DenyWorkspaceBoundary))
         {
-            return new PolicyDecision(PolicyVerdict.Deny, "Agents may not edit the repository's .git folder.");
+            if (outside is not null)
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, $"Writing outside the ticket workspace is not allowed ({outside}).");
+            }
+
+            if (inGitDir)
+            {
+                return new PolicyDecision(PolicyVerdict.Deny, "Agents may not edit the repository's .git folder.");
+            }
         }
 
         if (MatchRule(tool.ToLowerInvariant(), PermissionRuleKind.Tool, PermissionRuleDecision.Deny, context) is { } deny)
@@ -327,6 +448,13 @@ internal static partial class PermissionPolicy
             return MatchRule(tool.ToLowerInvariant(), PermissionRuleKind.Tool, PermissionRuleDecision.Allow, context) is { } allow
                 ? new PolicyDecision(PolicyVerdict.Allow, $"Allowed by a {Scope(allow)} rule.")
                 : new PolicyDecision(PolicyVerdict.Ask, "Editing files inside the ticket workspace needs your approval.");
+        }
+
+        if (context.ApprovalMode == ApprovalMode.AutoEdits && (outside is not null || inGitDir))
+        {
+            return MatchRule(tool.ToLowerInvariant(), PermissionRuleKind.Tool, PermissionRuleDecision.Allow, context) is { } allow
+                ? new PolicyDecision(PolicyVerdict.Allow, $"Allowed by a {Scope(allow)} rule.")
+                : new PolicyDecision(PolicyVerdict.Ask, "Editing files outside the ticket workspace or inside .git needs your approval.");
         }
 
         return context.ApprovalMode == ApprovalMode.FullAccess
@@ -367,40 +495,51 @@ internal static partial class PermissionPolicy
     }
 
     /// <summary>Tier 1. Returns the reason, or null.</summary>
-    private static string? Forbidden(string whole, string workspace)
+    private static string? Forbidden(string whole, string workspace, IReadOnlySet<string>? disabledBuiltInRules = null)
     {
-        if (DownloadAndRun().IsMatch(whole))
+        if (BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyDownloadAndRun)
+            && DownloadAndRun().IsMatch(whole))
         {
             return "Downloading and running a script is never allowed for agents.";
         }
 
+        var denyCredentials = BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyCredentials);
+        var denyWorkspaceBoundary = BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyWorkspaceBoundary);
+        var denyGitHistory = BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyGitHistoryMutations);
+        var denyGitBranch = BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyGitBranchWorktree);
+        var denyGitRefRewrite = BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyGitRefRewrite);
+
         var expanded = ShellCommand.Segments(whole);
-        foreach (var candidate in expanded.Prepend(whole))
+
+        if (denyCredentials || denyWorkspaceBoundary)
         {
-            foreach (Match m in Redirect().Matches(candidate))
+            foreach (var candidate in expanded.Prepend(whole))
             {
-                var target = m.Groups["target"].Value.Trim('"', '\'');
-                var lower = target.ToLowerInvariant();
-                if (lower is "/dev/null" or "nul" or "$null" or "&1" or "&2")
+                foreach (Match m in Redirect().Matches(candidate))
                 {
-                    continue;
-                }
-
-                if (IsCredentialPath(target))
-                {
-                    return "Agents may not write to credential folders or files.";
-                }
-
-                if (!string.IsNullOrWhiteSpace(workspace))
-                {
-                    if (!IsInside(target, workspace))
+                    var target = m.Groups["target"].Value.Trim('"', '\'');
+                    var lower = target.ToLowerInvariant();
+                    if (lower is "/dev/null" or "nul" or "$null" or "&1" or "&2")
                     {
-                        return $"Writing outside the ticket workspace is not allowed ({target}).";
+                        continue;
                     }
 
-                    if (IsInGitDir(target, workspace))
+                    if (denyCredentials && IsCredentialPath(target))
                     {
-                        return "Agents may not edit the repository's .git folder.";
+                        return "Agents may not write to credential folders or files.";
+                    }
+
+                    if (denyWorkspaceBoundary && !string.IsNullOrWhiteSpace(workspace))
+                    {
+                        if (!IsInside(target, workspace))
+                        {
+                            return $"Writing outside the ticket workspace is not allowed ({target}).";
+                        }
+
+                        if (IsInGitDir(target, workspace))
+                        {
+                            return "Agents may not edit the repository's .git folder.";
+                        }
                     }
                 }
             }
@@ -408,7 +547,7 @@ internal static partial class PermissionPolicy
 
         foreach (var segment in expanded)
         {
-            if (IsCredentialPath(segment) || CredentialTool().IsMatch(segment))
+            if (denyCredentials && (IsCredentialPath(segment) || CredentialTool().IsMatch(segment)))
             {
                 return "Agents may not access credential folders, files or stores.";
             }
@@ -422,19 +561,19 @@ internal static partial class PermissionPolicy
 
             var reason = git switch
             {
-                "push" => "git push",
-                "commit" => "git commit",
-                "merge" => "git merge",
-                "rebase" => "git rebase",
-                "cherry-pick" => "git cherry-pick",
-                "reset" when args.Contains("--hard") => "git reset --hard",
-                "clean" => "git clean",
-                "checkout" when !args.Contains("--") => "switching branches (git checkout)",
-                "switch" => "switching branches (git switch)",
-                "branch" when args.Any(a => a is "-d" or "-D" or "--delete" or "-m" or "-M" or "--move" or "-f" or "--force") => "deleting or renaming branches",
-                "worktree" when args.FirstOrDefault() is "remove" or "prune" or "move" => "removing worktrees",
-                "update-ref" => "rewriting refs (git update-ref)",
-                "filter-branch" or "filter-repo" => "rewriting history",
+                "push" when denyGitHistory => "git push",
+                "commit" when denyGitHistory => "git commit",
+                "merge" when denyGitHistory => "git merge",
+                "rebase" when denyGitHistory => "git rebase",
+                "cherry-pick" when denyGitHistory => "git cherry-pick",
+                "reset" when denyGitHistory && args.Contains("--hard") => "git reset --hard",
+                "clean" when denyGitHistory => "git clean",
+                "checkout" when denyGitBranch && !args.Contains("--") => "switching branches (git checkout)",
+                "switch" when denyGitBranch => "switching branches (git switch)",
+                "branch" when denyGitBranch && args.Any(a => a is "-d" or "-D" or "--delete" or "-m" or "-M" or "--move" or "-f" or "--force") => "deleting or renaming branches",
+                "worktree" when denyGitBranch && args.FirstOrDefault() is "remove" or "prune" or "move" => "removing worktrees",
+                "update-ref" when denyGitRefRewrite => "rewriting refs (git update-ref)",
+                "filter-branch" or "filter-repo" when denyGitRefRewrite => "rewriting history",
                 _ => null,
             };
             if (reason is not null)
@@ -484,7 +623,9 @@ internal static partial class PermissionPolicy
     };
 
     private static bool IsAutomatic(string rawSegment, string normalizedSegment, PolicyContext context) =>
-        IsReadOnly(rawSegment) || IsBuildOrTest(normalizedSegment) || context.ApprovedCommands.Any(c => Same(c, normalizedSegment));
+        (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowReadOnlyCommands) && IsReadOnly(rawSegment))
+        || (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowDefaultBuildTest) && IsBuildOrTest(normalizedSegment))
+        || (IsBuiltInEnabled(context, BuiltInPermissionRuleIds.AllowApprovedVerification) && context.ApprovedCommands.Any(c => Same(c, normalizedSegment)));
 
     private static bool IsBuildOrTest(string segment) => BuildAndTest.Any(p => segment == p || segment.StartsWith(p + " ", StringComparison.Ordinal));
 
@@ -680,7 +821,7 @@ internal static partial class PermissionPolicy
 
     public static string NormalizePattern(string pattern) => string.Join(' ', pattern.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
-    internal static string? ForbiddenAllowPatternReason(string pattern, string? workspace)
+    internal static string? ForbiddenAllowPatternReason(string pattern, string? workspace, IReadOnlySet<string>? disabledBuiltInRules = null)
     {
         var normalized = NormalizePattern(pattern);
         if (normalized.Length == 0)
@@ -692,7 +833,7 @@ internal static partial class PermissionPolicy
             ? Path.Combine(Path.GetTempPath(), "kanbanshift-policy-workspace")
             : workspace;
 
-        var direct = Forbidden(ShellCommand.Unwrap(normalized), effectiveWorkspace);
+        var direct = Forbidden(ShellCommand.Unwrap(normalized), effectiveWorkspace, disabledBuiltInRules);
         if (direct is not null)
         {
             return direct;
@@ -703,7 +844,7 @@ internal static partial class PermissionPolicy
             var withoutTrailingStar = normalized[..^1].TrimEnd();
             if (withoutTrailingStar.Length > 0)
             {
-                var prefixReason = Forbidden(ShellCommand.Unwrap(withoutTrailingStar), effectiveWorkspace);
+                var prefixReason = Forbidden(ShellCommand.Unwrap(withoutTrailingStar), effectiveWorkspace, disabledBuiltInRules);
                 if (prefixReason is not null)
                 {
                     return prefixReason;
@@ -714,7 +855,7 @@ internal static partial class PermissionPolicy
         if (normalized.Contains('*', StringComparison.Ordinal))
         {
             var expandedWildcard = normalized.Replace("*", "wildcard", StringComparison.Ordinal);
-            var expandedReason = Forbidden(ShellCommand.Unwrap(expandedWildcard), effectiveWorkspace);
+            var expandedReason = Forbidden(ShellCommand.Unwrap(expandedWildcard), effectiveWorkspace, disabledBuiltInRules);
             if (expandedReason is not null)
             {
                 return expandedReason;

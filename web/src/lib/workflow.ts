@@ -324,8 +324,11 @@ export interface DeliveryResult {
 
 export const getDelivery = (ticketId: string) => api<Delivery>(`${base(ticketId)}/delivery`)
 
-export const commitDelivery = (ticketId: string, message: string, paths: string[]) =>
-  api<DeliveryResult>(`${base(ticketId)}/delivery/commit`, { method: 'POST', body: { message, paths } })
+export const commitDelivery = (ticketId: string, message: string, paths?: string[] | null, stagedOnly = false) =>
+  api<DeliveryResult>(`${base(ticketId)}/delivery/commit`, {
+    method: 'POST',
+    body: stagedOnly ? { message, paths: null, stagedOnly: true } : { message, paths: paths ?? [] },
+  })
 
 export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, previewToken?: string | null) =>
   api<DeliveryResult>(`${base(ticketId)}/delivery/push`, {

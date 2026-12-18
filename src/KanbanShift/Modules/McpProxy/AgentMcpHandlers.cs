@@ -41,30 +41,198 @@ internal sealed class AgentMcpHandlers(
     private const string GetSkillInputSchema = """{"type":"object","properties":{"name":{"type":"string","description":"Exact skill name from the skill catalog."}},"required":["name"],"additionalProperties":false}""";
 
     /// <summary>D24 channel 2: KanbanShift's own artifacts of the session's ticket, read-only.</summary>
-    private static readonly (string Name, string Description, string InputSchema)[] OwnTools =
+    private sealed record OwnToolDefinition(
+        string Name,
+        string Description,
+        string InputSchema,
+        string ReadsData,
+        string Scope,
+        string WhenUsed,
+        IReadOnlyList<AgentMcpToolParameter> Parameters);
+
+    private static readonly OwnToolDefinition[] OwnTools =
     [
-        ("kanbanshift_search_memory", "Verified memories relevant to this ticket.", EmptyObjectSchema),
-        (TicketContextTool, "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids.", EmptyObjectSchema),
-        (PlanTool, "The current KanbanShift plan of this ticket (version, status, markdown and how each acceptance criterion is addressed).", EmptyObjectSchema),
-        (FindingsTool, "The latest plan/code review results of this ticket: verdict, gate problems and findings with file/line.", EmptyObjectSchema),
-        (TestOutputTool, "The latest verification run KanbanShift made for this ticket: status and each command's exit code and output.", EmptyObjectSchema),
-        (GetSkillTool, "Read the full body of an active, trusted KanbanShift skill by exact name from the skill catalog.", GetSkillInputSchema),
+        new(
+            "kanbanshift_search_memory",
+            "Verified memories relevant to this ticket.",
+            EmptyObjectSchema,
+            "Searches verified project memory notes that match the current ticket's title and description.",
+            "Current project's verified memories only; read-only.",
+            "Agents call this to recall repository conventions, architecture decisions, and past lessons learned.",
+            []),
+        new(
+            TicketContextTool,
+            "The KanbanShift ticket this session works on: key, title, description and acceptance criteria with stable AC ids.",
+            EmptyObjectSchema,
+            "Reads the current ticket's Jira key, title, description, ticket version, and acceptance criteria (with stable AC-n IDs).",
+            "Session's bound ticket only; read-only.",
+            "Agents call this when starting a step or checking exact requirement wording and acceptance criteria.",
+            []),
+        new(
+            PlanTool,
+            "The current KanbanShift plan of this ticket (version, status, markdown and how each acceptance criterion is addressed).",
+            EmptyObjectSchema,
+            "Reads the ticket's latest implementation plan stored in SQLite, including its version, approval status, Markdown body, and AC mapping.",
+            "Session's bound ticket only; read-only.",
+            "Agents call this during Plan Review, Implement, and Code Review to follow or verify the approved plan.",
+            []),
+        new(
+            FindingsTool,
+            "The latest plan/code review results of this ticket: verdict, gate problems and findings with file/line.",
+            EmptyObjectSchema,
+            "Reads the latest Plan Review and Code Review results, including verdicts, gate problems, and findings with severity, file, line, and resolution state.",
+            "Session's bound ticket only; read-only.",
+            "Agents call this when fixing review feedback or checking whether earlier findings were resolved.",
+            []),
+        new(
+            TestOutputTool,
+            "The latest verification run KanbanShift made for this ticket: status and each command's exit code and output.",
+            EmptyObjectSchema,
+            "Reads the most recent KanbanShift verification run, including overall pass/fail status and each command's exit code and redacted output.",
+            "Session's bound ticket only; read-only.",
+            "Agents call this after a failed Testing step to diagnose build or test failures.",
+            []),
+        new(
+            GetSkillTool,
+            "Read the full body of an active, trusted KanbanShift skill by exact name from the skill catalog.",
+            GetSkillInputSchema,
+            "Reads the full Markdown instructions of one trusted, active skill from the project or global skill catalog.",
+            "Trusted, enabled skills matching the current project, workflow step, and provider; read-only.",
+            "Agents call this on demand when a skill summarized in their step brief applies to the current task.",
+            [new("name", "string", true, "Exact skill name from the step brief skill catalog.")]),
     ];
+
+    private sealed record JiraToolExplanation(
+        string ReadsData,
+        string Scope,
+        string WhenUsed,
+        IReadOnlyList<AgentMcpToolParameter> Parameters);
+
+    private static readonly Dictionary<string, JiraToolExplanation> JiraExplanations = new(StringComparer.Ordinal)
+    {
+        ["getJiraIssue"] = new(
+            "Reads one Jira issue's summary, description, status, and requested fields from Atlassian.",
+            "Read-only via KanbanShift's Atlassian connection; view is forced to compact or evidence and output is wrapped as untrusted data.",
+            "Agents call this when they need details from a linked, parent, or referenced Jira issue.",
+            [
+                new("issueIdOrKey", "string", true, "Jira issue key or ID, such as PROJ-123."),
+                new("fields", "string[]", false, "Optional list of specific Jira field names to include."),
+                new("view", "string", false, "Response detail level: compact or evidence (defaults to evidence)."),
+                new("responseContentFormat", "string", false, "Format for rich text fields: markdown or html."),
+            ]),
+        ["searchJiraIssuesUsingJql"] = new(
+            "Runs a read-only JQL query and returns compact Jira issue summaries.",
+            "Read-only via KanbanShift's Atlassian connection; compact view only and clamped to at most 50 issues per page.",
+            "Agents call this to find related tickets, sub-tasks, or epic context in Jira.",
+            [
+                new("jql", "string", true, "Jira Query Language (JQL) filter expression."),
+                new("maxResults", "integer", false, "Page size clamped between 1 and 50 (defaults to 20)."),
+                new("nextPageToken", "string", false, "Pagination cursor from a previous search response."),
+                new("fields", "string[]", false, "Optional list of specific Jira fields to return."),
+                new("view", "string", false, "Forced to compact view."),
+                new("responseContentFormat", "string", false, "Format for rich text fields: markdown or html."),
+            ]),
+        ["listJiraIssueComments"] = new(
+            "Lists comments posted on a Jira issue.",
+            "Read-only via KanbanShift's Atlassian connection; clamped to at most 50 comments per page.",
+            "Agents call this to read requirement clarifications, QA notes, or discussion threads on an issue.",
+            [
+                new("issueIdOrKey", "string", true, "Jira issue key or ID, such as PROJ-123."),
+                new("startAt", "integer", false, "Zero-based offset for pagination."),
+                new("maxResults", "integer", false, "Page size clamped between 1 and 50 (defaults to 20)."),
+                new("orderBy", "string", false, "Sort order for comments."),
+                new("responseContentFormat", "string", false, "Format for comment bodies: markdown or html."),
+            ]),
+        ["searchConfluence"] = new(
+            "Searches Confluence pages matching a CQL query.",
+            "Read-only via KanbanShift's Atlassian connection; clamped to at most 25 pages per request.",
+            "Agents call this to locate architecture docs, API specs, or runbooks referenced by a ticket.",
+            [
+                new("cql", "string", true, "Confluence Query Language (CQL) search expression."),
+                new("limit", "integer", false, "Page size clamped between 1 and 25 (defaults to 10)."),
+                new("cursor", "string", false, "Pagination cursor from a previous search."),
+            ]),
+        ["getConfluenceContent"] = new(
+            "Reads the full content of one Confluence page converted to Markdown.",
+            "Read-only via KanbanShift's Atlassian connection; forced to markdown format and size-limited.",
+            "Agents call this after finding a Confluence page to read its specification or guidelines.",
+            [
+                new("contentId", "string", true, "Confluence page or content ID."),
+                new("content_format", "string", false, "Forced to markdown."),
+            ]),
+        ["getAccessibleAtlassianResources"] = new(
+            "Lists the Atlassian Cloud sites accessible through the active read-only connection.",
+            "Read-only via KanbanShift's Atlassian connection; returns site metadata only.",
+            "Agents call this to verify which Jira/Confluence site is connected before querying.",
+            []),
+        ["executeRead"] = new(
+            "Runs an explicitly allowlisted read-only Jira operation (currently listJiraIssueChangelogs only).",
+            "Read-only allowlist enforced by KanbanShift; write, destructive, discovery, and unknown operations are blocked.",
+            "Agents call this to inspect an issue's status or field change history.",
+            [
+                new("name", "string", true, "Allowlisted read operation name (listJiraIssueChangelogs)."),
+                new("inputs", "object", false, "JSON object of operation-specific read parameters."),
+            ]),
+    };
+
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
     private const int MaxCacheEntries = 256;
 
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, string Text)> _cache = new(StringComparer.Ordinal);
 
-    private static IReadOnlyList<AgentMcpToolDescriptor> JiraToolDescriptors() =>
-        [.. AgentToolPolicy.Tools.Select(t => new AgentMcpToolDescriptor(t.Name, t.Description + " Read-only, via KanbanShift."))];
+    private static IReadOnlyList<AgentMcpToolDescriptor> JiraToolDescriptors(bool jiraConnected = true) =>
+        [.. AgentToolPolicy.Tools.Select(t =>
+        {
+            var explanation = JiraExplanations.GetValueOrDefault(t.Name);
+            return new AgentMcpToolDescriptor(
+                t.Name,
+                t.Description + " Read-only, via KanbanShift.",
+                ReadsData: explanation?.ReadsData ?? t.Description,
+                Scope: explanation?.Scope ?? "Read-only via KanbanShift's Atlassian connection.",
+                WhenUsed: explanation?.WhenUsed ?? "Agents call this when they need read-only Jira or Confluence context.",
+                Parameters: explanation?.Parameters ?? [],
+                Source: "jira",
+                Available: jiraConnected,
+                AvailabilityNote: jiraConnected
+                    ? "Available through the connected Atlassian read-only session."
+                    : "Unavailable until Jira is connected in Settings → Jira.");
+        })];
 
     private static IReadOnlyList<AgentMcpToolDescriptor> OwnToolDescriptors() =>
-        [.. OwnTools.Select(t => new AgentMcpToolDescriptor(t.Name, t.Description))];
+        [.. OwnTools.Select(t => new AgentMcpToolDescriptor(
+            t.Name,
+            t.Description,
+            ReadsData: t.ReadsData,
+            Scope: t.Scope,
+            WhenUsed: t.WhenUsed,
+            Parameters: t.Parameters,
+            Source: "kanbanshift",
+            Available: true,
+            AvailabilityNote: "Always available for bound ticket sessions."))];
 
     private async Task<IReadOnlyList<AgentMcpToolDescriptor>> ProjectToolDescriptorsAsync(string projectId, CancellationToken ct)
     {
-        var names = await automation.ReadToolsAsync(projectId, ct).ConfigureAwait(false);
-        return [.. names.Select(name => new AgentMcpToolDescriptor("project_" + name, "Approved project read tool " + name))];
+        var infos = await automation.ReadToolInfosAsync(projectId, ct).ConfigureAwait(false);
+        return [.. infos.Select(info =>
+        {
+            var customDesc = string.IsNullOrWhiteSpace(info.Description) ? null : redactor.Redact(info.Description.Trim());
+            var reads = customDesc is not null
+                ? customDesc
+                : $"Calls the trusted project read-only MCP tool '{info.Name}' through KanbanShift's proxy.";
+            var scope = string.IsNullOrWhiteSpace(info.Endpoint)
+                ? "Project-scoped trusted read-only MCP tool; responses are redacted, truncated, and wrapped as untrusted data."
+                : $"Project-scoped trusted read-only MCP tool proxied to {redactor.Redact(info.Endpoint)}; responses are redacted and wrapped as untrusted data.";
+            return new AgentMcpToolDescriptor(
+                "project_" + info.Name,
+                "Approved project read tool " + info.Name,
+                ReadsData: reads,
+                Scope: scope,
+                WhenUsed: "Agents call this when they need project-specific read-only data from your trusted MCP server.",
+                Parameters: [new("arguments", "object", false, "Tool-specific read-only JSON arguments forwarded to the project MCP server.")],
+                Source: "project",
+                Available: true,
+                AvailabilityNote: "Trusted and enabled for this project.");
+        })];
     }
 
     public async Task<AgentMcpToolCatalog> ListForProjectAsync(string projectId, string? workflowStep = null, string? provider = null, CancellationToken ct = default)
@@ -72,11 +240,12 @@ internal sealed class AgentMcpHandlers(
         _ = workflowStep;
         _ = provider;
         var connection = await tracker.GetConnectionAsync(ct).ConfigureAwait(false);
+        var jiraConnected = connection.Status == JiraConnectionStatus.Connected;
         var projectTools = await ProjectToolDescriptorsAsync(projectId, ct).ConfigureAwait(false);
         return new AgentMcpToolCatalog(
-            connection.Status == JiraConnectionStatus.Connected,
+            jiraConnected,
             OwnToolDescriptors(),
-            JiraToolDescriptors(),
+            JiraToolDescriptors(jiraConnected),
             projectTools);
     }
 

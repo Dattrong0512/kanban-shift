@@ -24,12 +24,13 @@ try {
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
   await button('Board').click()
-  // Ticket panel (3 tabs): the header Start button opens the Start form on Overview.
+  // Ticket panel (Overview · Logs): the header Start button opens the Start form on Overview.
   const panel = page.getByRole('complementary', { name: 'Ticket panel' })
   await tab('Overview').click()
   await panel.getByRole('button', { name: 'Start', exact: true }).click()
   const startForm = page.getByRole('form', { name: 'Start ticket' })
   await page.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
+  await button(/Workspace options/).click()
   await page.getByRole('combobox', { name: 'Remote base branch' }).selectOption('origin/main')
   await startForm.getByRole('button', { name: 'Start', exact: true }).click()
   // Git delivery appears only at Done.
@@ -45,8 +46,8 @@ try {
   assert.equal((await committed).status(), 200)
   assert.match((await delivery.getByRole('status').innerText()).trim(), /^Committed [a-f0-9]{7}$/)
   await page.getByRole('region', { name: 'Done' }).getByText('Committed', { exact: true }).waitFor()
-  await tab('Chat').click()
-  await page.getByLabel('Message to the agent').waitFor()
+  await tab('Logs').click()
+  await panel.getByText(/Explain|Plan|Implement/).first().waitFor()
   await tab('Overview').click()
   await page.getByRole('complementary', { name: 'Ticket panel' }).getByText(/PROJ-2/).first().waitFor()
   // Rare controls (Jira watcher, permissions, versions) live behind Advanced.
