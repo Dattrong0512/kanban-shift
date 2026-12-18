@@ -29,7 +29,6 @@ import { PermissionSettings } from './PermissionSettings'
 import { focusGitDelivery, resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from './primaryAction'
 import { StepProgressBar } from './StepProgressBar'
 import { SummaryRows } from './SummaryRows'
-import { VerificationSettings } from './VerificationSettings'
 import { ticketStatusMeta } from './WorkflowBadge'
 import { StepHistoryList } from './WorkflowResults'
 
@@ -333,12 +332,6 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
                     </>
                   )}
                 </dl>
-
-                {workflow.reason !== 'noVerificationCommands' && (
-                  <div className="rounded-card border border-border bg-card">
-                    <VerificationSettings projectId={projectId} open={false} />
-                  </div>
-                )}
 
                 <div className="rounded-card border border-border bg-card">
                   <PermissionSettings projectId={projectId} />

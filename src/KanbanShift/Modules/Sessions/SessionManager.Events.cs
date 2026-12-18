@@ -335,9 +335,10 @@ internal sealed partial class SessionManager
 
         if (e.Code == "auth_expired")
         {
-            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
-            // D5: stop and ask the user to sign in again with the official command; never retry silently.
+            // D5: stop this session. Mark the provider first: the workflow then re-checks the sign-in with the provider's own
+            // status command and retries the step only if the CLI still reports signed in; otherwise the user signs in again.
             await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
+            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
             live.StopDetail = StopDetailFor(live.Kind, "auth_expired");

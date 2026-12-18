@@ -281,7 +281,7 @@ describe('AppShell', () => {
     fireEvent.click(within(notice).getByRole('button', { name: 'Connect Jira' }))
     expect(within(settingsNav).getByRole('button', { name: 'Jira' })).toHaveAttribute('aria-current', 'location')
     expect(await screen.findByRole('button', { name: 'Connect with Atlassian' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Project Jira settings' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Project Jira settings' })).not.toBeInTheDocument()
   })
 
   it('opens the Jira Board source card when clicking the empty Backlog CTA while Jira is connected', async () => {

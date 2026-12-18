@@ -7,7 +7,6 @@ import type { ReviewAnswer, StartTicketBody, Workflow } from '../../lib/workflow
 import { AcEditor } from './AcEditor'
 import { ReviewQuestions } from './ReviewQuestions'
 import { StartTicketForm } from './StartTicketForm'
-import { VerificationSettings } from './VerificationSettings'
 
 /** Concise one-sentence explanations for workflow attention states (text-reduction rule). */
 const REASON_TEXT: Record<string, string> = {
@@ -20,7 +19,7 @@ const REASON_TEXT: Record<string, string> = {
   rateLimited: 'The provider usage limit was reached; retry after the limit resets.',
   providerPolicy: 'The provider refused this account; check its policy or select an API key profile in Settings → Providers.',
   ticketBusy: 'Another agent session is active on this ticket; end it in Chat, then retry.',
-  noVerificationCommands: 'No approved verification commands; approve or add one below, then retry.',
+  noVerificationCommands: 'No approved verification commands. Add or approve one in Settings → AI agent → Verification, then retry.',
   verificationError: 'A verification command failed to start or timed out.',
   verificationStale: 'Files changed while tests ran; run them again.',
   testsFailed: 'Required verification commands failed.',
@@ -174,12 +173,6 @@ export function NeedsInputSection({
                 <Button variant="secondary" onClick={onOpenChat} className="h-8 px-3 text-[13px]">
                   <MessageSquare aria-hidden="true" className="size-3.5" /> Ask AI to change
                 </Button>
-              </div>
-            )}
-
-            {workflow.reason === 'noVerificationCommands' && (
-              <div className="pt-1">
-                <VerificationSettings projectId={projectId} open />
               </div>
             )}
 

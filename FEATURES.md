@@ -23,6 +23,13 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
 
+- [x] **Automatic retry after a false "sign-in expired"**: when a step fails with an expired sign-in but the CLI still reports a subscription sign-in, the step is retried automatically (at most twice); you are asked to sign in only when the sign-in is really gone ([D5](docs/decisions.md#d5-subscription-authentication-and-safeguards)).
+- [x] **Wider Chat and Changes**: the Board view has `Board · Chat · Changes` tabs at the top so chat and diffs use the full width; the right panel keeps the ticket's `Overview` and a new `Logs` tab (step results plus every agent session's tool calls, approvals and errors).
+- [x] **Smooth card dragging**: the dragged card follows the pointer above all columns instead of being clipped by its column.
+- [x] **Simpler Start**: choose the agent and start; workspace options (worktree or branch, base branch, reuse) are folded into `Workspace options`.
+- [x] **One place per setting**: the Atlassian connection and its read-only permission list live only in Settings → Jira; the project's requirement rules live only in the Jira view (the Jira project is picked in Board source); verification commands live only in Settings → AI agent → Verification.
+- [x] **Steadier layout**: the page itself no longer scrolls away leaving a blank area, the Settings section list stays in one place, and the KanbanShift logo returns to the board.
+
 ## v0.3.0
 
 - [x] **Automatic provider CLI detection on startup and first load**: detects Claude Code, Codex, and Gemini CLI automatically on a fresh data directory with coalesced single-flight probes and shared `ProviderLocator` resolution across Settings and onboarding environment checks ([D4](docs/decisions.md#d4-official-agent-cli-integration-over-structured-stdio)).

@@ -1,5 +1,16 @@
 import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core'
+import { createPortal } from 'react-dom'
 import { BookOpen, Bug, CheckSquare, Download, MoreHorizontal, Plug, Ticket, Zap } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Chip } from '../../components/Chip'
@@ -87,8 +98,10 @@ export const Board = memo(function Board({
 }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
   const boardRef = useRef<HTMLDivElement>(null)
+  const [activeId, setActiveId] = useState<string | null>(null)
   const columnOf = (t: TicketCard): Column => (workflows?.get(t.id)?.column ?? t.column) as Column
   const ordered = COLUMNS.flatMap((c) => tickets.filter((t) => columnOf(t) === c.id))
+  const activeTicket = activeId ? (tickets.find((t) => t.id === activeId) ?? null) : null
 
   // UI guidelines: J / K move focus between cards in reading order (column by column).
   useEffect(() => {
@@ -117,7 +130,12 @@ export const Board = memo(function Board({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const onDragStart = (e: DragStartEvent) => {
+    setActiveId(String(e.active.id))
+  }
+
   const onDragEnd = (e: DragEndEvent) => {
+    setActiveId(null)
     const ticketId = String(e.active.id)
     const target = e.over?.id as Column | undefined
     const ticket = tickets.find((t) => t.id === ticketId)
@@ -127,7 +145,7 @@ export const Board = memo(function Board({
   }
 
   return (
-    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
+    <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
       <div ref={boardRef} className="flex h-full gap-3 overflow-x-auto p-3" aria-label="Kanban board" aria-describedby="board-help">
         <p id="board-help" className="sr-only">
           J and K move between cards, Enter opens the ticket chat, and each card has a Move to menu.
@@ -158,6 +176,15 @@ export const Board = memo(function Board({
           </BoardColumn>
         ))}
       </div>
+      {/* The dragged card floats above every column (a portal), so a column's scroll area never clips it. */}
+      {createPortal(
+        <DragOverlay dropAnimation={null}>
+          {activeTicket ? (
+            <TicketCardView ticket={activeTicket} workflow={workflows?.get(activeTicket.id) ?? null} selected={activeTicket.id === selectedId} dragging />
+          ) : null}
+        </DragOverlay>,
+        document.body,
+      )}
     </DndContext>
   )
 })
@@ -237,11 +264,13 @@ interface CardProps {
 
 function DraggableCard(props: CardProps) {
   const { ticket } = props
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: ticket.id })
-  const style = transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: ticket.id,
+  })
+  // The card stays in place (dimmed) while DragOverlay shows the moving copy.
   return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'relative z-10' : undefined}>
-      <TicketCardView {...props} dragging={isDragging} dragProps={{ ...attributes, ...listeners }} />
+    <div ref={setNodeRef} className={isDragging ? 'opacity-40' : undefined}>
+      <TicketCardView {...props} dragProps={{ ...attributes, ...listeners }} />
     </div>
   )
 }

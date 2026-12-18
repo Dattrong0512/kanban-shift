@@ -1,0 +1,191 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Loader2, RefreshCw, XCircle } from 'lucide-react'
+import { Button } from '../../components/Button'
+import { Disclosure } from '../../components/Disclosure'
+import { formatProviderScope } from '../../lib/agentLabels'
+import { apiErrorMessage } from '../../lib/api'
+import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { getSession, listTicketSessions, type Session, type SessionEvent } from '../../lib/sessions'
+import { getWorkflow, type Workflow } from '../../lib/workflow'
+import { StepHistoryList } from '../workflow/WorkflowResults'
+
+const SESSION_EVENTS = ['SessionChanged'] as const
+const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
+
+/** Streaming text and meters are noise in a log; everything else (tools, approvals, errors, results) is kept. */
+const HIDDEN_EVENT_TYPES = new Set(['delta', 'usage', 'quota'])
+
+const MAX_SESSIONS = 20
+
+function time(at: number | null | undefined): string {
+  if (!at) {
+    return '—'
+  }
+
+  return new Date(at).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
+function text(value: unknown): string | null {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.length > 400 ? `${value.slice(0, 400)}…` : value
+  }
+
+  return null
+}
+
+/** One readable line per event: the fields that explain what happened, in a fixed order. */
+export function summarizeEvent(event: SessionEvent): string {
+  const d = event.data ?? {}
+  const parts = [
+    text(d.toolName) ?? text(d.tool) ?? text(d.name),
+    text(d.status),
+    text(d.code),
+    text(d.reason),
+    text(d.message) ?? text(d.text) ?? text(d.detail) ?? text(d.description),
+  ].filter((p): p is string => p !== null)
+  return parts.join(' · ')
+}
+
+function SessionLog({ session }: { session: Session }) {
+  const [events, setEvents] = useState<SessionEvent[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState(session.status === 'failed')
+
+  useEffect(() => {
+    if (!open) {
+      return undefined
+    }
+
+    let active = true
+
+    getSession(session.id)
+      .then((detail) => {
+        if (active) {
+          setEvents(detail.events.filter((e) => !HIDDEN_EVENT_TYPES.has(e.type)))
+          setError(null)
+        }
+      })
+      .catch((e: unknown) => {
+        if (active) {
+          setError(apiErrorMessage(e, 'Could not load this session log.'))
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [open, session.id, session.lastSeq])
+
+  const title = `${time(session.createdAt)} · ${formatProviderScope(null, session.provider)} · ${session.mode}`
+  const summary = session.statusCode ? `${session.status} (${session.statusCode})` : session.status
+
+  return (
+    <Disclosure title={title} summary={summary} open={open} onOpenChange={setOpen}>
+      <div className="flex flex-col gap-2 text-[12.5px]">
+        {session.statusDetail && <p className={session.status === 'failed' ? 'text-danger' : 'text-muted-foreground'}>{session.statusDetail}</p>}
+        {error && (
+          <p role="alert" className="flex items-center gap-1.5 text-danger">
+            <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>{error}</span>
+          </p>
+        )}
+        {!events && !error && <p className="text-muted-foreground">Loading…</p>}
+        {events && events.length === 0 && <p className="text-muted-foreground">No events.</p>}
+        {events && events.length > 0 && (
+          <ol aria-label={`Session ${session.id} events`} className="flex flex-col gap-0.5 font-mono text-[12px]">
+            {events.map((e) => (
+              <li key={e.seq} className={`flex gap-2 ${e.type === 'error' || e.data?.isError === true ? 'text-danger' : ''}`}>
+                <span className="shrink-0 text-muted-foreground">{time(e.at)}</span>
+                <span className="shrink-0 font-semibold">{e.type}</span>
+                <span className="min-w-0 break-words">{summarizeEvent(e)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </Disclosure>
+  )
+}
+
+/** Ticket Logs tab: workflow step results and every agent session's events (tools, approvals, errors), newest first. */
+export function TicketLogs({ ticketId, projectId, realtime }: { ticketId: string; projectId: string | null; realtime: Realtime | null }) {
+  const [workflow, setWorkflow] = useState<Workflow | null>(null)
+  const [sessions, setSessions] = useState<Session[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const load = useCallback(
+    () =>
+      listTicketSessions(ticketId)
+        .then((list) => {
+          setSessions([...list].sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_SESSIONS))
+          setError(null)
+        })
+        .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the logs.'))),
+    [ticketId],
+  )
+
+  const loadWorkflow = useCallback(
+    () =>
+      getWorkflow(ticketId)
+        .then((w) => setWorkflow(Array.isArray(w?.steps) ? w : null))
+        .catch(() => setWorkflow(null)),
+    [ticketId],
+  )
+
+  const refresh = () => {
+    setLoading(true)
+    void Promise.all([load(), loadWorkflow()]).finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    void load()
+    void loadWorkflow()
+  }, [load, loadWorkflow])
+
+  useRealtimeEvents(realtime, SESSION_EVENTS, projectId, load)
+  useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-[13px] font-semibold text-muted-foreground">Logs</h3>
+        <Button variant="secondary" onClick={refresh} disabled={loading} className="h-8 px-3 text-[13px]">
+          {loading ? (
+            <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <RefreshCw aria-hidden="true" className="size-3.5" />
+          )}
+          Refresh
+        </Button>
+      </div>
+
+      {error && (
+        <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+          <XCircle aria-hidden="true" className="size-4 shrink-0" />
+          <span>{error}</span>
+        </p>
+      )}
+
+      {workflow && workflow.steps.length > 0 && (
+        <section aria-label="Step log" className="flex flex-col gap-2">
+          <h4 className="text-[13px] font-semibold text-muted-foreground">Steps</h4>
+          <StepHistoryList steps={workflow.steps} />
+        </section>
+      )}
+
+      <section aria-label="Agent session logs" className="flex flex-col gap-2">
+        <h4 className="text-[13px] font-semibold text-muted-foreground">Agent sessions</h4>
+        {sessions === null && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
+        {sessions && sessions.length === 0 && <p className="text-[13px] text-muted-foreground">No agent sessions yet.</p>}
+        {sessions?.map((s) => (
+          <SessionLog key={s.id} session={s} />
+        ))}
+      </section>
+    </div>
+  )
+}

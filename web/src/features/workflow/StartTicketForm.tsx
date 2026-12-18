@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, Loader2, Play } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
@@ -16,7 +16,10 @@ interface Props {
   onCancel?: () => void
 }
 
-/** BeforeTicketStart form: choose workspace mode, base branch and agents before starting the workflow. */
+/**
+ * Start form: pick the agent and go. The workspace (a separate worktree from the default branch) is prepared on its own;
+ * "Workspace options" holds the mode, base branch and reuse choices for anyone who wants to change them.
+ */
 export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }: Props) {
   const [providers, setProviders] = useState<Array<{ kind: ProviderKind; displayName: string }>>([])
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
@@ -58,7 +61,15 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
 
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      previewStart(ticketId, { workspaceMode: mode, baseBranch: baseBranch.trim() || undefined, reuseExisting: reuse }, controller.signal)
+      previewStart(
+        ticketId,
+        {
+          workspaceMode: mode,
+          baseBranch: baseBranch.trim() || undefined,
+          reuseExisting: reuse,
+        },
+        controller.signal,
+      )
         .then((p) => {
           if (controller.signal.aborted) {
             return
@@ -84,6 +95,16 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
   }, [ticketId, mode, baseBranch, reuse, fetching])
 
   const problems = previewError ? [previewError] : (preview?.problems ?? [])
+  const autoReused = useRef(false)
+
+  // A ticket that already has its worktree (moved back to Backlog earlier) just continues in it.
+  useEffect(() => {
+    if (preview?.canReuse && !reuse && !autoReused.current) {
+      autoReused.current = true
+      setPreview(null)
+      setReuse(true)
+    }
+  }, [preview, reuse])
 
   useEffect(() => {
     Promise.all([
@@ -120,138 +141,12 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
     })
   }
 
+  const workspaceSummary = `${mode === 'worktree' ? 'Separate worktree' : 'Branch in my checkout'}${preview ? ` · ${preview.branch}` : ''}`
+
   return (
     <Card as="div" padding="md">
       <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 text-[13px]">
-        <p className="text-muted-foreground">Choose a workspace and agent; nothing is committed or pushed until you click.</p>
-
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Workspace</legend>
-          <label className="flex cursor-pointer items-center gap-2 text-[14px]">
-            <input
-              type="radio"
-              name="mode"
-              checked={mode === 'worktree'}
-              onChange={() => {
-                setPreview(null)
-                setMode('worktree')
-              }}
-            />
-            Separate worktree (recommended)
-          </label>
-          <label className="flex cursor-pointer items-center gap-2 text-[14px]">
-            <input
-              type="radio"
-              name="mode"
-              checked={mode === 'localBranch'}
-              onChange={() => {
-                setPreview(null)
-                setMode('localBranch')
-              }}
-            />
-            Branch in my checkout
-          </label>
-          {mode === 'localBranch' && (
-            <p className="flex items-center gap-1.5 text-[12px] text-warning">
-              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>The agent writes directly into your working folder.</span>
-            </p>
-          )}
-
-          <label className="flex flex-col gap-1">
-            <span className="text-[12px] font-medium text-muted-foreground">Base branch (empty = default branch)</span>
-            <input
-              list="ticket-base-refs"
-              value={baseBranch}
-              onChange={(e) => {
-                setPreview(null)
-                setBaseBranch(e.target.value)
-              }}
-              className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
-            />
-          </label>
-          <datalist id="ticket-base-refs">
-            {branches?.local?.map((b) => (
-              <option key={b.name} value={b.name} />
-            ))}
-          </datalist>
-
-          <div className="flex items-center gap-2">
-            <select
-              aria-label="Remote base branch"
-              className={`${FIELD_INPUT_CLASS} min-w-0 flex-1 text-[13px]`}
-              value={branches?.remote?.some((b) => b.name === baseBranch) ? baseBranch : ''}
-              onChange={(e) => {
-                setPreview(null)
-                setBaseBranch(e.target.value)
-              }}
-            >
-              <option value="">Choose a remote base…</option>
-              {branches?.remote?.map((b) => (
-                <option key={b.name} value={b.name}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-            <Button variant="secondary" disabled={fetching || busy} onClick={() => void fetchBranches()} className="px-3 text-[13px]">
-              {fetching ? 'Fetching…' : 'Fetch branches'}
-            </Button>
-          </div>
-          {branchError && (
-            <p role="alert" className="text-[12px] text-danger">
-              {branchError}
-            </p>
-          )}
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input
-              type="checkbox"
-              checked={reuse}
-              onChange={(e) => {
-                setPreview(null)
-                setReuse(e.target.checked)
-              }}
-            />
-            Reuse an existing branch or worktree
-          </label>
-        </fieldset>
-
-        <section aria-label="Workspace preview" className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3 text-[12px]">
-          {preview && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-              <dt className="text-muted-foreground">Branch</dt>
-              <dd className="break-all font-mono text-[12.5px]">
-                {preview.branch}
-                {preview.branchExists && <span className="font-sans text-[12px] text-muted-foreground"> (exists)</span>}
-              </dd>
-              <dt className="text-muted-foreground">Folder</dt>
-              <dd className="break-all font-mono text-[12.5px]">{preview.path}</dd>
-              <dt className="text-muted-foreground">Base</dt>
-              <dd className="break-all font-mono text-[12.5px]">{preview.baseBranch}</dd>
-            </dl>
-          )}
-          {preview && preview.commands.length > 0 && (
-            <Disclosure title="Git commands" summary={`${preview.commands.length}`}>
-              <ul className="flex flex-col gap-1 font-mono text-[12.5px]">
-                {preview.commands.map((c) => (
-                  <li key={c} className="break-all">
-                    {c}
-                  </li>
-                ))}
-              </ul>
-            </Disclosure>
-          )}
-          {!preview && !previewError && <p className="text-muted-foreground">Checking workspace…</p>}
-          {problems.length > 0 && (
-            <ul role="alert" className="flex flex-col gap-1 text-warning">
-              {problems.map((p) => (
-                <li key={p} className="flex items-start gap-1.5">
-                  <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-                  <span>{p}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <p className="text-muted-foreground">Choose the agent. The workspace is prepared for you; nothing is committed or pushed until you click.</p>
 
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Agents</legend>
@@ -286,6 +181,139 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
             </select>
           </label>
         </fieldset>
+
+        <Disclosure title="Workspace options" summary={workspaceSummary}>
+          <div className="flex flex-col gap-3">
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Workspace</legend>
+              <label className="flex cursor-pointer items-center gap-2 text-[14px]">
+                <input
+                  type="radio"
+                  name="mode"
+                  checked={mode === 'worktree'}
+                  onChange={() => {
+                    setPreview(null)
+                    setMode('worktree')
+                  }}
+                />
+                Separate worktree (recommended)
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-[14px]">
+                <input
+                  type="radio"
+                  name="mode"
+                  checked={mode === 'localBranch'}
+                  onChange={() => {
+                    setPreview(null)
+                    setMode('localBranch')
+                  }}
+                />
+                Branch in my checkout
+              </label>
+              {mode === 'localBranch' && (
+                <p className="flex items-center gap-1.5 text-[12px] text-warning">
+                  <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span>The agent writes directly into your working folder.</span>
+                </p>
+              )}
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[12px] font-medium text-muted-foreground">Base branch (empty = default branch)</span>
+                <input
+                  list="ticket-base-refs"
+                  value={baseBranch}
+                  onChange={(e) => {
+                    setPreview(null)
+                    setBaseBranch(e.target.value)
+                  }}
+                  className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
+                />
+              </label>
+              <datalist id="ticket-base-refs">
+                {branches?.local?.map((b) => (
+                  <option key={b.name} value={b.name} />
+                ))}
+              </datalist>
+
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Remote base branch"
+                  className={`${FIELD_INPUT_CLASS} min-w-0 flex-1 text-[13px]`}
+                  value={branches?.remote?.some((b) => b.name === baseBranch) ? baseBranch : ''}
+                  onChange={(e) => {
+                    setPreview(null)
+                    setBaseBranch(e.target.value)
+                  }}
+                >
+                  <option value="">Choose a remote base…</option>
+                  {branches?.remote?.map((b) => (
+                    <option key={b.name} value={b.name}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+                <Button variant="secondary" disabled={fetching || busy} onClick={() => void fetchBranches()} className="px-3 text-[13px]">
+                  {fetching ? 'Fetching…' : 'Fetch branches'}
+                </Button>
+              </div>
+              {branchError && (
+                <p role="alert" className="text-[12px] text-danger">
+                  {branchError}
+                </p>
+              )}
+              <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={reuse}
+                  onChange={(e) => {
+                    setPreview(null)
+                    setReuse(e.target.checked)
+                  }}
+                />
+                Reuse an existing branch or worktree
+              </label>
+            </fieldset>
+
+            <section aria-label="Workspace preview" className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3 text-[12px]">
+              {preview && (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                  <dt className="text-muted-foreground">Branch</dt>
+                  <dd className="break-all font-mono text-[12.5px]">
+                    {preview.branch}
+                    {preview.branchExists && <span className="font-sans text-[12px] text-muted-foreground"> (exists)</span>}
+                  </dd>
+                  <dt className="text-muted-foreground">Folder</dt>
+                  <dd className="break-all font-mono text-[12.5px]">{preview.path}</dd>
+                  <dt className="text-muted-foreground">Base</dt>
+                  <dd className="break-all font-mono text-[12.5px]">{preview.baseBranch}</dd>
+                </dl>
+              )}
+              {preview && preview.commands.length > 0 && (
+                <Disclosure title="Git commands" summary={`${preview.commands.length}`}>
+                  <ul className="flex flex-col gap-1 font-mono text-[12.5px]">
+                    {preview.commands.map((c) => (
+                      <li key={c} className="break-all">
+                        {c}
+                      </li>
+                    ))}
+                  </ul>
+                </Disclosure>
+              )}
+              {!preview && !previewError && <p className="text-muted-foreground">Checking workspace…</p>}
+            </section>
+          </div>
+        </Disclosure>
+
+        {problems.length > 0 && (
+          <ul role="alert" className="flex flex-col gap-1 text-[12px] text-warning">
+            {problems.map((p) => (
+              <li key={p} className="flex items-start gap-1.5">
+                <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <span>{p}</span>
+              </li>
+            ))}
+          </ul>
+        )}
 
         <div className="flex items-center justify-end gap-2 pt-1">
           {onCancel && (

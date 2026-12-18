@@ -55,7 +55,7 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 - **Top bar (`--layout-topbar: 52px`):** Logo, project switcher (with "Manage projects…"), branch selector, `Ctrl+K` search trigger, minimal connection status dot (with text on disconnect), theme toggle, and right-panel toggle.
 - **Left sidebar (`--layout-sidebar: 200px`, collapsed `56px`):** Three primary views — **Board**, **Jira**, and **Settings** (collapsible via `[` / `]`).
 - **No bottom status bar:** System telemetry (RAM, active agents, queue length, version) lives under **Settings → Diagnostics**.
-- **Right ticket panel:** Default `480px`, resizable between `360px` and `760px`, with a sticky header (one contextual primary button plus `⋯` overflow menu) and three tabs: **Overview**, **Chat**, and **Changes**.
+- **Right ticket panel:** Default `480px`, resizable between `360px` and `760px`, with a sticky header (one contextual primary button plus `⋯` overflow menu) and four tabs: **Overview**, **Chat**, **Changes**, and **Logs**.
 - **Kanban board (`--layout-column: 296px`):** Horizontally scrollable borderless `--surface` column trays (`12px` radius); empty columns display a single muted `"No tickets"` line.
 
 ## Components and patterns
@@ -64,7 +64,7 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
   - `Button`: `primary`, `secondary`, `ghost`, and `icon` variants (`36px` height, pill radius); icon-only buttons require `aria-label` and `title`.
   - `Chip`: pill badge combining a status-colored Lucide icon with ink-colored text.
   - `Field`: persistent visible label with inline error message directly below the control.
-  - `Tabs` / `TabPanel`: at most three tabs (`MaxThreeTabs`), active tab indicated with a `2px` `--primary` underline.
+  - `Tabs` / `TabPanel`: at most four tabs (`MaxFourTabs`), active tab indicated with a `2px` `--primary` underline.
   - `Card` (`CardHeader`, `CardTitle`), `Disclosure` (collapsible Advanced sections), `CommandPalette`, `FullAccessConfirmDialog`, `Markdown`, `AnsiText`, `QuotaMeter`, and `ResizeHandle`.
 - **Board ticket cards (max 3 lines):**
   1. Monospace issue key, issue type icon, and priority icon (High / Highest / Blocker / Critical only).

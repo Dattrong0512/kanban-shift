@@ -117,6 +117,7 @@ describe('WorkflowPanel', () => {
       return json(url.endsWith('/preview') ? { ...startPreview(), baseBranch: bodies[url]?.baseBranch ?? 'main' } : workflow())
     }))
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Workspace options/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Fetch branches' }))
     await screen.findByRole('option', { name: 'origin/develop' })
     fireEvent.change(screen.getByRole('combobox', { name: 'Remote base branch' }), { target: { value: 'origin/develop' } })
@@ -133,6 +134,7 @@ describe('WorkflowPanel', () => {
     let problems: string[] = []
     stub(() => workflow(), bodies, () => startPreview(problems))
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Workspace options/ }))
 
     expect(await screen.findByText('PROJ-1-sign-in')).toBeInTheDocument()
     expect(screen.getByText('C:/repo/.worktrees/PROJ-1-sign-in')).toBeInTheDocument()
@@ -387,7 +389,7 @@ describe('WorkflowPanel', () => {
     expect(screen.getByRole('group', { name: 'Confirm export' })).toBeInTheDocument()
   })
 
-  it('shows test results and lets the user approve a suggested verification command', async () => {
+  it('shows test results and points to Settings for verification commands instead of an inline editor', async () => {
     const calls: string[] = []
     const w = workflow({
       column: 'testing',
@@ -441,9 +443,10 @@ describe('WorkflowPanel', () => {
     expect(results).toHaveTextContent('Failed')
     expect(results).toHaveTextContent('exit 1')
     expect(results).toHaveTextContent('1 failing')
-    expect(await screen.findByText('Suggested')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Approve/ }))
-    await waitFor(() => expect(calls).toContain('POST /api/verification-commands/c1/approve'))
+    // Verification commands are configured in one place: Settings -> AI agent -> Verification.
+    expect(screen.getByText(/Settings → AI agent → Verification/)).toBeInTheDocument()
+    expect(screen.queryByText('Suggested')).not.toBeInTheDocument()
+    expect(calls).not.toContain('GET /api/projects/p1/verification')
   })
 
   it('shows Git delivery only at Done and never offers Commit for zero files', async () => {
