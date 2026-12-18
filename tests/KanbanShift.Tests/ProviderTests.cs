@@ -504,6 +504,7 @@ public sealed class ProviderTests
               {
                 "id": "gpt-5.4",
                 "displayName": "GPT-5.4",
+                "description": "Flagship coding and reasoning model",
                 "isDefault": true,
                 "defaultReasoningEffort": "high",
                 "supportedReasoningEfforts": [
@@ -511,12 +512,16 @@ public sealed class ProviderTests
                   { "reasoningEffort": "low" },
                   { "reasoningEffort": "medium" },
                   { "reasoningEffort": "high" },
-                  { "reasoningEffort": "xhigh" }
+                  { "reasoningEffort": "xhigh" },
+                  { "reasoningEffort": "max" },
+                  { "reasoningEffort": "ultra" },
+                  { "reasoningEffort": "persistent" }
                 ]
               },
               {
                 "id": "o3-mini",
                 "displayName": "o3 Mini",
+                "description": "Fast reasoning model",
                 "isDefault": false,
                 "supportedReasoningEfforts": ["low", "medium", "high"]
               }
@@ -526,9 +531,129 @@ public sealed class ProviderTests
         var codexModels = ProviderService.ParseCodexModels(rawCodex);
         Assert.Equal(2, codexModels.Count);
         Assert.Equal("GPT-5.4 (gpt-5.4)", codexModels[0].DisplayName);
-        Assert.Equal(["minimal", "low", "medium", "high", "xhigh"], codexModels[0].Efforts);
+        Assert.Equal("Flagship coding and reasoning model", codexModels[0].Description);
+        Assert.Equal(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"], codexModels[0].Efforts);
         Assert.Equal("high", codexModels[0].DefaultEffort);
         Assert.Equal("o3 Mini (o3-mini)", codexModels[1].DisplayName);
+        Assert.Equal("Fast reasoning model", codexModels[1].Description);
         Assert.Equal(["low", "medium", "high"], codexModels[1].Efforts);
+        Assert.Equal("Sonnet 4.6 · Best for everyday tasks", sonnet.Description);
+    }
+
+    [Fact]
+    public async Task Gemini_models_are_discovered_and_custom_path_persists_in_app_settings()
+    {
+        var (ctx, _) = await SetupAsync();
+        await using var owned = ctx;
+        using var gemini = FakeAgent.Create(ProviderKind.GeminiCli);
+
+        var updated = await ctx.JsonAsync(HttpMethod.Put, "/api/providers/additional/geminiCli/path", new
+        {
+            path = gemini.Exe,
+        });
+        Assert.True(updated.GetProperty("installed").GetBoolean());
+        Assert.True(updated.GetProperty("pathOverridden").GetBoolean());
+        var models = updated.GetProperty("models").EnumerateArray().ToList();
+        Assert.Equal(2, models.Count);
+        Assert.Equal("gemini-2.5-pro", models[0].GetProperty("id").GetString());
+        Assert.Equal("Best for complex coding and reasoning", models[0].GetProperty("description").GetString());
+        Assert.Equal(JsonValueKind.Null, updated.GetProperty("modelsUnavailableReason").ValueKind);
+
+        // Verify persisted custom path in app_settings survives a fresh AdditionalCli instance (B25).
+        var settings = ctx.F.App.Services.GetRequiredService<KanbanShift.Modules.Sessions.Contracts.IAppSettings>();
+        var storedPath = await settings.GetValueAsync(AdditionalCli.GeminiPathSettingKey, TestContext.Current.CancellationToken);
+        Assert.Equal(Path.GetFullPath(gemini.Exe), storedPath);
+
+        using var restarted = new AdditionalCli(
+            ctx.F.App.Services.GetRequiredService<ProcessLauncher>(),
+            ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Redaction.SecretRedactor>(),
+            ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Events.EventStore>(),
+            TimeProvider.System,
+            ctx.F.App.Services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>(),
+            ctx.F.App.Services.GetRequiredService<ProviderOptions>(),
+            settings);
+        var loadedAfterRestart = await restarted.ListAsync(TestContext.Current.CancellationToken);
+        var geminiAfterRestart = Assert.Single(loadedAfterRestart);
+        Assert.True(geminiAfterRestart.PathOverridden);
+        Assert.Equal(Path.GetFullPath(gemini.Exe), geminiAfterRestart.ExecutablePath);
+        Assert.Equal(2, geminiAfterRestart.Models!.Count);
+
+        // Older Gemini CLI lacking `models list`: gracefully returns empty models + reason.
+        gemini.SetState(new
+        {
+            modelsUnsupported = true,
+        });
+        var checkedOld = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
+        var oldEntry = checkedOld[0];
+        Assert.Empty(oldEntry.GetProperty("models").EnumerateArray());
+        Assert.False(string.IsNullOrWhiteSpace(oldEntry.GetProperty("modelsUnavailableReason").GetString()));
+    }
+
+    [Fact]
+    public async Task Stale_provider_cache_returns_immediately_and_reprobes_in_background()
+    {
+        var (ctx, _) = await SetupAsync();
+        await using var owned = ctx;
+        using var codex = FakeAgent.Create(ProviderKind.Codex);
+
+        await SetPathAsync(ctx, "codex", codex.Exe);
+
+        // Update FakeCodex to report a newer model with full effort levels and mark DB row schema stale.
+        codex.SetState(new
+        {
+            modelsJson = """
+                [
+                  {
+                    "id": "gpt-6.5-pro",
+                    "displayName": "GPT-6.5 Pro",
+                    "description": "Updated model after upgrade",
+                    "isDefault": true,
+                    "defaultReasoningEffort": "high",
+                    "supportedReasoningEfforts": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+                  }
+                ]
+                """,
+        });
+
+        var db = ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Sqlite.SqliteDatabase>();
+        await db.WriteAsync((c, tx) => Dapper.SqlMapper.ExecuteAsync(c,
+            "UPDATE providers SET probe_schema_version = 0 WHERE kind = 'codex'", transaction: tx), TestContext.Current.CancellationToken);
+
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = ctx.Cookie;
+                o.Headers["Origin"] = ctx.F.Origin;
+            })
+            .Build();
+        var codexChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            foreach (var e in batch)
+            {
+                if (e.GetProperty("type").GetString() == ProviderEvents.Changed
+                    && e.GetProperty("payload").GetProperty("kind").GetString() == "codex")
+                {
+                    codexChanged.TrySetResult();
+                }
+            }
+        });
+        await hub.StartAsync(TestContext.Current.CancellationToken);
+
+        // ListAsync returns cached data immediately while kicking off coalesced background re-probe.
+        var immediate = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var codexImmediate = immediate.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+        Assert.NotEmpty(codexImmediate.GetProperty("models").EnumerateArray());
+
+        await codexChanged.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+        var refreshed = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var codexRefreshed = refreshed.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+        var model = Assert.Single(codexRefreshed.GetProperty("models").EnumerateArray());
+        Assert.Equal("gpt-6.5-pro", model.GetProperty("id").GetString());
+        Assert.Equal("Updated model after upgrade", model.GetProperty("description").GetString());
+        Assert.Equal(
+            ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+            model.GetProperty("efforts").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
 }

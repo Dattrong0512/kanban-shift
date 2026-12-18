@@ -64,9 +64,13 @@ public sealed partial class ProvidersFacade
     private async Task<Dictionary<ProviderKind, string>> LoadPathOverridesAsync(CancellationToken ct)
     {
         var result = new Dictionary<ProviderKind, string>();
-        if (_additional?.GetPathOverride(ProviderKind.GeminiCli) is { Length: > 0 } geminiOverride)
+        if (_additional is not null)
         {
-            result[ProviderKind.GeminiCli] = geminiOverride;
+            var geminiOverride = await _additional.GetPathOverrideAsync(ProviderKind.GeminiCli, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(geminiOverride))
+            {
+                result[ProviderKind.GeminiCli] = geminiOverride;
+            }
         }
 
         if (_db is null)

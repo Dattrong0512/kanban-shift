@@ -177,6 +177,19 @@ public sealed record WorkflowDto(
     public string? Waiting { get; init; }
 
     public string? WaitingDetail { get; init; }
+
+    /// <summary>Persisted base branch and commit SHA resolved when the ticket started (null for pre-0038 tickets).</summary>
+    public string? BaseBranch { get; init; }
+
+    public string? BaseSha { get; init; }
+
+    public string? CodeModel { get; init; }
+
+    public string? CodeEffort { get; init; }
+
+    public string? ReviewModel { get; init; }
+
+    public string? ReviewEffort { get; init; }
 }
 
 /// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot).</summary>

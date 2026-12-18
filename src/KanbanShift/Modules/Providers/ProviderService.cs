@@ -32,10 +32,12 @@ internal sealed partial class ProviderService(
     ILogger<ProviderService> log) : IProviderRegistry, IDisposable
 {
     public const string ApiKeyKind = "provider-key";
+    internal const int CurrentProbeSchemaVersion = 2;
+    internal static readonly TimeSpan CacheMaxAge = TimeSpan.FromHours(24);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status, quota_json";
+    private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status, quota_json, cli_file_size, cli_mtime_ms, probe_schema_version";
     private const string ProfileColumns = "id, provider_kind, name, auth_mode, credential_ref, default_model, is_default";
 
     // One gate per provider: probes of different CLIs run side by side, while a refresh and a path change for the same CLI never overlap.
@@ -69,7 +71,10 @@ internal sealed partial class ProviderService(
         long? Auth_Checked_At,
         string Models_Json,
         string? Sandbox_Status,
-        string? Quota_Json);
+        string? Quota_Json,
+        long? Cli_File_Size = null,
+        long? Cli_Mtime_Ms = null,
+        long Probe_Schema_Version = 0);
 
     private sealed record ProfileRow(string Id, string Provider_Kind, string Name, string Auth_Mode, string? Credential_Ref, string? Default_Model,
         long Is_Default);
@@ -89,6 +94,10 @@ internal sealed partial class ProviderService(
             if (!rows.TryGetValue(ProviderCatalog.Db(kind), out var existing) || existing.Detected_At is null)
             {
                 pending.Add(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct));
+            }
+            else if (IsCacheStale(existing))
+            {
+                TriggerBackgroundReprobe(kind);
             }
         }
 
@@ -110,6 +119,10 @@ internal sealed partial class ProviderService(
         {
             await AwaitImplicitProbesAsync(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct), ct).ConfigureAwait(false);
             row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
+        }
+        else if (IsCacheStale(row))
+        {
+            TriggerBackgroundReprobe(kind);
         }
 
         var profiles = await ReadAllProfilesAsync(ct).ConfigureAwait(false);
@@ -150,9 +163,90 @@ internal sealed partial class ProviderService(
             {
                 pending.Add(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: true, ct));
             }
+            else if (IsCacheStale(existing))
+            {
+                pending.Add(StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, ct));
+            }
         }
 
         await Task.WhenAll(pending).ConfigureAwait(false);
+    }
+
+    internal static (long? Size, long? MtimeMs) StatExecutable(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return (null, null);
+            }
+
+            return (info.Length, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return (null, null);
+        }
+    }
+
+    private bool IsCacheStale(ProviderRow row)
+    {
+        if (row.Detected_At is null)
+        {
+            return true;
+        }
+
+        if (row.Probe_Schema_Version < CurrentProbeSchemaVersion)
+        {
+            return true;
+        }
+
+        var ageMs = time.GetUtcNow().ToUnixTimeMilliseconds() - row.Detected_At.Value;
+        if (ageMs >= (long)CacheMaxAge.TotalMilliseconds)
+        {
+            return true;
+        }
+
+        if (row.Executable_Path is not null)
+        {
+            var (size, mtimeMs) = StatExecutable(row.Executable_Path);
+            if (size != row.Cli_File_Size || mtimeMs != row.Cli_Mtime_Ms)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void TriggerBackgroundReprobe(ProviderKind kind)
+    {
+        if (_shutdown.IsCancellationRequested)
+        {
+            return;
+        }
+
+        lock (_probeSync)
+        {
+            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded && !existing.Task.IsCompleted)
+            {
+                existing.Force = true;
+                return;
+            }
+
+            var probe = new InFlightProbe(_shutdown.Token)
+            {
+                Force = true,
+            };
+            _inFlight[kind] = probe;
+            probe.Task = Task.Run(() => RunProbeExclusiveAsync(kind, probe), CancellationToken.None);
+        }
     }
 
     internal async Task StopPendingProbesAsync()
@@ -276,9 +370,13 @@ internal sealed partial class ProviderService(
                 gate.Release();
             }
         }
-        catch (OperationCanceledException) when (probe.Superseded && !_shutdown.IsCancellationRequested)
+        catch (OperationCanceledException) when (probe.Superseded || _shutdown.IsCancellationRequested)
         {
-            // Superseded by an explicit path override while only background startup was waiting.
+            // Superseded by an explicit path override or cancelled during host shutdown.
+        }
+        catch (ObjectDisposedException) when (_shutdown.IsCancellationRequested)
+        {
+            // Expected during rapid test host teardown.
         }
         finally
         {
@@ -362,7 +460,9 @@ internal sealed partial class ProviderService(
         [.. (values ?? []).Select(EffortValue).OfType<string>().Distinct(StringComparer.Ordinal)];
 
     private static string? EffortValue(JsonNode? value) =>
-        value?.GetValueKind() == JsonValueKind.String && value.GetValue<string>() is { } s && EffortLevels.IsValid(s) ? s : null;
+        value?.GetValueKind() == JsonValueKind.String && value.GetValue<string>() is { } s && s.Trim() is { } trimmed && EffortLevels.IsValid(trimmed)
+            ? trimmed
+            : null;
 
     private static string? StringNode(JsonObject obj, params string[] keys)
     {
@@ -478,7 +578,7 @@ internal sealed partial class ProviderService(
             }
 
             var explicitDefault = BoolNode(m, "isDefault", "is_default") == true;
-            parsed.Add((new ModelDto(id, displayName, explicitDefault, efforts, defaultEffort), resolved, description));
+            parsed.Add((new ModelDto(id, displayName, explicitDefault, efforts, defaultEffort, description), resolved, description));
         }
 
         if (parsed.Count == 0)
@@ -539,7 +639,7 @@ internal sealed partial class ProviderService(
                 ? model.Efforts
                 : DefaultClaudeEfforts(id, null, displayName);
             var defaultEffort = model.DefaultEffort is { } d && efforts.Contains(d, StringComparer.Ordinal) ? d : null;
-            result.Add(new ModelDto(id, displayName, model.IsDefault, efforts, defaultEffort));
+            result.Add(new ModelDto(id, displayName, model.IsDefault, efforts, defaultEffort, model.Description));
         }
 
         if (result.Count == 0)
@@ -823,16 +923,25 @@ internal sealed partial class ProviderService(
 
             var rawDisplay = StringNode(m, "displayName", "display_name", "name") ?? id;
             var displayName = FormatCodexDisplayName(id, rawDisplay);
+            var description = StringNode(m, "description");
             var isDefault = BoolNode(m, "isDefault", "is_default") == true;
-            var effortNodes = ArrayNode(m, "supportedReasoningEfforts", "supported_reasoning_efforts", "reasoningEfforts");
+            var effortNodes = ArrayNode(
+                m,
+                "supportedReasoningEfforts",
+                "supported_reasoning_efforts",
+                "reasoningEfforts",
+                "reasoning_efforts",
+                "supportedEffortLevels",
+                "supported_effort_levels",
+                "efforts");
             var efforts = ExtractCodexEfforts(effortNodes);
-            var defaultEffort = EffortValue(m["defaultReasoningEffort"] ?? m["default_reasoning_effort"]);
+            var defaultEffort = EffortValue(m["defaultReasoningEffort"] ?? m["default_reasoning_effort"] ?? m["defaultEffort"] ?? m["default_effort"]);
             if (defaultEffort is not null && efforts.Count > 0 && !efforts.Contains(defaultEffort, StringComparer.Ordinal))
             {
                 defaultEffort = null;
             }
 
-            list.Add(new ModelDto(id, displayName, isDefault, efforts, defaultEffort));
+            list.Add(new ModelDto(id, displayName, isDefault, efforts, defaultEffort, description));
         }
 
         if (list.Count > 0 && !list.Any(m => m.IsDefault))
@@ -853,7 +962,14 @@ internal sealed partial class ProviderService(
         {
             var value = item?.GetValueKind() == JsonValueKind.String
                 ? EffortValue(item)
-                : EffortValue(item?["reasoningEffort"] ?? item?["reasoning_effort"] ?? item?["effort"] ?? item?["value"]);
+                : EffortValue(
+                    item?["reasoningEffort"]
+                    ?? item?["reasoning_effort"]
+                    ?? item?["effort"]
+                    ?? item?["value"]
+                    ?? item?["level"]
+                    ?? item?["id"]
+                    ?? item?["name"]);
             if (value is not null && !efforts.Contains(value, StringComparer.Ordinal))
             {
                 efforts.Add(value);
@@ -1010,17 +1126,19 @@ internal sealed partial class ProviderService(
     private async Task SaveDetectionAsync(ProviderKind kind, Detection d, CancellationToken ct)
     {
         var now = time.GetUtcNow();
+        var (cliFileSize, cliMtimeMs) = StatExecutable(d.Path);
         await db.WriteAsync(async (c, tx) =>
         {
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO providers(kind, executable_path, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail,
-                                      auth_checked_at, models_json, sandbox_status)
-                VALUES (@kind, @path, @version, @at, @state, @method, @plan, @account, @detail, @at, @models, @sandbox)
+                                      auth_checked_at, models_json, sandbox_status, cli_file_size, cli_mtime_ms, probe_schema_version)
+                VALUES (@kind, @path, @version, @at, @state, @method, @plan, @account, @detail, @at, @models, @sandbox, @cliFileSize, @cliMtimeMs, @probeSchemaVersion)
                 ON CONFLICT(kind) DO UPDATE SET executable_path = excluded.executable_path, version = excluded.version,
                     detected_at = excluded.detected_at, auth_state = excluded.auth_state, auth_method = excluded.auth_method,
                     auth_plan = excluded.auth_plan, auth_account = excluded.auth_account, auth_detail = excluded.auth_detail,
-                    auth_checked_at = excluded.auth_checked_at, models_json = excluded.models_json, sandbox_status = excluded.sandbox_status
+                    auth_checked_at = excluded.auth_checked_at, models_json = excluded.models_json, sandbox_status = excluded.sandbox_status,
+                    cli_file_size = excluded.cli_file_size, cli_mtime_ms = excluded.cli_mtime_ms, probe_schema_version = excluded.probe_schema_version
                 """, new
                 {
                     kind = ProviderCatalog.Db(kind),
@@ -1034,6 +1152,9 @@ internal sealed partial class ProviderService(
                     detail = d.Detail,
                     models = JsonSerializer.Serialize(d.Models, Json),
                     sandbox = d.Sandbox,
+                    cliFileSize,
+                    cliMtimeMs,
+                    probeSchemaVersion = CurrentProbeSchemaVersion,
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
             await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
             {

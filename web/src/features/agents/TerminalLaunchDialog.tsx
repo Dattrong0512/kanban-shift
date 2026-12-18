@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Loader2, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { apiErrorMessage } from '../../lib/api'
-import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { isProviderReady, listProviders, refreshProvider, type ProviderKind, type ProviderStatus } from '../../lib/providers'
 import type { StartTerminalRequest, TerminalPermissionMode } from '../../lib/terminals'
 import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
 
@@ -60,6 +60,7 @@ export function TerminalLaunchDialog({
   const [provider, setProvider] = useState<TerminalProvider>(isTerminalProvider(defaultProvider) ? defaultProvider : 'claudeCode')
   const [choice, setChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
   const [permissionMode, setPermissionMode] = useState<TerminalPermissionMode>('default')
+  const [refreshingModels, setRefreshingModels] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -206,6 +207,26 @@ export function TerminalLaunchDialog({
     setPermissionMode('default')
   }
 
+  const handleRefreshModels = async () => {
+    if (refreshingModels || busy) {
+      return
+    }
+
+    setRefreshingModels(true)
+
+    try {
+      const updated = await refreshProvider(provider)
+      setProviders((prev) => {
+        const exists = prev.some((p) => p.kind === updated.kind)
+        return exists ? prev.map((p) => (p.kind === updated.kind ? updated : p)) : [...prev, updated]
+      })
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not refresh provider models.'))
+    } finally {
+      setRefreshingModels(false)
+    }
+  }
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
 
@@ -272,17 +293,18 @@ export function TerminalLaunchDialog({
             </select>
           </label>
 
-          {activeModels.length > 0 && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <ModelEffortPicker
-                idPrefix="terminal-launch"
-                models={activeModels}
-                value={choice}
-                disabled={busy}
-                onChange={setChoice}
-              />
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ModelEffortPicker
+              idPrefix="terminal-launch"
+              providerKind={provider}
+              models={activeModels}
+              value={choice}
+              disabled={busy}
+              refreshing={refreshingModels}
+              onRefresh={() => void handleRefreshModels()}
+              onChange={setChoice}
+            />
+          </div>
 
           <fieldset className="flex flex-col gap-1.5">
             <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">CLI permission mode</legend>

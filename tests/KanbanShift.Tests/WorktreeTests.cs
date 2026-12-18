@@ -225,4 +225,25 @@ public class WorktreeTests
         Assert.True(reuseExplicit.Reused);
         Assert.Equal("uncommitted work on main", File.ReadAllText(Path.Combine(repo.Path, "src/app.txt")));
     }
+
+    [Fact]
+    public async Task Default_base_branch_priority_and_resolved_base_sha_are_returned()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.PushFromOtherCloneAsync("dev.txt", "from develop");
+        await repo.GitAsync("fetch", "-q", "origin", "main:refs/remotes/origin/develop");
+        var expectedDevelopSha = (await repo.GitAsync("rev-parse", "origin/develop^{commit}")).Trim();
+
+        var worktrees = Service();
+        var request = new WorkspaceRequest("PROJ-200", "Honor project default base", WorkspaceMode.Worktree, null, ReuseExisting: false,
+            DefaultBaseBranch: "origin/develop");
+        var preview = await worktrees.PreviewAsync(repo.Path, Path.Combine(repo.Root, "wt"), "abc123", request);
+
+        Assert.Equal("origin/develop", preview.BaseBranch);
+        Assert.Equal(expectedDevelopSha, preview.BaseSha);
+
+        var created = await worktrees.CreateAsync(repo.Path, Path.Combine(repo.Root, "wt"), "abc123", request);
+        Assert.Equal("origin/develop", created.BaseBranch);
+        Assert.Equal(expectedDevelopSha, created.BaseSha);
+    }
 }

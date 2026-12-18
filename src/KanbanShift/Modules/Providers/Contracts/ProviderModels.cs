@@ -17,7 +17,7 @@ public enum ProfileAuthMode
 
 public sealed record ProviderAuthDto(AuthState State, string? Method, string? Plan, string? Account, string? Detail, long? CheckedAt);
 
-/// <summary>Reasoning effort levels are CLI words such as low, medium, high, xhigh or max; anything else is rejected.</summary>
+/// <summary>Reasoning effort levels are CLI words such as minimal, low, medium, high, xhigh, max, ultra or persistent; anything else is rejected.</summary>
 public static class EffortLevels
 {
     public static bool IsValid(string? value)
@@ -39,8 +39,14 @@ public static class EffortLevels
     }
 }
 
-/// <summary>A model the CLI offers, with the reasoning effort levels it accepts (empty = no effort choice) and its default level.</summary>
-public sealed record ModelDto(string Id, string DisplayName, bool IsDefault, IReadOnlyList<string>? Efforts = null, string? DefaultEffort = null);
+/// <summary>A model the CLI offers, with the reasoning effort levels it accepts (empty = no effort choice), default level, and optional description.</summary>
+public sealed record ModelDto(
+    string Id,
+    string DisplayName,
+    bool IsDefault,
+    IReadOnlyList<string>? Efforts = null,
+    string? DefaultEffort = null,
+    string? Description = null);
 
 public sealed record ProfileDto(string Id, ProviderKind Provider, string Name, ProfileAuthMode AuthMode, bool HasKey, string? DefaultModel, bool IsDefault);
 

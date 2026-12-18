@@ -38,6 +38,39 @@ internal static class FakeGemini
             return 0;
         }
 
+        if (args.Length >= 2 && args[0] == "models" && args[1] == "list")
+        {
+            if (FakeIo.Flag("modelsUnsupported", false))
+            {
+                Console.Error.WriteLine("Unknown command: models");
+                return 1;
+            }
+
+            var customModels = FakeIo.Setting("modelsJson");
+            if (customModels is not null)
+            {
+                Console.WriteLine(customModels);
+                return 0;
+            }
+
+            Console.WriteLine("""
+                [
+                  {
+                    "id": "gemini-2.5-pro",
+                    "displayName": "Gemini 2.5 Pro",
+                    "description": "Best for complex coding and reasoning",
+                    "isDefault": true
+                  },
+                  {
+                    "id": "gemini-2.5-flash",
+                    "displayName": "Gemini 2.5 Flash",
+                    "description": "Fast everyday assistant"
+                  }
+                ]
+                """);
+            return 0;
+        }
+
         if (args.Contains("--acp"))
         {
             return await RunAcpAsync(args).ConfigureAwait(false);

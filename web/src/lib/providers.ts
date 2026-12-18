@@ -13,6 +13,8 @@ export interface ProviderModel {
   /** Reasoning effort levels the CLI accepts for this model (empty or missing = no choice). */
   efforts?: string[] | null
   defaultEffort?: string | null
+  /** Optional CLI-reported model description shown as tooltip. */
+  description?: string | null
 }
 
 export interface ProviderProfile {
@@ -97,6 +99,8 @@ export interface AdditionalCliReadiness {
   executablePath?: string | null
   pathOverridden?: boolean
   supportedApprovalModes?: ApprovalMode[]
+  models?: ProviderModel[]
+  modelsUnavailableReason?: string | null
 }
 
 export const listProviders = () => api<ProviderStatus[]>('/api/providers')

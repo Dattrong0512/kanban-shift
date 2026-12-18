@@ -25,7 +25,10 @@ internal sealed partial class GitService(SecretRedactor redactor)
         return GitStatusParser.Parse(output, lastFetch, hasRemote);
     }
 
-    public async Task<BranchList> GetBranchesAsync(string repo, CancellationToken ct = default)
+    public Task<BranchList> GetBranchesAsync(string repo, CancellationToken ct = default) =>
+        GetBranchesAsync(repo, null, ct);
+
+    public async Task<BranchList> GetBranchesAsync(string repo, string? preferredBase, CancellationToken ct = default)
     {
         const string format = "%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)%00"
             + "%(worktreepath)%00%(committerdate:unix)%00%(symref)%00%(subject)";
@@ -91,7 +94,9 @@ internal sealed partial class GitService(SecretRedactor redactor)
             .Select(r => r with { HasLocal = tracked.Contains(r.Name) || localNames.Contains(r.ShortName) })
             .ToList();
 
-        return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags);
+        var defaultBase = await GitDiffService.DetectDefaultBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
+        return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags,
+            defaultBase);
     }
 
     /// <summary>On-demand fetch of all remotes (never polled).</summary>

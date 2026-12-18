@@ -9,9 +9,16 @@ namespace KanbanShift.Modules.Projects;
 
 internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, GitFacade git, TimeProvider time) : IProjectsFacade
 {
-    private sealed record Row(string Id, string Name, string Repo_Path, long In_Synced_Folder, long Created_At, long? Last_Opened_At);
+    private sealed record Row(
+        string Id,
+        string Name,
+        string Repo_Path,
+        string? Default_Base_Branch,
+        long In_Synced_Folder,
+        long Created_At,
+        long? Last_Opened_At);
 
-    private const string Columns = "id, name, repo_path, in_synced_folder, created_at, last_opened_at";
+    private const string Columns = "id, name, repo_path, default_base_branch, in_synced_folder, created_at, last_opened_at";
 
     public async Task<IReadOnlyList<ProjectDto>> ListAsync(CancellationToken ct = default)
     {
@@ -122,6 +129,70 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
             now.ToUnixTimeMilliseconds()), null, null);
     }
 
+    public async Task<UpdateProjectResult> UpdateDefaultBaseBranchAsync(string id, string? defaultBaseBranch, CancellationToken ct = default)
+    {
+        var normalized = string.IsNullOrWhiteSpace(defaultBaseBranch) ? null : defaultBaseBranch.Trim();
+        if (normalized is not null && !IsValidBaseBranchRef(normalized))
+        {
+            return new UpdateProjectResult(null, "Choose a valid branch or remote ref (for example origin/main or main).", "invalid_branch");
+        }
+
+        var now = time.GetUtcNow();
+        var updated = await db.WriteAsync(async (c, tx) =>
+        {
+            var n = await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE projects SET default_base_branch = @defaultBaseBranch WHERE id = @id AND removed_at IS NULL", new
+                {
+                    id,
+                    defaultBaseBranch = normalized,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (n == 1)
+            {
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProjectEvents.Updated, new
+                {
+                    id,
+                    defaultBaseBranch = normalized,
+                }, projectId: id, at: now), ct).ConfigureAwait(false);
+            }
+
+            return n == 1;
+        }, ct).ConfigureAwait(false);
+
+        if (!updated)
+        {
+            return new UpdateProjectResult(null, "Project not found.", "not_found");
+        }
+
+        outbox.Notify();
+        var dto = await GetAsync(id, ct).ConfigureAwait(false);
+        return dto is null
+            ? new UpdateProjectResult(null, "Project not found.", "not_found")
+            : new UpdateProjectResult(dto, null, null);
+    }
+
+    private static bool IsValidBaseBranchRef(string value)
+    {
+        if (value.Length == 0 || value.Length > 250 || value.StartsWith('-') || value.StartsWith('/') || value.EndsWith('/'))
+        {
+            return false;
+        }
+
+        if (value.Contains("..", StringComparison.Ordinal) || value.Contains("@{", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch) || ch is '\\' or '^' or '~' or ':' or '?' or '*' or '[')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public async Task<bool> RemoveAsync(string id, CancellationToken ct = default)
     {
         // Soft-deletes the project row; source files are never deleted.
@@ -165,7 +236,8 @@ internal sealed class ProjectsService(SqliteDatabase db, OutboxSignal outbox, Gi
     private async Task<ProjectDto> ToDtoAsync(Row r, CancellationToken ct)
     {
         var repo = await git.FindRepositoryAsync(r.Repo_Path, ct).ConfigureAwait(false);
-        return new ProjectDto(r.Id, r.Name, r.Repo_Path, repo?.CurrentBranch, r.In_Synced_Folder == 1, r.Created_At, r.Last_Opened_At);
+        return new ProjectDto(r.Id, r.Name, r.Repo_Path, repo?.CurrentBranch, r.In_Synced_Folder == 1, r.Created_At, r.Last_Opened_At,
+            r.Default_Base_Branch);
     }
 
     private static AddProjectResult Fail(string error, string code) => new(null, error, code);

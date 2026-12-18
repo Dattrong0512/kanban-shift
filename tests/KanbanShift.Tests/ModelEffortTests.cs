@@ -23,6 +23,8 @@ public sealed class ModelEffortTests
     [InlineData("high", true)]
     [InlineData("xhigh", true)]
     [InlineData("max", true)]
+    [InlineData("ultra", true)]
+    [InlineData("persistent", true)]
     [InlineData(null, false)]
     [InlineData("", false)]
     [InlineData("HIGH", false)]
@@ -102,11 +104,18 @@ public sealed class ModelEffortTests
         await using var r = await t.Db.OpenReadAsync();
         var sessionCols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('agent_sessions')")).ToHashSet(StringComparer.Ordinal);
         var workflowCols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('ticket_workflow')")).ToHashSet(StringComparer.Ordinal);
+        var providerCols = (await r.QueryAsync<string>("SELECT name FROM pragma_table_info('providers')")).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("effort", sessionCols);
         Assert.Contains("code_model", workflowCols);
         Assert.Contains("code_effort", workflowCols);
         Assert.Contains("review_model", workflowCols);
         Assert.Contains("review_effort", workflowCols);
+        Assert.Contains("base_branch", workflowCols);
+        Assert.Contains("base_sha", workflowCols);
+        Assert.Contains("cli_file_size", providerCols);
+        Assert.Contains("cli_mtime_ms", providerCols);
+        Assert.Contains("probe_schema_version", providerCols);
+        Assert.Contains(38, upgraded);
     }
 
     [Fact]
@@ -203,6 +212,51 @@ public sealed class ModelEffortTests
         {
             Assert.Equal("gpt-6.2-mini", s.GetProperty("model").GetString());
             Assert.Equal("medium", s.GetProperty("effort").GetString());
+        });
+    }
+
+    [Fact]
+    public async Task Workflow_start_with_same_as_code_agent_keeps_independent_review_model_and_effort_and_persists_base()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Explained.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = Array.Empty<string>() } });
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            codeModel = "sonnet",
+            codeEffort = "low",
+            reviewModel = "opus",
+            reviewEffort = "max",
+        });
+
+        Assert.Equal("main", started.GetProperty("baseBranch").GetString());
+        var baseSha = started.GetProperty("baseSha").GetString();
+        Assert.NotNull(baseSha);
+        Assert.Equal(40, baseSha.Length);
+        Assert.Equal("opus", started.GetProperty("reviewModel").GetString());
+        Assert.Equal("max", started.GetProperty("reviewEffort").GetString());
+
+        await WorkflowTests.WaitAsync(env, "testing/blocked");
+
+        var sessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        var list = sessions.EnumerateArray().ToList();
+        var planReview = Assert.Single(list, s => s.GetProperty("workflowStep").GetString() == "planReview");
+        Assert.Equal("opus", planReview.GetProperty("model").GetString());
+        Assert.Equal("max", planReview.GetProperty("effort").GetString());
+
+        var codeSteps = list.Where(s => s.GetProperty("workflowStep").GetString() is "explain" or "plan" or "implement").ToList();
+        Assert.NotEmpty(codeSteps);
+        Assert.All(codeSteps, s =>
+        {
+            Assert.Equal("sonnet", s.GetProperty("model").GetString());
+            Assert.Equal("low", s.GetProperty("effort").GetString());
         });
     }
 }

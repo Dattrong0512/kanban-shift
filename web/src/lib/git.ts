@@ -48,6 +48,7 @@ export interface BranchList {
   current: string | null
   local: BranchInfo[]
   remote: RemoteBranchInfo[]
+  defaultBase?: string | null
 }
 
 export interface PublishPreview {
