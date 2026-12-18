@@ -15,6 +15,7 @@ internal static class VietnameseSamples
     public const string SignInLower = "đăng nhập";
     public const string SignInUpper = "ĐĂNG NHẬP";
     public const string SignInFolded = "dang nhap";
+    public const string SignInFoldedPreserveCase = "Dang nhap";
     public const string SignInFoldedUpper = "DANG NHAP";
 
     // Memory recall and cross-lingual embedding samples ("Sign in with email", "Sync token").
@@ -28,14 +29,15 @@ internal static class VietnameseSamples
     public const string SyncJiraStatusFolded = "dong bo trang thai jira";
     public const string FixSsoCallbackBug = "Sửa lỗi SSO callback";
     public const string FixSsoCallbackBugFolded = "sua loi sso callback";
+    public const string FixSsoCallbackBugFoldedPreserveCase = "Sua loi SSO callback";
 
-    // Ticket title and branch slug samples ("Fix login bug" -> "PROJ-102-sua-loi-dang-nhap").
+    // Ticket title and branch slug samples ("Fix login bug" -> "PROJ-102-Sua-loi-dang-nhap").
     public const string FixLoginBug = "Sửa lỗi đăng nhập";
-    public const string FixLoginBugBranch = "PROJ-102-sua-loi-dang-nhap";
+    public const string FixLoginBugBranch = "PROJ-102-Sua-loi-dang-nhap";
 
-    // Long title sample for 50-character word-boundary branch slug truncation.
+    // Long title sample for word-boundary branch slug truncation.
     public const string LongProjectSettingsTitle = "Thêm trang cài đặt dự án cho người dùng quản trị hệ thống nội bộ công ty";
-    public const string LongProjectSettingsSlugPrefix = "them-trang-cai-dat-du-an";
+    public const string LongProjectSettingsSlugPrefix = "Them-trang-cai-dat-du-an";
 
     // Acceptance criteria custom heading and normalization samples ("Acceptance Criteria", "Show error", "Sign in succeeded.").
     public const string AcHeading = "Tiêu chí chấp nhận";

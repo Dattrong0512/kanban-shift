@@ -117,7 +117,7 @@ public class WorktreeTests
         var worktrees = Service();
 
         // Simulate a ticket started before D29 moved new worktrees beside the project.
-        const string legacyBranch = "PROJ-50-legacy-ticket";
+        const string legacyBranch = "PROJ-50-Legacy-ticket";
         var legacyPath = Path.Combine(root, "abc123", "PROJ-50");
         Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
         await repo.GitAsync("worktree", "add", "-b", legacyBranch, legacyPath, "main");
@@ -130,6 +130,37 @@ public class WorktreeTests
         var freshPreview = await worktrees.PreviewAsync(repo.Path, root, "abc123",
             new WorkspaceRequest("PROJ-51", "Fresh ticket", WorkspaceMode.Worktree, null, ReuseExisting: false));
         Assert.Equal(WorktreeService.BesideProject(repo.Path, "PROJ-51"), freshPreview.Path);
+    }
+
+    [Fact]
+    public async Task Preview_preserves_full_title_case_branch_and_strips_redundant_ticket_key()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var root = Path.Combine(repo.Root, "wt");
+        var worktrees = Service();
+
+        var full = await worktrees.PreviewAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest(
+                "SHOP-1010",
+                "Online Store: Add Gift Card Option 1 - Checkout Page Layout & Customer Email Notification",
+                WorkspaceMode.Worktree,
+                null,
+                ReuseExisting: false));
+        Assert.Equal(
+            "SHOP-1010-Online-Store-Add-Gift-Card-Option-1-Checkout-Page-Layout-Customer-Email-Notification",
+            full.Branch);
+        Assert.Empty(full.Problems);
+
+        var bareKey = await worktrees.PreviewAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest("SHOP-1051", "SHOP-1051", WorkspaceMode.Worktree, null, ReuseExisting: false));
+        Assert.Equal("SHOP-1051", bareKey.Branch);
+        Assert.Empty(bareKey.Problems);
     }
 
     [Theory]

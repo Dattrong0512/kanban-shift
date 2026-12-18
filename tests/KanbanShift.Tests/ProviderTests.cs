@@ -4,6 +4,7 @@ using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.IssueTrackingTests;
 
@@ -59,11 +60,37 @@ public sealed class ProviderTests
     {
         public List<(string Title, string Exe, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env)> Opened { get; } = [];
 
-        public void Open(string title, string executable, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null)
+        private readonly List<TaskCompletionSource> _exits = [];
+
+        public Task Open(string title, string executable, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null,
+            CancellationToken ct = default)
         {
+            var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (ct.CanBeCanceled)
+            {
+                ct.Register(() => exit.TrySetCanceled(ct));
+            }
+
             lock (Opened)
             {
                 Opened.Add((title, executable, arguments, environment));
+                _exits.Add(exit);
+            }
+
+            return exit.Task;
+        }
+
+        public void CompleteAllExits()
+        {
+            TaskCompletionSource[] pending;
+            lock (Opened)
+            {
+                pending = [.. _exits];
+            }
+
+            foreach (var tcs in pending)
+            {
+                tcs.TrySetResult();
             }
         }
     }
@@ -295,5 +322,102 @@ public sealed class ProviderTests
 
         var refreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
         Assert.Equal("loggedIn", refreshed.GetProperty("auth").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public void Terminal_launcher_uses_auto_closing_cmd_with_pause_on_failure()
+    {
+        var args = TerminalLauncher.BuildCommandArguments(
+            "Codex login (KanbanShift)",
+            @"C:\Program Files\Codex\codex.exe",
+            ["login"],
+            new Dictionary<string, string>
+            {
+                ["CODEX_HOME"] = @"C:\Users\dev\codex",
+            });
+
+        Assert.StartsWith("/c title Codex login (KanbanShift) && ", args, StringComparison.Ordinal);
+        Assert.Contains("set \"CODEX_HOME=C:\\Users\\dev\\codex\" && ", args, StringComparison.Ordinal);
+        Assert.Contains("\"C:\\Program Files\\Codex\\codex.exe\" login || pause", args, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Login_process_exit_automatically_reprobes_and_publishes_provider_changed()
+    {
+        var (ctx, terminal) = await SetupAsync();
+        await using var _ctx = ctx;
+        using var claude = FakeAgent.Create(ProviderKind.ClaudeCode, new
+        {
+            loggedIn = false,
+        });
+        using var codex = FakeAgent.Create(ProviderKind.Codex, new
+        {
+            loggedIn = false,
+        });
+
+        await SetPathAsync(ctx, "claudeCode", claude.Exe);
+        await SetPathAsync(ctx, "codex", codex.Exe);
+
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = ctx.Cookie;
+                o.Headers["Origin"] = ctx.F.Origin;
+            })
+            .Build();
+        var claudeChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var codexChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var watchingClaude = false;
+        var watchingCodex = false;
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            foreach (var e in batch)
+            {
+                if (e.GetProperty("type").GetString() != ProviderEvents.Changed)
+                {
+                    continue;
+                }
+
+                var kind = e.GetProperty("payload").GetProperty("kind").GetString();
+                if (Volatile.Read(ref watchingClaude) && kind == "claudeCode")
+                {
+                    claudeChanged.TrySetResult();
+                }
+
+                if (Volatile.Read(ref watchingCodex) && kind == "codex")
+                {
+                    codexChanged.TrySetResult();
+                }
+            }
+        });
+        await hub.StartAsync(TestContext.Current.CancellationToken);
+
+        // Start Claude login, simulate successful login in the CLI, then exit the console without pressing Refresh.
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/login");
+        claude.SetState(new
+        {
+            loggedIn = true,
+        });
+        Volatile.Write(ref watchingClaude, true);
+        terminal.CompleteAllExits();
+        await claudeChanged.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+        var afterClaude = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeDto = afterClaude.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("loggedIn", claudeDto.GetProperty("auth").GetProperty("state").GetString());
+
+        // Same for Codex login exit.
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/codex/login");
+        codex.SetState(new
+        {
+            loggedIn = true,
+        });
+        Volatile.Write(ref watchingCodex, true);
+        terminal.CompleteAllExits();
+        await codexChanged.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+        var afterCodex = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var codexDto = afterCodex.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+        Assert.Equal("loggedIn", codexDto.GetProperty("auth").GetProperty("state").GetString());
     }
 }

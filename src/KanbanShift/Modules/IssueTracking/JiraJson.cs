@@ -63,34 +63,46 @@ internal static class JiraJson
 
     public static JiraSearchPage ParseSearchPage(JsonElement root)
     {
+        var holder = UnwrapContainer(root);
         var issues = new List<JiraIssueSummary>();
-        if (FindArray(root, "issues") is { } items)
+        var found = FindArray(holder, "issues", "results", "values", "items")
+                    ?? FindArray(root, "issues", "results", "values", "items");
+        if (found is { } items)
         {
             foreach (var item in items.EnumerateArray())
             {
-                var key = String(item, "key");
-                if (key is null)
+                var issue = UnwrapIssue(item);
+                var fields = Fields(issue);
+                var key = String(issue, "key") ?? String(item, "key") ?? String(fields, "key");
+                if (string.IsNullOrWhiteSpace(key))
                 {
                     continue;
                 }
 
-                var fields = Fields(item);
                 issues.Add(new JiraIssueSummary(
                     key,
-                    String(fields, "summary") ?? "",
-                    Named(fields, "status"),
-                    Named(fields, "issuetype"),
-                    Named(fields, "priority"),
-                    String(fields, "updated")));
+                    Summary(issue, fields),
+                    Named(fields, "status") ?? Named(issue, "status"),
+                    Named(fields, "issuetype") ?? Named(fields, "issueType") ?? Named(issue, "issuetype") ?? Named(issue, "issueType"),
+                    Named(fields, "priority") ?? Named(issue, "priority"),
+                    String(fields, "updated") ?? String(issue, "updated")));
             }
         }
 
-        var holder = root.ValueKind == JsonValueKind.Object ? root : default;
         var next = holder.ValueKind == JsonValueKind.Object ? String(holder, "nextPageToken") : null;
-        var isLast = holder.ValueKind != JsonValueKind.Object
-                     || !holder.TryGetProperty("isLast", out var last)
-                     || last.ValueKind != JsonValueKind.False
-                     || next is null;
+        if (next is null && root.ValueKind == JsonValueKind.Object)
+        {
+            next = String(root, "nextPageToken");
+        }
+
+        JsonElement last = default;
+        var hasLastFlag = holder.ValueKind == JsonValueKind.Object && holder.TryGetProperty("isLast", out last);
+        if (!hasLastFlag && root.ValueKind == JsonValueKind.Object)
+        {
+            hasLastFlag = root.TryGetProperty("isLast", out last);
+        }
+
+        var isLast = !hasLastFlag || last.ValueKind != JsonValueKind.False || next is null;
         return new JiraSearchPage(issues, isLast ? null : next, isLast);
     }
 
@@ -177,16 +189,22 @@ internal static class JiraJson
         return new JiraCommentPage(comments, startAt, total, isLast);
     }
 
-    private static JiraLinkDto? Linked(JsonElement issue, string relation)
+    private static JiraLinkDto? Linked(JsonElement rawIssue, string relation)
     {
-        var key = String(issue, "key");
+        var issue = UnwrapIssue(rawIssue);
+        var key = String(issue, "key") ?? String(rawIssue, "key");
         if (key is null)
         {
             return null;
         }
 
         var f = Fields(issue);
-        return new JiraLinkDto(key, String(f, "summary"), Named(f, "status"), relation);
+        var summary = Summary(issue, f);
+        return new JiraLinkDto(
+            key,
+            summary.Length > 0 ? summary : null,
+            Named(f, "status") ?? Named(issue, "status"),
+            relation);
     }
 
     /// <summary>A string property, or the "name"/"value" of an object property.</summary>
@@ -205,22 +223,203 @@ internal static class JiraJson
         };
     }
 
-    public static JsonElement Fields(JsonElement issue) =>
-        issue.ValueKind == JsonValueKind.Object && issue.TryGetProperty("fields", out var f) ? f : issue;
+    /// <summary>
+    /// Unwraps common Atlassian MCP envelope wrappers (<c>issue</c>, <c>data</c>, <c>result</c>) until an issue-shaped object is reached.
+    /// </summary>
+    public static JsonElement UnwrapIssue(JsonElement raw)
+    {
+        var current = TryParseJsonObjectString(raw);
+        for (var depth = 0; depth < 4 && current.ValueKind == JsonValueKind.Object; depth++)
+        {
+            if (HasIssueShape(current))
+            {
+                return current;
+            }
+
+            if (TryGetWrappedObject(current, "issue", out var issue))
+            {
+                current = issue;
+                continue;
+            }
+
+            if (TryGetWrappedObject(current, "data", out var data))
+            {
+                current = data;
+                continue;
+            }
+
+            if (TryGetWrappedObject(current, "result", out var result))
+            {
+                current = result;
+                continue;
+            }
+
+            break;
+        }
+
+        return current;
+    }
+
+    public static JsonElement Fields(JsonElement raw)
+    {
+        var issue = UnwrapIssue(raw);
+        return issue.ValueKind == JsonValueKind.Object
+               && issue.TryGetProperty("fields", out var f)
+               && f.ValueKind == JsonValueKind.Object
+            ? f
+            : issue;
+    }
+
+    public static string Summary(JsonElement issue, JsonElement fields) =>
+        FirstNonBlank(
+            Text(fields, "summary"),
+            Text(issue, "summary"),
+            Text(fields, "title"),
+            Text(issue, "title")) ?? "";
+
+    public static string Description(JsonElement issue, JsonElement fields) =>
+        FirstNonBlank(
+            Text(fields, "description"),
+            Text(issue, "description")) ?? "";
+
+    public static string? Text(JsonElement obj, string property)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(property, out var value))
+        {
+            return null;
+        }
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            return value.GetString();
+        }
+
+        if (value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+        {
+            var text = AcceptanceCriteriaParser.TextOf(value);
+            return text.Length > 0 ? text : null;
+        }
+
+        return null;
+    }
 
     public static string? String(JsonElement obj, string property) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString()
             : null;
 
-    private static JsonElement? FindArray(JsonElement root, params string[] names)
+    private static JsonElement UnwrapContainer(JsonElement root)
+    {
+        var current = TryParseJsonObjectString(root);
+        for (var depth = 0; depth < 3 && current.ValueKind == JsonValueKind.Object; depth++)
+        {
+            if (HasAnyProperty(current, "issues", "results", "values", "items", "nextPageToken", "isLast"))
+            {
+                return current;
+            }
+
+            if (TryGetWrappedObject(current, "data", out var data))
+            {
+                current = data;
+                continue;
+            }
+
+            if (TryGetWrappedObject(current, "result", out var result))
+            {
+                current = result;
+                continue;
+            }
+
+            break;
+        }
+
+        return current;
+    }
+
+    private static bool HasIssueShape(JsonElement obj) =>
+        obj.ValueKind == JsonValueKind.Object
+        && ((obj.TryGetProperty("fields", out var f) && f.ValueKind == JsonValueKind.Object)
+            || obj.TryGetProperty("summary", out _)
+            || obj.TryGetProperty("title", out _)
+            || obj.TryGetProperty("description", out _));
+
+    private static bool HasAnyProperty(JsonElement obj, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (obj.TryGetProperty(name, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryGetWrappedObject(JsonElement obj, string property, out JsonElement nested)
+    {
+        if (obj.TryGetProperty(property, out var candidate))
+        {
+            var resolved = TryParseJsonObjectString(candidate);
+            if (resolved.ValueKind == JsonValueKind.Object)
+            {
+                nested = resolved;
+                return true;
+            }
+        }
+
+        nested = default;
+        return false;
+    }
+
+    private static JsonElement TryParseJsonObjectString(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            return value;
+        }
+
+        var text = value.GetString()?.Trim();
+        if (string.IsNullOrEmpty(text) || text[0] != '{')
+        {
+            return value;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind == JsonValueKind.Object ? doc.RootElement.Clone() : value;
+        }
+        catch (JsonException)
+        {
+            return value;
+        }
+    }
+
+    private static string? FirstNonBlank(params string?[] values)
+    {
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    private static JsonElement? FindArray(JsonElement root, params string[] names) =>
+        FindArray(root, names, depth: 0);
+
+    private static JsonElement? FindArray(JsonElement root, string[] names, int depth)
     {
         if (root.ValueKind == JsonValueKind.Array)
         {
             return root;
         }
 
-        if (root.ValueKind != JsonValueKind.Object)
+        if (root.ValueKind != JsonValueKind.Object || depth > 2)
         {
             return null;
         }
@@ -235,15 +434,9 @@ internal static class JiraJson
 
         foreach (var p in root.EnumerateObject())
         {
-            if (p.Value.ValueKind == JsonValueKind.Object)
+            if (p.Value.ValueKind == JsonValueKind.Object && FindArray(p.Value, names, depth + 1) is { } nested)
             {
-                foreach (var name in names)
-                {
-                    if (p.Value.TryGetProperty(name, out var nested) && nested.ValueKind == JsonValueKind.Array)
-                    {
-                        return nested;
-                    }
-                }
+                return nested;
             }
         }
 

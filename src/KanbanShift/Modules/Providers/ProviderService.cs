@@ -43,6 +43,7 @@ internal sealed partial class ProviderService(
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _probeSync = new();
     private readonly Dictionary<ProviderKind, InFlightProbe> _inFlight = [];
+    private readonly HashSet<Task> _loginWatchers = [];
 
     private sealed class InFlightProbe(CancellationToken shutdownToken)
     {
@@ -159,7 +160,7 @@ internal sealed partial class ProviderService(
         Task[] activeTasks;
         lock (_probeSync)
         {
-            activeTasks = [.. _inFlight.Values.Select(p => p.Task)];
+            activeTasks = [.. _inFlight.Values.Select(p => p.Task), .. _loginWatchers];
         }
 
         try
@@ -646,13 +647,88 @@ internal sealed partial class ProviderService(
             throw new ProviderException("not_installed", $"{status.DisplayName} is not installed. {status.InstallHint}");
         }
 
+        Task exitTask;
         if (kind == ProviderKind.ClaudeCode)
         {
-            terminal.Open("Claude Code login", status.ExecutablePath, ["auth", "login"]);
+            exitTask = terminal.Open("Claude Code login", status.ExecutablePath, ["auth", "login"], ct: _shutdown.Token);
         }
         else
         {
-            terminal.Open("Codex login (KanbanShift)", status.ExecutablePath, ["login"], new Dictionary<string, string> { ["CODEX_HOME"] = EnsureCodexHome() });
+            exitTask = terminal.Open(
+                "Codex login (KanbanShift)",
+                status.ExecutablePath,
+                ["login"],
+                new Dictionary<string, string>
+                {
+                    ["CODEX_HOME"] = EnsureCodexHome(),
+                },
+                _shutdown.Token);
+        }
+
+        TrackLoginWatcher(kind, exitTask);
+    }
+
+    private void TrackLoginWatcher(ProviderKind kind, Task exitTask)
+    {
+        var watcher = Task.Run(() => RefreshAfterLoginExitAsync(kind, exitTask), CancellationToken.None);
+        lock (_probeSync)
+        {
+            _loginWatchers.Add(watcher);
+        }
+
+        _ = watcher.ContinueWith(t =>
+        {
+            lock (_probeSync)
+            {
+                _loginWatchers.Remove(t);
+            }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task RefreshAfterLoginExitAsync(ProviderKind kind, Task exitTask)
+    {
+        try
+        {
+            await exitTask.ConfigureAwait(false);
+            if (_shutdown.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // Wait for any probe already running before login exited so the follow-up probe sees the new auth state.
+            Task? staleProbe = null;
+            lock (_probeSync)
+            {
+                if (_inFlight.TryGetValue(kind, out var existing) && existing.ProbingStarted && !existing.Task.IsCompleted)
+                {
+                    staleProbe = existing.Task;
+                }
+            }
+
+            if (staleProbe is not null)
+            {
+                try
+                {
+                    await staleProbe.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                }
+            }
+
+            await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, _shutdown.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            // Expected during host shutdown while a login console is still open.
+        }
+        catch (ObjectDisposedException) when (_shutdown.IsCancellationRequested)
+        {
+            // Expected during rapid test host teardown.
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning("Provider refresh after login exit did not complete for {Kind}: {Type}", ProviderCatalog.Db(kind), ex.GetType().Name);
         }
     }
 
