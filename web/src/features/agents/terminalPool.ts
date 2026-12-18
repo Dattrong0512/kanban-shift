@@ -4,6 +4,7 @@ import {
   type TerminalSessionOptions,
   type TerminalSessionState,
 } from './terminalSession'
+import { registerTerminalPoolDisposer } from './terminalPoolRegistry'
 
 export const MAX_LIVE_TERMINALS = 3
 
@@ -191,3 +192,7 @@ export class TerminalPool {
 }
 
 export const defaultTerminalPool = new TerminalPool(MAX_LIVE_TERMINALS)
+
+registerTerminalPoolDisposer((terminalId) => {
+  defaultTerminalPool.dispose(terminalId)
+})

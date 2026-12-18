@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../lib/api'
 import type { TerminalDescriptor } from '../../lib/terminals'
 import type { ActivityEntry } from './activityFeed'
@@ -62,6 +62,10 @@ const sampleActivities: ActivityEntry[] = [
 ]
 
 describe('AgentDock', () => {
+  beforeAll(async () => {
+    await import('../tickets/TicketLogs')
+  }, 15000)
+
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
