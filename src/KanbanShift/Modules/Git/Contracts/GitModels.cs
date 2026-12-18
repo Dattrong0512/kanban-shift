@@ -43,7 +43,11 @@ public sealed record BranchInfo(
 
 public sealed record RemoteBranchInfo(string Name, string Remote, string ShortName, bool HasLocal);
 
-public sealed record BranchList(string? Current, IReadOnlyList<BranchInfo> Local, IReadOnlyList<RemoteBranchInfo> Remote);
+public sealed record BranchList(
+    string? Current,
+    IReadOnlyList<BranchInfo> Local,
+    IReadOnlyList<RemoteBranchInfo> Remote,
+    string? DefaultBase = null);
 
 public sealed record PublishPreview(
     string Branch,
@@ -102,8 +106,14 @@ public enum WorkspaceMode
     LocalBranch,
 }
 
-public sealed record WorkspaceRequest(string IssueKey, string? Title, WorkspaceMode Mode, string? BaseBranch, bool ReuseExisting,
-    string? BranchName = null);
+public sealed record WorkspaceRequest(
+    string IssueKey,
+    string? Title,
+    WorkspaceMode Mode,
+    string? BaseBranch,
+    bool ReuseExisting,
+    string? BranchName = null,
+    string? DefaultBaseBranch = null);
 
 public sealed record WorkspacePreview(
     string Branch,
@@ -116,6 +126,13 @@ public sealed record WorkspacePreview(
     bool CanReuse,
     bool MainTreeDirty,
     IReadOnlyList<string> Commands,
-    IReadOnlyList<string> Problems);
+    IReadOnlyList<string> Problems,
+    string? BaseSha = null);
 
-public sealed record WorkspaceResult(string Branch, string Path, WorkspaceMode Mode, bool Reused);
+public sealed record WorkspaceResult(
+    string Branch,
+    string Path,
+    WorkspaceMode Mode,
+    bool Reused,
+    string? BaseBranch = null,
+    string? BaseSha = null);

@@ -22,6 +22,12 @@ public interface IWorkspaces
     /// <summary>Local and remote branches of a repository checkout.</summary>
     Task<BranchList> BranchesAsync(string workspacePath, CancellationToken ct = default);
 
+    /// <summary>Local and remote branches of a repository checkout, honoring an optional preferred default base branch.</summary>
+    Task<BranchList> BranchesAsync(string workspacePath, string? preferredBase, CancellationToken ct = default);
+
+    /// <summary>Resolves the recommended base branch (preferred base, then origin/HEAD, then main, then master).</summary>
+    Task<string> DetectDefaultBaseAsync(string workspacePath, string? preferredBase = null, CancellationToken ct = default);
+
     /// <summary>Stages explicit relative file or folder paths (<c>git add --</c>).</summary>
     Task<WorkingTreeStatus> StageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default);
 

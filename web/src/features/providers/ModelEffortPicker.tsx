@@ -1,4 +1,5 @@
-import type { ProviderModel } from '../../lib/providers'
+import { Loader2, RefreshCw } from 'lucide-react'
+import type { ProviderKind, ProviderModel } from '../../lib/providers'
 
 /** '' means "the CLI's default" for both fields. */
 export interface ModelChoice {
@@ -15,6 +16,8 @@ const EFFORT_LABEL: Record<string, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max',
+  ultra: 'Ultra',
+  persistent: 'Persistent',
 }
 
 export const effortLabel = (effort: string) => EFFORT_LABEL[effort] ?? effort
@@ -74,9 +77,13 @@ export function effectiveModel(models: readonly ProviderModel[], choice: ModelCh
   return pool.find((m) => m.id === choice.model) ?? pool.find((m) => m.isDefault) ?? pool[0]
 }
 
+const GEMINI_THINKING_TOOLTIP =
+  'Thinking for Gemini CLI is configured in Gemini CLI settings via modelConfigs.customOverrides (thinkingBudget for 2.5, thinkingLevel for 3.x).'
+
 /**
- * Model and reasoning-effort pickers filled from what the CLI itself reports (Settings → Providers → Refresh reloads it).
- * Renders nothing when the CLI reported no models.
+ * Model and reasoning-effort pickers filled from what the CLI itself reports.
+ * Never vanishes silently: shows "Models unavailable" with an inline Refresh action when empty,
+ * and a disabled reasoning control when a model has no adjustable effort levels.
  */
 export function ModelEffortPicker({
   models,
@@ -84,17 +91,44 @@ export function ModelEffortPicker({
   onChange,
   disabled = false,
   idPrefix,
+  providerKind,
+  unavailableReason,
+  refreshing = false,
+  onRefresh,
 }: {
   models: readonly ProviderModel[]
   value: ModelChoice
   onChange: (next: ModelChoice) => void
   disabled?: boolean
   idPrefix: string
+  providerKind?: ProviderKind | ''
+  unavailableReason?: string | null
+  refreshing?: boolean
+  onRefresh?: () => void
 }) {
   const visible = filterVisibleModels(models)
+  const modelSelectClass = 'h-8 max-w-[260px] rounded-pill border border-input bg-surface px-2.5 text-[12px] text-foreground disabled:opacity-50'
+  const effortSelectClass = 'h-8 max-w-[210px] rounded-pill border border-input bg-surface px-2.5 text-[12px] text-foreground disabled:opacity-60'
 
   if (visible.length === 0) {
-    return null
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground" title={unavailableReason ?? undefined}>
+        <span>Models unavailable</span>
+        <button
+          type="button"
+          disabled={disabled || refreshing || !onRefresh}
+          onClick={() => onRefresh?.()}
+          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-pill border border-border bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {refreshing ? (
+            <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <RefreshCw aria-hidden="true" className="size-3" />
+          )}
+          <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+        </button>
+      </div>
+    )
   }
 
   const current = effectiveModel(visible, value)
@@ -102,9 +136,12 @@ export function ModelEffortPicker({
   const defaultModel = visible.find((m) => m.isDefault) ?? visible[0]
   const defaultLabel = formatDefaultModelOption(defaultModel)
   const selectedModel = visible.find((m) => m.id === value.model)
-  const selectedModelTitle = selectedModel ? formatModelOptionLabel(selectedModel) : defaultLabel
-  const modelSelectClass = 'h-8 max-w-[260px] rounded-pill border border-input bg-surface px-2.5 text-[12px] text-foreground disabled:opacity-50'
-  const effortSelectClass = 'h-8 max-w-[180px] rounded-pill border border-input bg-surface px-2.5 text-[12px] text-foreground disabled:opacity-50'
+  const selectedLabel = selectedModel ? formatModelOptionLabel(selectedModel) : defaultLabel
+  const activeDescription = (selectedModel ?? current)?.description?.trim()
+  const selectedModelTitle = activeDescription ? `${selectedLabel} — ${activeDescription}` : selectedLabel
+  const isGemini = providerKind === 'geminiCli'
+  const disabledEffortText = isGemini ? 'Set by Gemini CLI' : 'Not adjustable for this model'
+  const disabledEffortTitle = isGemini ? GEMINI_THINKING_TOOLTIP : 'This model does not accept a reasoning effort override.'
 
   return (
     <>
@@ -122,17 +159,19 @@ export function ModelEffortPicker({
           }}
           className={modelSelectClass}
         >
-          <option value="">{defaultLabel}</option>
+          <option value="" title={defaultModel?.description ?? undefined}>
+            {defaultLabel}
+          </option>
           {visible.map((m) => (
-            <option key={m.id} value={m.id}>
+            <option key={m.id} value={m.id} title={m.description ?? undefined}>
               {formatModelOptionLabel(m)}
             </option>
           ))}
         </select>
       </label>
-      {efforts.length > 0 && (
-        <label htmlFor={`${idPrefix}-effort`} className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-          <span>Reasoning</span>
+      <label htmlFor={`${idPrefix}-effort`} className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <span>Reasoning</span>
+        {efforts.length > 0 ? (
           <select
             id={`${idPrefix}-effort`}
             value={value.effort}
@@ -147,8 +186,19 @@ export function ModelEffortPicker({
               </option>
             ))}
           </select>
-        </label>
-      )}
+        ) : (
+          <select
+            id={`${idPrefix}-effort`}
+            value=""
+            disabled
+            title={disabledEffortTitle}
+            aria-label="Reasoning"
+            className={effortSelectClass}
+          >
+            <option value="">{disabledEffortText}</option>
+          </select>
+        )}
+      </label>
     </>
   )
 }

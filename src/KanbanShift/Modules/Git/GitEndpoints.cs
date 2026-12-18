@@ -32,7 +32,7 @@ internal static class GitEndpoints
             WithProjectAsync(projectId, projects, async p => Results.Ok(await git.GetStatusAsync(p.RepoPath, ct).ConfigureAwait(false)), ct));
 
         g.MapGet("/branches", (string projectId, IProjectsFacade projects, GitService git, CancellationToken ct) =>
-            WithProjectAsync(projectId, projects, async p => Results.Ok(await git.GetBranchesAsync(p.RepoPath, ct).ConfigureAwait(false)), ct));
+            WithProjectAsync(projectId, projects, async p => Results.Ok(await git.GetBranchesAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false)), ct));
 
         g.MapPost("/fetch", (string projectId, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
@@ -82,12 +82,24 @@ internal static class GitEndpoints
 
         g.MapGet("/diff", (string projectId, string? mode, string? @base, IProjectsFacade projects, GitDiffService diff, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await diff.GetSummaryAsync(p.RepoPath, ParseMode(mode), @base, ct).ConfigureAwait(false)), ct));
+            {
+                var diffMode = ParseMode(mode);
+                var resolvedBase = string.IsNullOrWhiteSpace(@base) && diffMode == DiffMode.Base && !string.IsNullOrWhiteSpace(p.DefaultBaseBranch)
+                    ? await GitDiffService.DetectDefaultBaseAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false)
+                    : @base;
+                return Results.Ok(await diff.GetSummaryAsync(p.RepoPath, diffMode, resolvedBase, ct).ConfigureAwait(false));
+            }, ct));
 
         g.MapGet("/diff/file", (string projectId, string? mode, string? @base, string? path, IProjectsFacade projects, GitDiffService diff,
             CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await diff.GetFileDiffAsync(p.RepoPath, ParseMode(mode), @base, path ?? "", ct).ConfigureAwait(false)), ct));
+            {
+                var diffMode = ParseMode(mode);
+                var resolvedBase = string.IsNullOrWhiteSpace(@base) && diffMode == DiffMode.Base && !string.IsNullOrWhiteSpace(p.DefaultBaseBranch)
+                    ? await GitDiffService.DetectDefaultBaseAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false)
+                    : @base;
+                return Results.Ok(await diff.GetFileDiffAsync(p.RepoPath, diffMode, resolvedBase, path ?? "", ct).ConfigureAwait(false));
+            }, ct));
 
         g.MapGet("/fingerprint", (string projectId, IProjectsFacade projects, FingerprintService fingerprints, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p => Results.Ok(await fingerprints.ComputeAsync(p.RepoPath, ct).ConfigureAwait(false)), ct));
@@ -98,12 +110,18 @@ internal static class GitEndpoints
         g.MapPost("/worktrees/preview", (string projectId, WorkspaceRequest body, IProjectsFacade projects, WorktreeService worktrees, AppPaths paths,
             CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await worktrees.PreviewAsync(p.RepoPath, paths.Worktrees, ShortId(p.Id), body, ct).ConfigureAwait(false)), ct));
+            {
+                var effective = string.IsNullOrWhiteSpace(body.DefaultBaseBranch) ? body with { DefaultBaseBranch = p.DefaultBaseBranch } : body;
+                return Results.Ok(await worktrees.PreviewAsync(p.RepoPath, paths.Worktrees, ShortId(p.Id), effective, ct).ConfigureAwait(false));
+            }, ct));
 
         g.MapPost("/worktrees", (string projectId, WorkspaceRequest body, IProjectsFacade projects, WorktreeService worktrees, AppPaths paths,
             CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await worktrees.CreateAsync(p.RepoPath, paths.Worktrees, ShortId(p.Id), body, ct).ConfigureAwait(false)), ct));
+            {
+                var effective = string.IsNullOrWhiteSpace(body.DefaultBaseBranch) ? body with { DefaultBaseBranch = p.DefaultBaseBranch } : body;
+                return Results.Ok(await worktrees.CreateAsync(p.RepoPath, paths.Worktrees, ShortId(p.Id), effective, ct).ConfigureAwait(false));
+            }, ct));
 
         g.MapPost("/worktrees/remove", (string projectId, RemoveWorktreeRequest body, IProjectsFacade projects, WorktreeService worktrees,
             CancellationToken ct) =>

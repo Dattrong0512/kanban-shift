@@ -104,9 +104,28 @@ internal sealed class GitDiffService
         return new FileDiff(relative, oldPath, binary, false, false, binary ? "" : patch, lines, kind);
     }
 
-    /// <summary>Default base branch: the remote's HEAD (e.g. origin/main), else main, else master.</summary>
-    public static async Task<string> DetectDefaultBaseAsync(string repo, CancellationToken ct)
+    /// <summary>Default base branch: optional project override, else remote HEAD (e.g. origin/main), else main, else master.</summary>
+    public static Task<string> DetectDefaultBaseAsync(string repo, CancellationToken ct) =>
+        DetectDefaultBaseAsync(repo, null, ct);
+
+    /// <summary>Default base branch: <paramref name="preferredBase"/> if set and valid in Git, else origin/HEAD, else main, else master.</summary>
+    public static async Task<string> DetectDefaultBaseAsync(string repo, string? preferredBase, CancellationToken ct)
     {
+        if (!string.IsNullOrWhiteSpace(preferredBase))
+        {
+            var candidate = preferredBase.Trim();
+            if (!candidate.StartsWith('-') && candidate.Length <= 250)
+            {
+                var exists = await GitRunner
+                    .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", candidate + "^{commit}"], readOnly: true, ct: ct)
+                    .ConfigureAwait(false);
+                if (exists.Ok)
+                {
+                    return candidate;
+                }
+            }
+        }
+
         var originHead = await GitRunner
             .RunAsync(repo, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], readOnly: true, ct: ct)
             .ConfigureAwait(false);

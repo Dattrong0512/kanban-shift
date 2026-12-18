@@ -622,6 +622,20 @@ function AdditionalCliCard({
       {entry.installed && (
         <p className="text-[12px] text-muted-foreground">
           JSON events {entry.jsonEvents ? 'detected' : 'unknown'} · Read-only flag {entry.planMode ? 'detected' : 'unknown'}
+          {Array.isArray(entry.models) && entry.models.length > 0
+            ? ` · ${entry.models.length} model${entry.models.length === 1 ? '' : 's'} discovered`
+            : entry.modelsUnavailableReason
+              ? ` · ${entry.modelsUnavailableReason}`
+              : ''}
+        </p>
+      )}
+
+      {entry.installed && (
+        <p className="text-[12px] text-muted-foreground">
+          Thinking budget/level is managed in Gemini CLI settings via{' '}
+          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">modelConfigs.customOverrides</code> (
+          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">thinkingBudget</code> for 2.5,{' '}
+          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">thinkingLevel</code> for 3.x).
         </p>
       )}
 

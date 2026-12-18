@@ -1,6 +1,7 @@
 import { api } from './api'
 import type { FileDiff } from './git'
 import type { ProviderKind } from './providers'
+import type { TerminalPermissionMode } from './terminals'
 
 export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'
@@ -191,6 +192,13 @@ export interface Workflow {
   /** D17: why the running step has not started yet; null while it runs. */
   waiting?: WorkflowWaiting | null
   waitingDetail?: string | null
+  /** Persisted base branch and commit SHA resolved when the ticket started. */
+  baseBranch?: string | null
+  baseSha?: string | null
+  codeModel?: string | null
+  codeEffort?: string | null
+  reviewModel?: string | null
+  reviewEffort?: string | null
 }
 
 type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
@@ -210,6 +218,7 @@ export interface StartTicketBody {
   reviewModel?: string
   reviewEffort?: string
   openTerminal?: boolean
+  permissionMode?: TerminalPermissionMode
   targetColumn?: Column
 }
 
@@ -219,6 +228,7 @@ export interface StartPreview {
   path: string
   mode: WorkspaceMode
   baseBranch: string
+  baseSha?: string | null
   branchExists: boolean
   pathExists: boolean
   branchCheckedOutAt: string | null
