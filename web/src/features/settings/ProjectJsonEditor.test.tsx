@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../lib/types'
 import { ProjectJsonEditor } from './ProjectJsonEditor'
@@ -402,12 +402,9 @@ describe('Project settings JSON editor integrations', () => {
     expect(calls.some((c) => (c.body as { action?: string })?.action === 'trust')).toBe(false)
   })
 
-  it('applies Memory JSON edits (add, edit, verify, archive) and reloads the UI', async () => {
-    let entries = [
-      { id: 'm1', kind: 'manual', state: 'candidate', revision: 1, body: 'Initial note', sources: '[]' },
-      { id: 'm2', kind: 'manual', state: 'verified', revision: 2, body: 'Old convention', sources: '[]' },
-    ]
-    const actions: { action: string; id?: string; revision?: number; body?: string }[] = []
+  it('keeps Settings -> AI agent -> Memory focused on configuration without duplicating the memory list', async () => {
+    let indexing = { enabled: true, conversationCount: 2, turnCount: 14 }
+    const calls: { method: string; url: string; body?: unknown }[] = []
 
     vi.stubGlobal(
       'fetch',
@@ -415,70 +412,45 @@ describe('Project settings JSON editor integrations', () => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const method = (init?.method ?? 'GET').toUpperCase()
         const body = init?.body ? JSON.parse(String(init.body)) : undefined
+        calls.push({ method, url, body })
 
         if (url.includes('/embeddings')) {
           return Promise.resolve(Response.json({ provider: 'none', endpoint: '', model: '' }))
         }
 
-        if (method === 'GET' && url.includes('/api/projects/p1/memory')) {
-          return Promise.resolve(Response.json(entries))
+        if (method === 'GET' && url.includes('/memory/conversation-indexing')) {
+          return Promise.resolve(Response.json(indexing))
         }
 
-        if (method === 'POST' && url.endsWith('/api/projects/p1/memory')) {
-          actions.push(body)
+        if (method === 'PUT' && url.includes('/memory/conversation-indexing')) {
+          indexing = { ...indexing, enabled: Boolean(body?.enabled) }
+          return Promise.resolve(Response.json(indexing))
+        }
 
-          if (body.action === 'add') {
-            entries = [...entries, { id: 'm3', kind: 'manual', state: 'candidate', revision: 1, body: body.body, sources: '[]' }]
-          } else if (body.action === 'edit') {
-            entries = entries.map((e) => (e.id === body.id ? { ...e, body: body.body, state: 'candidate', revision: e.revision + 1 } : e))
-          } else if (body.action === 'verify') {
-            entries = entries.map((e) => (e.id === body.id ? { ...e, state: 'verified', revision: e.revision + 1 } : e))
-          } else if (body.action === 'archive') {
-            entries = entries.map((e) => (e.id === body.id ? { ...e, state: 'archived', revision: e.revision + 1 } : e))
-          }
-
+        if (method === 'DELETE' && url.endsWith('/api/projects/p1/conversations')) {
+          indexing = { ...indexing, conversationCount: 0, turnCount: 0 }
           return Promise.resolve(new Response(null, { status: 204 }))
         }
 
-        return Promise.resolve(Response.json([]))
+        return Promise.resolve(Response.json({}))
       }),
     )
 
     render(<ProjectSettings project={sampleProject} section="memory" />)
 
     const memoryCard = screen.getByRole('region', { name: 'Memory' })
-    expect(await within(memoryCard).findByText('Initial note', { selector: 'p' })).toBeInTheDocument()
+    expect(within(memoryCard).queryByRole('textbox', { name: 'Memory JSON' })).not.toBeInTheDocument()
+    expect(await within(memoryCard).findByText(/2 conversations · 14 turns indexed/)).toBeInTheDocument()
 
-    const editor = screen.getByRole('textbox', { name: 'Memory JSON' })
-    fireEvent.change(editor, {
-      target: {
-        value: JSON.stringify(
-          {
-            entries: [
-              { id: 'm1', body: 'Updated note', state: 'verified' },
-              { id: 'm2', body: 'Old convention', state: 'archived' },
-              { body: 'New verified rule', state: 'verified' },
-            ],
-          },
-          null,
-          2,
-        ),
-      },
-    })
+    const toggle = within(memoryCard).getByRole('switch', { name: 'Index agent conversations' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-    })
-
-    expect(await within(memoryCard).findByText('Updated note', { selector: 'p' })).toBeInTheDocument()
-    expect(await within(memoryCard).findByText('New verified rule', { selector: 'p' })).toBeInTheDocument()
-    expect(actions).toEqual([
-      { action: 'edit', id: 'm1', revision: 1, body: 'Updated note' },
-      { action: 'verify', id: 'm1', revision: 2 },
-      { action: 'archive', id: 'm2', revision: 2 },
-      { action: 'add', revision: 0, body: 'New verified rule' },
-      { action: 'verify', id: 'm3', revision: 1 },
-    ])
+    fireEvent.click(within(memoryCard).getByRole('button', { name: 'Clear conversation index' }))
+    fireEvent.click(within(memoryCard).getByRole('button', { name: 'Confirm clear' }))
+    expect(await within(memoryCard).findByText(/0 conversations · 0 turns indexed/)).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/api/projects/p1/conversations'))).toBe(true)
   })
 
   it('applies Skills JSON edits while preserving hooks, MCP tools, and existing trust state', async () => {

@@ -71,6 +71,20 @@ public sealed record SessionResumeInfo(
 
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
 
+/// <summary>Lightweight persisted session header exposed via <see cref="ISessions"/> for conversation indexing (D21).</summary>
+public sealed record SessionConversationRecord(
+    string SessionId,
+    string ProjectId,
+    string? TicketId,
+    ProviderKind Provider,
+    string? CliSessionId,
+    string? WorkflowStep,
+    string WorkspacePath,
+    SessionStatus Status,
+    long CreatedAt,
+    long? StartedAt,
+    long? EndedAt);
+
 /// <summary>One numbered session event. Types: userMessage, delta, message, started, toolStarted, toolCompleted,
 /// approvalRequested, approvalResolved, policyDenied, turnCompleted, usage, status, error.</summary>
 public sealed record SessionEventDto(long Seq, string Type, long At, JsonElement Data);
@@ -171,4 +185,7 @@ public interface ISessions
 
     Task<SessionResumeInfo?> GetResumeInfoAsync(string sessionId, CancellationToken ct = default) =>
         Task.FromResult<SessionResumeInfo?>(null);
+
+    Task<IReadOnlyList<SessionConversationRecord>> ListRecentConversationsAsync(int limit = 100, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<SessionConversationRecord>>([]);
 }
