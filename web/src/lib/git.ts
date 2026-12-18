@@ -108,7 +108,8 @@ export interface MergeResult {
 const ticketWorkflow = (id: string) => `/api/tickets/${encodeURIComponent(id)}/workflow`
 const base = (projectId: string, ticketId?: string) => (ticketId ? `${ticketWorkflow(ticketId)}/git` : `/api/projects/${encodeURIComponent(projectId)}/git`)
 
-export const gitStatus = (projectId: string, ticketId?: string) => api<WorkingTreeStatus>(`${base(projectId, ticketId)}/status`)
+export const gitStatus = (projectId: string, ticketId?: string, signal?: AbortSignal) =>
+  api<WorkingTreeStatus>(`${base(projectId, ticketId)}/status`, { signal })
 
 export const gitBranches = (projectId: string, ticketId?: string) => api<BranchList>(`${base(projectId, ticketId)}/branches`)
 
@@ -160,24 +161,37 @@ export const gitMerge = (projectId: string, sourceBranch: string, ticketId?: str
     body: ticketId ? {} : { sourceBranch },
   })
 
-export const gitDiff = (projectId: string, mode: DiffMode, baseRef?: string, ticketId?: string) => {
+export const gitDiff = (projectId: string, mode: DiffMode, baseRef?: string, ticketId?: string, signal?: AbortSignal) => {
   const q = new URLSearchParams({ mode })
 
   if (baseRef) {
     q.set('base', baseRef)
   }
 
-  return api<DiffSummary>(`${base(projectId, ticketId)}/diff?${q.toString()}`)
+  return api<DiffSummary>(`${base(projectId, ticketId)}/diff?${q.toString()}`, { signal })
 }
 
-export const gitFileDiff = (projectId: string, mode: DiffMode, path: string, baseRef?: string, ticketId?: string) => {
+export const gitFileDiff = (
+  projectId: string,
+  mode: DiffMode,
+  path: string,
+  baseRef?: string,
+  ticketId?: string,
+  options?: { force?: boolean; signal?: AbortSignal },
+) => {
   const q = new URLSearchParams({ mode, path })
 
   if (baseRef) {
     q.set('base', baseRef)
   }
 
-  return api<FileDiff>(`${ticketId ? ticketWorkflow(ticketId) + '/diff' : base(projectId) + '/diff/file'}?${q.toString()}`)
+  if (options?.force) {
+    q.set('force', 'true')
+  }
+
+  return api<FileDiff>(`${ticketId ? ticketWorkflow(ticketId) + '/diff' : base(projectId) + '/diff/file'}?${q.toString()}`, {
+    signal: options?.signal,
+  })
 }
 
 /** Unique paths in a status, in display order: conflicted, staged, unstaged, untracked. */

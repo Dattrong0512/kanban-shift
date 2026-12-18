@@ -1,6 +1,12 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import type { TerminalOutputChunk } from './terminals'
+
+export const RealtimeContext = createContext<Realtime | null>(null)
+
+export function useRealtime(): Realtime | null {
+  return useContext(RealtimeContext)
+}
 
 /** Event envelope as serialized by the backend (camelCase, nulls omitted). */
 export interface EventEnvelope<T = unknown> {
@@ -346,16 +352,30 @@ export function useSystemStatus(rt: Realtime | null): SystemStatus | null {
   return status
 }
 
-/** Calls `onChange` (debounced by the server, 500 ms) whenever the project's working tree changes on disk. */
-export function useGitChanged(rt: Realtime | null, projectId: string | null, onChange: () => void) {
+/**
+ * Calls `onChange` (debounced/throttled by the server) whenever the matching project or ticket workspace changes on disk.
+ * Filters on `payload.workspaceId` when present (`workspaceId` defaults to `projectId` for the main repository checkout).
+ */
+export function useGitChanged(rt: Realtime | null, projectId: string | null, onChange: () => void, workspaceId?: string) {
   useEffect(() => {
     if (!rt || !projectId) {
       return undefined
     }
 
+    const expectedWorkspaceId = workspaceId ?? projectId
     const leave = rt.subscribeProject(projectId)
     const unsubscribe = rt.subscribe((batch) => {
-      if (batch.some((e) => e.type === 'GitChanged' && e.projectId === projectId)) {
+      const matched = batch.some((e) => {
+        if (e.type !== 'GitChanged' || e.projectId !== projectId) {
+          return false
+        }
+
+        const payload = e.payload as { workspaceId?: string } | null | undefined
+        const eventWorkspaceId = payload?.workspaceId
+        return !eventWorkspaceId || eventWorkspaceId === expectedWorkspaceId
+      })
+
+      if (matched) {
         onChange()
       }
     })
@@ -368,7 +388,7 @@ export function useGitChanged(rt: Realtime | null, projectId: string | null, onC
       offReconnected?.()
       leave()
     }
-  }, [rt, projectId, onChange])
+  }, [rt, projectId, workspaceId, onChange])
 }
 
 /**

@@ -51,13 +51,14 @@ internal sealed partial class WorkflowEngine
     public Task<DiffSummary> WorkspaceSummaryAsync(string ticketId, string? mode, string? baseRef, CancellationToken ct) =>
         ReadWorkspaceAsync(ticketId, path => workspaces.DiffSummaryAsync(path, DiffModeOf(mode), baseRef, ct), ct);
 
-    public Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, string? mode, string? baseRef, CancellationToken ct) =>
-        ReadWorkspaceAsync(ticketId, root => workspaces.FileDiffAsync(root, path, DiffModeOf(mode), baseRef, ct), ct);
+    public Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, string? mode, string? baseRef, bool force = false,
+        CancellationToken ct = default) =>
+        ReadWorkspaceAsync(ticketId, root => workspaces.FileDiffAsync(root, path, DiffModeOf(mode), baseRef, force, ct), ct);
 
     private async Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<string, Task<T>> action, CancellationToken ct)
     {
         var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
-        await TicketTreeAsync(row, path, ct).ConfigureAwait(false);
+        await EnsureTicketBranchAsync(row, path, ct).ConfigureAwait(false);
         return await DeliveryGitAsync(() => action(path)).ConfigureAwait(false);
     }
 

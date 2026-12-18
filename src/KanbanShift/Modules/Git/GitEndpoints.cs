@@ -84,10 +84,10 @@ internal static class GitEndpoints
             WithProjectAsync(projectId, projects, async p =>
                 Results.Ok(await diff.GetSummaryAsync(p.RepoPath, ParseMode(mode), @base, ct).ConfigureAwait(false)), ct));
 
-        g.MapGet("/diff/file", (string projectId, string? mode, string? @base, string? path, IProjectsFacade projects, GitDiffService diff,
+        g.MapGet("/diff/file", (string projectId, string? mode, string? @base, string? path, bool? force, IProjectsFacade projects, GitDiffService diff,
             CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
-                Results.Ok(await diff.GetFileDiffAsync(p.RepoPath, ParseMode(mode), @base, path ?? "", ct).ConfigureAwait(false)), ct));
+                Results.Ok(await diff.GetFileDiffAsync(p.RepoPath, ParseMode(mode), @base, path ?? "", force == true, ct).ConfigureAwait(false)), ct));
 
         g.MapGet("/fingerprint", (string projectId, IProjectsFacade projects, FingerprintService fingerprints, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p => Results.Ok(await fingerprints.ComputeAsync(p.RepoPath, ct).ConfigureAwait(false)), ct));

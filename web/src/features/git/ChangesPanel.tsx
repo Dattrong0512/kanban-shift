@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
@@ -36,6 +36,7 @@ import {
   type MergeResult,
   type PublishPreview,
 } from '../../lib/git'
+import { useRealtime, type Realtime } from '../../lib/realtime'
 import { commitDelivery, pushDelivery } from '../../lib/workflow'
 import { CalmError } from '../../components/CalmError'
 import { BranchMenu } from './BranchMenu'
@@ -86,9 +87,70 @@ function toFailure(e: unknown, fallback: string, retry?: () => void): Failure {
   return { message: fallback, retry }
 }
 
+export const BASE_REF_DEBOUNCE_MS = 400
+
+function flattenVisibleUntracked(nodes: readonly UntrackedTreeNode[], collapsedFolders: ReadonlySet<string>): string[] {
+  const out: string[] = []
+
+  for (const node of nodes) {
+    if (node.kind === 'folder') {
+      if (!collapsedFolders.has(node.path)) {
+        out.push(...flattenVisibleUntracked(node.children, collapsedFolders))
+      }
+
+      continue
+    }
+
+    out.push(node.path)
+  }
+
+  return out
+}
+
+function isInteractiveInputTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false
+  }
+
+  if (target.closest('[role="dialog"], [role="alertdialog"]')) {
+    return true
+  }
+
+  if (target.isContentEditable) {
+    return true
+  }
+
+  const tag = target.tagName
+
+  if (tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true
+  }
+
+  if (tag === 'INPUT') {
+    const type = (target as HTMLInputElement).type.toLowerCase()
+    return type !== 'checkbox' && type !== 'radio' && type !== 'button'
+  }
+
+  return false
+}
+
 /** Changes tab (D26) for a started ticket workspace. */
-export function TicketChanges({ projectId, ticketId, branch, running }: { projectId: string; ticketId: string; branch: string; running: boolean }) {
-  const git = useGitStatus(projectId, null, ticketId)
+export function TicketChanges({
+  projectId,
+  ticketId,
+  branch,
+  running,
+  realtime,
+}: {
+  projectId: string
+  ticketId: string
+  branch: string
+  running: boolean
+  realtime?: Realtime | null
+}) {
+  const contextRealtime = useRealtime()
+  const activeRealtime = realtime !== undefined ? realtime : contextRealtime
+  const git = useGitStatus(projectId, activeRealtime, ticketId)
   return <ChangesPanel projectId={projectId} ticketId={ticketId} branch={branch} git={git} running={running} />
 }
 
@@ -102,10 +164,13 @@ export function TicketChanges({ projectId, ticketId, branch, running }: { projec
 export function ChangesPanel({ projectId, git, ticketId, branch, running }: Props) {
   const { status, error: statusError, version, refresh, setStatus } = git
   const [mode, setMode] = useState<DiffMode>('current')
-  const [baseRef, setBaseRef] = useState('')
+  const [baseInput, setBaseInput] = useState('')
+  const [committedBaseRef, setCommittedBaseRef] = useState('')
   const [summary, setSummary] = useState<DiffSummary | null>(null)
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null)
+  const [forcedRequestKey, setForcedRequestKey] = useState<string | null>(null)
+  const [loadingAnyway, setLoadingAnyway] = useState(false)
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<'stage' | 'generate' | 'commit' | 'preview' | 'push' | null>(null)
@@ -115,6 +180,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
   const [secretsReviewed, setSecretsReviewed] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
   const [retryTick, setRetryTick] = useState(0)
+  const fileListRef = useRef<HTMLDivElement>(null)
 
   const paths = useMemo(() => (status ? changedPaths(status) : []), [status])
   const stagedFiles = useMemo(() => (status ? status.files.filter((f) => f.kind === 'staged') : []), [status])
@@ -124,8 +190,93 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
   const untrackedTree = useMemo(() => buildUntrackedTree(untrackedFiles), [untrackedFiles])
   const stagedCount = stagedFiles.length
 
-  // A file that was just committed (or reverted) leaves the working-tree list: stop showing its diff.
-  const openFile = mode === 'current' && selectedFile !== null && !paths.includes(selectedFile) ? null : selectedFile
+  const basePaths = useMemo(() => {
+    if (!summary) {
+      return []
+    }
+
+    const seen = new Set<string>()
+    const result: string[] = []
+
+    for (const f of summary.files) {
+      if (!seen.has(f.path)) {
+        seen.add(f.path)
+        result.push(f.path)
+      }
+    }
+
+    for (const p of summary.untracked) {
+      if (!seen.has(p)) {
+        seen.add(p)
+        result.push(p)
+      }
+    }
+
+    return result
+  }, [summary])
+
+  const visibleFiles = useMemo(() => {
+    if (mode === 'base') {
+      return basePaths
+    }
+
+    const seen = new Set<string>()
+    const result: string[] = []
+    const add = (p: string) => {
+      if (!seen.has(p)) {
+        seen.add(p)
+        result.push(p)
+      }
+    }
+
+    for (const f of conflictedFiles) {
+      add(f.path)
+    }
+
+    for (const f of stagedFiles) {
+      add(f.path)
+    }
+
+    for (const f of unstagedFiles) {
+      add(f.path)
+    }
+
+    for (const p of flattenVisibleUntracked(untrackedTree, collapsedFolders)) {
+      add(p)
+    }
+
+    return result
+  }, [mode, basePaths, conflictedFiles, stagedFiles, unstagedFiles, untrackedTree, collapsedFolders])
+
+  // Auto-select the first changed file when opening Changes or when the selected file disappears.
+  const allModePaths = mode === 'current' ? paths : basePaths
+  const openFile = selectedFile !== null && allModePaths.includes(selectedFile) ? selectedFile : (visibleFiles[0] ?? null)
+
+  // Debounce free-text edits to the Base branch input so typing does not spam diff requests.
+  useEffect(() => {
+    if (mode !== 'base') {
+      return undefined
+    }
+
+    const trimmed = baseInput.trim()
+
+    if (trimmed === committedBaseRef) {
+      return undefined
+    }
+
+    const timer = window.setTimeout(() => {
+      setCommittedBaseRef(trimmed)
+    }, BASE_REF_DEBOUNCE_MS)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [mode, baseInput, committedBaseRef])
+
+  const commitBaseRef = useCallback((value: string) => {
+    setBaseInput(value)
+    setCommittedBaseRef(value.trim())
+  }, [])
 
   // Base mode: list of everything the branch changes vs. the merge base.
   useEffect(() => {
@@ -133,52 +284,113 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
       return undefined
     }
 
-    let cancelled = false
+    const controller = new AbortController()
 
-    gitDiff(projectId, 'base', baseRef.trim() || undefined, ticketId)
+    gitDiff(projectId, 'base', committedBaseRef || undefined, ticketId, controller.signal)
       .then((s) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setSummary(s)
           setFailure(null)
         }
       })
       .catch((e: unknown) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setSummary(null)
           setFailure(toFailure(e, 'Could not compute the diff.', () => setRetryTick((t) => t + 1)))
         }
       })
 
     return () => {
-      cancelled = true
+      controller.abort()
     }
-  }, [projectId, ticketId, mode, baseRef, version, retryTick])
+  }, [projectId, ticketId, mode, committedBaseRef, version, retryTick])
 
-  // Diff of the selected file; reloads when the working tree changes.
+  const fileRequestKey = `${projectId}|${ticketId ?? ''}|${mode}|${committedBaseRef}|${openFile ?? ''}|${version}|${retryTick}`
+  const forceLoad = forcedRequestKey === fileRequestKey
+
+  // Diff of the open file; aborts immediately on rapid file switches and reloads when version bumps.
   useEffect(() => {
-    if (!selectedFile) {
+    if (!openFile) {
       return undefined
     }
 
-    let cancelled = false
+    const controller = new AbortController()
 
-    gitFileDiff(projectId, mode, selectedFile, baseRef.trim() || undefined, ticketId)
+    gitFileDiff(projectId, mode, openFile, committedBaseRef || undefined, ticketId, {
+      force: forceLoad,
+      signal: controller.signal,
+    })
       .then((d) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setFileDiff(d)
+          setLoadingAnyway(false)
         }
       })
       .catch((e: unknown) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setFailure(toFailure(e, 'Could not read the file diff.', () => setRetryTick((t) => t + 1)))
           setFileDiff(null)
+          setLoadingAnyway(false)
         }
       })
 
     return () => {
-      cancelled = true
+      controller.abort()
     }
-  }, [projectId, ticketId, mode, baseRef, selectedFile, version, retryTick])
+  }, [projectId, ticketId, mode, committedBaseRef, openFile, version, retryTick, forceLoad])
+
+  const handleLoadAnyway = useCallback(() => {
+    if (!openFile) {
+      return
+    }
+
+    setLoadingAnyway(true)
+    setForcedRequestKey(fileRequestKey)
+  }, [openFile, fileRequestKey])
+
+  const handlePanelKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') {
+        return
+      }
+
+      if (e.altKey || e.ctrlKey || e.metaKey || isInteractiveInputTarget(e.target)) {
+        return
+      }
+
+      if (visibleFiles.length === 0) {
+        return
+      }
+
+      e.preventDefault()
+      const currentIndex = openFile !== null ? visibleFiles.indexOf(openFile) : -1
+      const delta = e.key === 'ArrowDown' ? 1 : -1
+      const nextIndex =
+        currentIndex < 0
+          ? 0
+          : Math.max(0, Math.min(visibleFiles.length - 1, currentIndex + delta))
+      const nextPath = visibleFiles[nextIndex]!
+      setSelectedFile(nextPath)
+
+      const listEl = fileListRef.current
+
+      if (listEl) {
+        const buttons = listEl.querySelectorAll<HTMLButtonElement>('button[data-file-path]')
+
+        for (const button of buttons) {
+          if (button.dataset.filePath === nextPath) {
+            if (listEl.contains(document.activeElement)) {
+              button.focus()
+            }
+
+            button.scrollIntoView?.({ block: 'nearest' })
+            break
+          }
+        }
+      }
+    },
+    [openFile, visibleFiles],
+  )
 
   const stagePaths = async (targetPaths: string[]) => {
     if (running || busy !== null || targetPaths.length === 0) {
@@ -366,7 +578,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
   const pushLabel = status.ahead > 0 ? `Push ↑${status.ahead}` : status.upstream ? 'Push' : 'Publish'
 
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col bg-surface">
+    <div className="@container flex min-h-0 flex-1 flex-col bg-surface" onKeyDown={handlePanelKeyDown}>
       <div className="grid min-h-0 flex-1 grid-cols-1 @[720px]:grid-cols-[360px_minmax(0,1fr)]">
         {/* Left column: branch switcher, mode toggle, grouped file list, and commit/delivery footer */}
         <div className="flex min-h-0 flex-col border-b border-border bg-surface @[720px]:border-r @[720px]:border-b-0">
@@ -419,23 +631,21 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
             </Button>
 
             {mode === 'base' && (
-              <div className="flex w-full items-center gap-2 pt-0.5">
-                <label htmlFor="diff-base" className="text-[12px] text-muted-foreground">
-                  Base
-                </label>
-                <input
-                  id="diff-base"
-                  value={baseRef}
-                  onChange={(e) => setBaseRef(e.target.value)}
-                  placeholder={summary?.baseRef ?? 'main'}
-                  spellCheck={false}
-                  className="h-8 min-w-0 flex-1 rounded-input border border-input bg-card px-2.5 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground"
-                />
-              </div>
+              <BaseBranchInput
+                value={baseInput}
+                placeholder={summary?.baseRef ?? 'main'}
+                onChange={setBaseInput}
+                onCommit={commitBaseRef}
+              />
             )}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            ref={fileListRef}
+            tabIndex={0}
+            aria-label="Changed files"
+            className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          >
             {mode === 'current' ? (
               <WorkingTreeGroups
                 conflicted={conflictedFiles}
@@ -444,7 +654,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
                 untrackedCount={untrackedFiles.length}
                 untrackedTree={untrackedTree}
                 collapsedFolders={collapsedFolders}
-                selectedFile={selectedFile}
+                selectedFile={openFile}
                 disabled={Boolean(running) || busy !== null}
                 onStage={(p) => void stagePaths([p])}
                 onUnstage={(p) => void unstagePaths([p])}
@@ -452,7 +662,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
                 onOpen={setSelectedFile}
               />
             ) : (
-              <BaseList summary={summary} selectedFile={selectedFile} onOpen={setSelectedFile} />
+              <BaseList summary={summary} selectedFile={openFile} onOpen={setSelectedFile} />
             )}
           </div>
 
@@ -579,9 +789,9 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
         </div>
 
         {/* Right column: unified diff viewer */}
-        <div className="min-h-0 flex-1 overflow-auto bg-card">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
           {openFile && fileDiff && fileDiff.path === openFile ? (
-            <DiffView diff={fileDiff} />
+            <DiffView diff={fileDiff} onLoadAnyway={handleLoadAnyway} loadingAnyway={loadingAnyway} />
           ) : (
             <p className="p-4 text-[13px] text-muted-foreground">{openFile ? 'Loading diff…' : 'Select a file to see its diff.'}</p>
           )}
@@ -596,6 +806,41 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
         hasUncommittedChanges={status.hasTrackedChanges}
         onCancel={() => setMergeOpen(false)}
         onMerged={handleMerged}
+      />
+    </div>
+  )
+}
+
+function BaseBranchInput({
+  value,
+  placeholder,
+  onChange,
+  onCommit,
+}: {
+  value: string
+  placeholder: string
+  onChange: (value: string) => void
+  onCommit: (value: string) => void
+}) {
+  return (
+    <div className="flex w-full items-center gap-2 pt-0.5">
+      <label htmlFor="diff-base" className="text-[12px] text-muted-foreground">
+        Base
+      </label>
+      <input
+        id="diff-base"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={(e) => onCommit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            onCommit(e.currentTarget.value)
+          }
+        }}
+        placeholder={placeholder}
+        spellCheck={false}
+        className="h-8 min-w-0 flex-1 rounded-input border border-input bg-card px-2.5 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground"
       />
     </div>
   )
@@ -659,6 +904,7 @@ function WorkingTreeGroups(props: {
                 >
                   <button
                     type="button"
+                    data-file-path={f.path}
                     onClick={() => onOpen(f.path)}
                     aria-current={isSelected ? 'true' : undefined}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
@@ -701,6 +947,7 @@ function WorkingTreeGroups(props: {
                   />
                   <button
                     type="button"
+                    data-file-path={f.path}
                     onClick={() => onOpen(f.path)}
                     aria-current={isSelected ? 'true' : undefined}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
@@ -746,6 +993,7 @@ function WorkingTreeGroups(props: {
                   />
                   <button
                     type="button"
+                    data-file-path={f.path}
                     onClick={() => onOpen(f.path)}
                     aria-current={isSelected ? 'true' : undefined}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
@@ -866,6 +1114,7 @@ function UntrackedNodeList(props: {
             />
             <button
               type="button"
+              data-file-path={node.path}
               onClick={() => onOpen(node.path)}
               aria-current={isSelected ? 'true' : undefined}
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
@@ -907,6 +1156,7 @@ function BaseList({ summary, selectedFile, onOpen }: { summary: DiffSummary | nu
             <li key={f.path} className={`transition-colors duration-150 ease-out hover:bg-muted/60 ${isSelected ? 'bg-muted' : ''}`}>
               <button
                 type="button"
+                data-file-path={f.path}
                 onClick={() => onOpen(f.path)}
                 aria-current={isSelected ? 'true' : undefined}
                 className="flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left"
@@ -932,6 +1182,7 @@ function BaseList({ summary, selectedFile, onOpen }: { summary: DiffSummary | nu
             <li key={`u:${p}`} className={`transition-colors duration-150 ease-out hover:bg-muted/60 ${isSelected ? 'bg-muted' : ''}`}>
               <button
                 type="button"
+                data-file-path={p}
                 onClick={() => onOpen(p)}
                 aria-current={isSelected ? 'true' : undefined}
                 className="flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left"
