@@ -246,6 +246,16 @@ public sealed record WorkflowCardDto(
     public string? Waiting { get; init; }
 
     public string? WaitingDetail { get; init; }
+
+    public string? CodeModel { get; init; }
+
+    public string? CodeEffort { get; init; }
+
+    public ProviderKind? ReviewProvider { get; init; }
+
+    public string? ReviewModel { get; init; }
+
+    public string? ReviewEffort { get; init; }
 }
 
 /// <summary>A changed file of the ticket's workspace; <paramref name="Kind"/> is staged, unstaged, untracked or conflicted.</summary>
@@ -288,4 +298,6 @@ public sealed record FindingMarkRequest(bool Resolved);
 public interface IWorkflow
 {
     Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default);
 }

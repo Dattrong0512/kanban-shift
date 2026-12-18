@@ -170,3 +170,17 @@ input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--primary);
 }
+
+/* Phase 2 board agent cards: inset warning edge and warning-tinted live activity box. */
+.card-needs-user {
+  box-shadow: inset 3px 0 0 var(--status-warning), var(--shadow-card);
+}
+
+.card-needs-user-drag {
+  box-shadow: inset 3px 0 0 var(--status-warning), var(--shadow-card-drag);
+}
+
+.agent-live-ask {
+  background: color-mix(in oklab, var(--status-warning) 10%, var(--muted));
+  color: var(--foreground);
+}

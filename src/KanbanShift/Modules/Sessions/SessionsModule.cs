@@ -1,6 +1,8 @@
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Sessions.SessionLogs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -36,6 +38,9 @@ public sealed class SessionsModule : IAppModule
         services.TryAddSingleton<IAgentLimitsProvider, SessionOptionsLimitsProvider>();
         services.AddSingleton<AgentSlotCoordinator>();
         services.AddSingleton<IAgentSlotCoordinator>(sp => sp.GetRequiredService<AgentSlotCoordinator>());
+        services.TryAddSingleton(new AgentSummaryOptions());
+        services.AddSingleton<ISessionLogReader, SessionLogReader>();
+        services.AddSingleton<StructuredSessionTracker>();
         services.AddSingleton<IHookPolicy, HookPolicy>();
         services.AddSingleton<PermissionRules>();
         services.AddSingleton<IPermissionPolicyQuery>(sp => sp.GetRequiredService<PermissionRules>());
@@ -47,6 +52,9 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<AgentSummaryService>();
+        services.AddSingleton<IAgentSummaries>(sp => sp.GetRequiredService<AgentSummaryService>());
+        services.AddHostedService(sp => sp.GetRequiredService<AgentSummaryService>());
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -98,6 +106,9 @@ public sealed class SessionsModule : IAppModule
             Run(() => sessions.RunNextAsync(sessionId, ct)));
         session.MapPost("/approvals/{requestId}", (string sessionId, string requestId, ResolveApprovalRequest body, SessionManager sessions,
             CancellationToken ct) => Run(() => sessions.ResolveApprovalAsync(sessionId, requestId, body.Decision, body.Scope ?? ApprovalScope.Once, ct)));
+
+        api.MapGet("/projects/{projectId}/agents", async (string projectId, IAgentSummaries summaries, CancellationToken ct) =>
+            Results.Ok(await summaries.ListForProjectAsync(projectId, ct).ConfigureAwait(false)));
 
         // D15 user rules (built-in tiers are in code and listed for the settings screen).
         var rules = api.MapGroup("/projects/{projectId}/permission-rules");

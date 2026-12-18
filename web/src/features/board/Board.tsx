@@ -12,6 +12,7 @@ import {
 } from '@dnd-kit/core'
 import { createPortal } from 'react-dom'
 import {
+  AlertTriangle,
   Bookmark,
   BookOpen,
   Bug,
@@ -19,7 +20,9 @@ import {
   CheckSquare,
   Circle,
   Download,
+  Loader2,
   MoreHorizontal,
+  PauseCircle,
   Plug,
   Search,
   Terminal,
@@ -29,6 +32,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Chip } from '../../components/Chip'
+import { formatAgentFooter, type AgentSummary } from '../../lib/agents'
 import type { TicketCard } from '../../lib/jira'
 import { COLUMNS, columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../../lib/workflow'
 import {
@@ -66,6 +70,7 @@ const COLUMN_ACCENTS: Record<Column, ColumnAccent> = {
 interface Props {
   tickets?: TicketCard[]
   workflows?: Map<string, WorkflowCard>
+  agentSummaries?: Map<string, AgentSummary>
   selectedId?: string | null
   onSelect?: (ticketId: string) => void
   /** Enter on a focused card: open or focus the ticket terminal (or select the ticket). */
@@ -125,6 +130,7 @@ function ProviderGlyph({ meta }: { meta: ProviderMeta }) {
 export const Board = memo(function Board({
   tickets = [],
   workflows,
+  agentSummaries,
   selectedId = null,
   onSelect,
   onOpenTerminal,
@@ -213,6 +219,7 @@ export const Board = memo(function Board({
                   <DraggableCard
                     ticket={t}
                     workflow={workflows?.get(t.id) ?? null}
+                    agentSummary={agentSummaries?.get(t.id) ?? null}
                     selected={t.id === selectedId}
                     onSelect={onSelect}
                     onOpenTerminal={onOpenTerminal}
@@ -228,7 +235,13 @@ export const Board = memo(function Board({
       {createPortal(
         <DragOverlay dropAnimation={null}>
           {activeTicket ? (
-            <TicketCardView ticket={activeTicket} workflow={workflows?.get(activeTicket.id) ?? null} selected={activeTicket.id === selectedId} dragging />
+            <TicketCardView
+              ticket={activeTicket}
+              workflow={workflows?.get(activeTicket.id) ?? null}
+              agentSummary={agentSummaries?.get(activeTicket.id) ?? null}
+              selected={activeTicket.id === selectedId}
+              dragging
+            />
           ) : null}
         </DragOverlay>,
         document.body,
@@ -448,6 +461,7 @@ function ColumnOverflowMenu({
 interface CardProps {
   ticket: TicketCard
   workflow: WorkflowCard | null
+  agentSummary?: AgentSummary | null
   selected: boolean
   onSelect?: (id: string) => void
   onOpenTerminal?: (id: string) => void
@@ -467,9 +481,10 @@ function DraggableCard(props: CardProps) {
   )
 }
 
-function TicketCardView({
+export function TicketCardView({
   ticket,
   workflow,
+  agentSummary = null,
   selected,
   dragging = false,
   onSelect,
@@ -484,9 +499,26 @@ function TicketCardView({
   const statusChip = resolveStatusChip(column, substate, !!workflow?.waiting, reasonLabel)
   const deliveryChip = resolveDeliveryChip(column, workflow?.delivery)
   const providerMeta = resolveProvider(workflow?.codeProvider)
-  const showFooter = statusChip !== null || deliveryChip !== null || providerMeta !== null
-  const ariaLabel = buildCardAriaLabel(ticket, workflow, column, substate, reasonLabel)
-  const tooltip = buildCardTooltip(ticket, workflow, column, substate, reasonLabel)
+
+  const agentRunning = agentSummary?.status === 'running'
+  const agentNeedsUser = Boolean(agentSummary?.needsUser || agentSummary?.status === 'needs_user')
+  const agentNeedsLabel = agentSummary?.needsUserReason || 'Needs you'
+  const isTerminalPaused = Boolean(agentSummary?.isTerminalPaused || agentSummary?.status === 'paused_terminal')
+  const agentLine = agentSummary?.lastLine ?? null
+  const agentFooterLabel = agentSummary ? formatAgentFooter(agentSummary, workflow) : null
+  const contextPercent =
+    agentSummary?.contextPercent !== null && agentSummary?.contextPercent !== undefined
+      ? Math.max(0, Math.min(100, Math.round(agentSummary.contextPercent)))
+      : null
+  const hasAgentFooter = agentFooterLabel !== null || contextPercent !== null
+  const showWorkflowStatusChip =
+    statusChip !== null &&
+    !agentNeedsUser &&
+    !isTerminalPaused &&
+    !(agentSummary !== null && statusChip.label === 'Running' && agentRunning)
+  const showChipRow = agentNeedsUser || isTerminalPaused || showWorkflowStatusChip || deliveryChip !== null || (!hasAgentFooter && providerMeta !== null)
+  const ariaLabel = buildCardAriaLabel(ticket, workflow, column, substate, reasonLabel, agentSummary)
+  const tooltip = buildCardTooltip(ticket, workflow, column, substate, reasonLabel, undefined, agentSummary)
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -500,11 +532,20 @@ function TicketCardView({
     }
   }
 
+  const shadowClass = agentNeedsUser
+    ? dragging
+      ? 'card-needs-user-drag'
+      : 'card-needs-user'
+    : dragging
+      ? 'shadow-card-drag'
+      : 'shadow-card'
+
   return (
     <div
-      className={`relative rounded-card bg-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${
-        dragging ? 'shadow-card-drag' : 'shadow-card'
-      } ${selected ? 'border-[1.5px] border-primary' : 'border border-border hover:border-primary/60'}`}
+      data-needs-user={agentNeedsUser ? 'true' : undefined}
+      className={`relative rounded-card bg-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${shadowClass} ${
+        selected ? 'border-[1.5px] border-primary' : 'border border-border hover:border-primary/60'
+      }`}
     >
       <button
         type="button"
@@ -523,11 +564,26 @@ function TicketCardView({
           <span className="font-mono text-[12.5px] leading-none">{ticket.issueKey}</span>
           <TypeGlyph type={ticket.type} />
           {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
+          {agentRunning && (
+            <span className="ml-auto inline-flex shrink-0 items-center text-running" title="Agent running">
+              <Loader2 aria-label="Agent running" className="size-3.5 animate-spin motion-reduce:animate-none" />
+            </span>
+          )}
         </span>
         <span className="line-clamp-2 text-[14px] font-medium leading-snug text-foreground">{ticket.title}</span>
-        {showFooter && (
-          <span className="flex w-full min-w-0 items-center gap-1.5">
-            {statusChip && (
+        {showChipRow && (
+          <span className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
+            {agentNeedsUser && (
+              <Chip tone="warning" icon={AlertTriangle} className="min-w-0 max-w-full [&_span]:truncate">
+                {agentNeedsLabel}
+              </Chip>
+            )}
+            {isTerminalPaused && (
+              <Chip tone="warning" icon={PauseCircle} className="min-w-0 max-w-full [&_span]:truncate">
+                Terminal open · workflow paused
+              </Chip>
+            )}
+            {showWorkflowStatusChip && statusChip && (
               <Chip tone={statusChip.tone} icon={statusChip.icon} spin={statusChip.spin} className="min-w-0 max-w-full [&_span]:truncate">
                 {statusChip.label}
               </Chip>
@@ -537,7 +593,44 @@ function TicketCardView({
                 {deliveryChip.label}
               </Chip>
             )}
-            {providerMeta && <ProviderGlyph meta={providerMeta} />}
+            {!hasAgentFooter && providerMeta && <ProviderGlyph meta={providerMeta} />}
+          </span>
+        )}
+        {agentLine && (
+          <span
+            data-agent-line
+            title={agentLine}
+            className={`block w-full rounded-[8px] px-[9px] py-[7px] font-mono text-[12px] leading-[1.45] ${
+              agentNeedsUser ? 'agent-live-ask' : 'bg-muted text-muted-foreground'
+            }`}
+          >
+            <span className="line-clamp-2 [overflow-wrap:anywhere]">{agentLine}</span>
+          </span>
+        )}
+        {hasAgentFooter && (
+          <span className="flex w-full min-w-0 flex-col gap-1.5">
+            <span className="flex w-full min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+              {agentFooterLabel && <span className="truncate">{agentFooterLabel}</span>}
+              {contextPercent !== null && (
+                <span className="ml-auto shrink-0 font-mono" aria-label={`Context ${contextPercent}%`}>
+                  {contextPercent}%
+                </span>
+              )}
+            </span>
+            {contextPercent !== null && (
+              <span className="block h-[3px] w-full overflow-hidden rounded-pill bg-muted" aria-hidden="true">
+                <span
+                  data-context-bar
+                  data-hot={contextPercent > 70 ? 'true' : 'false'}
+                  ref={(el) => {
+                    if (el) {
+                      el.style.width = `${contextPercent}%`
+                    }
+                  }}
+                  className={`block h-full rounded-pill ${contextPercent > 70 ? 'bg-warning' : 'bg-running'}`}
+                />
+              </span>
+            )}
           </span>
         )}
       </button>

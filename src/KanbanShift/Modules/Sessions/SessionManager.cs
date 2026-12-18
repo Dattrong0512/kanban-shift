@@ -12,6 +12,7 @@ using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.Data.Sqlite;
@@ -61,6 +62,7 @@ internal sealed partial class SessionManager(
     ApprovalPreferences approvalPreferences,
     WorkspaceLeases leases,
     IAgentSlotCoordinator slots,
+    StructuredSessionTracker summaryTracker,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
     IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     TimeProvider time,
@@ -89,6 +91,9 @@ internal sealed partial class SessionManager(
         /// <summary>The ticket workspace: writes inside it are allowed, outside denied (D15).</summary>
         public string Workspace { get; init; } = string.Empty;
         public AgentMode Mode { get; init; }
+        public string? Model { get; set; }
+        public string? Effort { get; init; }
+        public string? WorkflowStep { get; init; }
         public ApprovalMode ApprovalMode { get; set; } = ApprovalMode.Ask;
         public ApprovalMode? PendingApprovalMode { get; set; }
         public int RingCapacity { get; } = ringCapacity;
@@ -337,6 +342,10 @@ internal sealed partial class SessionManager(
         }
 
         outbox.Notify();
+        summaryTracker.OnStatusChanged(id, ticket.ProjectId, ticket.Id, request.Provider,
+            string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+            string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(), request.Mode,
+            string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim(), SessionStatus.Queued, null, null);
         await PumpQueueAsync().ConfigureAwait(false);
         return (await GetAsync(id, ct).ConfigureAwait(false))!;
     }
@@ -891,6 +900,7 @@ internal sealed partial class SessionManager(
                 scope = allow ? ScopeDb(scope) : null,
                 decidedBy = "user",
             }, persist: true, ct).ConfigureAwait(false);
+            summaryTracker.OnApprovalResolved(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, allow);
             await SetLiveStatusAsync(live, live.TurnActive ? SessionStatus.Running : SessionStatus.Idle, null, null, ct).ConfigureAwait(false);
         }
         finally

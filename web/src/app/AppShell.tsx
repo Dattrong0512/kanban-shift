@@ -39,6 +39,7 @@ import { TerminalLaunchDialog } from '../features/agents/TerminalLaunchDialog'
 import { useProjectTerminals } from '../features/agents/useProjectTerminals'
 import { announcement } from '../features/board/announce'
 import { Board } from '../features/board/Board'
+import { useAgentSummaries } from '../features/board/useAgentSummaries'
 import { useWorkflowCards } from '../features/board/useWorkflowCards'
 import { BranchMenu } from '../features/git/BranchMenu'
 import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
@@ -159,6 +160,7 @@ export function AppShell({
   const git = useGitStatus(projectId, realtime)
   const board = useTickets(projectId, realtime)
   const workflows = useWorkflowCards(projectId, realtime)
+  const agentSummaries = useAgentSummaries(projectId, realtime)
   const terminals = useProjectTerminals(projectId, board.tickets, realtime)
   const jira = useJiraConnection(realtime)
   const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)
@@ -215,14 +217,15 @@ export function AppShell({
 
     for (const ticket of board.tickets) {
       const substate = workflows.get(ticket.id)?.substate ?? ticket.substate
+      const summary = agentSummaries.get(ticket.id)
 
-      if (substate === 'awaitingUser' || substate === 'blocked' || substate === 'interrupted') {
+      if (substate === 'awaitingUser' || substate === 'blocked' || substate === 'interrupted' || summary?.needsUser || summary?.status === 'needs_user') {
         count += 1
       }
     }
 
     return count
-  }, [board.tickets, workflows])
+  }, [board.tickets, workflows, agentSummaries])
 
   const filteredTickets = useMemo(() => {
     const q = boardQuery.trim().toLowerCase()
@@ -236,18 +239,19 @@ export function AppShell({
       }
 
       const substate = workflows.get(t.id)?.substate ?? t.substate
+      const summary = agentSummaries.get(t.id)
 
       if (boardFilter === 'needsAttention') {
-        return substate === 'awaitingUser' || substate === 'blocked' || substate === 'interrupted'
+        return substate === 'awaitingUser' || substate === 'blocked' || substate === 'interrupted' || Boolean(summary?.needsUser || summary?.status === 'needs_user')
       }
 
       if (boardFilter === 'running') {
-        return substate === 'running'
+        return substate === 'running' || summary?.status === 'running'
       }
 
       return substate === 'blocked'
     })
-  }, [board.tickets, boardQuery, boardFilter, workflows])
+  }, [board.tickets, boardQuery, boardFilter, workflows, agentSummaries])
 
   const projectChangesBadge = !ticketBranch && git.status && git.status.files.length > 0 ? new Set(git.status.files.map((f) => f.path)).size : undefined
 
@@ -775,7 +779,6 @@ export function AppShell({
                       </span>
                     )}
                   </div>
-
                   {/* Workarea: Board/Changes canvas above the resizable/collapsible terminal dock */}
                   <div className="flex min-h-0 flex-1 flex-col">
                     {mainTab === 'board' ? (
@@ -798,6 +801,7 @@ export function AppShell({
                           <Board
                             tickets={filteredTickets}
                             workflows={workflows}
+                            agentSummaries={agentSummaries}
                             selectedId={selectedTicketId}
                             onSelect={selectTicket}
                             onOpenTerminal={openTicketTerminal}

@@ -32,6 +32,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 - [x] **Model and reasoning-effort pickers**: choose each agent's model and reasoning effort from what the CLI reports when starting a ticket (separately for Code and Review agents) or starting a chat session, wired to Claude Code `--effort` and Codex turn `effort`.
 - [x] **New worktrees next to the project**: new ticket worktrees live in `<parent>\<repo>.worktrees\<TICKET-ID>` beside your repository while earlier tickets keep their existing worktree under app data, and Start shows the default base branch as a faded `(recommended)` placeholder ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
 - [x] **Shell refresh and interactive terminal dock**: adds a fixed `64px` icon rail (`Board`, `Jira`, `Usage`, `Settings`), a `Board · Changes` toolbar with search and filters, 8 accented workflow columns, and a resizable bottom terminal dock backed by native Windows ConPTY (`Open terminal`, `Open in terminal` for workflow and read-only review sessions, and `Hand back to workflow`) ([D3](docs/decisions.md#d3-uiux-and-visual-identity), [D33](docs/decisions.md#d33-interactive-terminal-sessions)).
+- [x] **Live agent cards on the board**: tails Claude Code and Codex terminal JSONL logs alongside structured sessions to show a live running spinner, 2-line activity preview, dual code/review agent footer, context-usage meter (highlighting >70%), `Needs you` highlight, and `Terminal open · workflow paused` state on board cards.
 
 ## v0.3.0
 

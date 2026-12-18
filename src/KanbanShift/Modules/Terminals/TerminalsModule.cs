@@ -1,5 +1,6 @@
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Realtime;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Terminals.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.AspNetCore.Builder;
@@ -18,6 +19,7 @@ public sealed class TerminalsModule : IAppModule
         services.TryAddSingleton(new TerminalOptions());
         services.AddSingleton<TerminalManager>();
         services.AddSingleton<ITerminalsModule>(sp => sp.GetRequiredService<TerminalManager>());
+        services.AddSingleton<ITerminalSessionSource, TerminalSessionSourceAdapter>();
         services.AddSingleton<ITerminalHubHandler>(sp => sp.GetRequiredService<TerminalManager>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<TerminalManager>());
         services.AddHostedService(sp => sp.GetRequiredService<TerminalManager>());

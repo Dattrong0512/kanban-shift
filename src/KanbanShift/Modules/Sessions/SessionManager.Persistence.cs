@@ -91,6 +91,8 @@ internal sealed partial class SessionManager
             code,
             detail,
         }, persist: true, ct).ConfigureAwait(false);
+        summaryTracker.OnStatusChanged(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+            status, code, detail);
     }
 
     private async Task SetRowStatusAsync(SessionRow row, string status, string? code, string? detail, bool ended, CancellationToken ct)
@@ -114,6 +116,8 @@ internal sealed partial class SessionManager
             await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, status, code, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
+        summaryTracker.OnStatusChanged(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), row.Model, row.Effort, ModeOf(row.Mode),
+            row.Workflow_Step, StatusOf(status), code, detail);
     }
 
     private Task AppendChangedAsync(SqliteConnection c, SqliteTransaction tx, string id, string projectId, string? ticketId, string status, string? code,

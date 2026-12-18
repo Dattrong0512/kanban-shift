@@ -150,6 +150,9 @@ internal sealed partial class SessionManager
                         Subscription = subscription,
                         Workspace = row.Workspace_Path,
                         Mode = mode,
+                        Model = row.Model,
+                        Effort = row.Effort,
+                        WorkflowStep = row.Workflow_Step,
                         ApprovalMode = approvalMode,
                     };
                     _live[row.Id] = live;
