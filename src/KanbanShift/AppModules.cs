@@ -10,6 +10,7 @@ using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Sessions;
 using KanbanShift.Modules.Terminals;
 using KanbanShift.Modules.Tickets;
+using KanbanShift.Modules.Usage;
 using KanbanShift.Modules.Workflow;
 
 namespace KanbanShift;
@@ -17,5 +18,5 @@ namespace KanbanShift;
 /// <summary>The feature modules of kanban-shift.exe (D21), in registration order.</summary>
 public static class AppModules
 {
-    public static IReadOnlyList<IAppModule> All() => [new GitModule(), new IssueTrackingModule(), new TicketsModule(), new McpProxyModule(), new ProvidersModule(), new SessionsModule(), new TerminalsModule(), new AutomationModule(), new MemoryModule(), new WorkflowModule(), new ProjectsModule(), new OnboardingModule()];
+    public static IReadOnlyList<IAppModule> All() => [new GitModule(), new IssueTrackingModule(), new TicketsModule(), new McpProxyModule(), new ProvidersModule(), new SessionsModule(), new TerminalsModule(), new AutomationModule(), new MemoryModule(), new WorkflowModule(), new ProjectsModule(), new OnboardingModule(), new UsageModule()];
 }
