@@ -451,7 +451,7 @@ internal sealed class TerminalManager(
                 && _terminals.TryGetValue(existingId, out var existing)
                 && existing.IsActive)
             {
-                throw new TerminalException("terminal_already_open", "This ticket already has an active terminal.");
+                throw new TerminalException("terminal_already_open", "This ticket already has an active terminal.", existingId);
             }
 
             _terminals[id] = live;

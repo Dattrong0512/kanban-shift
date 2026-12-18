@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
@@ -58,6 +58,32 @@ interface Failure {
   retry?: () => void
 }
 
+type DiffRequestState =
+  | { key: null; status: 'idle' }
+  | { key: string; status: 'loading' }
+  | { key: string; status: 'ready'; diff: FileDiff }
+  | { key: string; status: 'error'; message: string; detail?: string | null }
+
+const IDLE_DIFF_STATE: DiffRequestState = { key: null, status: 'idle' }
+const DIFF_SLOW_THRESHOLD_MS = 10_000
+const NESTED_REPO_STAGE_TOOLTIP = 'Cannot stage a nested Git repository from this workspace.'
+
+function normalizeRepoPathKey(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '')
+}
+
+function isNestedRepositoryEntry(file: FileChange, discoveredNested: ReadonlySet<string>): boolean {
+  if (file.isNestedRepository) {
+    return true
+  }
+
+  if (file.kind === 'untracked' && file.path.endsWith('/')) {
+    return true
+  }
+
+  return discoveredNested.has(normalizeRepoPathKey(file.path))
+}
+
 function statusLetterTone(kind: FileChange['kind'], letter: string): string {
   if (kind === 'conflicted' || letter === 'D') {
     return 'text-danger'
@@ -105,7 +131,11 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
   const [baseRef, setBaseRef] = useState('')
   const [summary, setSummary] = useState<DiffSummary | null>(null)
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
-  const [fileDiff, setFileDiff] = useState<FileDiff | null>(null)
+  const [diffState, setDiffState] = useState<DiffRequestState>(IDLE_DIFF_STATE)
+  const [slowDiffKey, setSlowDiffKey] = useState<string | null>(null)
+  const [diffRetryTick, setDiffRetryTick] = useState(0)
+  const [discoveredNested, setDiscoveredNested] = useState<Set<string>>(() => new Set())
+  const diffAbortRef = useRef<AbortController | null>(null)
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<'stage' | 'generate' | 'commit' | 'preview' | 'push' | null>(null)
@@ -126,6 +156,16 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
 
   // A file that was just committed (or reverted) leaves the working-tree list: stop showing its diff.
   const openFile = mode === 'current' && selectedFile !== null && !paths.includes(selectedFile) ? null : selectedFile
+  const trimmedBase = baseRef.trim()
+  const diffRequestKey = openFile ? `${mode}|${trimmedBase}|${openFile}` : null
+
+  const effectiveDiffState: DiffRequestState = !diffRequestKey
+    ? IDLE_DIFF_STATE
+    : diffState.key === diffRequestKey
+      ? diffState
+      : { key: diffRequestKey, status: 'loading' }
+
+  const isDiffSlow = effectiveDiffState.status === 'loading' && slowDiffKey === diffRequestKey
 
   // Base mode: list of everything the branch changes vs. the merge base.
   useEffect(() => {
@@ -135,7 +175,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
 
     let cancelled = false
 
-    gitDiff(projectId, 'base', baseRef.trim() || undefined, ticketId)
+    gitDiff(projectId, 'base', trimmedBase || undefined, ticketId)
       .then((s) => {
         if (!cancelled) {
           setSummary(s)
@@ -152,33 +192,89 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
     return () => {
       cancelled = true
     }
-  }, [projectId, ticketId, mode, baseRef, version, retryTick])
+  }, [projectId, ticketId, mode, trimmedBase, version, retryTick])
 
-  // Diff of the selected file; reloads when the working tree changes.
+  // Diff of the selected file; keyed strictly by request identity (never compared against server-returned path).
   useEffect(() => {
-    if (!selectedFile) {
+    if (!openFile || !diffRequestKey) {
+      diffAbortRef.current?.abort()
+      diffAbortRef.current = null
       return undefined
     }
 
     let cancelled = false
+    const controller = new AbortController()
+    diffAbortRef.current = controller
+    const requestKey = diffRequestKey
 
-    gitFileDiff(projectId, mode, selectedFile, baseRef.trim() || undefined, ticketId)
+    const slowTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setSlowDiffKey(requestKey)
+      }
+    }, DIFF_SLOW_THRESHOLD_MS)
+
+    gitFileDiff(projectId, mode, openFile, trimmedBase || undefined, ticketId, controller.signal)
       .then((d) => {
-        if (!cancelled) {
-          setFileDiff(d)
+        if (cancelled) {
+          return
+        }
+
+        window.clearTimeout(slowTimer)
+        setSlowDiffKey((prev) => (prev === requestKey ? null : prev))
+        setDiffState({ key: requestKey, status: 'ready', diff: d })
+
+        if (d.kind === 'nestedRepository') {
+          const normalized = normalizeRepoPathKey(openFile)
+          setDiscoveredNested((prev) => {
+            if (prev.has(normalized)) {
+              return prev
+            }
+
+            const next = new Set(prev)
+            next.add(normalized)
+            return next
+          })
         }
       })
       .catch((e: unknown) => {
-        if (!cancelled) {
-          setFailure(toFailure(e, 'Could not read the file diff.', () => setRetryTick((t) => t + 1)))
-          setFileDiff(null)
+        if (cancelled || controller.signal.aborted) {
+          return
         }
+
+        window.clearTimeout(slowTimer)
+        setSlowDiffKey((prev) => (prev === requestKey ? null : prev))
+        const err = toFailure(e, 'Could not read the file diff.')
+        setDiffState({ key: requestKey, status: 'error', message: err.message, detail: err.detail })
       })
 
     return () => {
       cancelled = true
+      window.clearTimeout(slowTimer)
+      controller.abort()
+
+      if (diffAbortRef.current === controller) {
+        diffAbortRef.current = null
+      }
     }
-  }, [projectId, ticketId, mode, baseRef, selectedFile, version, retryTick])
+  }, [projectId, ticketId, mode, trimmedBase, openFile, diffRequestKey, version, diffRetryTick])
+
+  const retryDiff = () => {
+    if (!diffRequestKey) {
+      return
+    }
+
+    setSlowDiffKey(null)
+    setDiffState({ key: diffRequestKey, status: 'loading' })
+    setDiffRetryTick((t) => t + 1)
+  }
+
+  const cancelDiff = () => {
+    diffAbortRef.current?.abort()
+    diffAbortRef.current = null
+    setSlowDiffKey(null)
+    setSelectedFile(null)
+    setDiffState(IDLE_DIFF_STATE)
+  }
 
   const stagePaths = async (targetPaths: string[]) => {
     if (running || busy !== null || targetPaths.length === 0) {
@@ -445,6 +541,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
                 untrackedTree={untrackedTree}
                 collapsedFolders={collapsedFolders}
                 selectedFile={selectedFile}
+                discoveredNested={discoveredNested}
                 disabled={Boolean(running) || busy !== null}
                 onStage={(p) => void stagePaths([p])}
                 onUnstage={(p) => void unstagePaths([p])}
@@ -578,12 +675,34 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
           </div>
         </div>
 
-        {/* Right column: unified diff viewer */}
+        {/* Right column: unified diff viewer with explicit unselected / loading / error / ready states */}
         <div className="min-h-0 flex-1 overflow-auto bg-card">
-          {openFile && fileDiff && fileDiff.path === openFile ? (
-            <DiffView diff={fileDiff} />
+          {effectiveDiffState.status === 'idle' ? (
+            <p className="p-4 text-[13px] text-muted-foreground">Select a file to see its diff.</p>
+          ) : effectiveDiffState.status === 'loading' ? (
+            <div className="flex flex-wrap items-center gap-3 p-4 text-[13px] text-muted-foreground">
+              <span className="inline-flex items-center gap-2">
+                <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                <span>{isDiffSlow ? 'Still reading the diff…' : 'Loading diff…'}</span>
+              </span>
+              {isDiffSlow && (
+                <Button variant="secondary" onClick={cancelDiff} className="h-7 px-2.5 text-[12px]">
+                  Cancel
+                </Button>
+              )}
+            </div>
+          ) : effectiveDiffState.status === 'error' ? (
+            <div className="p-4">
+              <CalmError
+                message={effectiveDiffState.message}
+                detail={effectiveDiffState.detail}
+                actionLabel="Retry"
+                actionIcon={RotateCw}
+                onAction={retryDiff}
+              />
+            </div>
           ) : (
-            <p className="p-4 text-[13px] text-muted-foreground">{openFile ? 'Loading diff…' : 'Select a file to see its diff.'}</p>
+            <DiffView diff={effectiveDiffState.diff} />
           )}
         </div>
       </div>
@@ -609,6 +728,7 @@ function WorkingTreeGroups(props: {
   untrackedTree: UntrackedTreeNode[]
   collapsedFolders: Set<string>
   selectedFile: string | null
+  discoveredNested: ReadonlySet<string>
   disabled: boolean
   onStage: (path: string) => void
   onUnstage: (path: string) => void
@@ -623,6 +743,7 @@ function WorkingTreeGroups(props: {
     untrackedTree,
     collapsedFolders,
     selectedFile,
+    discoveredNested,
     disabled,
     onStage,
     onUnstage,
@@ -730,6 +851,7 @@ function WorkingTreeGroups(props: {
             {unstaged.map((f) => {
               const letter = f.worktreeStatus
               const isSelected = selectedFile === f.path
+              const isNestedRepo = isNestedRepositoryEntry(f, discoveredNested)
               return (
                 <li
                   key={`unstaged:${f.path}`}
@@ -737,13 +859,16 @@ function WorkingTreeGroups(props: {
                     isSelected ? 'bg-muted' : ''
                   }`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={false}
-                    disabled={disabled}
-                    aria-label={`Stage ${f.path}`}
-                    onChange={() => onStage(f.path)}
-                  />
+                  <span title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined} className="inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={false}
+                      disabled={disabled || isNestedRepo}
+                      title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined}
+                      aria-label={`Stage ${f.path}`}
+                      onChange={() => onStage(f.path)}
+                    />
+                  </span>
                   <button
                     type="button"
                     onClick={() => onOpen(f.path)}
@@ -776,6 +901,7 @@ function WorkingTreeGroups(props: {
             depth={0}
             collapsedFolders={collapsedFolders}
             selectedFile={selectedFile}
+            discoveredNested={discoveredNested}
             disabled={disabled}
             onStage={onStage}
             onToggleFolder={onToggleFolder}
@@ -792,12 +918,13 @@ function UntrackedNodeList(props: {
   depth: number
   collapsedFolders: Set<string>
   selectedFile: string | null
+  discoveredNested: ReadonlySet<string>
   disabled: boolean
   onStage: (path: string) => void
   onToggleFolder: (folderPath: string) => void
   onOpen: (path: string) => void
 }) {
-  const { nodes, depth, collapsedFolders, selectedFile, disabled, onStage, onToggleFolder, onOpen } = props
+  const { nodes, depth, collapsedFolders, selectedFile, discoveredNested, disabled, onStage, onToggleFolder, onOpen } = props
 
   return (
     <ul className={depth > 0 ? 'pl-5' : undefined}>
@@ -839,6 +966,7 @@ function UntrackedNodeList(props: {
                   depth={depth + 1}
                   collapsedFolders={collapsedFolders}
                   selectedFile={selectedFile}
+                  discoveredNested={discoveredNested}
                   disabled={disabled}
                   onStage={onStage}
                   onToggleFolder={onToggleFolder}
@@ -850,6 +978,7 @@ function UntrackedNodeList(props: {
         }
 
         const isSelected = selectedFile === node.path
+        const isNestedRepo = isNestedRepositoryEntry(node.file, discoveredNested)
         return (
           <li
             key={`untracked:${node.path}`}
@@ -857,13 +986,16 @@ function UntrackedNodeList(props: {
               isSelected ? 'bg-muted' : ''
             }`}
           >
-            <input
-              type="checkbox"
-              checked={false}
-              disabled={disabled}
-              aria-label={`Stage ${node.path}`}
-              onChange={() => onStage(node.path)}
-            />
+            <span title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined} className="inline-flex items-center">
+              <input
+                type="checkbox"
+                checked={false}
+                disabled={disabled || isNestedRepo}
+                title={isNestedRepo ? NESTED_REPO_STAGE_TOOLTIP : undefined}
+                aria-label={`Stage ${node.path}`}
+                onChange={() => onStage(node.path)}
+              />
+            </span>
             <button
               type="button"
               onClick={() => onOpen(node.path)}

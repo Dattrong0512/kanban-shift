@@ -95,6 +95,7 @@ internal sealed partial class SessionManager(
         public string? WorkflowStep { get; init; }
         public ApprovalMode ApprovalMode { get; set; } = ApprovalMode.Ask;
         public ApprovalMode? PendingApprovalMode { get; set; }
+        public PendingApprovalDto? PendingApproval { get; set; }
         public int RingCapacity { get; } = ringCapacity;
         public Queue<SessionEventDto> Ring { get; } = new();
         public CancellationTokenSource Life { get; } = new();
@@ -888,6 +889,7 @@ internal sealed partial class SessionManager(
                 }
             }
 
+            live.PendingApproval = null;
             await EmitAsync(live, "approvalResolved", new
             {
                 requestId,

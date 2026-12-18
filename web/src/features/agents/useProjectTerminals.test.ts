@@ -251,4 +251,105 @@ describe('useProjectTerminals', () => {
     expect(result.current.terminals).toHaveLength(0)
     expect(result.current.activeTab).toBe(ACTIVITY_TAB_ID)
   })
+
+  it('preserves cliSessionId on restart and keeps the old tab intact when replacement launch fails (B04)', async () => {
+    const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = []
+    let failLaunch = true
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+        calls.push({ url, method: init?.method ?? 'GET', body })
+
+        if (url === '/api/projects/p1/terminals?includeEnded=true') {
+          return Promise.resolve(json([makeTerminal({ terminalId: 'term-old', cliSessionId: 'cli-keep-123', status: 'running' })]))
+        }
+
+        if (url === '/api/terminals/term-old/stop') {
+          return Promise.resolve(json(makeTerminal({ terminalId: 'term-old', cliSessionId: 'cli-keep-123', status: 'stopped', endedAt: 2000 })))
+        }
+
+        if (url === '/api/tickets/t1/terminals' && init?.method === 'POST') {
+          if (failLaunch) {
+            return Promise.resolve(json({ error: 'Provider offline', code: 'start_failed' }, 500))
+          }
+
+          return Promise.resolve(json(makeTerminal({ terminalId: 'term-new', cliSessionId: 'cli-keep-123', status: 'running', createdAt: 3000 })))
+        }
+
+        if (init?.method === 'DELETE' && url === '/api/terminals/term-old') {
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime } = fakeRealtime()
+    const { result } = renderHook(() => useProjectTerminals('p1', sampleTickets, realtime))
+    await waitFor(() => expect(result.current.terminals).toHaveLength(1))
+
+    // Failed restart must NOT delete or drop the old tab.
+    await expect(result.current.restartTerminal(result.current.terminals[0]!)).rejects.toThrow('Provider offline')
+    expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-old'])
+    expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/terminals/term-old')).toBe(false)
+
+    // Succeeding restart passes cliSessionId and deletes the old tab ONLY AFTER launch succeeds.
+    failLaunch = false
+    const restarted = await act(async () => result.current.restartTerminal(result.current.terminals[0]!))
+    expect(restarted.terminalId).toBe('term-new')
+    expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-new'])
+    expect(result.current.activeTab).toBe('term-new')
+
+    const startCall = calls.filter((c) => c.url === '/api/tickets/t1/terminals' && c.method === 'POST').at(-1)
+    expect(startCall?.body?.cliSessionId).toBe('cli-keep-123')
+    const startIdx = calls.lastIndexOf(startCall!)
+    const deleteIdx = calls.findIndex((c) => c.method === 'DELETE' && c.url === '/api/terminals/term-old')
+    expect(deleteIdx).toBeGreaterThan(startIdx)
+  })
+
+  it('does not regress a running terminal to an older pre-start status or Stopped on malformed/out-of-order events', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/projects/p1/terminals?includeEnded=true') {
+          return Promise.resolve(
+            json([
+              makeTerminal({
+                terminalId: 'term-codex',
+                provider: 'codex',
+                status: undefined as unknown as TerminalDescriptor['status'],
+                startedAt: 1500,
+                endedAt: null,
+              }),
+            ]),
+          )
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime, emit } = fakeRealtime()
+    const { result } = renderHook(() => useProjectTerminals('p1', sampleTickets, realtime))
+    await waitFor(() => expect(result.current.terminals).toHaveLength(1))
+    expect(result.current.terminals[0]?.status).toBe('running')
+
+    emit([
+      {
+        id: 'ev-stale',
+        type: 'TerminalChanged',
+        at: 1200,
+        projectId: 'p1',
+        ticketId: 't1',
+        payload: {
+          terminal: makeTerminal({ terminalId: 'term-codex', provider: 'codex', status: 'queued', startedAt: null, endedAt: null }),
+          action: 'queued',
+          summary: 'Queued',
+        },
+      },
+    ])
+    expect(result.current.terminals[0]?.status).toBe('running')
+  })
 })

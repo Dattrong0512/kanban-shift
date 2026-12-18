@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Clock, HelpCircle, MinusCircle, Terminal, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, HelpCircle, Loader2, MinusCircle, Terminal, XCircle, type LucideIcon } from 'lucide-react'
 import { AnsiText } from '../../components/AnsiText'
 import { Button } from '../../components/Button'
 import { Markdown } from '../../components/Markdown'
@@ -167,9 +167,13 @@ export function ReviewRunList({
 export function StepHistoryList({
   steps,
   onOpenStepInTerminal,
+  openingStepId = null,
+  stepError = null,
 }: {
   steps: StepRun[]
-  onOpenStepInTerminal?: (step: StepRun) => void
+  onOpenStepInTerminal?: (step: StepRun) => void | Promise<void>
+  openingStepId?: string | null
+  stepError?: { stepId: string; message: string } | null
 }) {
   if (steps.length === 0) {
     return <p className="text-[12px] text-muted-foreground">No step runs yet.</p>
@@ -181,29 +185,44 @@ export function StepHistoryList({
         const s = STEP_STATUS[step.status] ?? { icon: MinusCircle, tone: 'text-muted-foreground' }
         const duration = step.endedAt && step.startedAt ? `${Math.max(0, (step.endedAt - step.startedAt) / 1000).toFixed(1)} s` : null
         const isReviewStep = step.step === 'planReview' || step.step === 'codeReview'
+        const isOpening = openingStepId === step.id
+        const errorForStep = stepError?.stepId === step.id ? stepError.message : null
         return (
-          <li key={step.id} className="flex flex-wrap items-center gap-2">
-            <s.icon aria-hidden="true" className={`size-3.5 shrink-0 ${s.tone}`} />
-            <span className="w-24 shrink-0 font-medium text-foreground">
-              {columnLabel(step.step)}
-              {step.attempt > 1 ? ` #${step.attempt}` : ''}
-            </span>
-            <span className="w-20 shrink-0 text-muted-foreground">{step.status}</span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground" title={step.outcomeDetail ?? undefined}>
-              {step.outcomeDetail}
-            </span>
-            {duration && <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">{duration}</span>}
-            <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">rev {step.revision}</span>
-            {onOpenStepInTerminal && step.sessionId && (
-              <Button
-                variant="ghost"
-                onClick={() => onOpenStepInTerminal(step)}
-                title={isReviewStep ? 'Open reviewer session in terminal (read-only · does not change the verdict)' : 'Resume this step session in terminal'}
-                className="h-7 px-2 text-[12px]"
-              >
-                <Terminal aria-hidden="true" className="size-3.5" />
-                Open in terminal
-              </Button>
+          <li key={step.id} className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <s.icon aria-hidden="true" className={`size-3.5 shrink-0 ${s.tone}`} />
+              <span className="w-24 shrink-0 font-medium text-foreground">
+                {columnLabel(step.step)}
+                {step.attempt > 1 ? ` #${step.attempt}` : ''}
+              </span>
+              <span className="w-20 shrink-0 text-muted-foreground">{step.status}</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground" title={step.outcomeDetail ?? undefined}>
+                {step.outcomeDetail}
+              </span>
+              {duration && <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">{duration}</span>}
+              <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">rev {step.revision}</span>
+              {onOpenStepInTerminal && step.sessionId && (
+                <Button
+                  variant="ghost"
+                  disabled={isOpening}
+                  onClick={() => void onOpenStepInTerminal(step)}
+                  title={isReviewStep ? 'Open reviewer session in terminal (read-only · does not change the verdict)' : 'Resume this step session in terminal'}
+                  className="h-7 px-2 text-[12px]"
+                >
+                  {isOpening ? (
+                    <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+                  ) : (
+                    <Terminal aria-hidden="true" className="size-3.5" />
+                  )}
+                  {isOpening ? 'Opening…' : 'Open in terminal'}
+                </Button>
+              )}
+            </div>
+            {errorForStep && (
+              <p role="alert" className="flex items-center gap-1.5 pl-5 text-[12px] text-danger">
+                <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>{errorForStep}</span>
+              </p>
             )}
           </li>
         )

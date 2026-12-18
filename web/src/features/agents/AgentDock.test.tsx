@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../lib/api'
 import type { TerminalDescriptor } from '../../lib/terminals'
 import type { ActivityEntry } from './activityFeed'
 import { ACTIVITY_TAB_ID, AgentDock, DOCK, LOGS_TAB_ID } from './AgentDock'
@@ -356,7 +357,7 @@ describe('AgentDock', () => {
     expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
   })
 
-  it('closes any running or exited terminal tab via per-tab × or header × button, launches via +, and maximizes on handle double-click', () => {
+  it('confirms before closing an active terminal tab (Keep running vs Stop agent), closes ended tabs immediately, launches via +, and maximizes on double-click (B17)', () => {
     const runningTerm = makeTerminal({ terminalId: 'term-run', ticketId: 't1', ticketKey: 'DSDR-2468', status: 'running' })
     const exitedTerm = makeTerminal({
       terminalId: 'term-done',
@@ -367,11 +368,12 @@ describe('AgentDock', () => {
       exitCode: 0,
     })
     const onDismissTerminal = vi.fn()
+    const onStopTerminal = vi.fn()
     const onOpenTerminalForSelected = vi.fn()
     const onHeightChange = vi.fn()
     const onSelectTab = vi.fn()
 
-    render(
+    const { rerender } = render(
       <AgentDock
         terminals={[runningTerm, exitedTerm]}
         activeTab="term-run"
@@ -384,24 +386,62 @@ describe('AgentDock', () => {
         realtime={null}
         selectedTicketId="t1"
         selectedTicketKey="DSDR-2468"
+        focusRequest={0}
         onOpenTerminalForSelected={onOpenTerminalForSelected}
         onTerminalInput={vi.fn()}
         onTerminalResize={vi.fn()}
+        onStopTerminal={onStopTerminal}
         onDismissTerminal={onDismissTerminal}
       />,
     )
 
-    // Per-tab × works on running terminal tab without selecting another tab.
-    fireEvent.click(screen.getByRole('button', { name: 'Close DSDR-2468 · Claude Code terminal' }))
-    expect(onDismissTerminal).toHaveBeenCalledWith('term-run')
-
-    // Per-tab × works on exited terminal tab.
+    // Clicking × on an already-ended tab closes immediately without confirmation.
     fireEvent.click(screen.getByRole('button', { name: 'Close DSDR-2469 · Codex terminal' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(onDismissTerminal).toHaveBeenCalledWith('term-done')
 
-    // Dock header × button also closes the active running terminal tab.
+    // Clicking × on a running tab opens the Keep running / Stop agent confirmation dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'Close DSDR-2468 · Claude Code terminal' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByRole('button', { name: 'Keep running' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Stop agent' })).toBeInTheDocument()
+
+    // Keep running hides the tab without stopping or dismissing the PTY.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep running' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /DSDR-2468 · Claude Code/ })).not.toBeInTheDocument()
+    expect(onDismissTerminal).toHaveBeenCalledTimes(1)
+    expect(onStopTerminal).not.toHaveBeenCalled()
+
+    // Refocusing the hidden running terminal restores its tab.
+    rerender(
+      <AgentDock
+        terminals={[runningTerm, exitedTerm]}
+        activeTab="term-run"
+        onSelectTab={onSelectTab}
+        collapsed={false}
+        onCollapsedChange={vi.fn()}
+        height={300}
+        onHeightChange={onHeightChange}
+        activities={sampleActivities}
+        realtime={null}
+        selectedTicketId="t1"
+        selectedTicketKey="DSDR-2468"
+        focusRequest={1}
+        onOpenTerminalForSelected={onOpenTerminalForSelected}
+        onTerminalInput={vi.fn()}
+        onTerminalResize={vi.fn()}
+        onStopTerminal={onStopTerminal}
+        onDismissTerminal={onDismissTerminal}
+      />,
+    )
+    expect(screen.getByRole('tab', { name: /DSDR-2468 · Claude Code/ })).toBeInTheDocument()
+
+    // Dock header × button also confirms on an active tab, and Stop agent dismisses it.
     fireEvent.click(screen.getByRole('button', { name: 'Close DSDR-2468 terminal tab' }))
-    expect(onDismissTerminal).toHaveBeenCalledTimes(3)
+    const stopDialog = screen.getByRole('alertdialog')
+    fireEvent.click(within(stopDialog).getByRole('button', { name: 'Stop agent' }))
+    expect(onDismissTerminal).toHaveBeenCalledWith('term-run')
 
     // + Open terminal button triggers quick launch for selected ticket.
     fireEvent.click(screen.getByRole('button', { name: 'Open terminal for DSDR-2468' }))
@@ -411,5 +451,149 @@ describe('AgentDock', () => {
     fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize terminal dock' }))
     expect(onHeightChange).toHaveBeenCalled()
     expect(onHeightChange.mock.calls[0]?.[0]).toBeGreaterThan(300)
+  })
+
+  it('surfaces inline errors and 409 terminal_already_open conflict dialog with Go to open terminal and Stop it and resume from Logs (B03, B14)', async () => {
+    const codexRunning = makeTerminal({
+      terminalId: 'term-codex-open',
+      ticketId: 't1',
+      ticketKey: 'DSDR-2471',
+      provider: 'codex',
+      status: 'running',
+    })
+    const onSelectTab = vi.fn()
+    let resumeAttempts = 0
+    const onResume = vi.fn(async () => {
+      resumeAttempts += 1
+
+      if (resumeAttempts === 1) {
+        throw new ApiError(409, 'This ticket already has an active terminal.', 'terminal_already_open', null, {
+          activeTerminalId: 'term-codex-open',
+        })
+      }
+
+      if (resumeAttempts === 2) {
+        throw new ApiError(409, 'This ticket already has an active terminal.', 'terminal_already_open', null, {
+          activeTerminalId: 'term-codex-open',
+        })
+      }
+    })
+
+    const fetchCalls: Array<{ url: string; method: string; body?: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        fetchCalls.push({ url, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : undefined })
+
+        if (url.endsWith('/sessions')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                id: 'sess-claude',
+                projectId: 'p1',
+                ticketId: 't1',
+                provider: 'claudeCode',
+                profileId: null,
+                model: 'sonnet',
+                mode: 'write',
+                status: 'awaitingApproval',
+                statusCode: null,
+                statusDetail: null,
+                lastSeq: 2,
+                steering: 'none',
+                usage: null,
+                createdAt: 2000,
+                startedAt: 2000,
+                endedAt: null,
+                queuePosition: null,
+                cliSessionId: 'claude-cli-42',
+                workflowStep: 'implement',
+                pendingApproval: {
+                  requestId: 'req-99',
+                  toolName: 'Bash',
+                  description: 'Run deployment script',
+                  input: { command: 'make deploy' },
+                  reason: 'Commands outside the allowlist require approval.',
+                  canRemember: true,
+                  createdAt: 2005,
+                },
+              },
+            ]),
+          )
+        }
+
+        if (url.endsWith('/workflow')) {
+          return Promise.resolve(Response.json({ steps: [] }))
+        }
+
+        if (url === '/api/terminals/term-codex-open/stop') {
+          return Promise.resolve(Response.json({ ...codexRunning, status: 'stopped' }))
+        }
+
+        if (url === '/api/sessions/sess-claude/approvals/req-99') {
+          return Promise.resolve(Response.json({ id: 'sess-claude', status: 'running' }))
+        }
+
+        return Promise.resolve(Response.json({ events: [] }))
+      }),
+    )
+
+    render(
+      <AgentDock
+        terminals={[codexRunning]}
+        activeTab={LOGS_TAB_ID}
+        onSelectTab={onSelectTab}
+        collapsed={false}
+        onCollapsedChange={vi.fn()}
+        height={300}
+        onHeightChange={vi.fn()}
+        activities={[]}
+        realtime={null}
+        projectId="p1"
+        selectedTicketId="t1"
+        selectedTicketKey="DSDR-2471"
+        onResumeSessionInTerminal={onResume}
+        onTerminalInput={vi.fn()}
+        onTerminalResize={vi.fn()}
+      />,
+    )
+
+    // B14: awaitingApproval session auto-opens with ApprovalCard showing tool, command, and Allow/Deny buttons.
+    expect(await screen.findByText(/The agent asks to use Bash/)).toBeInTheDocument()
+    expect(screen.getByText('make deploy')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    await waitFor(() =>
+      expect(fetchCalls).toContainEqual(
+        expect.objectContaining({
+          url: '/api/sessions/sess-claude/approvals/req-99',
+          method: 'POST',
+          body: JSON.stringify({ decision: 'allow' }),
+        }),
+      ),
+    )
+
+    // B03: First click hits 409 terminal_already_open -> dialog opens -> Go to open terminal focuses active terminal.
+    fireEvent.click(screen.getByRole('button', { name: 'Open in terminal' }))
+    const dialog1 = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog1).getByRole('button', { name: 'Go to open terminal' }))
+    expect(onSelectTab).toHaveBeenCalledWith('term-codex-open')
+
+    // B03: Second click hits 409 -> Stop it and resume stops active terminal and calls onResume with cliSessionId.
+    fireEvent.click(screen.getByRole('button', { name: 'Open in terminal' }))
+    const dialog2 = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Stop it and resume this one' }))
+
+    await waitFor(() =>
+      expect(fetchCalls).toContainEqual(
+        expect.objectContaining({ url: '/api/terminals/term-codex-open/stop', method: 'POST' }),
+      ),
+    )
+    await waitFor(() => expect(onResume).toHaveBeenCalledTimes(3))
+    expect(onResume).toHaveBeenLastCalledWith('t1', {
+      provider: 'claudeCode',
+      role: 'code',
+      resumeSessionId: 'sess-claude',
+      cliSessionId: 'claude-cli-42',
+    })
   })
 })

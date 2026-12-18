@@ -132,6 +132,16 @@ public sealed class TerminalsModule : IAppModule
             "terminal_already_open" or "session_active" or "not_running" or "rate_limited" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
+        if (ex.ActiveTerminalId is not null)
+        {
+            return Results.Json(new
+            {
+                error = ex.Message,
+                code = ex.Code,
+                activeTerminalId = ex.ActiveTerminalId,
+            }, statusCode: status);
+        }
+
         return Results.Json(new
         {
             error = ex.Message,

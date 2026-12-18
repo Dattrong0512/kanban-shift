@@ -69,6 +69,28 @@ function extractDismissedTerminalId(payload: unknown): string | null {
   return null
 }
 
+function statusOrder(status: TerminalDescriptor['status']): number {
+  switch (status) {
+    case 'queued':
+      return 0
+    case 'starting':
+      return 1
+    case 'running':
+      return 2
+    default:
+      return 3
+  }
+}
+
+function shouldKeepExistingOverUpdate(existing: TerminalDescriptor, incoming: TerminalDescriptor): boolean {
+  // Never regress a running terminal back to an older pre-start state from an out-of-order event.
+  if (existing.status === 'running' && existing.endedAt === null && statusOrder(incoming.status) < statusOrder(existing.status)) {
+    return true
+  }
+
+  return false
+}
+
 function nextActiveTabAfterRemoval(
   terminals: readonly TerminalDescriptor[],
   dismissedIds: ReadonlySet<string>,
@@ -263,6 +285,12 @@ export function useProjectTerminals(
 
           for (const item of updatedTerminals) {
             if (!dismissedIds.has(item.terminalId)) {
+              const existing = map.get(item.terminalId)
+
+              if (existing && shouldKeepExistingOverUpdate(existing, item)) {
+                continue
+              }
+
               map.set(item.terminalId, item)
             }
           }
@@ -355,6 +383,7 @@ export function useProjectTerminals(
 
   const openNewTerminal = useCallback(
     async (ticketId: string, body: StartTerminalRequest) => {
+      latestLoad.current += 1
       const created = await startTerminal(ticketId, body)
       upsertTerminal(created)
       focusTab(created.terminalId)
@@ -365,6 +394,8 @@ export function useProjectTerminals(
 
   const dismiss = useCallback(
     (terminalId: string) => {
+      latestLoad.current += 1
+
       if (projectId) {
         updateProjectState(projectId, (prev) => {
           const nextTab = nextActiveTabAfterRemoval(prev.terminals, prev.dismissedIds, terminalId, prev.activeTab)
@@ -387,8 +418,31 @@ export function useProjectTerminals(
 
   const restartTerminal = useCallback(
     async (terminal: TerminalDescriptor) => {
-      await dismissTerminal(terminal.terminalId)
+      latestLoad.current += 1
 
+      // If the current terminal is still active, stop it first (without removing the tab) so the ticket slot opens
+      // for the replacement launch while preserving the old tab if starting the replacement fails (B04).
+      if (isTerminalActive(terminal.status)) {
+        const stopped = await stopTerminal(terminal.terminalId, 'restarted')
+        upsertTerminal(stopped)
+      }
+
+      const cliSessionId = terminal.cliSessionId?.trim() || undefined
+      const created = await startTerminal(terminal.ticketId, {
+        provider: terminal.provider,
+        profileId: terminal.profileId ?? undefined,
+        model: terminal.model ?? undefined,
+        effort: terminal.effort ?? undefined,
+        permissionMode: terminal.permissionMode,
+        role: terminal.role,
+        cliSessionId,
+        resumeSessionId: !cliSessionId ? (terminal.resumedFromSessionId ?? undefined) : undefined,
+      })
+
+      upsertTerminal(created)
+      focusTab(created.terminalId)
+
+      // Only dismiss/remove the previous tab AFTER the replacement terminal starts successfully.
       if (projectId) {
         updateProjectState(projectId, (prev) => {
           const dismissedIds = new Set(prev.dismissedIds)
@@ -401,16 +455,7 @@ export function useProjectTerminals(
         })
       }
 
-      const created = await startTerminal(terminal.ticketId, {
-        provider: terminal.provider,
-        profileId: terminal.profileId ?? undefined,
-        model: terminal.model ?? undefined,
-        effort: terminal.effort ?? undefined,
-        permissionMode: terminal.permissionMode,
-        role: terminal.role,
-      })
-      upsertTerminal(created)
-      focusTab(created.terminalId)
+      await dismissTerminal(terminal.terminalId)
       return created
     },
     [projectId, updateProjectState, upsertTerminal, focusTab],
@@ -450,6 +495,7 @@ export function useProjectTerminals(
 
   const handBack = useCallback(
     async (terminalId: string) => {
+      latestLoad.current += 1
       const updated = await handBackTerminal(terminalId)
       upsertTerminal(updated)
       return updated
@@ -459,6 +505,7 @@ export function useProjectTerminals(
 
   const stop = useCallback(
     async (terminalId: string) => {
+      latestLoad.current += 1
       const updated = await stopTerminal(terminalId)
       upsertTerminal(updated)
       return updated

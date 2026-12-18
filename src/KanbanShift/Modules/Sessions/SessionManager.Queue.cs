@@ -371,6 +371,7 @@ internal sealed partial class SessionManager
             }
 
             live.Finished = true;
+            live.PendingApproval = null;
             shouldCleanup = true;
             live.IdleTimer?.Dispose();
             await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
