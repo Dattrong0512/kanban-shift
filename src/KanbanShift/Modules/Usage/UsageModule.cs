@@ -47,6 +47,7 @@ internal sealed class TerminalUsageSourceAdapter(ITerminalsModule terminals) : I
         TerminalStatus.Exited => "exited",
         TerminalStatus.Stopped => "stopped",
         TerminalStatus.Failed => "failed",
+        TerminalStatus.Interrupted => "interrupted",
         _ => "queued",
     };
 }

@@ -1,5 +1,8 @@
 using System.Text.Json;
+using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Workflow;
 using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
 
@@ -42,7 +45,7 @@ public sealed class WorkflowAuthRetryTests
 
         Assert.Equal("explain", wf.GetProperty("column").GetString());
         Assert.Equal("blocked", wf.GetProperty("substate").GetString());
-        Assert.Equal(WorkflowReasons.ProviderUnavailable, wf.GetProperty("reason").GetString());
+        Assert.Equal(WorkflowReasons.AuthExpired, wf.GetProperty("reason").GetString());
 
         var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
@@ -133,7 +136,7 @@ public sealed class WorkflowAuthRetryTests
 
         await WorkflowTests.StartAsync(env);
         var wf = await WorkflowTests.WaitAsync(env, "explain/blocked");
-        Assert.Equal(WorkflowReasons.ProviderUnavailable, wf.GetProperty("reason").GetString());
+        Assert.Equal(WorkflowReasons.AuthExpired, wf.GetProperty("reason").GetString());
 
         // Wait briefly to confirm no automatic retry starts.
         await Task.Delay(300);
@@ -161,5 +164,153 @@ public sealed class WorkflowAuthRetryTests
             Assert.DoesNotContain("write:", s!, StringComparison.Ordinal);
             Assert.DoesNotContain("delete:", s!, StringComparison.Ordinal);
         });
+    }
+
+    [Fact]
+    public async Task Auth_expired_relogin_updates_detail_without_auto_run_and_retry_resumes_when_transcript_exists()
+    {
+        using var claudeRoot = new TempDir();
+        await using var env = await SessionsTests.SetupAsync(
+            description: WorkflowTests.WithAc,
+            configure: services =>
+            {
+                services.AddSingleton(new WorkflowOptions
+                {
+                    ClaudeProjectsRoot = claudeRoot.Path,
+                });
+            });
+
+        var authError = JsonElement.Parse(
+            await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-code-2.1.346-auth-error.json")));
+        WorkflowTests.Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            events = authError,
+        });
+        env.Claude.SetState(new
+        {
+            loggedIn = false,
+        });
+
+        await WorkflowTests.StartAsync(env);
+        var blocked = await WorkflowTests.WaitAsync(env, "explain/blocked");
+        Assert.Equal(WorkflowReasons.AuthExpired, blocked.GetProperty("reason").GetString());
+
+        var firstSessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        var failedSession = Assert.Single(firstSessions.EnumerateArray());
+        var originalSessionId = failedSession.GetProperty("id").GetString()!;
+        var originalCliSessionId = failedSession.GetProperty("cliSessionId").GetString();
+        Assert.Equal("failed", failedSession.GetProperty("status").GetString());
+        Assert.Equal("auth_expired", failedSession.GetProperty("statusCode").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(originalCliSessionId));
+        Assert.DoesNotContain("send a message", failedSession.GetProperty("statusDetail").GetString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // Write the Claude transcript file on disk so B08 context-preserving retry can resume the failed session.
+        var workspacePath = blocked.GetProperty("workspacePath").GetString()!;
+        var slugDir = Path.Combine(claudeRoot.Path, SessionLogLocator.ClaudeWorkspaceSlug(workspacePath));
+        Directory.CreateDirectory(slugDir);
+        await File.WriteAllTextAsync(Path.Combine(slugDir, originalCliSessionId + ".jsonl"), "{\"type\":\"assistant\"}\n");
+
+        // B07: re-authenticate and refresh provider -> detail updates without auto-running the step (Q4).
+        env.Claude.SetState(new
+        {
+            loggedIn = true,
+        });
+        await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
+
+        var deadline = DateTime.UtcNow + WaitLimit;
+        JsonElement updated = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            updated = await WorkflowTests.GetAsync(env);
+            if (updated.GetProperty("detail").GetString() == "You're signed in again. Retry to continue this step.")
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.Equal("You're signed in again. Retry to continue this step.", updated.GetProperty("detail").GetString());
+        Assert.Equal("blocked", updated.GetProperty("substate").GetString());
+        Assert.Equal(WorkflowReasons.AuthExpired, updated.GetProperty("reason").GetString());
+
+        await Task.Delay(300);
+        updated = await WorkflowTests.GetAsync(env);
+        Assert.Single(updated.GetProperty("steps").EnumerateArray());
+
+        // B08: user clicks Retry -> reuses the same session and resumes the original CLI session ID.
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Resumed explain.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var progressed = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        var explainRuns = progressed.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        Assert.Equal(2, explainRuns.Count);
+        Assert.Equal(originalSessionId, explainRuns[0].GetProperty("sessionId").GetString());
+        Assert.Equal(originalSessionId, explainRuns[1].GetProperty("sessionId").GetString());
+
+        var claudeLogs = env.Claude.Log();
+        Assert.Contains(claudeLogs, entry =>
+        {
+            var args = entry["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
+            var idx = args.IndexOf("--resume");
+            return idx >= 0 && idx + 1 < args.Count && args[idx + 1] == originalCliSessionId;
+        });
+    }
+
+    [Fact]
+    public async Task Auth_expired_retry_starts_fresh_session_when_transcript_is_missing()
+    {
+        using var claudeRoot = new TempDir();
+        await using var env = await SessionsTests.SetupAsync(
+            description: WorkflowTests.WithAc,
+            configure: services =>
+            {
+                services.AddSingleton(new WorkflowOptions
+                {
+                    ClaudeProjectsRoot = claudeRoot.Path,
+                });
+            });
+
+        var authError = JsonElement.Parse(
+            await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-code-2.1.346-auth-error.json")));
+        WorkflowTests.Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            events = authError,
+        });
+        env.Claude.SetState(new
+        {
+            loggedIn = false,
+        });
+
+        await WorkflowTests.StartAsync(env);
+        await WorkflowTests.WaitAsync(env, "explain/blocked");
+        var firstSessions = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        var originalSessionId = Assert.Single(firstSessions.EnumerateArray()).GetProperty("id").GetString()!;
+
+        // Sign back in without creating any transcript file on disk.
+        env.Claude.SetState(new
+        {
+            loggedIn = true,
+        });
+        await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Fresh explain.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var progressed = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        var explainRuns = progressed.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        Assert.Equal(2, explainRuns.Count);
+        var sessionIds = explainRuns.Select(r => r.GetProperty("sessionId").GetString()).ToList();
+        Assert.Contains(originalSessionId, sessionIds);
+        Assert.Equal(2, sessionIds.Distinct(StringComparer.Ordinal).Count());
     }
 }

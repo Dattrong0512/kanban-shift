@@ -827,6 +827,94 @@ public sealed class AgentSummaryTests
         Assert.False(resolvedCard.GetProperty("needsUser").GetBoolean());
     }
 
+    [Fact]
+    public async Task Active_running_terminal_takes_precedence_over_stale_failed_structured_session_and_ended_readonly_terminal()
+    {
+        using var tmp = new TempDir();
+        var claudeProjectsRoot = Path.Combine(tmp.Path, "claude-projects");
+        var fakeTerminals = new FakeTerminalSource();
+
+        await using var env = await SessionsTests.SetupAsync(configure: services =>
+        {
+            services.AddSingleton(new AgentSummaryOptions
+            {
+                EmitMinInterval = TimeSpan.FromMilliseconds(50),
+                TerminalPollInterval = TimeSpan.FromMilliseconds(100),
+                ClaudeProjectsRoot = claudeProjectsRoot,
+            });
+            services.AddSingleton<ITerminalSessionSource>(fakeTerminals);
+        });
+
+        // Create a failed structured session on ticket 0 (auth_expired).
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            text = "Run [auth-expired]",
+        });
+        var failedSessionId = started.GetProperty("id").GetString()!;
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            var detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{failedSessionId}");
+            if (detail.GetProperty("session").GetProperty("status").GetString() == "failed")
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        // Open an active writable interactive terminal on the same ticket + an ended read-only review terminal.
+        var workspace = Path.Combine(tmp.Path, "wt-precedence");
+        Directory.CreateDirectory(workspace);
+        var slugDir = Path.Combine(claudeProjectsRoot, SessionLogLocator.ClaudeWorkspaceSlug(workspace));
+        Directory.CreateDirectory(slugDir);
+        await File.WriteAllTextAsync(Path.Combine(slugDir, "term-live-cli.jsonl"), JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            sessionId = "term-live-cli",
+            timestamp = "2026-12-18T11:00:00.000Z",
+            message = new
+            {
+                id = "m_live",
+                model = "claude-sonnet-5-5",
+                content = new object[]
+                {
+                    new
+                    {
+                        type = "text",
+                        text = "Editing TerminalManager.cs interactively",
+                    },
+                },
+            },
+        }) + "\n", Encoding.UTF8);
+
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        fakeTerminals.Upsert(new TerminalSessionDescriptor(
+            "term-active-rw", env.ProjectId, env.Tickets[0], "PROJ-1", ProviderKind.ClaudeCode, "claude-sonnet-5-5", "high",
+            "code", IsReadOnly: false, PermissionMode: "acceptEdits", CliSessionId: "term-live-cli",
+            WorkspacePath: workspace, CodexHomePath: null, Status: "running", WaitingCode: null, WaitingDetail: null,
+            HoldsWorkspaceLease: true, ErrorDetail: null, CreatedAt: nowMs - 5000, StartedAt: nowMs - 4000, EndedAt: null));
+
+        // Add a newer ended read-only review terminal: active writable terminal must still lead.
+        fakeTerminals.Upsert(new TerminalSessionDescriptor(
+            "term-ended-ro", env.ProjectId, env.Tickets[0], "PROJ-1", ProviderKind.Codex, "gpt-6.2-sol", "medium",
+            "review", IsReadOnly: true, PermissionMode: "readOnly", CliSessionId: null,
+            WorkspacePath: workspace, CodexHomePath: null, Status: "exited", WaitingCode: null, WaitingDetail: null,
+            HoldsWorkspaceLease: false, ErrorDetail: null, CreatedAt: nowMs - 1000, StartedAt: nowMs - 900, EndedAt: nowMs));
+
+        var summaryService = env.Ctx.F.App.Services.GetRequiredService<AgentSummaryService>();
+        await summaryService.PollTerminalsOnceAsync();
+
+        var agents = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/agents");
+        var card = Assert.Single(agents.EnumerateArray(), x => x.GetProperty("ticketId").GetString() == env.Tickets[0]);
+        Assert.Equal("terminal", card.GetProperty("source").GetString());
+        Assert.Equal("term-active-rw", card.GetProperty("terminalId").GetString());
+        Assert.Equal(AgentSummaryStatuses.Running, card.GetProperty("status").GetString());
+        Assert.Contains("Editing TerminalManager.cs interactively", card.GetProperty("lastLine").GetString(), StringComparison.Ordinal);
+    }
+
     private sealed class FakeTerminalSource : ITerminalSessionSource
     {
         private readonly ConcurrentDictionary<string, TerminalSessionDescriptor> _items = new(StringComparer.Ordinal);

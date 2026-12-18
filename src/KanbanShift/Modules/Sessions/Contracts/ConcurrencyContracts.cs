@@ -58,6 +58,19 @@ public interface IAgentSlotCoordinator
 
     void Release(string holderId);
 
+    /// <summary>
+    /// Atomically transfers an active slot from <paramref name="fromHolderId"/> to <paramref name="toHolderId"/>
+    /// without firing <see cref="CapacityChanged"/> so atomic terminal replacement cannot lose its slot.
+    /// </summary>
+    Task<bool> TryTransferAsync(
+        string fromHolderId,
+        string toHolderId,
+        AgentSlotSource source,
+        ProviderKind provider,
+        bool isSubscription,
+        CancellationToken ct = default) =>
+        Task.FromResult(false);
+
     Task<AgentSlotSnapshot> GetSnapshotAsync(CancellationToken ct = default);
 
     /// <summary>Notifies waiting queues (structured sessions and interactive terminals) to re-evaluate capacity.</summary>

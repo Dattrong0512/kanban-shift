@@ -28,7 +28,40 @@ public enum TerminalStatus
     Exited,
     Stopped,
     Failed,
+    Interrupted,
 }
+
+/// <summary>Server-assessed resume readiness states (single source of truth).</summary>
+public static class ResumeStates
+{
+    public const string Ready = "ready";
+    public const string Busy = "busy";
+    public const string SignedOut = "signed_out";
+    public const string TranscriptMissing = "transcript_missing";
+    public const string WorkspaceMissing = "workspace_missing";
+    public const string Unsupported = "unsupported";
+}
+
+/// <summary>Server-assessed resume state for a terminal or workflow session.</summary>
+public sealed record ResumeInfo(
+    string State,
+    string? Reason = null,
+    string? ActiveTerminalId = null);
+
+/// <summary>Merged resumable session item returned by <c>GET /api/tickets/{ticketId}/resumable-sessions</c>.</summary>
+public sealed record ResumableSessionDto(
+    string Id,
+    string Source,
+    ProviderKind Provider,
+    string? Model,
+    string? Effort,
+    string Role,
+    string? WorkflowStep,
+    string? CliSessionId,
+    long? StartedAt,
+    long? EndedAt,
+    string? LastLine,
+    ResumeInfo Resume);
 
 /// <summary>Public metadata for an active or recently ended interactive terminal session (D33).</summary>
 public sealed record TerminalDescriptor(
@@ -57,7 +90,14 @@ public sealed record TerminalDescriptor(
     int Rows,
     long CreatedAt,
     long? StartedAt,
-    long? EndedAt);
+    long? EndedAt)
+{
+    public string? ReplacedTerminalId { get; init; }
+
+    public long? HiddenAt { get; init; }
+
+    public ResumeInfo? Resume { get; init; }
+}
 
 /// <summary>Snapshot + UTF-8 scrollback slice returned when opening a terminal tab or reconnecting.</summary>
 public sealed record TerminalSnapshotDto(
@@ -78,7 +118,8 @@ public sealed record StartTerminalRequest(
     string? ResumeSessionId = null,
     string? CliSessionId = null,
     int? Cols = null,
-    int? Rows = null);
+    int? Rows = null,
+    string? ReplaceTerminalId = null);
 
 public sealed record TerminalInputRequest(string Data);
 
@@ -105,9 +146,11 @@ public static class TerminalEventTypes
     public const string Dismissed = "TerminalDismissed";
 }
 
-public sealed class TerminalException(string code, string message) : Exception(message)
+public sealed class TerminalException(string code, string message, string? activeTerminalId = null) : Exception(message)
 {
     public string Code { get; } = code;
+
+    public string? ActiveTerminalId { get; } = activeTerminalId;
 }
 
 /// <summary>Public facade of the Terminals module (D21, D33).</summary>
@@ -132,6 +175,12 @@ public interface ITerminalsModule
     Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default);
 
     Task<TerminalDescriptor?> DismissAsync(string terminalId, CancellationToken ct = default);
+
+    Task<TerminalDescriptor?> HideAsync(string terminalId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<ResumableSessionDto>> ListResumableSessionsAsync(string ticketId, CancellationToken ct = default);
+
+    Task RefreshProviderCacheAsync(CancellationToken ct = default) => Task.CompletedTask;
 
     (int Active, int Queued) GetLiveCounts();
 

@@ -6,10 +6,10 @@ namespace KanbanShift.Modules.Terminals;
 /// <summary>Bridges <see cref="ITerminalsModule"/> into <see cref="ITerminalSessionSource"/> for board agent summaries (D21, D33).</summary>
 internal sealed class TerminalSessionSourceAdapter : ITerminalSessionSource, IDisposable
 {
-    private readonly ITerminalsModule _terminals;
+    private readonly TerminalManager _terminals;
     private readonly Action<TerminalDescriptor> _handler;
 
-    public TerminalSessionSourceAdapter(ITerminalsModule terminals)
+    public TerminalSessionSourceAdapter(TerminalManager terminals)
     {
         _terminals = terminals;
         _handler = descriptor => Changed?.Invoke(Map(descriptor));
@@ -19,10 +19,10 @@ internal sealed class TerminalSessionSourceAdapter : ITerminalSessionSource, IDi
     public event Action<TerminalSessionDescriptor>? Changed;
 
     public IReadOnlyList<TerminalSessionDescriptor> ListAll(bool includeEnded = true) =>
-        [.. _terminals.ListAll(includeEnded).Select(Map)];
+        [.. _terminals.ListAllIncludingHiddenActive(includeEnded).Select(Map)];
 
     public IReadOnlyList<TerminalSessionDescriptor> ListForProject(string projectId, bool includeEnded = true) =>
-        [.. _terminals.ListForProject(projectId, includeEnded).Select(Map)];
+        [.. _terminals.ListForProjectIncludingHiddenActive(projectId, includeEnded).Select(Map)];
 
     public void Dispose()
     {
@@ -69,6 +69,7 @@ internal sealed class TerminalSessionSourceAdapter : ITerminalSessionSource, IDi
         TerminalStatus.Exited => "exited",
         TerminalStatus.Stopped => "stopped",
         TerminalStatus.Failed => "failed",
+        TerminalStatus.Interrupted => "interrupted",
         _ => "queued",
     };
 }

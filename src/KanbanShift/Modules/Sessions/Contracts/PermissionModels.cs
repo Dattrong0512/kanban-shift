@@ -125,6 +125,13 @@ public interface IWorkspaceLeases
 
     Task ReleaseAsync(string holderId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Atomically transfers an existing workspace writer lease from <paramref name="fromHolderId"/> to
+    /// <paramref name="toHolderId"/> without releasing the lease or notifying waiters (D17, D33).
+    /// </summary>
+    Task<bool> TransferAsync(string workspace, string fromHolderId, string toHolderId, string? ticketId, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
     Task<WorkspaceLeaseHolder?> HolderAsync(string workspace, CancellationToken ct = default);
 
     /// <summary>Raised after any lease is released, so waiters can try again.</summary>
