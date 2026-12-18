@@ -8,6 +8,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 | Release | Date | Highlights |
 | --- | --- | --- |
+| `v0.3.0` | 2026-12-18 | Automatic CLI detection on first load with reliable Refresh, trust-preserving `.kanbanshift/` export, clean skill bodies with step and provider arrays, specific validation errors and D15 allow-rule checks, a Board-only right panel, inline form feedback with live JSON sync, remote-aware Publish, and an npm download progress bar. |
 | `v0.2.0` | 2026-12-17 | Two-step onboarding wizard with inline provider and Jira setup, workspace setup notice, Jira board-source views and link resolver, unified AI agent settings with effective-config preview, `.kanbanshift/` repository manifests and export, Global defaults with usage tracking, live JSON settings editors with bundled font fixes, and unified `.artifacts/` build hygiene. |
 | `v0.1.0` | 2026-12-17 | Full 7-step Kanban workflow, Claude Code, Codex, and Gemini CLI (ACP) support with three approval levels, read-only Jira/Confluence MCP integration, Git worktrees and delivery tracking, project memory, Ticket Watcher, automation rules, Warm Paper UI, single-file `kanban-shift.exe`, and `npx kanban-shift` launcher. |
 | `v0.1.0-rc.1` | 2026-12-15 | First pre-release candidate covering the core workflow, Git delivery, Jira MCP import, Claude Code and Codex sessions, and single-file packaging. |
@@ -21,6 +22,8 @@ Legend: `[x]` shipped · `[ ]` planned.
 ## Unreleased
 
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
+
+## v0.3.0
 
 - [x] **Automatic provider CLI detection on startup and first load**: detects Claude Code, Codex, and Gemini CLI automatically on a fresh data directory with coalesced single-flight probes and shared `ProviderLocator` resolution across Settings and onboarding environment checks ([D4](docs/decisions.md#d4-official-agent-cli-integration-over-structured-stdio)).
 - [x] **Trust-preserving semantic repository manifest export and round-trip**: compares `.kanbanshift/` skills, hooks, verification commands, permission rules, and MCP tools semantically before writing, round-trips skill Markdown byte-identically, and re-pins trusted repository hashes on export writes so exporting never revokes your own trust ([D32](docs/decisions.md#d32-repository-configuration-manifests-and-global-default-trust-rules)).
