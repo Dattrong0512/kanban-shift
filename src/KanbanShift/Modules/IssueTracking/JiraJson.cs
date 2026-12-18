@@ -224,12 +224,13 @@ internal static class JiraJson
     }
 
     /// <summary>
-    /// Unwraps common Atlassian MCP envelope wrappers (<c>issue</c>, <c>data</c>, <c>result</c>) until an issue-shaped object is reached.
+    /// Unwraps common Atlassian MCP envelope wrappers (<c>issue</c>, <c>evidence</c>, <c>data</c>, <c>result</c>, <c>payload</c>, <c>item</c>, <c>value</c>)
+    /// until an issue-shaped object is reached.
     /// </summary>
     public static JsonElement UnwrapIssue(JsonElement raw)
     {
         var current = TryParseJsonObjectString(raw);
-        for (var depth = 0; depth < 4 && current.ValueKind == JsonValueKind.Object; depth++)
+        for (var depth = 0; depth < 6 && current.ValueKind == JsonValueKind.Object; depth++)
         {
             if (HasIssueShape(current))
             {
@@ -239,6 +240,12 @@ internal static class JiraJson
             if (TryGetWrappedObject(current, "issue", out var issue))
             {
                 current = issue;
+                continue;
+            }
+
+            if (TryGetWrappedObject(current, "evidence", out var evidence))
+            {
+                current = evidence;
                 continue;
             }
 
@@ -254,6 +261,30 @@ internal static class JiraJson
                 continue;
             }
 
+            if (TryGetWrappedObject(current, "payload", out var payload))
+            {
+                current = payload;
+                continue;
+            }
+
+            if (TryGetWrappedObject(current, "item", out var item))
+            {
+                current = item;
+                continue;
+            }
+
+            if (TryGetWrappedObject(current, "value", out var value))
+            {
+                current = value;
+                continue;
+            }
+
+            if (TryExtractTextBlockJson(current, out var fromContent))
+            {
+                current = fromContent;
+                continue;
+            }
+
             break;
         }
 
@@ -264,7 +295,7 @@ internal static class JiraJson
     {
         var issue = UnwrapIssue(raw);
         return issue.ValueKind == JsonValueKind.Object
-               && issue.TryGetProperty("fields", out var f)
+               && TryGetPropertyInsensitive(issue, "fields", out var f)
                && f.ValueKind == JsonValueKind.Object
             ? f
             : issue;
@@ -280,11 +311,12 @@ internal static class JiraJson
     public static string Description(JsonElement issue, JsonElement fields) =>
         FirstNonBlank(
             Text(fields, "description"),
-            Text(issue, "description")) ?? "";
+            Text(issue, "description"),
+            RenderedFieldText(issue, "description")) ?? "";
 
     public static string? Text(JsonElement obj, string property)
     {
-        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(property, out var value))
+        if (obj.ValueKind != JsonValueKind.Object || !TryGetPropertyInsensitive(obj, property, out var value))
         {
             return null;
         }
@@ -304,7 +336,7 @@ internal static class JiraJson
     }
 
     public static string? String(JsonElement obj, string property) =>
-        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.String
+        obj.ValueKind == JsonValueKind.Object && TryGetPropertyInsensitive(obj, property, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString()
             : null;
 
@@ -338,10 +370,89 @@ internal static class JiraJson
 
     private static bool HasIssueShape(JsonElement obj) =>
         obj.ValueKind == JsonValueKind.Object
-        && ((obj.TryGetProperty("fields", out var f) && f.ValueKind == JsonValueKind.Object)
-            || obj.TryGetProperty("summary", out _)
-            || obj.TryGetProperty("title", out _)
-            || obj.TryGetProperty("description", out _));
+        && ((TryGetPropertyInsensitive(obj, "fields", out var f) && f.ValueKind == JsonValueKind.Object && HasAnyChildProperty(f))
+            || HasNonEmptyProperty(obj, "summary")
+            || HasNonEmptyProperty(obj, "title")
+            || HasNonEmptyProperty(obj, "description"));
+
+    private static bool HasAnyChildProperty(JsonElement obj)
+    {
+        foreach (var _ in obj.EnumerateObject())
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasNonEmptyProperty(JsonElement obj, string property)
+    {
+        if (!TryGetPropertyInsensitive(obj, property, out var value))
+        {
+            return false;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => !string.IsNullOrWhiteSpace(value.GetString()),
+            JsonValueKind.Object or JsonValueKind.Array => true,
+            _ => false,
+        };
+    }
+
+    private static bool TryGetPropertyInsensitive(JsonElement obj, string property, out JsonElement value)
+    {
+        if (obj.TryGetProperty(property, out value))
+        {
+            return true;
+        }
+
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, property, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? RenderedFieldText(JsonElement issue, string property)
+    {
+        if (issue.ValueKind == JsonValueKind.Object
+            && TryGetPropertyInsensitive(issue, "renderedFields", out var rendered)
+            && rendered.ValueKind == JsonValueKind.Object)
+        {
+            return Text(rendered, property);
+        }
+
+        return null;
+    }
+
+    private static bool TryExtractTextBlockJson(JsonElement obj, out JsonElement nested)
+    {
+        if (obj.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var block in content.EnumerateArray())
+            {
+                if (block.ValueKind == JsonValueKind.Object && block.TryGetProperty("text", out var text))
+                {
+                    var parsed = TryParseJsonObjectString(text);
+                    if (parsed.ValueKind == JsonValueKind.Object)
+                    {
+                        nested = parsed;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        nested = default;
+        return false;
+    }
 
     private static bool HasAnyProperty(JsonElement obj, params string[] names)
     {
@@ -358,7 +469,7 @@ internal static class JiraJson
 
     private static bool TryGetWrappedObject(JsonElement obj, string property, out JsonElement nested)
     {
-        if (obj.TryGetProperty(property, out var candidate))
+        if (TryGetPropertyInsensitive(obj, property, out var candidate))
         {
             var resolved = TryParseJsonObjectString(candidate);
             if (resolved.ValueKind == JsonValueKind.Object)

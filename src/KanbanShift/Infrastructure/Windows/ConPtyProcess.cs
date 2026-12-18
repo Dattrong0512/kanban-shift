@@ -265,21 +265,34 @@ public sealed class ConPtyProcess : IAsyncDisposable
 
     private void OnNativeProcessExited()
     {
-        int? code = null;
-        if (!_processHandle.IsInvalid && !_processHandle.IsClosed
-            && Kernel32.GetExitCodeProcess(_processHandle.DangerousGetHandle(), out var rawCode)
-            && rawCode != Kernel32.STILL_ACTIVE)
-        {
-            code = unchecked((int)rawCode);
-        }
-
+        var code = TryReadExitCode();
         _exitCode = code;
         _processExited.TrySetResult(code);
+    }
+
+    private int? TryReadExitCode()
+    {
+        if (_processHandle.IsInvalid || _processHandle.IsClosed)
+        {
+            return null;
+        }
+
+        if (Kernel32.GetExitCodeProcess(_processHandle.DangerousGetHandle(), out var rawCode))
+        {
+            return unchecked((int)rawCode);
+        }
+
+        return null;
     }
 
     private async Task CompleteExitLifecycleAsync(Action<int?>? onExited)
     {
         var code = await _processExited.Task.ConfigureAwait(false);
+        if (code is null)
+        {
+            code = TryReadExitCode();
+            _exitCode = code;
+        }
 
         // ClosePseudoConsole flushes remaining buffered output and closes ConPTY's write pipe so ReadLoop receives EOF.
         ClosePseudoConsoleOnce();
@@ -459,7 +472,7 @@ public sealed class ConPtyLauncher(ProcessRegistry registry, SecretRedactor reda
                 lpAttributeList = attributeList,
             };
 
-            var commandLine = BuildCommandLine(spec.FileName, spec.Arguments);
+            var (applicationName, commandLine) = BuildProcessCommand(spec.FileName, spec.Arguments);
             commandLineBuffer = Marshal.StringToHGlobalUni(commandLine);
 
             var env = BuildTerminalEnvironment(spec.InjectEnvironment);
@@ -470,7 +483,7 @@ public sealed class ConPtyLauncher(ProcessRegistry registry, SecretRedactor reda
                                | Kernel32.CREATE_UNICODE_ENVIRONMENT
                                | Kernel32.CREATE_SUSPENDED;
             if (!Kernel32.CreateProcessW(
-                    null,
+                    applicationName,
                     commandLineBuffer,
                     0,
                     0,
@@ -606,20 +619,36 @@ public sealed class ConPtyLauncher(ProcessRegistry registry, SecretRedactor reda
         return ChildEnvironment.Build(merged);
     }
 
-    internal static string BuildCommandLine(string fileName, IReadOnlyList<string> arguments)
+    internal static (string? ApplicationName, string CommandLine) BuildProcessCommand(string fileName, IReadOnlyList<string> arguments)
+    {
+        if (IsBatchShim(fileName))
+        {
+            var cmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            var inner = BuildCommandLine(fileName, arguments, forBatchShim: true);
+            return (cmdExe, $"\"{cmdExe}\" /d /s /c \"{inner}\"");
+        }
+
+        return (null, BuildCommandLine(fileName, arguments));
+    }
+
+    internal static bool IsBatchShim(string fileName) =>
+        fileName.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+        || fileName.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+
+    internal static string BuildCommandLine(string fileName, IReadOnlyList<string> arguments, bool forBatchShim = false)
     {
         var sb = new StringBuilder();
-        AppendWindowsArgument(sb, fileName);
+        AppendWindowsArgument(sb, fileName, forBatchShim);
         foreach (var arg in arguments)
         {
             sb.Append(' ');
-            AppendWindowsArgument(sb, arg);
+            AppendWindowsArgument(sb, arg, forBatchShim);
         }
 
         return sb.ToString();
     }
 
-    internal static void AppendWindowsArgument(StringBuilder sb, string argument)
+    internal static void AppendWindowsArgument(StringBuilder sb, string argument, bool forBatchShim = false)
     {
         if (argument.Length == 0)
         {
@@ -630,7 +659,8 @@ public sealed class ConPtyLauncher(ProcessRegistry registry, SecretRedactor reda
         var needsQuotes = false;
         foreach (var c in argument)
         {
-            if (c is ' ' or '\t' or '\n' or '\v' or '"')
+            if (c is ' ' or '\t' or '\n' or '\v' or '"'
+                || (forBatchShim && c is '&' or '|' or '<' or '>' or '^' or '(' or ')' or '%'))
             {
                 needsQuotes = true;
                 break;

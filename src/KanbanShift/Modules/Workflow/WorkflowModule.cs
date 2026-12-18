@@ -165,6 +165,7 @@ public sealed class WorkflowModule : IAppModule
             "not_found" => StatusCodes.Status404NotFound,
             "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
                 or "nothing_selected" or "nothing_staged" or "nothing_to_summarize" or "invalid_path" or "invalid_ref" or "invalid_branch"
+                or "workspace_invalid_branch" or "workspace_invalid_ref" or "workspace_invalid_issue_key"
                 or "forbidden_command" => StatusCodes.Status400BadRequest,
             _ => StatusCodes.Status409Conflict,
         };

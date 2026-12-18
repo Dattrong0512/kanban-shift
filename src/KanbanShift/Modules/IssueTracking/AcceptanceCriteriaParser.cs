@@ -318,6 +318,18 @@ internal static partial class AcceptanceCriteriaParser
             {
                 sb.Append(val);
             }
+            else if (JiraJson.String(node, "plain") is { } plain)
+            {
+                sb.Append(plain);
+            }
+            else if (JiraJson.String(node, "rendered") is { } rendered)
+            {
+                sb.Append(rendered);
+            }
+            else if (JiraJson.String(node, "raw") is { } raw)
+            {
+                sb.Append(raw);
+            }
             else if (node.TryGetProperty("adf", out var adf))
             {
                 AppendAdf(adf, sb);

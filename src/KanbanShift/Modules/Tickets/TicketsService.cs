@@ -278,7 +278,8 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             comments = content.CommentCount,
             at,
         };
-        if (current.Content_Hash == hash)
+        var resolvedTitle = Title(content);
+        if (current.Content_Hash == hash && string.Equals(ticket.Title, resolvedTitle, StringComparison.Ordinal))
         {
             var changed = ticket.Jira_Status != content.Status
                           || ticket.Priority != content.Priority
@@ -590,6 +591,15 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
             return null;
         }
 
+        if (string.Equals(ticket.Title, ticket.Issue_Key, StringComparison.Ordinal))
+        {
+            var healed = await TryHealFromStoredSnapshotAsync(ticket, ct).ConfigureAwait(false);
+            if (healed is not null)
+            {
+                ticket = healed;
+            }
+        }
+
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var versions = (await c.QueryAsync<VersionRow>(new CommandDefinition(
             "SELECT id, number, description, content_hash, change_summary, created_at FROM ticket_versions WHERE ticket_id = @ticketId ORDER BY number DESC",
@@ -661,6 +671,109 @@ internal sealed partial class TicketsService(SqliteDatabase db, OutboxSignal out
         }
 
         return removed;
+    }
+
+    private async Task<TicketRow?> TryHealFromStoredSnapshotAsync(TicketRow ticket, CancellationToken ct)
+    {
+        string? payloadJson;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            payloadJson = await c.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+                """
+                SELECT s.payload_json
+                FROM ticket_versions v JOIN ticket_snapshots s ON s.id = v.snapshot_id
+                WHERE v.ticket_id = @ticketId AND v.status = 'current'
+                LIMIT 1
+                """, new
+                {
+                    ticketId = ticket.Id,
+                }, cancellationToken: ct)).ConfigureAwait(false);
+        }
+
+        if (string.IsNullOrWhiteSpace(payloadJson))
+        {
+            return null;
+        }
+
+        var parsed = await tracker.ParseSnapshotAsync(ticket.Project_Id, ticket.Issue_Key, payloadJson, ct).ConfigureAwait(false);
+        if (parsed is null)
+        {
+            return null;
+        }
+
+        var healedTitle = Title(parsed);
+        if (string.Equals(healedTitle, ticket.Issue_Key, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var now = time.GetUtcNow();
+        var updated = await db.WriteAsync(async (c, tx) =>
+        {
+            var current = await c.QuerySingleOrDefaultAsync<VersionRow>(new CommandDefinition(
+                "SELECT id, number, description, content_hash, change_summary, created_at FROM ticket_versions WHERE ticket_id = @id AND status = 'current'",
+                new
+                {
+                    id = ticket.Id,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (current is null)
+            {
+                return false;
+            }
+
+            var description = string.IsNullOrWhiteSpace(current.Description) && !string.IsNullOrWhiteSpace(parsed.Description)
+                ? parsed.Description
+                : current.Description;
+            var existingAc = await ReadAcAsync(c, tx, current.Id, ct).ConfigureAwait(false);
+            var effectiveAc = existingAc.Count > 0
+                ? existingAc.Where(a => a.State != "removed").Select(a => a.Text).ToList()
+                : parsed.AcceptanceCriteria.ToList();
+            var contentForHash = parsed with
+            {
+                Description = description,
+                AcceptanceCriteria = effectiveAc,
+            };
+            var hash = ContentHash(contentForHash);
+
+            await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE ticket_versions SET title = @title, description = @description, content_hash = @hash WHERE id = @id", new
+                {
+                    id = current.Id,
+                    title = healedTitle,
+                    description,
+                    hash,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (existingAc.Count == 0 && parsed.AcceptanceCriteria.Count > 0)
+            {
+                var match = AcMatcher.Match([], parsed.AcceptanceCriteria);
+                var maxSeq = await c.ExecuteScalarAsync<long>(new CommandDefinition(
+                    "SELECT COALESCE(MAX(seq), 0) FROM acceptance_criteria WHERE ticket_id = @id", new
+                    {
+                        id = ticket.Id,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await WriteAcAsync(c, tx, ticket.Id, current.Id, (int)current.Number, match, (int)maxSeq, now, ct).ConfigureAwait(false);
+            }
+
+            await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE tickets SET title = @title, ac_found = CASE WHEN @acFound = 1 THEN 1 ELSE ac_found END WHERE id = @id", new
+                {
+                    id = ticket.Id,
+                    title = healedTitle,
+                    acFound = parsed.AcFound ? 1 : 0,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            await EventStore.AppendAsync(c, tx, EventEnvelope.Create(TicketEvents.Updated, new
+            {
+                ticketId = ticket.Id,
+            }, projectId: ticket.Project_Id, ticketId: ticket.Id, at: now), ct).ConfigureAwait(false);
+            return true;
+        }, ct).ConfigureAwait(false);
+        if (!updated)
+        {
+            return null;
+        }
+
+        outbox.Notify();
+        return await ReadTicketAsync(ticket.Id, ct).ConfigureAwait(false);
     }
 
     private async Task<TicketRow?> ReadTicketAsync(string ticketId, CancellationToken ct)
