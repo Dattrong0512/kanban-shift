@@ -62,7 +62,7 @@ internal sealed partial class WorkflowEngine(
     private const string Columns = """
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
         invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
-        pending_ticket_version, auto_version
+        pending_ticket_version, auto_version, code_model, code_effort, review_model, review_effort
         """;
 
     internal sealed record Row(
@@ -87,7 +87,11 @@ internal sealed partial class WorkflowEngine(
         string? Review_Profile_Id,
         long? Started_At,
         long Updated_At,
-        long? Pending_Ticket_Version, long? Auto_Version)
+        long? Pending_Ticket_Version, long? Auto_Version,
+        string? Code_Model = null,
+        string? Code_Effort = null,
+        string? Review_Model = null,
+        string? Review_Effort = null)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
             new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
@@ -232,7 +236,8 @@ internal sealed partial class WorkflowEngine(
                 await c.ExecuteAsync(new CommandDefinition(
                     """
                 UPDATE ticket_workflow SET workspace_path = @path, workspace_mode = @mode, branch = @branch, code_provider = @code,
-                    code_profile_id = @codeProfile, review_provider = @review, review_profile_id = @reviewProfile, started_at = @now
+                    code_profile_id = @codeProfile, review_provider = @review, review_profile_id = @reviewProfile, started_at = @now,
+                    code_model = @codeModel, code_effort = @codeEffort, review_model = @reviewModel, review_effort = @reviewEffort
                 WHERE ticket_id = @ticketId
                 """, new
                     {
@@ -245,6 +250,10 @@ internal sealed partial class WorkflowEngine(
                         review = request.ReviewProvider is { } r ? KindDb(r) : null,
                         reviewProfile = request.ReviewProfileId,
                         now = Now(),
+                        codeModel = AgentModel(request.CodeModel),
+                        codeEffort = AgentEffort(request.CodeEffort),
+                        reviewModel = request.ReviewProvider is null ? null : AgentModel(request.ReviewModel),
+                        reviewEffort = request.ReviewProvider is null ? null : AgentEffort(request.ReviewEffort),
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (jiraAc.Count > 0)
                 {
@@ -799,6 +808,25 @@ internal sealed partial class WorkflowEngine(
     internal static string SubstateDb(Substate s) => JsonNamingPolicy.CamelCase.ConvertName(s.ToString());
 
     internal static Substate SubstateOf(string value) => Enum.Parse<Substate>(value, ignoreCase: true);
+
+    /// <summary>A model id or alias from the CLI's own list; an empty or unusual value means the CLI's default model.</summary>
+    internal static string? AgentModel(string? model)
+    {
+        var trimmed = model?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > 100 || trimmed.StartsWith('-'))
+        {
+            return null;
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>A reasoning effort word (low … max); anything else means the CLI's default effort.</summary>
+    internal static string? AgentEffort(string? effort)
+    {
+        var trimmed = effort?.Trim();
+        return EffortLevels.IsValid(trimmed) ? trimmed : null;
+    }
 
     internal static string KindDb(ProviderKind kind) => kind switch
     {

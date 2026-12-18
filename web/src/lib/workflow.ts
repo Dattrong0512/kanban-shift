@@ -203,6 +203,11 @@ export interface StartTicketBody {
   codeProfileId?: string
   reviewProvider?: ProviderKind
   reviewProfileId?: string
+  /** Model and reasoning effort from the CLI's own list; missing = the CLI's default. */
+  codeModel?: string
+  codeEffort?: string
+  reviewModel?: string
+  reviewEffort?: string
 }
 
 /** BeforeTicketStart preview: what Start would create and every reason it would be refused. Nothing is created. */

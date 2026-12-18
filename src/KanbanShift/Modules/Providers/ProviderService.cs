@@ -356,6 +356,13 @@ internal sealed partial class ProviderService(
         return new Detection(exe, ver, auth, method, plan, account, detail, models, null);
     }
 
+    /// <summary>Effort levels as the CLI reports them; only short lowercase words are kept (they become CLI arguments).</summary>
+    private static List<string> EffortList(JsonArray? values) =>
+        [.. (values ?? []).Select(EffortValue).OfType<string>().Distinct(StringComparer.Ordinal)];
+
+    private static string? EffortValue(JsonNode? value) =>
+        value?.GetValueKind() == JsonValueKind.String && value.GetValue<string>() is { } s && EffortLevels.IsValid(s) ? s : null;
+
     /// <summary>PoC-Claude F5: the initialize control request lists models without calling a model.</summary>
     private async Task<IReadOnlyList<ModelDto>> ClaudeModelsAsync(string exe, string cwd, CancellationToken ct)
     {
@@ -379,7 +386,7 @@ internal sealed partial class ProviderService(
                 var models = JsonNode.Parse(line)?["response"]?["response"]?["models"] as JsonArray ?? [];
                 var list = models.OfType<JsonObject>()
                     .Select((m, i) => new ModelDto(m["value"]?.GetValue<string>() ?? "", m["displayName"]?.GetValue<string>() ?? m["value"]?.GetValue<string>() ?? "",
-                        i == 0))
+                        i == 0, m["supportsEffort"]?.GetValueKind() == JsonValueKind.True ? EffortList(m["supportedEffortLevels"] as JsonArray) : []))
                     .Where(m => m.Id.Length > 0)
                     .ToList();
                 p.Process.StandardInput.Close();
@@ -425,7 +432,9 @@ internal sealed partial class ProviderService(
             var acc = account?["account"] as JsonObject;
             var list = (models?["data"] as JsonArray ?? []).OfType<JsonObject>()
                 .Select(m => new ModelDto(m["id"]?.GetValue<string>() ?? m["model"]?.GetValue<string>() ?? "",
-                    m["displayName"]?.GetValue<string>() ?? m["id"]?.GetValue<string>() ?? "", m["isDefault"]?.GetValue<bool>() == true))
+                    m["displayName"]?.GetValue<string>() ?? m["id"]?.GetValue<string>() ?? "", m["isDefault"]?.GetValue<bool>() == true,
+                    EffortList(new JsonArray([.. (m["supportedReasoningEfforts"] as JsonArray ?? []).Select(e => e?["reasoningEffort"]?.DeepClone())])),
+                    EffortValue(m["defaultReasoningEffort"])))
                 .Where(m => m.Id.Length > 0)
                 .ToList();
             return new Detection(exe, ver, acc is null ? AuthState.LoggedOut : AuthState.LoggedIn, acc?["type"]?.GetValue<string>(),

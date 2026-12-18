@@ -6,10 +6,13 @@ export type AdditionalProviderKind = 'geminiCli'
 export type AuthState = 'unknown' | 'loggedOut' | 'loggedIn' | 'expired'
 export type ProfileAuthMode = 'subscription' | 'apiKey'
 
-interface ProviderModel {
+export interface ProviderModel {
   id: string
   displayName: string
   isDefault: boolean
+  /** Reasoning effort levels the CLI accepts for this model (empty or missing = no choice). */
+  efforts?: string[] | null
+  defaultEffort?: string | null
 }
 
 export interface ProviderProfile {

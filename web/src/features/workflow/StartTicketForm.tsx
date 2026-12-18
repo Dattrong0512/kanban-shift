@@ -5,7 +5,8 @@ import { Card } from '../../components/Card'
 import { Disclosure } from '../../components/Disclosure'
 import { FIELD_INPUT_CLASS } from '../../components/Field'
 import { gitBranches, gitFetch, type BranchList } from '../../lib/git'
-import { isProviderReady, listAdditionalProviders, listProviders, type ProviderKind } from '../../lib/providers'
+import { isProviderReady, listAdditionalProviders, listProviders, type ProviderKind, type ProviderModel } from '../../lib/providers'
+import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
 import { previewStart, type StartPreview, type StartTicketBody, type WorkspaceMode } from '../../lib/workflow'
 
 interface Props {
@@ -21,7 +22,7 @@ interface Props {
  * "Workspace options" holds the mode, base branch and reuse choices for anyone who wants to change them.
  */
 export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }: Props) {
-  const [providers, setProviders] = useState<Array<{ kind: ProviderKind; displayName: string }>>([])
+  const [providers, setProviders] = useState<Array<{ kind: ProviderKind; displayName: string; models: ProviderModel[] }>>([])
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
   const [baseBranch, setBaseBranch] = useState('')
   const [branches, setBranches] = useState<BranchList | null>(null)
@@ -30,6 +31,8 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
   const [reuse, setReuse] = useState(false)
   const [code, setCode] = useState<ProviderKind | ''>('')
   const [review, setReview] = useState<ProviderKind | ''>('')
+  const [codeChoice, setCodeChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
+  const [reviewChoice, setReviewChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
   const [preview, setPreview] = useState<StartPreview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
 
@@ -114,10 +117,10 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
       .then(([primary, additional]) => {
         const readyPrimary = (Array.isArray(primary) ? primary : [])
           .filter(isProviderReady)
-          .map((p) => ({ kind: p.kind, displayName: p.displayName }))
+          .map((p) => ({ kind: p.kind, displayName: p.displayName, models: Array.isArray(p.models) ? p.models : [] }))
         const readyAdditional = (Array.isArray(additional) ? additional : [])
           .filter((a) => a.readyForAsk && a.allowedModes.includes('write') && a.capabilities?.approvalRequests)
-          .map((a) => ({ kind: a.kind, displayName: a.name }))
+          .map((a) => ({ kind: a.kind, displayName: a.name, models: [] as ProviderModel[] }))
         const ready = [...readyPrimary, ...readyAdditional]
         setProviders(ready)
         setCode((c) => c || (ready[0]?.kind ?? ''))
@@ -138,6 +141,10 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
       reuseExisting: reuse,
       codeProvider: code,
       reviewProvider: review || undefined,
+      codeModel: codeChoice.model || undefined,
+      codeEffort: codeChoice.effort || undefined,
+      reviewModel: review ? reviewChoice.model || undefined : undefined,
+      reviewEffort: review ? reviewChoice.effort || undefined : undefined,
     })
   }
 
@@ -154,7 +161,10 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
             <span>Code agent</span>
             <select
               value={code}
-              onChange={(e) => setCode(e.target.value as ProviderKind)}
+              onChange={(e) => {
+                setCode(e.target.value as ProviderKind)
+                setCodeChoice(DEFAULT_CHOICE)
+              }}
               className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
             >
               {providers.length === 0 && <option value="">No agent ready</option>}
@@ -165,11 +175,23 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
               ))}
             </select>
           </label>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ModelEffortPicker
+              idPrefix={`start-${ticketId}-code`}
+              models={providers.find((p) => p.kind === code)?.models ?? []}
+              value={codeChoice}
+              disabled={busy}
+              onChange={setCodeChoice}
+            />
+          </div>
           <label className="flex items-center justify-between gap-3">
             <span>Review agent</span>
             <select
               value={review}
-              onChange={(e) => setReview(e.target.value as ProviderKind | '')}
+              onChange={(e) => {
+                setReview(e.target.value as ProviderKind | '')
+                setReviewChoice(DEFAULT_CHOICE)
+              }}
               className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
             >
               <option value="">Same as code agent</option>
@@ -180,6 +202,17 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
               ))}
             </select>
           </label>
+          {review && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <ModelEffortPicker
+                idPrefix={`start-${ticketId}-review`}
+                models={providers.find((p) => p.kind === review)?.models ?? []}
+                value={reviewChoice}
+                disabled={busy}
+                onChange={setReviewChoice}
+              />
+            </div>
+          )}
         </fieldset>
 
         <Disclosure title="Workspace options" summary={workspaceSummary}>

@@ -49,7 +49,8 @@ public sealed record SessionDto(
     long? EndedAt,
     int? QueuePosition,
     ApprovalMode ApprovalMode = ApprovalMode.Ask,
-    ApprovalMode? PendingApprovalMode = null);
+    ApprovalMode? PendingApprovalMode = null,
+    string? Effort = null);
 
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
 
@@ -79,6 +80,9 @@ public sealed record StartSessionRequest(
     public string? OutputJsonSchema { get; init; }
     public ApprovalMode? ApprovalMode { get; init; }
     public bool ConfirmFullAccess { get; init; }
+
+    /// <summary>Reasoning effort for the CLI (low … max); null = the CLI's default.</summary>
+    public string? Effort { get; init; }
 }
 
 /// <summary>D17: the status code of a queued session says why it has not launched yet.</summary>

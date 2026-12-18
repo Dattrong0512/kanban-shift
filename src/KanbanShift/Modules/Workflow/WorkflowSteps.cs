@@ -224,7 +224,10 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
         var review = step is Column.PlanReview or Column.CodeReview;
         var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
-        var profile = review && row.Review_Provider is not null ? row.Review_Profile_Id : row.Code_Profile_Id;
+        var useReviewAgent = review && row.Review_Provider is not null;
+        var profile = useReviewAgent ? row.Review_Profile_Id : row.Code_Profile_Id;
+        var model = useReviewAgent ? row.Review_Model : row.Code_Model;
+        var effort = useReviewAgent ? row.Review_Effort : row.Code_Effort;
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
             ac?.Items ?? [], ac?.Source == "jira", plan, note)
@@ -338,8 +341,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
         try
         {
-            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile)
+            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile, model)
             {
+                Effort = effort,
                 SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
                 ExpectedBranch = spec.Mode == AgentMode.Write ? row.Branch : null,

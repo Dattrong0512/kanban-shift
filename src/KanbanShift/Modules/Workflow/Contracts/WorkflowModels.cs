@@ -190,7 +190,11 @@ public sealed record StartTicketRequest(
     ProviderKind CodeProvider,
     string? CodeProfileId,
     ProviderKind? ReviewProvider,
-    string? ReviewProfileId);
+    string? ReviewProfileId,
+    string? CodeModel = null,
+    string? CodeEffort = null,
+    string? ReviewModel = null,
+    string? ReviewEffort = null);
 
 public sealed class WorkflowException(string code, string message, string? detail = null) : Exception(message)
 {

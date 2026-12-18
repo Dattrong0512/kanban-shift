@@ -60,7 +60,8 @@ public sealed record AgentSessionSpec(
     Uri? McpEndpoint,
     string? McpToken,
     string? ResumeCliSessionId,
-    ApprovalMode ApprovalMode = ApprovalMode.Ask);
+    ApprovalMode ApprovalMode = ApprovalMode.Ask,
+    string? Effort = null);
 
 public enum AgentEventKind
 {
