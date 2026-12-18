@@ -226,8 +226,31 @@ internal sealed partial class WorkflowEngine : IEventHandler
         var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
         var useReviewAgent = review && row.Review_Provider is not null;
         var profile = useReviewAgent ? row.Review_Profile_Id : row.Code_Profile_Id;
-        var model = useReviewAgent ? row.Review_Model : row.Code_Model;
-        var effort = useReviewAgent ? row.Review_Effort : row.Code_Effort;
+        string? model;
+        string? effort;
+        if (review)
+        {
+            if (row.Review_Provider is not null)
+            {
+                model = row.Review_Model;
+                effort = row.Review_Effort;
+            }
+            else if (row.Review_Model is not null)
+            {
+                model = row.Review_Model;
+                effort = row.Review_Effort;
+            }
+            else
+            {
+                model = row.Code_Model;
+                effort = row.Review_Effort ?? row.Code_Effort;
+            }
+        }
+        else
+        {
+            model = row.Code_Model;
+            effort = row.Code_Effort;
+        }
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
             ac?.Items ?? [], ac?.Source == "jira", plan, note)

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
@@ -7,6 +9,7 @@ using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Providers;
@@ -38,7 +41,9 @@ internal sealed record CliReadiness(
     string? ExecutablePath = null,
     bool PathOverridden = false,
     ApprovalMode[]? SupportedApprovalModes = null,
-    bool SupportsAdminPolicy = false);
+    bool SupportsAdminPolicy = false,
+    IReadOnlyList<ModelDto>? Models = null,
+    string? ModelsUnavailableReason = null);
 
 /// <summary>
 /// Capability-based registry and launcher for Gemini CLI (M11 / D15).
@@ -51,9 +56,12 @@ internal sealed partial class AdditionalCli(
     EventStore events,
     TimeProvider time,
     ILoggerFactory logs,
-    ProviderOptions? options = null) : IDisposable
+    ProviderOptions? options = null,
+    IAppSettings? appSettings = null) : IDisposable
 {
     public const string UncheckedReason = "Run Check additional CLIs in Settings → Providers to verify flags.";
+    internal const string GeminiPathSettingKey = "providers.geminiCli.path_override";
+    private static readonly TimeSpan ModelProbeTimeout = TimeSpan.FromSeconds(15);
 
     private readonly ConcurrentDictionary<ProviderKind, CliReadiness> _state = new();
     private readonly ConcurrentDictionary<ProviderKind, string> _overrides = new();
@@ -62,6 +70,7 @@ internal sealed partial class AdditionalCli(
     private readonly Lock _startupProbeSync = new();
     private CancellationTokenSource? _startupProbeCts;
     private int _explicitWaiters;
+    private volatile bool _pathLoaded;
 
     [GeneratedRegex(@"(?m)^\s*v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)\s*$")]
     private static partial Regex VersionPattern();
@@ -72,7 +81,9 @@ internal sealed partial class AdditionalCli(
         string help,
         bool found,
         string? executablePath = null,
-        bool pathOverridden = false)
+        bool pathOverridden = false,
+        IReadOnlyList<ModelDto>? models = null,
+        string? modelsUnavailableReason = null)
     {
         if (!string.Equals(command, "gemini", StringComparison.OrdinalIgnoreCase))
         {
@@ -135,7 +146,154 @@ internal sealed partial class AdditionalCli(
             executablePath,
             pathOverridden,
             readyForWrite ? [ApprovalMode.Ask, ApprovalMode.AutoEdits, ApprovalMode.FullAccess] : [ApprovalMode.ReadOnly],
-            adminPolicy);
+            adminPolicy,
+            models ?? [],
+            modelsUnavailableReason);
+    }
+
+    internal static (IReadOnlyList<ModelDto> Models, string? UnavailableReason) ParseGeminiModels(CommandOutput output)
+    {
+        if (output.TimedOut)
+        {
+            return ([], "Gemini CLI model discovery timed out.");
+        }
+
+        if (output.ExitCode != 0)
+        {
+            return ([], "Installed Gemini CLI did not support `gemini models list -o json`.");
+        }
+
+        return ParseGeminiModelsJson(output.Stdout);
+    }
+
+    /// <summary>
+    /// Parses <c>gemini models list -o json</c> output into <see cref="ModelDto"/> entries.
+    /// Never falls back to a hardcoded model list: returns an empty list with a reason on invalid or empty output.
+    /// Gemini CLI manages thinking via <c>modelConfigs.customOverrides</c> (<c>thinkingBudget</c> for 2.5 / <c>thinkingLevel</c> for 3.x),
+    /// not an <c>--effort</c> flag, so returned models always report an empty efforts list.
+    /// </summary>
+    internal static (IReadOnlyList<ModelDto> Models, string? UnavailableReason) ParseGeminiModelsJson(string? stdout)
+    {
+        var raw = (stdout ?? string.Empty).Trim();
+        if (raw.Length == 0)
+        {
+            return ([], "Gemini CLI returned no model list.");
+        }
+
+        JsonNode? root = null;
+        try
+        {
+            root = JsonNode.Parse(raw);
+        }
+        catch (JsonException)
+        {
+            // Some CLI builds print a preamble line before the JSON payload; try from the first JSON container token.
+            var start = raw.IndexOfAny(['[', '{']);
+            if (start > 0)
+            {
+                try
+                {
+                    root = JsonNode.Parse(raw[start..]);
+                }
+                catch (JsonException)
+                {
+                    root = null;
+                }
+            }
+        }
+
+        JsonArray? array = root as JsonArray;
+        if (array is null && root is JsonObject obj)
+        {
+            array = obj["models"] as JsonArray ?? obj["data"] as JsonArray ?? obj["items"] as JsonArray;
+        }
+
+        if (array is null)
+        {
+            return ([], "Could not parse `gemini models list -o json` output.");
+        }
+
+        var models = new List<ModelDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in array)
+        {
+            if (node is not JsonObject item)
+            {
+                continue;
+            }
+
+            var rawId = ReadString(item, "id", "model", "name");
+            if (string.IsNullOrWhiteSpace(rawId))
+            {
+                continue;
+            }
+
+            var id = rawId.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
+                ? rawId["models/".Length..].Trim()
+                : rawId.Trim();
+            if (id.Length == 0 || string.Equals(id, "default", StringComparison.OrdinalIgnoreCase) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var displayName = ReadString(item, "displayName", "display_name", "title") ?? id;
+            var description = ReadString(item, "description");
+            var isDefault = ReadBool(item, "isDefault", "is_default", "default") == true;
+            models.Add(new ModelDto(id, displayName, isDefault, [], null, description));
+        }
+
+        if (models.Count == 0)
+        {
+            return ([], "Gemini CLI returned no models.");
+        }
+
+        if (!models.Any(m => m.IsDefault))
+        {
+            models[0] = models[0] with
+            {
+                IsDefault = true,
+            };
+        }
+
+        return (models, null);
+    }
+
+    private static string? ReadString(JsonObject obj, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (obj[key] is JsonValue value && value.GetValueKind() == JsonValueKind.String)
+            {
+                var text = value.GetValue<string>().Trim();
+                if (text.Length > 0)
+                {
+                    return text;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool? ReadBool(JsonObject obj, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (obj[key] is JsonValue value)
+            {
+                if (value.GetValueKind() == JsonValueKind.True)
+                {
+                    return true;
+                }
+
+                if (value.GetValueKind() == JsonValueKind.False)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return null;
     }
 
     public static bool TryParseKind(string value, out ProviderKind kind)
@@ -152,6 +310,39 @@ internal sealed partial class AdditionalCli(
     }
 
     internal string? GetPathOverride(ProviderKind kind) => _overrides.TryGetValue(kind, out var path) ? path : null;
+
+    internal async Task<string?> GetPathOverrideAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        await EnsurePersistedPathLoadedAsync(ct).ConfigureAwait(false);
+        return GetPathOverride(kind);
+    }
+
+    private async Task EnsurePersistedPathLoadedAsync(CancellationToken ct)
+    {
+        if (_pathLoaded || appSettings is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var stored = await appSettings.GetValueAsync(GeminiPathSettingKey, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(stored))
+            {
+                _overrides.TryAdd(ProviderKind.GeminiCli, stored.Trim());
+            }
+
+            _pathLoaded = true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Table may not be migrated yet in early startup or minimal unit tests.
+        }
+    }
 
     internal void CancelPendingProbes()
     {
@@ -258,9 +449,11 @@ internal sealed partial class AdditionalCli(
             throw new ProviderException("not_found", "Unsupported additional CLI.");
         }
 
+        string? persistedPath;
         if (string.IsNullOrWhiteSpace(path))
         {
             _overrides.TryRemove(kind, out _);
+            persistedPath = string.Empty;
         }
         else
         {
@@ -284,6 +477,13 @@ internal sealed partial class AdditionalCli(
             }
 
             _overrides[kind] = normalized;
+            persistedPath = normalized;
+        }
+
+        _pathLoaded = true;
+        if (appSettings is not null)
+        {
+            await appSettings.SetValueAsync(GeminiPathSettingKey, persistedPath, ct).ConfigureAwait(false);
         }
 
         lock (_startupProbeSync)
@@ -421,6 +621,7 @@ internal sealed partial class AdditionalCli(
 
     private async Task<CliReadiness> CheckOneAsync(ProviderKind kind, CancellationToken ct)
     {
+        await EnsurePersistedPathLoadedAsync(ct).ConfigureAwait(false);
         var command = CommandOf(kind);
         var overridden = _overrides.TryGetValue(kind, out var customPath);
         var exe = ProviderLocator.Find(kind, overridden ? customPath : null, options);
@@ -441,7 +642,24 @@ internal sealed partial class AdditionalCli(
 
             var version = await RunAsync(["--version"]).ConfigureAwait(false);
             var help = await RunAsync(["--help"]).ConfigureAwait(false);
-            return Evaluate(command, version, help, found: true, exe, overridden);
+            IReadOnlyList<ModelDto> models = [];
+            string? modelsUnavailableReason = null;
+            try
+            {
+                var modelSpec = new ProcessSpec(exe, ["models", "list", "-o", "json"], cwd.FullName, "probe");
+                var modelOutput = await launcher.RunToEndAsync(modelSpec, ModelProbeTimeout, ct).ConfigureAwait(false);
+                (models, modelsUnavailableReason) = ParseGeminiModels(modelOutput);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                modelsUnavailableReason = "Could not query Gemini CLI models.";
+            }
+
+            return Evaluate(command, version, help, found: true, exe, overridden, models, modelsUnavailableReason);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {

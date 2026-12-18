@@ -108,7 +108,7 @@ internal sealed partial class WorktreeService(GitService git)
 
         var branch = await GitRefs.ValidateBranchNameAsync(repo, rawBranch, ct).ConfigureAwait(false);
         var baseBranch = string.IsNullOrWhiteSpace(request.BaseBranch)
-            ? await GitDiffService.DetectDefaultBaseAsync(repo, ct).ConfigureAwait(false)
+            ? await GitDiffService.DetectDefaultBaseAsync(repo, request.DefaultBaseBranch, ct).ConfigureAwait(false)
             : request.BaseBranch.Trim();
 
         var problems = new List<string>();
@@ -120,6 +120,7 @@ internal sealed partial class WorktreeService(GitService git)
         var baseExists = await GitRunner
             .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", baseBranch + "^{commit}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
+        var baseSha = baseExists.Ok && baseExists.Stdout.Trim().Length > 0 ? baseExists.Stdout.Trim() : null;
 
         var existing = branches.Local.FirstOrDefault(b => b.Name == branch);
 
@@ -197,7 +198,7 @@ internal sealed partial class WorktreeService(GitService git)
         }
 
         return new WorkspacePreview(branch, path, request.Mode, baseBranch, existing is not null, pathExists, checkedOutAt, canReuse,
-            mainDirty, commands, problems);
+            mainDirty, commands, problems, baseSha);
     }
 
     public async Task<WorkspaceResult> CreateAsync(string repo, string worktreeRoot, string projectShortId, WorkspaceRequest request,
@@ -212,7 +213,7 @@ internal sealed partial class WorktreeService(GitService git)
                 throw new GitOperationException("exists", "This ticket already has a worktree. Choose “Reuse existing”.");
             }
 
-            return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: true);
+            return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: true, preview.BaseBranch, preview.BaseSha);
         }
 
         if (preview.Problems.Count > 0)
@@ -239,7 +240,7 @@ internal sealed partial class WorktreeService(GitService git)
             await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
         }
 
-        return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: false);
+        return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: false, preview.BaseBranch, preview.BaseSha);
     }
 
     /// <summary>Manual removal only (D26): blocked while the worktree has uncommitted changes or unpushed commits. Branch is kept.</summary>

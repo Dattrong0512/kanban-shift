@@ -361,6 +361,11 @@ internal sealed partial class GeminiCliAgent : IAgentSession
         return list;
     }
 
+    /// <summary>
+    /// Builds Gemini CLI ACP arguments. Never passes <c>--effort</c>: Gemini CLI does not accept a CLI reasoning-effort flag;
+    /// thinking is configured in Gemini CLI settings via <c>modelConfigs.customOverrides</c>
+    /// (<c>thinkingBudget</c> for Gemini 2.5 models, <c>thinkingLevel</c> for Gemini 3.x models).
+    /// </summary>
     internal static List<string> BuildAcpArguments(
         AgentSessionSpec spec,
         string policyPath,
