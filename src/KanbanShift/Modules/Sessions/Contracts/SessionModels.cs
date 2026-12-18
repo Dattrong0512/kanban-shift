@@ -105,13 +105,13 @@ public sealed record StartSessionRequest(
 /// <summary>D17: the status code of a queued session says why it has not launched yet.</summary>
 public static class SessionQueueCodes
 {
-    /// <summary>Another session of the same subscription provider is running (D5: one at a time by default).</summary>
+    /// <summary>The per-subscription concurrent agent limit for this provider is reached (D5: configurable 1–5, default 3).</summary>
     public const string SubscriptionLimit = "waiting_subscription";
 
     /// <summary>Another writer (session or verification run) holds the workspace's writer lease.</summary>
     public const string WorkspaceBusy = "waiting_workspace";
 
-    /// <summary>The global maximum of running sessions is reached.</summary>
+    /// <summary>The global maximum of running agents is reached (D17: default 3).</summary>
     public const string ConcurrencyLimit = "waiting_slot";
 }
 
@@ -133,6 +133,9 @@ public static class SessionEventTypes
 
     /// <summary>Per-project default approval levels changed (project group): {projectId, provider, approvalMode}.</summary>
     public const string ApprovalModesChanged = "ApprovalModesChanged";
+
+    /// <summary>Application-wide concurrency limits changed (global): {maxConcurrentAgents, maxPerSubscription, updatedAt}.</summary>
+    public const string ConcurrencyLimitsChanged = "ConcurrencyLimitsChanged";
 }
 
 /// <summary>Resolves a ticket's active workspace path (such as its dedicated worktree) for standalone ticket chat sessions.</summary>

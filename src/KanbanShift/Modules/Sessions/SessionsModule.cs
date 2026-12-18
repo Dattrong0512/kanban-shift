@@ -35,7 +35,9 @@ public sealed class SessionsModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.TryAddSingleton(new SessionOptions());
-        services.TryAddSingleton<IAgentLimitsProvider, SessionOptionsLimitsProvider>();
+        services.AddSingleton<AppSettingsStore>();
+        services.AddSingleton<IAppSettings>(sp => sp.GetRequiredService<AppSettingsStore>());
+        services.AddSingleton<IAgentLimitsProvider>(sp => sp.GetRequiredService<AppSettingsStore>());
         services.AddSingleton<AgentSlotCoordinator>();
         services.AddSingleton<IAgentSlotCoordinator>(sp => sp.GetRequiredService<AgentSlotCoordinator>());
         services.TryAddSingleton(new AgentSummaryOptions());
@@ -146,6 +148,28 @@ public sealed class SessionsModule : IAppModule
 
             return Run(() => store.SetAsync(projectId, kind, body.ApprovalMode, body.ConfirmFullAccess, ct));
         });
+
+        // D5 / D17 configurable concurrency limits persisted in app_settings and applied live.
+        var concurrency = api.MapGroup("/settings/concurrency");
+        concurrency.MapGet("", async (IAppSettings settings, CancellationToken ct) =>
+            Results.Ok(await settings.GetConcurrencyLimitsAsync(ct).ConfigureAwait(false)));
+        concurrency.MapPut("", (UpdateConcurrencyLimitsRequest body, IAppSettings settings, SessionManager sessions, CancellationToken ct) =>
+            Run(async () =>
+            {
+                if (body.MaxConcurrentAgents is null)
+                {
+                    throw new SessionException("invalid_limits", "Agents at once is required.");
+                }
+
+                if (body.MaxPerSubscription is null)
+                {
+                    throw new SessionException("invalid_limits", "Per subscription is required.");
+                }
+
+                var updated = await settings.UpdateConcurrencyLimitsAsync(body.MaxConcurrentAgents.Value, body.MaxPerSubscription.Value, ct).ConfigureAwait(false);
+                await sessions.ReevaluateQueueAsync().ConfigureAwait(false);
+                return updated;
+            }));
     }
 
     private static async Task<IResult> Run<T>(Func<Task<T>> action)

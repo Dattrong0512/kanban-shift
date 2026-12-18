@@ -23,8 +23,8 @@ namespace KanbanShift.Modules.Sessions;
 
 public sealed class SessionOptions
 {
-    /// <summary>D17: global limit of concurrently running agent processes.</summary>
-    public int MaxConcurrent { get; set; } = 3;
+    /// <summary>D17: global limit of concurrently running agents (fallback default before saved in <c>app_settings</c>).</summary>
+    public int MaxConcurrent { get; set; } = ConcurrencyLimitsBounds.DefaultConcurrentAgents;
 
     /// <summary>An idle process is stopped after this long; the next message resumes the CLI session.</summary>
     public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(15);
@@ -35,8 +35,8 @@ public sealed class SessionOptions
     /// <summary>Partial assistant text is written at most this often (or every 4 KB).</summary>
     public TimeSpan FlushInterval { get; set; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Subscription safeguard (D5): running sessions per provider on a Subscription profile (API key profiles only use <see cref="MaxConcurrent"/>).</summary>
-    public int MaxPerSubscriptionProvider { get; set; } = 1;
+    /// <summary>Subscription safeguard (D5): running agents per provider on a Subscription profile (fallback default before saved in <c>app_settings</c>).</summary>
+    public int MaxPerSubscriptionProvider { get; set; } = ConcurrencyLimitsBounds.DefaultPerSubscription;
 
     /// <summary>Number of queued rows inspected per keyset page while searching for an eligible session.</summary>
     internal int QueueScanPageSize { get; set; } = 50;
@@ -58,10 +58,11 @@ internal sealed partial class SessionManager(
     IWorkspaces workspaces,
     SecretRedactor redactor,
     SessionOptions options,
+    IAppSettings appSettings,
+    IAgentSlotCoordinator slots,
     PermissionRules permissionRules,
     ApprovalPreferences approvalPreferences,
     WorkspaceLeases leases,
-    IAgentSlotCoordinator slots,
     StructuredSessionTracker summaryTracker,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
     IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
@@ -77,8 +78,6 @@ internal sealed partial class SessionManager(
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new();
     private readonly SemaphoreSlim _slotLock = new(1, 1);
     private volatile bool _stopping;
-    private Action? _onLeaseReleased;
-    private Action? _onCapacityChanged;
 
     private sealed class Live(string id, string projectId, string? ticketId, ProviderKind kind, int ringCapacity, SecretRedactor redactor)
     {
@@ -104,7 +103,7 @@ internal sealed partial class SessionManager(
 
         /// <summary>Last seq before this process run; later events are in <see cref="Ring"/> until it overflows.</summary>
         public long BaseSeq { get; init; }
-        public SessionStatus Status { get; set; } = SessionStatus.Starting;
+        public SessionStatus Status { get; set; } = SessionStatus.Queued;
         public bool TurnActive { get; set; }
         public SessionStatus? StopStatus { get; set; }
         public string? StopCode { get; set; }
@@ -161,12 +160,11 @@ internal sealed partial class SessionManager(
     /// <summary>D9 crash recovery: nothing resumes on its own; running work becomes Interrupted, partial text stays partial.</summary>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        // D17: leases of the previous (dead) process are void; a released lease or slot may unblock queued work.
+        // D17: leases of the previous (dead) process are void; a released lease or slot/limit update may unblock queued sessions.
+        await appSettings.GetConcurrencyLimitsAsync(cancellationToken).ConfigureAwait(false);
         await leases.RecoverAsync(cancellationToken).ConfigureAwait(false);
-        _onLeaseReleased = () => _ = Task.Run(PumpQueueAsync);
-        _onCapacityChanged = () => _ = Task.Run(PumpQueueAsync);
-        leases.Released += _onLeaseReleased;
-        slots.CapacityChanged += _onCapacityChanged;
+        leases.Released += OnCapacityChanged;
+        slots.CapacityChanged += OnCapacityChanged;
         var now = Now();
         var recovered = await db.WriteAsync(async (c, tx) =>
         {
@@ -216,18 +214,8 @@ internal sealed partial class SessionManager(
 
     public void Dispose()
     {
-        if (_onLeaseReleased is not null)
-        {
-            leases.Released -= _onLeaseReleased;
-            _onLeaseReleased = null;
-        }
-
-        if (_onCapacityChanged is not null)
-        {
-            slots.CapacityChanged -= _onCapacityChanged;
-            _onCapacityChanged = null;
-        }
-
+        leases.Released -= OnCapacityChanged;
+        slots.CapacityChanged -= OnCapacityChanged;
         _slotLock.Dispose();
         foreach (var gate in _gates.Values)
         {
@@ -238,6 +226,13 @@ internal sealed partial class SessionManager(
         {
             live.Life.Dispose();
         }
+    }
+
+    internal Task ReevaluateQueueAsync() => PumpQueueAsync();
+
+    private void OnCapacityChanged()
+    {
+        _ = Task.Run(PumpQueueAsync);
     }
 
     // ================================================================ facade

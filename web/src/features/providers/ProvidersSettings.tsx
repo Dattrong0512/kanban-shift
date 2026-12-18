@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { InlineCodeText } from '../../components/InlineCodeText'
 import { QuotaMeter } from '../../components/QuotaMeter'
+import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import {
@@ -99,6 +100,7 @@ export function ProvidersSettings({
           <span>Checking…</span>
         </p>
       )}
+      {!compact && <ConcurrencyLimitsCard realtime={realtime} />}
       {providers?.map((p) => (
         <ProviderCard key={p.kind} provider={p} compact={compact} onChange={replace} onReload={load} />
       ))}

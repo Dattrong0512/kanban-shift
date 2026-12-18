@@ -24,7 +24,7 @@ internal sealed partial class SessionManager
         {
             while (!_stopping)
             {
-                var slotSnapshot = await slots.GetSnapshotAsync().ConfigureAwait(false);
+                var snapshot = await slots.GetSnapshotAsync().ConfigureAwait(false);
 
                 // FIFO, scanning across ordered keyset pages so blocked sessions on earlier pages never starve eligible ones behind them.
                 var pageSize = Math.Max(1, options.QueueScanPageSize);
@@ -56,6 +56,11 @@ internal sealed partial class SessionManager
 
                     foreach (var candidate in page)
                     {
+                        if (_live.ContainsKey(candidate.Id))
+                        {
+                            continue;
+                        }
+
                         // D17/D33: check the workspace writer lease BEFORE global/subscription caps so a ticket whose
                         // editing terminal holds its workspace always surfaces waiting_workspace ("Terminal open · workflow paused").
                         if (candidate.Mode == "write" || candidate.Workflow_Step is not null)
@@ -71,7 +76,7 @@ internal sealed partial class SessionManager
                             }
                         }
 
-                        if (slotSnapshot.ActiveTotal >= slotSnapshot.MaxConcurrent)
+                        if (snapshot.ActiveTotal >= snapshot.MaxConcurrent)
                         {
                             await MarkQueuedAsync(candidate, SessionQueueCodes.ConcurrencyLimit).ConfigureAwait(false);
                             continue;
@@ -79,8 +84,7 @@ internal sealed partial class SessionManager
 
                         var kind = KindOf(candidate.Provider_Kind);
                         var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
-                        var activeSubs = slotSnapshot.ActiveSubscriptions.TryGetValue(kind, out var subCount) ? subCount : 0;
-                        if (isSubscription && activeSubs >= slotSnapshot.MaxPerSubscription)
+                        if (isSubscription && snapshot.ActiveSubscriptionCount(kind) >= snapshot.MaxPerSubscription)
                         {
                             await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
                             continue;
@@ -131,13 +135,12 @@ internal sealed partial class SessionManager
 
                 var gate = Gate(next.Id);
                 await gate.WaitAsync().ConfigureAwait(false);
+                var started = false;
                 try
                 {
                     var row = await ReadRowAsync(next.Id, default).ConfigureAwait(false);
                     if (row is null || row.Status != "queued")
                     {
-                        slots.Release(next.Id);
-                        await leases.ReleaseAsync(next.Id).ConfigureAwait(false);
                         continue;
                     }
 
@@ -157,10 +160,18 @@ internal sealed partial class SessionManager
                     };
                     _live[row.Id] = live;
                     await SetLiveStatusAsync(live, SessionStatus.Starting, null, null, default).ConfigureAwait(false);
+                    started = true;
                     _ = Task.Run(() => LaunchAsync(live, row));
                 }
                 finally
                 {
+                    if (!started)
+                    {
+                        _live.TryRemove(next.Id, out _);
+                        slots.Release(next.Id);
+                        await leases.ReleaseAsync(next.Id).ConfigureAwait(false);
+                    }
+
                     gate.Release();
                 }
             }
@@ -378,6 +389,7 @@ internal sealed partial class SessionManager
             {
                 mcp.Revoke(live.Id);
                 _live.TryRemove(live.Id, out _);
+                slots.Release(live.Id);
                 await live.Life.CancelAsync().ConfigureAwait(false);
             }
 
