@@ -29,6 +29,7 @@ jobs:
       dotnet: ${{ steps.diff.outputs.dotnet }}
       npm: ${{ steps.diff.outputs.npm }}
       docs: ${{ steps.diff.outputs.docs }}
+      webdeps: ${{ steps.diff.outputs.webdeps }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,7 +78,10 @@ jobs:
           dotnet=$all
           npm=$all
           docs=$all
+          webdeps=$all
           if has '^web/'; then web=true; fi
+          # web/node_modules feeds the .NET build (pinned sqlite-vec), so dependency changes need the full suite.
+          if has '^web/package(-lock)?\.json$'; then webdeps=true; fi
           if has '^(src|tests|tools)/'; then dotnet=true; fi
           if has '^packaging/npm/'; then npm=true; fi
           if has '(\.md$|^docs/|^LICENSE$)'; then docs=true; fi
@@ -87,8 +91,9 @@ jobs:
             echo "dotnet=$dotnet"
             echo "npm=$npm"
             echo "docs=$docs"
+            echo "webdeps=$webdeps"
           } >> "$GITHUB_OUTPUT"
-          echo "web=$web dotnet=$dotnet npm=$npm docs=$docs"
+          echo "web=$web dotnet=$dotnet npm=$npm docs=$docs webdeps=$webdeps"
 
   web:
     needs: changes
@@ -116,8 +121,11 @@ jobs:
         run: npx --yes license-checker-rseidelsohn@5.0.1 --production --onlyAllow "MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD;BlueOak-1.0.0;OFL-1.1;CC0-1.0;MIT OR Apache-2.0;Unlicense" --excludePrivatePackages
 
   # .NET build always needs the web bundle (embedded wwwroot) and web/node_modules (pinned sqlite-vec).
-  # Full tests run for code or web changes; a docs-only change runs just the README link and English checks;
-  # a launcher-only change skips tests and only rebuilds the exe for the launcher E2E.
+  # Test scope:
+  #   full     - .NET code, shared build inputs or web dependencies changed: every test, split over the dotnet-tests shards.
+  #   web      - only web/ sources changed: the browser E2E plus the English and README checks (the rest never touch web/).
+  #   docs     - only docs changed: the README link and English checks.
+  #   launcher - only packaging/npm changed: no tests, just rebuild the exe for the launcher E2E.
   dotnet:
     needs: changes
     if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.npm == 'true' || needs.changes.outputs.docs == 'true'
@@ -129,7 +137,8 @@ jobs:
       CI: "true"
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-      FULL_TESTS: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.web == 'true' }}
+      FULL_TESTS: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.webdeps == 'true' }}
+      WEB_TESTS: ${{ needs.changes.outputs.web == 'true' }}
       DOCS_TESTS: ${{ needs.changes.outputs.docs == 'true' }}
       LAUNCHER: ${{ needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.npm == 'true' }}
     steps:
@@ -138,12 +147,20 @@ jobs:
         with:
           global-json-file: global.json
           cache: true
-          cache-dependency-path: '**/packages.lock.json'
+          cache-dependency-path: |
+            src/KanbanShift/packages.lock.json
+            tests/KanbanShift.Tests/packages.lock.json
+            tests/FakeAgents/Claude/packages.lock.json
+            tests/FakeAgents/Codex/packages.lock.json
+            tests/FakeAgents/Gemini/packages.lock.json
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Format check
+        if: needs.changes.outputs.dotnet == 'true'
+        run: dotnet format whitespace kanban-shift.slnx --verify-no-changes
       - name: Web bundle for the exe
         working-directory: web
         run: |
@@ -152,25 +169,22 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
       - name: Playwright browser for the E2E test
-        if: env.FULL_TESTS == 'true'
+        if: env.FULL_TESTS != 'true' && env.WEB_TESTS == 'true'
         working-directory: web
         run: npx playwright install --only-shell chromium
-      - name: Format check
-        if: needs.changes.outputs.dotnet == 'true'
-        run: dotnet format whitespace kanban-shift.slnx --verify-no-changes
       - name: Restore & build
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore
-      - name: Test (full)
-        if: env.FULL_TESTS == 'true'
+      - name: Test (web only)
+        if: env.FULL_TESTS != 'true' && env.WEB_TESTS == 'true'
         env:
           KANBANSHIFT_E2E: "1"
-        run: dotnet test --solution kanban-shift.slnx -c Release --no-build
+        run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "*BrowserWorkflowTest" --filter-class "*EnglishOnlyCodeTest" --filter-class "*ReadmeLinksTest"
       - name: Test (docs only)
-        if: env.FULL_TESTS != 'true' && env.DOCS_TESTS == 'true'
+        if: env.FULL_TESTS != 'true' && env.WEB_TESTS != 'true' && env.DOCS_TESTS == 'true'
         run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "*ReadmeLinksTest" --filter-class "*EnglishOnlyCodeTest"
       - name: License check (NuGet packages in the exe)
         if: needs.changes.outputs.dotnet == 'true'
@@ -188,3 +202,92 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           npm test
           npm pack --dry-run
+
+  # The full suite is CPU-bound on one 4-core runner, so it is split by test class over parallel runners.
+  # Shards 1-3 take the heavy classes listed below; the "rest" shard runs every other class, so a new class is never missed.
+  # Test methods run in parallel too (--parallel all), so a shard takes about its summed test time / 4.
+  # Rebalance with the test-timing artifacts when one shard becomes much slower than the others.
+  dotnet-tests:
+    needs: changes
+    if: needs.changes.outputs.dotnet == 'true' || needs.changes.outputs.webdeps == 'true'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1', '2', '3', 'rest']
+    name: dotnet-tests (${{ matrix.shard }})
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      SHARD: ${{ matrix.shard }}
+      SHARD_1: SessionsTests CodexReviewSessionSecurityTests RepositoryManifestsTests ReviewFindingsV020BackendTests WorktreeTests
+      SHARD_2: CodexReview2WorkflowTests CodexReviewWorkflowTests GlobalAgentConfigTests CodexReview2SessionSecurityTests GitServiceTests
+      SHARD_3: VerificationTests WorkflowTests AgentConfigPreviewTests CodexReview2JiraGitTests ApprovalModesTest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            src/KanbanShift/packages.lock.json
+            tests/KanbanShift.Tests/packages.lock.json
+            tests/FakeAgents/Claude/packages.lock.json
+            tests/FakeAgents/Codex/packages.lock.json
+            tests/FakeAgents/Gemini/packages.lock.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # node_modules itself is cached (not just the npm download cache), so a hit skips npm ci entirely.
+      - uses: actions/cache@v6
+        id: node-modules
+        with:
+          path: web/node_modules
+          key: web-node-modules-${{ runner.os }}-node22-${{ hashFiles('web/package-lock.json') }}
+      - name: Install web dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      # Type checking runs in the dotnet and web jobs; the shards only need the bundle.
+      - name: Web bundle for the exe
+        working-directory: web
+        run: npx --no-install vite build
+      - name: Playwright browser for the E2E test
+        if: matrix.shard == 'rest'
+        working-directory: web
+        run: npx playwright install --only-shell chromium
+      - name: Restore & build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet restore kanban-shift.slnx --locked-mode
+          # Analyzers and style rules already gate the dotnet job; skipping them here roughly halves the compile.
+          dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
+      - name: Test (shard ${{ matrix.shard }})
+        env:
+          KANBANSHIFT_E2E: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $lists = @{ '1' = $env:SHARD_1; '2' = $env:SHARD_2; '3' = $env:SHARD_3 }
+          $rest = $env:SHARD -eq 'rest'
+          $names = if ($rest) { $lists.Values -join ' ' } else { $lists[$env:SHARD] }
+          $option = if ($rest) { '--filter-not-class' } else { '--filter-class' }
+          $filter = @()
+          foreach ($name in $names.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+            $filter += $option
+            $filter += "KanbanShift.Tests.$name"
+          }
+          dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 15 -- @filter --parallel all --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+      - name: Upload test timing
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timing-${{ matrix.shard }}
+          path: .artifacts/test-results/test-timing.xml
+          if-no-files-found: ignore
+          retention-days: 7
