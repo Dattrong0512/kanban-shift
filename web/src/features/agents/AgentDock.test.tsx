@@ -5,9 +5,20 @@ import type { ActivityEntry } from './activityFeed'
 import { ACTIVITY_TAB_ID, AgentDock, DOCK } from './AgentDock'
 
 vi.mock('./TerminalView', () => ({
-  TerminalView: ({ terminal, active }: { terminal: TerminalDescriptor; active: boolean }) => (
+  TerminalView: ({
+    terminal,
+    active,
+    onInput,
+  }: {
+    terminal: TerminalDescriptor
+    active: boolean
+    onInput: (terminalId: string, data: string) => void
+  }) => (
     <div data-testid={`mock-term-${terminal.terminalId}`} data-active={active ? 'true' : 'false'}>
       Mock terminal {terminal.ticketKey}
+      <button type="button" onClick={() => onInput(terminal.terminalId, 'run tests\r')}>
+        Type in {terminal.terminalId}
+      </button>
     </div>
   ),
 }))
@@ -190,5 +201,51 @@ describe('AgentDock', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Activity' }), { ctrlKey: true })
     expect(onToggleTerminalGroup).toHaveBeenCalledTimes(1)
     expect(onSelectTab).toHaveBeenCalledWith(ACTIVITY_TAB_ID)
+  })
+
+  it('fans out terminal input to all Ctrl+clicked grouped tabs when Broadcast is enabled', () => {
+    const first = makeTerminal({ terminalId: 'term-a', ticketId: 't1', ticketKey: 'DSDR-2471' })
+    const second = makeTerminal({ terminalId: 'term-b', ticketId: 't2', ticketKey: 'DSDR-2472', provider: 'codex' })
+    const onTerminalInput = vi.fn()
+
+    render(
+      <AgentDock
+        terminals={[first, second]}
+        activeTab="term-a"
+        onSelectTab={vi.fn()}
+        collapsed={false}
+        onCollapsedChange={vi.fn()}
+        height={300}
+        onHeightChange={vi.fn()}
+        activities={[]}
+        realtime={null}
+        onTerminalInput={onTerminalInput}
+        onTerminalResize={vi.fn()}
+      />,
+    )
+
+    const tabA = screen.getByRole('tab', { name: /DSDR-2471 · Claude Code/ })
+    const tabB = screen.getByRole('tab', { name: /DSDR-2472 · Codex/ })
+    const broadcastBtn = screen.getByRole('button', { name: /Broadcast input/ })
+    expect(broadcastBtn).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(tabA, { ctrlKey: true })
+    fireEvent.click(tabB, { ctrlKey: true })
+
+    expect(tabA).toHaveAttribute('data-grouped', 'true')
+    expect(tabB).toHaveAttribute('data-grouped', 'true')
+    expect(broadcastBtn).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
+    expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
+    expect(onTerminalInput).toHaveBeenCalledWith('term-b', 'run tests\r')
+
+    // Turning Broadcast off routes input only to the active terminal while keeping tabs underlined.
+    onTerminalInput.mockClear()
+    fireEvent.click(broadcastBtn)
+    expect(broadcastBtn).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
+    expect(onTerminalInput).toHaveBeenCalledTimes(1)
+    expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
   })
 })

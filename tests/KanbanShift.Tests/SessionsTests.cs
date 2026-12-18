@@ -511,7 +511,10 @@ public sealed class SessionsTests
     [Fact]
     public async Task Subscription_profiles_run_one_session_per_provider_and_the_rest_wait_in_order()
     {
-        await using var env = await SetupAsync(tickets: 3);
+        await using var env = await SetupAsync(new SessionOptions
+        {
+            MaxPerSubscriptionProvider = 1,
+        }, tickets: 3);
         var first = (await StartAsync(env, "claudeCode", "[slow] first", ticket: 0)).GetProperty("id").GetString()!;
         await WaitAsync(env, first, d => Status(d) == "running", "first running");
 

@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react'
+import { useCallback, useMemo, type MouseEvent, type ReactNode } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -20,6 +20,8 @@ import {
   type TerminalDescriptor,
 } from '../../lib/terminals'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
+import { useBroadcastGroup } from './broadcastGroup'
+import { BroadcastToggleButton } from './BroadcastToggleButton'
 import { TerminalView } from './TerminalView'
 
 export const DOCK = { min: 120, max: 600, initial: 300, collapsedHeight: 40 } as const
@@ -95,15 +97,33 @@ export function AgentDock({
   onToggleTerminalGroup,
   tabBarActions,
 }: AgentDockProps) {
+  const openTerminalIds = useMemo(() => terminals.map((t) => t.terminalId), [terminals])
+  const broadcast = useBroadcastGroup(openTerminalIds)
+  const externallyControlledBroadcast = groupedTerminalIds !== undefined || onToggleTerminalGroup !== undefined
+  const effectiveGroupedIds = groupedTerminalIds ?? broadcast.groupedIds
+  const effectiveToggleGroup = onToggleTerminalGroup ?? broadcast.toggleTab
+
+  const handleTerminalInput = useCallback(
+    (terminalId: string, data: string) => {
+      if (externallyControlledBroadcast) {
+        onTerminalInput(terminalId, data)
+        return
+      }
+
+      void broadcast.dispatchInput(terminalId, data, onTerminalInput)
+    },
+    [externallyControlledBroadcast, broadcast, onTerminalInput],
+  )
+
   const effectiveTab =
     activeTab === ACTIVITY_TAB_ID || terminals.some((t) => t.terminalId === activeTab) ? activeTab : ACTIVITY_TAB_ID
 
   const activeTerminal = terminals.find((t) => t.terminalId === effectiveTab) ?? null
 
   const handleTabClick = (event: MouseEvent<HTMLButtonElement>, tabId: string, isTerminalTab: boolean) => {
-    if (isTerminalTab && (event.ctrlKey || event.metaKey) && onToggleTerminalGroup) {
+    if (isTerminalTab && (event.ctrlKey || event.metaKey)) {
       event.preventDefault()
-      onToggleTerminalGroup(tabId)
+      effectiveToggleGroup(tabId)
       return
     }
 
@@ -160,7 +180,7 @@ export function AgentDock({
             const status = terminalTabStatus(t)
             const StatusIcon = status.icon
             const roleLabel = terminalRoleLabel(t)
-            const isGrouped = groupedTerminalIds?.has(t.terminalId) ?? false
+            const isGrouped = effectiveGroupedIds.has(t.terminalId)
 
             return (
               <button
@@ -172,11 +192,7 @@ export function AgentDock({
                 aria-controls={`dock-panel-${t.terminalId}`}
                 data-terminal-tab={t.terminalId}
                 data-grouped={isGrouped ? 'true' : undefined}
-                title={
-                  onToggleTerminalGroup
-                    ? `${t.ticketKey} · ${roleLabel} (${status.label}) — Ctrl+click to toggle broadcast group`
-                    : `${t.ticketKey} · ${roleLabel} (${status.label})`
-                }
+                title={`${t.ticketKey} · ${roleLabel} (${status.label}) — Ctrl+click to toggle broadcast group`}
                 onClick={(e) => handleTabClick(e, t.terminalId, true)}
                 className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] transition-colors duration-150 ease-out ${
                   selected
@@ -208,6 +224,13 @@ export function AgentDock({
             >
               <X aria-hidden="true" className="size-3.5" />
             </Button>
+          )}
+          {!externallyControlledBroadcast && !tabBarActions && (
+            <BroadcastToggleButton
+              enabled={broadcast.broadcastEnabled}
+              groupedCount={effectiveGroupedIds.size}
+              onToggle={broadcast.toggleBroadcast}
+            />
           )}
           {tabBarActions}
           <Button
@@ -271,7 +294,7 @@ export function AgentDock({
                 realtime={realtime}
                 active={isSelected && !collapsed}
                 focusRequest={isSelected ? focusRequest : 0}
-                onInput={onTerminalInput}
+                onInput={handleTerminalInput}
                 onResize={onTerminalResize}
                 onHandBack={onHandBack}
                 onStop={onStopTerminal}
