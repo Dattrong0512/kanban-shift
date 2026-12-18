@@ -25,6 +25,12 @@ public interface IProjectsFacade
     Task<bool> MarkOpenedAsync(string id, CancellationToken ct = default);
 }
 
+/// <summary>D21: modules that own project-scoped indexes or background data clean them up when a project is removed.</summary>
+public interface IProjectRemovalHook
+{
+    Task OnProjectRemovedAsync(string projectId, CancellationToken ct = default);
+}
+
 public static class ProjectEvents
 {
     public const string Added = "ProjectAdded";

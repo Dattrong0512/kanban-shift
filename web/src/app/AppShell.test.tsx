@@ -162,6 +162,7 @@ describe('AppShell', () => {
   beforeAll(async () => {
     await Promise.all([
       import('../features/jira/JiraView'),
+      import('../features/memory/MemoryView'),
       import('../features/settings/SettingsView'),
       import('../features/tickets/TicketPanel'),
       import('../features/usage/UsageView'),
@@ -180,7 +181,7 @@ describe('AppShell', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders 64px left rail (Board, Jira, Usage, Settings), Board · Changes toolbar without Chat, search & filter, and removes bottom status bar', async () => {
+  it('renders 64px left rail (Board, Jira, Memory, Usage, Settings), Board · Changes toolbar without Chat, search & filter, and removes bottom status bar', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
@@ -190,7 +191,7 @@ describe('AppShell', () => {
       .getAllByRole('button')
       .map((b) => b.textContent)
       .filter((t) => t && t.length > 0)
-    expect(navButtons).toEqual(['Board', 'Jira', 'Usage', 'Settings'])
+    expect(navButtons).toEqual(['Board', 'Jira', 'Memory', 'Usage', 'Settings'])
 
     // Board toolbar has only Board · Changes tabs, Search board… pill, and Filter button (no Chat tab).
     const boardTabs = screen.getByRole('tablist', { name: 'Board view' })

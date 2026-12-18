@@ -788,6 +788,7 @@ internal sealed partial class WorkflowEngine
                             runId,
                             version,
                             revision,
+                            step = row.Col,
                             items = learnings,
                         }, row.Project_Id, ticketId, at: time.GetUtcNow())).ConfigureAwait(false);
                     }

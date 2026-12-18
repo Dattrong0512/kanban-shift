@@ -184,5 +184,7 @@ public interface ITerminalsModule
 
     (int Active, int Queued) GetLiveCounts();
 
+    bool HasActiveStreamingTerminal() => GetLiveCounts().Active > 0;
+
     event Action<TerminalDescriptor>? Changed;
 }

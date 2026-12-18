@@ -65,6 +65,23 @@ public interface ISessionLogTailer
     Task<SessionLogSnapshot?> PollAsync(CancellationToken ct = default);
 }
 
+/// <summary>One parsed conversation turn extracted from a CLI session JSONL log (never raw PTY screen bytes or raw tool stdout).</summary>
+public sealed record SessionLogConversationTurn(
+    string Role,
+    long TimestampMs,
+    string Text);
+
+/// <summary>Incremental batch of conversation turns read from a CLI session JSONL file starting at a byte offset.</summary>
+public sealed record SessionLogConversationBatch(
+    ProviderKind Provider,
+    string? CliSessionId,
+    string? WorkspacePath,
+    IReadOnlyList<SessionLogConversationTurn> Turns,
+    long NewByteOffset,
+    bool FileMissing,
+    bool WasReset,
+    long LastTimestampMs);
+
 /// <summary>Reusable discovery and parsing facade for Claude Code and Codex session JSONL logs.</summary>
 public interface ISessionLogReader
 {
@@ -73,6 +90,14 @@ public interface ISessionLogReader
 
     /// <summary>Reads all deduplicated token/cost usage entries from a CLI session JSONL file.</summary>
     Task<SessionLogUsageReport?> ReadUsageAsync(ProviderKind provider, string filePath, CancellationToken ct = default);
+
+    /// <summary>Incrementally reads user, assistant, and concise tool-call turns from a CLI session JSONL file starting at <paramref name="byteOffset"/>.</summary>
+    Task<SessionLogConversationBatch> ReadConversationTurnsAsync(
+        ProviderKind provider,
+        string filePath,
+        long byteOffset,
+        CancellationToken ct = default) =>
+        Task.FromResult(new SessionLogConversationBatch(provider, null, null, [], byteOffset, FileMissing: true, WasReset: false, LastTimestampMs: 0));
 }
 
 /// <summary>
