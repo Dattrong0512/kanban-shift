@@ -138,6 +138,7 @@ describe('WorkflowPanel', () => {
 
     expect(await screen.findByText('PROJ-1-sign-in')).toBeInTheDocument()
     expect(screen.getByText('C:/repo/.worktrees/PROJ-1-sign-in')).toBeInTheDocument()
+    expect(screen.getByLabelText('Base branch')).toHaveAttribute('placeholder', 'main (recommended)')
     await waitFor(() => expect(startButton()).toBeEnabled())
 
     problems = ['PROJ-2 is already working on a Local Branch in this repository.']

@@ -72,6 +72,15 @@ internal sealed partial class WorktreeService(GitService git)
         return result;
     }
 
+    /// <summary>A ticket worktree next to the project: <c>&lt;parent&gt;\&lt;repo folder&gt;.worktrees\&lt;TICKET-ID&gt;</c>.</summary>
+    internal static string BesideProject(string repo, string issueKey)
+    {
+        var full = Path.GetFullPath(repo).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(full) ?? full;
+        var name = Path.GetFileName(full);
+        return Path.GetFullPath(Path.Combine(parent, (name.Length > 0 ? name : "project") + ".worktrees", issueKey));
+    }
+
     public async Task<WorkspacePreview> PreviewAsync(string repo, string worktreeRoot, string projectShortId, WorkspaceRequest request,
         CancellationToken ct = default)
     {
@@ -106,8 +115,12 @@ internal sealed partial class WorktreeService(GitService git)
         }
 
         var worktrees = await ListAsync(repo, ct).ConfigureAwait(false);
+
+        // New worktrees live next to the project; a ticket started before that keeps its worktree under the app data folder.
+        var legacyPath = Path.GetFullPath(Path.Combine(worktreeRoot, projectShortId, issueKey));
+        var keepLegacy = worktrees.Any(w => SamePath(w.Path, legacyPath) && w.Branch == branch);
         var path = request.Mode == WorkspaceMode.Worktree
-            ? Path.GetFullPath(Path.Combine(worktreeRoot, projectShortId, issueKey))
+            ? keepLegacy ? legacyPath : BesideProject(repo, issueKey)
             : Path.GetFullPath(repo);
 
         var pathExists = request.Mode == WorkspaceMode.Worktree && Directory.Exists(path);
