@@ -206,12 +206,31 @@ internal sealed partial class WorkflowEngine(
         WorkspaceResult workspace;
         try
         {
-            if (request.WorkspaceMode == WorkspaceMode.LocalBranch
-                && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: true, ct).ConfigureAwait(false) is { } holder)
+            var workspaceRequest = new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting,
+                request.BranchName);
+            if (request.WorkspaceMode == WorkspaceMode.LocalBranch)
             {
-                var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
-                throw new WorkflowException("local_branch_busy",
-                    $"{key} is already working on a Local Branch in this repository. Finish it or move it back to Backlog, or start this ticket in a worktree.");
+                var reuseCurrentBranch = false;
+                if (request.ReuseExisting)
+                {
+                    try
+                    {
+                        var preview = await workspaces.PreviewAsync(project.RepoPath, project.Id, workspaceRequest, ct).ConfigureAwait(false);
+                        reuseCurrentBranch = preview.CanReuse;
+                    }
+                    catch (WorkspaceException ex)
+                    {
+                        throw new WorkflowException("workspace_" + ex.Code, ex.Message);
+                    }
+                }
+
+                if (!reuseCurrentBranch
+                    && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: true, ct).ConfigureAwait(false) is { } holder)
+                {
+                    var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
+                    throw new WorkflowException("local_branch_busy",
+                        $"{key} is already working on a Local Branch in this repository. Finish it or move it back to Backlog, or start this ticket in a worktree.");
+                }
             }
 
             if (await automation.FireAsync("BeforeTicketStart", new(project.Id, ticketId, project.RepoPath, "backlog"), ct).ConfigureAwait(false) is { } problem)
@@ -222,8 +241,7 @@ internal sealed partial class WorkflowEngine(
             // BeforeTicketStart (confirmed by the user in the dialog): create or reuse the workspace first.
             try
             {
-                workspace = await workspaces.CreateAsync(project.RepoPath, project.Id,
-                    new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting), ct).ConfigureAwait(false);
+                workspace = await workspaces.CreateAsync(project.RepoPath, project.Id, workspaceRequest, ct).ConfigureAwait(false);
             }
             catch (WorkspaceException ex)
             {
@@ -231,7 +249,7 @@ internal sealed partial class WorkflowEngine(
             }
 
             var jiraAc = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
-            await ExecuteAsync(ticketId, new StartCommand(), "start", "user", async (c, tx, row) =>
+            await ExecuteAsync(ticketId, new StartCommand(request.OpenTerminal, request.TargetColumn), "start", "user", async (c, tx, row) =>
             {
                 await c.ExecuteAsync(new CommandDefinition(
                     """
@@ -283,7 +301,8 @@ internal sealed partial class WorkflowEngine(
         try
         {
             preview = await workspaces.PreviewAsync(project.RepoPath, project.Id,
-                new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting), ct).ConfigureAwait(false);
+                new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting, request.BranchName), ct)
+                .ConfigureAwait(false);
         }
         catch (WorkspaceException ex)
         {
@@ -297,6 +316,7 @@ internal sealed partial class WorkflowEngine(
         }
 
         if (request.WorkspaceMode == WorkspaceMode.LocalBranch
+            && !(request.ReuseExisting && preview.CanReuse)
             && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: false, ct).ConfigureAwait(false) is { } holder)
         {
             var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";

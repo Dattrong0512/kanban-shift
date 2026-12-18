@@ -177,4 +177,52 @@ public class WorktreeTests
 
         Assert.Equal("invalid_issue_key", ex.Code);
     }
+
+    [Fact]
+    public async Task Custom_branch_name_and_local_branch_reuse_current_branch_work_even_when_dirty()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var root = Path.Combine(repo.Root, "wt");
+        var worktrees = Service();
+
+        // Explicit custom branch name is validated and used instead of BranchSlug.ForTicket.
+        var customPreview = await worktrees.PreviewAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest("DSDR-2210", "Original title", WorkspaceMode.Worktree, null, ReuseExisting: false, BranchName: "feature/DSDR-2210-Custom"));
+        Assert.Equal("feature/DSDR-2210-Custom", customPreview.Branch);
+        Assert.Empty(customPreview.Problems);
+
+        var badBranch = await Assert.ThrowsAsync<GitOperationException>(() => worktrees.PreviewAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest("DSDR-2210", "Original title", WorkspaceMode.Worktree, null, ReuseExisting: false, BranchName: "bad branch..name")));
+        Assert.Equal("invalid_branch", badBranch.Code);
+
+        // Dirty main checkout: LocalBranch + ReuseExisting stays directly on main without blocking or switching.
+        repo.Write("src/app.txt", "uncommitted work on main");
+        var reuseOmitted = await worktrees.PreviewAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest("DSDR-2210", "Stay on main", WorkspaceMode.LocalBranch, null, ReuseExisting: true));
+        Assert.Equal("main", reuseOmitted.Branch);
+        Assert.True(reuseOmitted.CanReuse);
+        Assert.True(reuseOmitted.MainTreeDirty);
+        Assert.Empty(reuseOmitted.Problems);
+        Assert.Equal($"(use current branch main in {Path.GetFullPath(repo.Path)})", Assert.Single(reuseOmitted.Commands));
+
+        var reuseExplicit = await worktrees.CreateAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest("DSDR-2210", "Stay on main", WorkspaceMode.LocalBranch, null, ReuseExisting: true, BranchName: "main"));
+        Assert.Equal("main", reuseExplicit.Branch);
+        Assert.Equal(Path.GetFullPath(repo.Path), reuseExplicit.Path);
+        Assert.Equal(WorkspaceMode.LocalBranch, reuseExplicit.Mode);
+        Assert.True(reuseExplicit.Reused);
+        Assert.Equal("uncommitted work on main", File.ReadAllText(Path.Combine(repo.Path, "src/app.txt")));
+    }
 }
