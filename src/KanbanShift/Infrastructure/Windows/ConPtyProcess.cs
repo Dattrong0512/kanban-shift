@@ -73,7 +73,7 @@ public sealed class ConPtyProcess : IAsyncDisposable
         _waitHandle = new NativeWaitHandle(_processHandle);
         _waitRegistration = ThreadPool.RegisterWaitForSingleObject(
             _waitHandle,
-            static (state, _) => ((ConPtyProcess)state!).OnNativeProcessExited(),
+            static (state, timedOut) => ((ConPtyProcess)state!).OnNativeProcessExited(timedOut),
             this,
             Timeout.Infinite,
             executeOnlyOnce: true);
@@ -263,21 +263,125 @@ public sealed class ConPtyProcess : IAsyncDisposable
         _writeLock.Dispose();
     }
 
-    private void OnNativeProcessExited()
+    private void OnNativeProcessExited(bool timedOut)
     {
-        var code = TryReadExitCode();
+        if (timedOut)
+        {
+            return;
+        }
+
+        var code = TryReadExitCode(_processHandle);
+        if (!_killRequested && ConPtyLauncher.IsBatchShim(Spec.FileName))
+        {
+            var remaining = GetRemainingJobProcessIds();
+            if (remaining.Count > 0)
+            {
+                _ = Task.Run(() => WaitForShimChildrenAsync(code));
+                return;
+            }
+        }
+
         _exitCode = code;
         _processExited.TrySetResult(code);
     }
 
-    private int? TryReadExitCode()
+    private List<int> GetRemainingJobProcessIds()
     {
-        if (_processHandle.IsInvalid || _processHandle.IsClosed)
+        try
+        {
+            var ids = Job.ProcessIds();
+            var alive = new List<int>(ids.Length);
+            foreach (var pid in ids)
+            {
+                if (pid != Pid && pid > 0)
+                {
+                    alive.Add(pid);
+                }
+            }
+
+            return alive;
+        }
+        catch (Exception ex) when (ex is Win32Exception or ObjectDisposedException)
+        {
+            return [];
+        }
+    }
+
+    private async Task WaitForShimChildrenAsync(int? rootExitCode)
+    {
+        int? lastChildExitCode = null;
+        while (!_killRequested && Volatile.Read(ref _disposed) == 0)
+        {
+            var remaining = GetRemainingJobProcessIds();
+            if (remaining.Count == 0)
+            {
+                break;
+            }
+
+            var waitedAny = false;
+            foreach (var childPid in remaining)
+            {
+                using var handle = ProcessInfo.Open(childPid);
+                if (handle is null || handle.IsInvalid)
+                {
+                    continue;
+                }
+
+                waitedAny = true;
+                var childCode = await WaitForProcessHandleExitAsync(handle).ConfigureAwait(false);
+                if (childCode is not null)
+                {
+                    lastChildExitCode = childCode;
+                }
+            }
+
+            if (!waitedAny)
+            {
+                break;
+            }
+        }
+
+        var finalCode = lastChildExitCode ?? rootExitCode;
+        _exitCode = finalCode;
+        _processExited.TrySetResult(finalCode);
+    }
+
+    private static async Task<int?> WaitForProcessHandleExitAsync(SafeProcessHandle handle)
+    {
+        var existing = TryReadExitCode(handle);
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var waitHandle = new NativeWaitHandle(handle);
+        var reg = ThreadPool.RegisterWaitForSingleObject(
+            waitHandle,
+            static (state, _) => ((TaskCompletionSource<bool>)state!).TrySetResult(true),
+            tcs,
+            Timeout.Infinite,
+            executeOnlyOnce: true);
+        try
+        {
+            await tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            reg.Unregister(null);
+        }
+
+        return TryReadExitCode(handle);
+    }
+
+    private static int? TryReadExitCode(SafeProcessHandle handle)
+    {
+        if (handle.IsInvalid || handle.IsClosed)
         {
             return null;
         }
 
-        if (Kernel32.GetExitCodeProcess(_processHandle.DangerousGetHandle(), out var rawCode))
+        if (Kernel32.GetExitCodeProcess(handle.DangerousGetHandle(), out var rawCode) && rawCode != Kernel32.STILL_ACTIVE)
         {
             return unchecked((int)rawCode);
         }
@@ -290,7 +394,7 @@ public sealed class ConPtyProcess : IAsyncDisposable
         var code = await _processExited.Task.ConfigureAwait(false);
         if (code is null)
         {
-            code = TryReadExitCode();
+            code = TryReadExitCode(_processHandle);
             _exitCode = code;
         }
 

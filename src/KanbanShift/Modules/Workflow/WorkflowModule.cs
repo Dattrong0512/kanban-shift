@@ -166,7 +166,7 @@ public sealed class WorkflowModule : IAppModule
             "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
                 or "nothing_selected" or "nothing_staged" or "nothing_to_summarize" or "invalid_path" or "invalid_ref" or "invalid_branch"
                 or "workspace_invalid_branch" or "workspace_invalid_ref" or "workspace_invalid_issue_key"
-                or "forbidden_command" => StatusCodes.Status400BadRequest,
+                or "forbidden_command" or "nested_repository" => StatusCodes.Status400BadRequest,
             _ => StatusCodes.Status409Conflict,
         };
         return Results.Json(new

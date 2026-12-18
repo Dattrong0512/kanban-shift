@@ -10,7 +10,8 @@ public enum FileChangeKind
 
 /// <param name="IndexStatus">Porcelain X (staged) status letter, '.' when unchanged.</param>
 /// <param name="WorktreeStatus">Porcelain Y (unstaged) status letter, '.' when unchanged.</param>
-public sealed record FileChange(string Path, string? OriginalPath, char IndexStatus, char WorktreeStatus, FileChangeKind Kind);
+public sealed record FileChange(string Path, string? OriginalPath, char IndexStatus, char WorktreeStatus, FileChangeKind Kind,
+    bool IsNestedRepository = false);
 
 public sealed record WorkingTreeStatus(
     string? Branch,
@@ -78,7 +79,16 @@ public sealed record DiffFile(string Path, string? OldPath, char Status, int Add
 
 public sealed record DiffSummary(DiffMode Mode, string BaseRef, string? MergeBase, IReadOnlyList<DiffFile> Files, IReadOnlyList<string> Untracked);
 
-public sealed record FileDiff(string Path, string? OldPath, bool Binary, bool TooLarge, bool Untracked, string Patch, int Lines);
+public enum FileDiffKind
+{
+    File,
+    NestedRepository,
+    Directory,
+    Symlink,
+}
+
+public sealed record FileDiff(string Path, string? OldPath, bool Binary, bool TooLarge, bool Untracked, string Patch, int Lines,
+    FileDiffKind Kind = FileDiffKind.File);
 
 public sealed record LargeFile(string Path, long Bytes);
 

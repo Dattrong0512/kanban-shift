@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { InlineCodeText } from '../../components/InlineCodeText'
 import type { FileDiff } from '../../lib/git'
 
 type Kind = 'add' | 'del' | 'ctx' | 'hunk'
@@ -108,6 +109,34 @@ const num = 'w-10 shrink-0 select-none pr-2 text-right text-muted-foreground'
 /** Text-only diff (never HTML) with +/− marks, soft 10% status tints, and line numbers. Unified or side by side. */
 export function DiffView({ diff, highlightLine }: { diff: FileDiff; highlightLine?: number }) {
   const [split, setSplit] = useState(false)
+
+  if (diff.kind === 'nestedRepository') {
+    const displayPath = diff.path.replace(/\/+$/, '')
+    return (
+      <p className="p-4 text-[13px] text-muted-foreground">
+        <InlineCodeText
+          text={`\`${displayPath}\` is a separate Git repository inside this workspace, so its files are not shown here.`}
+        />
+      </p>
+    )
+  }
+
+  if (diff.kind === 'directory') {
+    const displayPath = diff.path.replace(/\/+$/, '')
+    return (
+      <p className="p-4 text-[13px] text-muted-foreground">
+        <InlineCodeText text={`\`${displayPath}\` is a directory, so no file diff is shown.`} />
+      </p>
+    )
+  }
+
+  if (diff.kind === 'symlink' && !diff.patch) {
+    return (
+      <p className="p-4 text-[13px] text-muted-foreground">
+        <InlineCodeText text={`\`${diff.path}\` is a symbolic link.`} />
+      </p>
+    )
+  }
 
   if (diff.binary) {
     return <p className="p-4 text-[13px] text-muted-foreground">Binary file — no text diff.</p>

@@ -105,9 +105,11 @@ public static class TerminalEventTypes
     public const string Dismissed = "TerminalDismissed";
 }
 
-public sealed class TerminalException(string code, string message) : Exception(message)
+public sealed class TerminalException(string code, string message, string? activeTerminalId = null) : Exception(message)
 {
     public string Code { get; } = code;
+
+    public string? ActiveTerminalId { get; } = activeTerminalId;
 }
 
 /// <summary>Public facade of the Terminals module (D21, D33).</summary>
