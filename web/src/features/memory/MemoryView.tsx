@@ -64,28 +64,31 @@ export function MemoryView({
 
   if (!project) {
     return (
-      <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-6">
-        <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Memory</h1>
-        <Card as="section" aria-label="No project selected" padding="md">
-          <div className="flex flex-col items-start gap-3 py-2">
-            <h2 className="font-serif text-[20px] font-medium text-foreground">No project selected</h2>
-            <p className="text-[14px] text-muted-foreground">
-              Add or select a local Git repository to browse project knowledge and redacted conversations.
-            </p>
-            {onAddProject && (
-              <Button variant="primary" onClick={onAddProject}>
-                <Plus aria-hidden="true" className="size-4" />
-                Add project
-              </Button>
-            )}
-          </div>
-        </Card>
+      <div className="h-full overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-6">
+          <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Memory</h1>
+          <Card as="section" aria-label="No project selected" padding="md">
+            <div className="flex flex-col items-start gap-3 py-2">
+              <h2 className="font-serif text-[20px] font-medium text-foreground">No project selected</h2>
+              <p className="text-[14px] text-muted-foreground">
+                Add or select a local Git repository to browse project knowledge and redacted conversations.
+              </p>
+              {onAddProject && (
+                <Button variant="primary" onClick={onAddProject}>
+                  <Plus aria-hidden="true" className="size-4" />
+                  Add project
+                </Button>
+              )}
+            </div>
+          </Card>
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 p-6">
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-serif text-[24px] font-medium leading-tight text-foreground">Memory</h1>
         <div className="relative flex min-w-[260px] flex-1 max-w-[460px] items-center">
@@ -157,6 +160,7 @@ export function MemoryView({
           onMemorySaved={() => setRefreshKey((k) => k + 1)}
         />
       )}
+      </div>
     </div>
   )
 }

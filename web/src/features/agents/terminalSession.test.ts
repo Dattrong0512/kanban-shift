@@ -650,6 +650,111 @@ describe('TerminalSession & TerminalPool', () => {
     session.dispose()
   })
 
+  it('suppresses intermediate onResize calls while an ancestor dock is dragging and sends one final resize on drag end', async () => {
+    vi.useFakeTimers()
+    const observerCallbacks: ResizeObserverCallback[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class FakeResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          observerCallbacks.push(cb)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+
+    const onResize = vi.fn()
+    const session = new TerminalSession({
+      terminalId: 'term-drag-resize',
+      realtime: null,
+      onResize,
+    })
+
+    const dockAncestor = document.createElement('section')
+    const container = makeSizedContainer()
+    dockAncestor.appendChild(container)
+    document.body.appendChild(dockAncestor)
+
+    session.attach(container)
+    await vi.advanceTimersByTimeAsync(20 + TERMINAL_RESIZE_DEBOUNCE_MS)
+    onResize.mockClear()
+
+    // Simulate a multi-step pointer drag spanning > 500 ms with data-dock-resizing="true".
+    dockAncestor.dataset.dockResizing = 'true'
+
+    for (let step = 1; step <= 5; step += 1) {
+      nextFitSize = { cols: 100, rows: 30 + step * 3 }
+      observerCallbacks[0]?.([], {} as ResizeObserver)
+      await vi.advanceTimersByTimeAsync(150)
+    }
+
+    // Zero ResizeTerminal RPCs while dragging.
+    expect(onResize).not.toHaveBeenCalled()
+
+    // Release pointer: remove flag and emit dock-resize-end.
+    delete dockAncestor.dataset.dockResizing
+    window.dispatchEvent(new Event('kanbanshift:dock-resize-end'))
+    await vi.advanceTimersByTimeAsync(20 + TERMINAL_RESIZE_DEBOUNCE_MS)
+
+    expect(onResize).toHaveBeenCalledTimes(1)
+    expect(onResize).toHaveBeenCalledWith('term-drag-resize', 100, 45)
+
+    session.dispose()
+  })
+
+  it('deduplicates overlapping scrollback snapshots on re-activation instead of writing duplicate lines', async () => {
+    vi.useFakeTimers()
+    const descriptor = makeDescriptor('term-dedup')
+    let callCount = 0
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => {
+        callCount += 1
+
+        if (callCount === 1) {
+          return Promise.resolve(
+            json({
+              terminal: descriptor,
+              scrollback: 'hello world\r\n',
+              startOffset: 0,
+              endOffset: 13,
+              truncated: false,
+            }),
+          )
+        }
+
+        // Second hydration returns overlapping full buffer plus 4 new bytes.
+        return Promise.resolve(
+          json({
+            terminal: descriptor,
+            scrollback: 'hello world\r\nmore',
+            startOffset: 0,
+            endOffset: 17,
+            truncated: false,
+          }),
+        )
+      }),
+    )
+
+    const { realtime } = createFakeRealtime()
+    const session = new TerminalSession({ terminalId: 'term-dedup', realtime })
+    const container = makeSizedContainer()
+    session.attach(container)
+    session.setActive(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockTerminals[0]?.writes).toEqual(['hello world\r\n'])
+
+    session.setActive(false)
+    session.setActive(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mockTerminals[0]?.writes).toEqual(['hello world\r\n', 'more'])
+
+    session.dispose()
+  })
+
   it('ticks TerminalElapsedClock ONLY while active and running', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-18T12:00:10Z'))

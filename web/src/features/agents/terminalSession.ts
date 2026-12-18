@@ -417,6 +417,7 @@ export class TerminalSession {
 
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.onWindowResize)
+      window.addEventListener('kanbanshift:dock-resize-end', this.onWindowResize)
     }
 
     this.scheduleFit()
@@ -425,6 +426,7 @@ export class TerminalSession {
   detach(): void {
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.onWindowResize)
+      window.removeEventListener('kanbanshift:dock-resize-end', this.onWindowResize)
     }
 
     this.resizeObserver?.disconnect()
@@ -758,6 +760,8 @@ export class TerminalSession {
         this.onSnapshotTerminal?.(snapshot.terminal)
       }
 
+      let scrollbackToWrite = snapshot.scrollback
+
       if (forceReset || (afterOffset !== undefined && snapshot.truncated)) {
         cancelScheduledAnimationFrame(this.outputFlushHandle)
         this.outputFlushHandle = null
@@ -767,11 +771,26 @@ export class TerminalSession {
         this.lastOffset = snapshot.endOffset
       } else {
         this.flushQueuedOutputNow()
-        this.lastOffset = Math.max(this.lastOffset, snapshot.endOffset)
+        const prevLastOffset = this.lastOffset
+
+        if (afterOffset !== undefined && snapshot.endOffset <= prevLastOffset) {
+          scrollbackToWrite = ''
+        } else if (afterOffset !== undefined && scrollbackToWrite.length > 0) {
+          const sliceStartOffset = Math.max(
+            snapshot.startOffset,
+            snapshot.endOffset - utf8Encoder.encode(scrollbackToWrite).byteLength,
+          )
+
+          if (sliceStartOffset < prevLastOffset) {
+            scrollbackToWrite = sliceUtf8Overlap(scrollbackToWrite, sliceStartOffset, prevLastOffset)
+          }
+        }
+
+        this.lastOffset = Math.max(prevLastOffset, snapshot.endOffset)
       }
 
-      if (snapshot.scrollback.length > 0) {
-        this.term.write(snapshot.scrollback)
+      if (scrollbackToWrite.length > 0) {
+        this.term.write(scrollbackToWrite)
       }
 
       this.hydrated = true
@@ -874,6 +893,16 @@ export class TerminalSession {
     this.updateScrollState()
   }
 
+  private isAncestorResizing(): boolean {
+    const container = this.attachedContainer
+
+    if (!container || typeof container.closest !== 'function') {
+      return false
+    }
+
+    return container.closest('[data-dock-resizing="true"]') !== null
+  }
+
   private runFit(): void {
     const container = this.attachedContainer
 
@@ -884,6 +913,18 @@ export class TerminalSession {
     try {
       this.fitAddon.fit()
     } catch {
+      return
+    }
+
+    // While the user is actively dragging the dock height handle, keep fitting visually on rAF
+    // without sending intermediate ResizeTerminal RPCs; one final resize fires on drag end.
+    if (this.isAncestorResizing()) {
+      if (this.resizeTimer !== null) {
+        clearTimeout(this.resizeTimer)
+        this.resizeTimer = null
+      }
+
+      this.pendingResize = null
       return
     }
 

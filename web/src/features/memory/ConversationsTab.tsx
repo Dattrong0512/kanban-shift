@@ -30,6 +30,8 @@ import {
 
 const PAGE_SIZE = 20
 
+const FILTER_SELECT_CLASS = `${FIELD_INPUT_CLASS.replace(/\bw-full\b/, 'w-auto')} min-w-[152px]`
+
 export interface ResumeConversationRequest {
   ticketId: string
   provider: ProviderKind
@@ -347,7 +349,7 @@ export function ConversationsTab({
       <div className="flex flex-wrap items-center gap-2.5">
         <select
           aria-label="Filter conversations by provider"
-          className={FIELD_INPUT_CLASS}
+          className={FILTER_SELECT_CLASS}
           value={provider}
           onChange={(e) => setProvider(e.target.value)}
         >
@@ -361,7 +363,7 @@ export function ConversationsTab({
 
         <select
           aria-label="Filter conversations by step"
-          className={FIELD_INPUT_CLASS}
+          className={FILTER_SELECT_CLASS}
           value={step}
           onChange={(e) => setStep(e.target.value)}
         >
@@ -376,7 +378,7 @@ export function ConversationsTab({
 
         <select
           aria-label="Filter conversations by time range"
-          className={FIELD_INPUT_CLASS}
+          className={FILTER_SELECT_CLASS}
           value={String(days)}
           onChange={(e) => setDays(Number(e.target.value))}
         >

@@ -626,7 +626,7 @@ public sealed class ProviderTests
                 o.Headers["Origin"] = ctx.F.Origin;
             })
             .Build();
-        var codexChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var codexChanges = System.Threading.Channels.Channel.CreateUnbounded<bool>();
         hub.On<JsonElement[]>("events", batch =>
         {
             foreach (var e in batch)
@@ -634,7 +634,7 @@ public sealed class ProviderTests
                 if (e.GetProperty("type").GetString() == ProviderEvents.Changed
                     && e.GetProperty("payload").GetProperty("kind").GetString() == "codex")
                 {
-                    codexChanged.TrySetResult();
+                    codexChanges.Writer.TryWrite(true);
                 }
             }
         });
@@ -645,10 +645,25 @@ public sealed class ProviderTests
         var codexImmediate = immediate.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
         Assert.NotEmpty(codexImmediate.GetProperty("models").EnumerateArray());
 
-        await codexChanged.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        // Drain any earlier ProviderChanged outbox event from SetPathAsync until the re-probe event updates models.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        JsonElement codexRefreshed = default;
+        var updated = false;
 
-        var refreshed = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
-        var codexRefreshed = refreshed.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+        while (!updated)
+        {
+            await codexChanges.Reader.ReadAsync(deadline.Token);
+            var refreshed = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+            codexRefreshed = refreshed.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+            var models = codexRefreshed.GetProperty("models").EnumerateArray().ToArray();
+
+            if (models.Length == 1 && models[0].GetProperty("id").GetString() == "gpt-6.5-pro")
+            {
+                updated = true;
+            }
+        }
+
         var model = Assert.Single(codexRefreshed.GetProperty("models").EnumerateArray());
         Assert.Equal("gpt-6.5-pro", model.GetProperty("id").GetString());
         Assert.Equal("Updated model after upgrade", model.GetProperty("description").GetString());

@@ -44,6 +44,7 @@ const REASON_LABEL: Record<string, string> = {
   retryBudgetExhausted: 'Retry limit reached',
   stepFailed: 'Step failed',
   providerUnavailable: 'Agent unavailable',
+  authExpired: 'Sign-in expired',
   rateLimited: 'Usage limit',
   providerPolicy: 'Provider refused',
   ticketBusy: 'Session busy',

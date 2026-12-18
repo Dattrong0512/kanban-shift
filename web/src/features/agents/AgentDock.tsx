@@ -192,10 +192,26 @@ export function AgentDock({
     prevTerminalIdsRef.current = currentSet
   }, [openTerminalIds])
 
+  const handleHeightDragStart = useCallback(() => {
+    if (dockRef.current) {
+      dockRef.current.dataset.dockResizing = 'true'
+    }
+  }, [])
+
   const handleHeightDrag = useCallback((nextHeight: number) => {
     // Mutate dock height directly on the DOM during pointer drag so React does not re-render per pointermove.
     if (dockRef.current) {
       dockRef.current.style.height = `${nextHeight}px`
+    }
+  }, [])
+
+  const handleHeightDragEnd = useCallback(() => {
+    if (dockRef.current) {
+      delete dockRef.current.dataset.dockResizing
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('kanbanshift:dock-resize-end'))
     }
   }, [])
 
@@ -556,7 +572,9 @@ export function AgentDock({
           value={height}
           min={DOCK.min}
           max={DOCK.max}
+          onDragStart={handleHeightDragStart}
           onDrag={handleHeightDrag}
+          onDragEnd={handleHeightDragEnd}
           onChange={handleManualHeightChange}
           onDoubleClick={handleToggleMaximize}
         />
