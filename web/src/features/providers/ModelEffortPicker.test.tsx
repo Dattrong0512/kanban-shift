@@ -22,10 +22,28 @@ describe('ModelEffortPicker', () => {
     const effortSelect = screen.getByLabelText('Reasoning') as HTMLSelectElement
     expect(modelSelect.value).toBe('')
     expect(effortSelect.value).toBe('')
-    expect(screen.getByRole('option', { name: 'Default (Sonnet)' })).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Default (Medium)' })).toBeInTheDocument()
+    expect(modelSelect.className).toContain('max-w-[260px]')
+    expect(screen.getByRole('option', { name: 'Default · Sonnet' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Default · Medium' })).toBeInTheDocument()
     expect(effortLabel('xhigh')).toBe('Extra high')
     expect(effectiveModel(MODELS, DEFAULT_CHOICE)?.id).toBe('sonnet')
+  })
+
+  it('filters out synthetic default entries and shows full versioned model names and IDs without doubling Default', () => {
+    const withSynthetic: ProviderModel[] = [
+      { id: 'default', displayName: 'Default (recommended)', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+      { id: 'claude-opus-4-6', displayName: 'Claude Opus 4.6', isDefault: false, efforts: ['low', 'medium', 'high', 'max'], defaultEffort: 'high' },
+      { id: 'gpt-5.4', displayName: 'GPT-5.4 (gpt-5.4)', isDefault: false, efforts: ['medium', 'high', 'xhigh'], defaultEffort: 'high' },
+    ]
+
+    render(<ModelEffortPicker idPrefix="clean" models={withSynthetic} value={DEFAULT_CHOICE} onChange={vi.fn()} />)
+
+    const options = screen.getAllByRole('option').map((o) => o.textContent)
+    expect(options).not.toContain('Default (Default (recommended))')
+    expect(options).not.toContain('Default (recommended)')
+    expect(screen.getByRole('option', { name: 'Default · Claude Opus 4.6 (claude-opus-4-6)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Claude Opus 4.6 (claude-opus-4-6)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'GPT-5.4 (gpt-5.4)' })).toBeInTheDocument()
   })
 
   it('keeps compatible reasoning effort on model switch and clears incompatible effort', () => {

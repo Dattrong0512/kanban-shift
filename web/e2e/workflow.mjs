@@ -32,6 +32,10 @@ try {
   await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
   await startForm.getByRole('button', { name: /Workspace options/ }).click()
   await startForm.getByRole('combobox', { name: 'Remote base branch' }).selectOption('origin/main')
+  const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
+  if (await liveTerminalToggle.isChecked()) {
+    await liveTerminalToggle.uncheck()
+  }
   await startForm.getByRole('button', { name: 'Start', exact: true }).click()
   await setupDialog.waitFor({ state: 'detached' })
   // Git delivery appears only at Done.

@@ -58,7 +58,6 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
 
   const card = readToken(style, '--card', fb.card)
   const foreground = readToken(style, '--foreground', fb.foreground)
-  const muted = readToken(style, '--muted', fb.muted)
   const mutedForeground = readToken(style, '--muted-foreground', fb.mutedForeground)
   const subtleForeground = readToken(style, '--subtle-foreground', fb.subtleForeground)
   const primary = readToken(style, '--primary', fb.primary)
@@ -67,29 +66,56 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
   const warning = readToken(style, '--status-warning', fb.warning)
   const running = readToken(style, '--status-running', fb.running)
 
+  if (isDark) {
+    return {
+      background: card,
+      foreground,
+      cursor: foreground,
+      cursorAccent: card,
+      selectionBackground: '#494C7A',
+      selectionForeground: foreground,
+      black: '#1B1A17',
+      red: danger,
+      green: success,
+      yellow: warning,
+      blue: primary,
+      magenta: '#D29CE8',
+      cyan: running,
+      white: '#DDD8CC',
+      brightBlack: subtleForeground,
+      brightRed: '#FF9F96',
+      brightGreen: '#96DBAF',
+      brightYellow: '#F5CA78',
+      brightBlue: '#A9ADFA',
+      brightMagenta: '#E3B4F5',
+      brightCyan: '#8CD9EC',
+      brightWhite: '#FAF8F2',
+    }
+  }
+
   return {
     background: card,
     foreground,
     cursor: foreground,
     cursorAccent: card,
-    selectionBackground: muted,
+    selectionBackground: '#D9DBFA',
     selectionForeground: foreground,
-    black: isDark ? muted : foreground,
+    black: foreground,
     red: danger,
     green: success,
     yellow: warning,
     blue: primary,
-    magenta: primary,
+    magenta: '#8A3FA0',
     cyan: running,
-    white: isDark ? foreground : muted,
-    brightBlack: subtleForeground,
-    brightRed: danger,
-    brightGreen: success,
-    brightYellow: warning,
-    brightBlue: primary,
-    brightMagenta: primary,
-    brightCyan: running,
-    brightWhite: isDark ? foreground : mutedForeground,
+    white: mutedForeground,
+    brightBlack: '#6E6A60',
+    brightRed: '#CE463C',
+    brightGreen: '#2F8550',
+    brightYellow: '#A66A14',
+    brightBlue: '#5D61D6',
+    brightMagenta: '#A14EB8',
+    brightCyan: '#24839E',
+    brightWhite: foreground,
   }
 }
 

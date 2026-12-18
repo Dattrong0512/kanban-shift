@@ -129,24 +129,104 @@ describe('WorkflowPanel', () => {
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start']?.baseBranch).toBe('origin/develop'))
   })
 
-  it('previews the branch and folder, and blocks Start while there is a problem', async () => {
+  it('previews the editable branch and workspace options, and blocks Start while there is a problem', async () => {
     const bodies: Record<string, unknown> = {}
     let problems: string[] = []
     stub(() => workflow(), bodies, () => startPreview(problems))
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Workspace options/ }))
 
-    expect(await screen.findByText('PROJ-1-sign-in')).toBeInTheDocument()
-    expect(screen.getByText('C:/repo/.worktrees/PROJ-1-sign-in')).toBeInTheDocument()
+    const branchInput = (await screen.findByLabelText('Branch name')) as HTMLInputElement
+    await waitFor(() => expect(branchInput.value).toBe('PROJ-1-sign-in'))
+    expect(screen.getByRole('radio', { name: /Create new worktree/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Use current folder/ })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Workspace options/ }))
+    expect(screen.getAllByText('C:/repo/.worktrees/PROJ-1-sign-in').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Base branch')).toHaveAttribute('placeholder', 'main (recommended)')
     await waitFor(() => expect(startButton()).toBeEnabled())
 
     problems = ['PROJ-2 is already working on a Local Branch in this repository.']
-    fireEvent.click(screen.getByRole('radio', { name: /Branch in my checkout/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Use current folder/ }))
 
     expect(await screen.findByText(/already working on a Local Branch/)).toBeInTheDocument()
     expect(startButton()).toBeDisabled()
     expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({ workspaceMode: 'localBranch', reuseExisting: false })
+  })
+
+  it('supports editing the recommended branch name and reusing current branch main', async () => {
+    const bodies: Record<string, { workspaceMode?: string; branchName?: string; reuseExisting?: boolean }> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.body) {
+          bodies[url] = JSON.parse(String(init.body))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url.endsWith('/branches')) {
+          return Promise.resolve(
+            json({
+              current: 'main',
+              local: [
+                { name: 'main', isCurrent: true },
+                { name: 'feature/existing', isCurrent: false },
+              ],
+              remote: [],
+            }),
+          )
+        }
+
+        if (url.endsWith('/start/preview')) {
+          const req = bodies[url]
+          return Promise.resolve(
+            json({
+              ...startPreview(),
+              mode: req?.workspaceMode ?? 'worktree',
+              branch: req?.branchName ?? 'DSDR-2210-Karza-Pan-India-Update-TruMatch-Scenario-1',
+            }),
+          )
+        }
+
+        return Promise.resolve(json(workflow()))
+      }),
+    )
+
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const branchInput = (await screen.findByLabelText('Branch name')) as HTMLInputElement
+    await waitFor(() => expect(branchInput.value).toBe('DSDR-2210-Karza-Pan-India-Update-TruMatch-Scenario-1'))
+
+    // Switching to Use current folder keeps the editable Title-Case branch name.
+    fireEvent.click(screen.getByRole('radio', { name: /Use current folder/ }))
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start/preview']?.workspaceMode).toBe('localBranch'))
+    expect(branchInput.value).toBe('DSDR-2210-Karza-Pan-India-Update-TruMatch-Scenario-1')
+
+    // Checking Reuse existing branch immediately pre-fills current branch `main` and shows the local branches dropdown.
+    fireEvent.click(screen.getByRole('checkbox', { name: /Reuse existing branch/ }))
+    expect(branchInput.value).toBe('main')
+    const localSelect = screen.getByRole('combobox', { name: 'Existing local branch' }) as HTMLSelectElement
+    expect(localSelect.value).toBe('main')
+
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({
+        workspaceMode: 'localBranch',
+        branchName: 'main',
+        reuseExisting: true,
+      }),
+    )
+
+    // User can pick another existing branch or edit Branch name manually.
+    fireEvent.change(branchInput, { target: { value: 'DSDR-2210-Custom-Branch' } })
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({
+        workspaceMode: 'localBranch',
+        branchName: 'DSDR-2210-Custom-Branch',
+        reuseExisting: true,
+      }),
+    )
   })
 
   it('starts a ticket in a worktree with the ready agent and moves Stop into the overflow menu', async () => {

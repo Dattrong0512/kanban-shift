@@ -393,4 +393,35 @@ describe('TicketPanel', () => {
     fireEvent.click(within(pausedCard).getByRole('button', { name: 'Hand back to workflow' }))
     await waitFor(() => expect(onHandBack).toHaveBeenCalledWith('term-edit'))
   })
+
+  it('auto-refreshes a Backlog ticket once when its stored title equals issueKey and Jira is connected', async () => {
+    let refreshed = false
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+
+        if (url.endsWith('/workflow/watch')) {
+          return Promise.resolve(json({ mode: 'disabled', minutes: 5, dailyLimit: 3, outcome: null, lastCheck: null, nextCheck: null }))
+        }
+
+        if (url.endsWith('/refresh')) {
+          refreshed = true
+          return Promise.resolve(json({ issueKey: 'PROJ-1', outcome: 'updated', ticketId: 't1', version: 2, error: null, errorCode: null }))
+        }
+
+        if (url.endsWith('/workflow')) {
+          return Promise.resolve(json(workflow()))
+        }
+
+        return Promise.resolve(json({ ...detail, title: refreshed ? 'Real Jira summary title' : 'PROJ-1' }))
+      }),
+    )
+
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} jiraConnected />)
+
+    expect(await screen.findByRole('heading', { name: 'Real Jira summary title' })).toBeInTheDocument()
+    expect(calls.filter((c) => c === 'POST /api/tickets/t1/refresh')).toHaveLength(1)
+  })
 })
