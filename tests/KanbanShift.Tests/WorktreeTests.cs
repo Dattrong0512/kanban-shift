@@ -37,7 +37,7 @@ public class WorktreeTests
         var preview = await Service().PreviewAsync(repo.Path, root, "abc123", Ticket(title: VietnameseSamples.FixLoginBug));
 
         Assert.Equal(VietnameseSamples.FixLoginBugBranch, preview.Branch);
-        Assert.Equal(Path.Combine(root, "abc123", "PROJ-102"), preview.Path);
+        Assert.Equal(WorktreeService.BesideProject(repo.Path, "PROJ-102"), preview.Path);
         Assert.Empty(preview.Problems);
         Assert.Contains($"git worktree add -b {VietnameseSamples.FixLoginBugBranch}", preview.Commands[0], StringComparison.Ordinal);
         Assert.False(Directory.Exists(preview.Path));
@@ -107,6 +107,29 @@ public class WorktreeTests
 
         var main = await Assert.ThrowsAsync<GitOperationException>(() => worktrees.RemoveAsync(repo.Path, repo.Path));
         Assert.Equal("main_worktree", main.Code);
+    }
+
+    [Fact]
+    public async Task Existing_legacy_worktree_under_app_data_root_is_preserved_while_new_tickets_go_beside_project()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var root = Path.Combine(repo.Root, "wt");
+        var worktrees = Service();
+
+        // Simulate a ticket started before D29 moved new worktrees beside the project.
+        const string legacyBranch = "PROJ-50-legacy-ticket";
+        var legacyPath = Path.Combine(root, "abc123", "PROJ-50");
+        Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
+        await repo.GitAsync("worktree", "add", "-b", legacyBranch, legacyPath, "main");
+
+        var legacyPreview = await worktrees.PreviewAsync(repo.Path, root, "abc123",
+            new WorkspaceRequest("PROJ-50", "Legacy ticket", WorkspaceMode.Worktree, null, ReuseExisting: true));
+        Assert.Equal(Path.GetFullPath(legacyPath), legacyPreview.Path);
+        Assert.True(legacyPreview.CanReuse);
+
+        var freshPreview = await worktrees.PreviewAsync(repo.Path, root, "abc123",
+            new WorkspaceRequest("PROJ-51", "Fresh ticket", WorkspaceMode.Worktree, null, ReuseExisting: false));
+        Assert.Equal(WorktreeService.BesideProject(repo.Path, "PROJ-51"), freshPreview.Path);
     }
 
     [Theory]

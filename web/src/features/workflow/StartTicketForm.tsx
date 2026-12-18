@@ -98,6 +98,13 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
   }, [ticketId, mode, baseBranch, reuse, fetching])
 
   const problems = previewError ? [previewError] : (preview?.problems ?? [])
+  // With an empty field the preview resolves the default base: show it faded as the recommendation.
+  const recommendedBase = baseBranch.trim() === '' && preview ? preview.baseBranch : null
+  const [lastRecommendedBase, setLastRecommendedBase] = useState<string | null>(null)
+
+  if (recommendedBase && recommendedBase !== lastRecommendedBase) {
+    setLastRecommendedBase(recommendedBase)
+  }
   const autoReused = useRef(false)
 
   // A ticket that already has its worktree (moved back to Backlog earlier) just continues in it.
@@ -251,10 +258,11 @@ export function StartTicketForm({ projectId, ticketId, busy, onStart, onCancel }
               )}
 
               <label className="flex flex-col gap-1">
-                <span className="text-[12px] font-medium text-muted-foreground">Base branch (empty = default branch)</span>
+                <span className="text-[12px] font-medium text-muted-foreground">Base branch</span>
                 <input
                   list="ticket-base-refs"
                   value={baseBranch}
+                  placeholder={lastRecommendedBase ? `${lastRecommendedBase} (recommended)` : 'Default branch (recommended)'}
                   onChange={(e) => {
                     setPreview(null)
                     setBaseBranch(e.target.value)
