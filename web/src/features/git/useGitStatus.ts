@@ -7,7 +7,7 @@ import { createProjectStoreRegistry, preserveItem, useStore } from '../../lib/st
 export interface GitStatusState {
   status: WorkingTreeStatus | null
   error: string | null
-  /** Bumped on every refresh so dependent views (diff list, open file) can reload too. */
+  /** Bumped on manual refresh and when watcher-driven status signature changes so dependent views reload. */
   version: number
   refresh: () => void
   setStatus: (s: WorkingTreeStatus) => void
@@ -17,13 +17,35 @@ export interface GitStatusStoreState {
   status: WorkingTreeStatus | null
   error: string | null
   version: number
+  signature: string | null
+}
+
+/** Deterministic signature of working-tree changes used to avoid reloading diffs on no-op watcher events. */
+export function statusSignature(status: WorkingTreeStatus): string {
+  const files = status.files
+    .map((f) => `${f.kind}:${f.indexStatus}${f.worktreeStatus}:${f.path}:${f.originalPath ?? ''}`)
+    .join('\n')
+  return [
+    status.branch ?? '',
+    status.detached ? '1' : '0',
+    status.headSha ?? '',
+    status.upstream ?? '',
+    String(status.ahead),
+    String(status.behind),
+    status.hasCommits ? '1' : '0',
+    status.hasRemote !== false ? '1' : '0',
+    files,
+  ].join('|')
 }
 
 const gitStatusRegistry = createProjectStoreRegistry<GitStatusStoreState>(() => ({
   status: null,
   error: null,
   version: 0,
+  signature: null,
 }))
+
+const abortControllers = new Map<string, AbortController>()
 
 function gitStatusKey(projectId: string | null, ticketId?: string): string | null {
   if (!projectId) {
@@ -33,8 +55,8 @@ function gitStatusKey(projectId: string | null, ticketId?: string): string | nul
   return ticketId ? `${projectId}:${ticketId}` : projectId
 }
 
-/** Triggers a REST refresh of the project or ticket working-tree status with structural sharing on `status`. */
-export function refreshGitStatus(projectId: string | null, ticketId?: string): void {
+/** Triggers a REST refresh of the project or ticket working-tree status with structural sharing and signature dedup. */
+export function refreshGitStatus(projectId: string | null, ticketId?: string, forceVersionBump = true): void {
   const key = gitStatusKey(projectId, ticketId)
 
   if (!projectId || !key) {
@@ -43,22 +65,45 @@ export function refreshGitStatus(projectId: string | null, ticketId?: string): v
 
   const entry = gitStatusRegistry.getEntry(key)
   const request = ++entry.requestId
+  abortControllers.get(key)?.abort()
+  const controller = new AbortController()
+  abortControllers.set(key, controller)
 
-  gitStatus(projectId, ticketId)
+  gitStatus(projectId, ticketId, controller.signal)
     .then((incoming) => {
-      if (request !== entry.requestId) {
+      if (request !== entry.requestId || controller.signal.aborted) {
         return
       }
 
-      entry.store.setState((prev) => ({
-        status: preserveItem(prev.status, incoming),
-        error: null,
-        version: prev.version + 1,
-      }))
+      if (abortControllers.get(key) === controller) {
+        abortControllers.delete(key)
+      }
+
+      const nextSig = statusSignature(incoming)
+      entry.store.setState((prev) => {
+        const nextStatus = preserveItem(prev.status, incoming)
+        const changed = prev.signature !== nextSig
+        const nextVersion = forceVersionBump || changed ? prev.version + 1 : prev.version
+
+        if (Object.is(nextStatus, prev.status) && prev.error === null && prev.version === nextVersion && prev.signature === nextSig) {
+          return prev
+        }
+
+        return {
+          status: nextStatus,
+          error: null,
+          version: nextVersion,
+          signature: nextSig,
+        }
+      })
     })
     .catch((e: unknown) => {
-      if (request !== entry.requestId) {
+      if (request !== entry.requestId || controller.signal.aborted) {
         return
+      }
+
+      if (abortControllers.get(key) === controller) {
+        abortControllers.delete(key)
       }
 
       const message = apiErrorMessage(e, 'Could not read the Git status.')
@@ -71,6 +116,7 @@ export function refreshGitStatus(projectId: string | null, ticketId?: string): v
           status: prev.status,
           error: message,
           version: prev.version,
+          signature: prev.signature,
         }
       })
     })
@@ -84,10 +130,12 @@ export function setGitStatusValue(projectId: string | null, status: WorkingTreeS
   }
 
   const entry = gitStatusRegistry.getEntry(key)
+  const nextSig = statusSignature(status)
   entry.store.setState((prev) => ({
     status: preserveItem(prev.status, status),
     error: null,
     version: prev.version + 1,
+    signature: nextSig,
   }))
 }
 
@@ -103,17 +151,21 @@ export function useSyncGitStatus(projectId: string | null, rt: Realtime | null, 
     const { isFirst, release } = gitStatusRegistry.acquire(key)
 
     if (isFirst) {
-      refreshGitStatus(projectId, ticketId)
+      refreshGitStatus(projectId, ticketId, true)
     }
 
-    return release
+    return () => {
+      abortControllers.get(key)?.abort()
+      abortControllers.delete(key)
+      release()
+    }
   }, [projectId, ticketId, key])
 
   const handleChanged = useCallback(() => {
-    refreshGitStatus(projectId, ticketId)
+    refreshGitStatus(projectId, ticketId, false)
   }, [projectId, ticketId])
 
-  useGitChanged(rt, projectId, handleChanged)
+  useGitChanged(rt, projectId, handleChanged, ticketId)
 }
 
 export function useGitStatusValue(projectId: string | null, ticketId?: string): WorkingTreeStatus | null {
@@ -141,7 +193,7 @@ export function useGitStatusState(projectId: string | null, ticketId?: string): 
   const version = useStore(store, (s) => s.version)
 
   const refresh = useCallback(() => {
-    refreshGitStatus(projectId, ticketId)
+    refreshGitStatus(projectId, ticketId, true)
   }, [projectId, ticketId])
 
   const setStatus = useCallback(

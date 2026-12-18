@@ -16,6 +16,7 @@ export interface BaseBranchComboboxProps {
   placeholder?: string
   compact?: boolean
   onChange: (nextValue: string) => void
+  onCommit?: (nextValue: string) => void
   onFetch?: () => Promise<void> | void
 }
 
@@ -87,6 +88,7 @@ export function BaseBranchCombobox({
   placeholder,
   compact = false,
   onChange,
+  onCommit,
   onFetch,
 }: BaseBranchComboboxProps) {
   const autoId = useId()
@@ -187,6 +189,7 @@ export function BaseBranchCombobox({
 
   const selectOption = (nextValue: string) => {
     onChange(nextValue)
+    onCommit?.(nextValue)
     setOpen(false)
     setFiltering(false)
     setActiveIndex(0)
@@ -235,12 +238,20 @@ export function BaseBranchCombobox({
       return
     }
 
-    if (event.key === 'Enter' && open && flatOptions.length > 0) {
-      const target = flatOptions[Math.min(activeIndex, flatOptions.length - 1)]
+    if (event.key === 'Enter') {
+      if (open && flatOptions.length > 0) {
+        const target = flatOptions[Math.min(activeIndex, flatOptions.length - 1)]
 
-      if (target) {
+        if (target) {
+          event.preventDefault()
+          selectOption(target.value)
+          return
+        }
+      }
+
+      if (onCommit) {
         event.preventDefault()
-        selectOption(target.value)
+        onCommit(value)
       }
     }
   }

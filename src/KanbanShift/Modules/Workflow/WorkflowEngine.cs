@@ -60,6 +60,7 @@ internal sealed partial class WorkflowEngine(
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
     private readonly ConcurrentDictionary<long, Task> _background = new();
+    private readonly ConcurrentDictionary<string, (string Path, IDisposable Handle)> _workspaceWatches = new(StringComparer.Ordinal);
     private long _backgroundSeq;
 
     private const string Columns = """
@@ -139,10 +140,24 @@ internal sealed partial class WorkflowEngine(
             outbox.Notify();
             log.LogInformation("Marked {Count} running workflow step(s) interrupted after restart.", count);
         }
+
+        await using (var c = await db.OpenReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var active = await c.QueryAsync<(string ProjectId, string TicketId, string WorkspacePath)>(new CommandDefinition(
+                "SELECT project_id, ticket_id, workspace_path FROM ticket_workflow WHERE col <> 'backlog' AND workspace_path IS NOT NULL",
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+            foreach (var item in active)
+            {
+                EnsureWorkspaceWatched(item.ProjectId, item.TicketId, item.WorkspacePath);
+            }
+        }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        ReleaseAllWorkspaceWatches();
+
         foreach (var ticketId in _verifications.Keys)
         {
             CancelVerification(ticketId);
@@ -160,9 +175,57 @@ internal sealed partial class WorkflowEngine(
 
     public void Dispose()
     {
+        ReleaseAllWorkspaceWatches();
+
         foreach (var l in _locks.Values)
         {
             l.Dispose();
+        }
+    }
+
+    internal void EnsureWorkspaceWatched(string projectId, string ticketId, string workspacePath)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return;
+        }
+
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspacePath));
+
+        if (_workspaceWatches.TryGetValue(ticketId, out var existing))
+        {
+            if (string.Equals(existing.Path, fullPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (_workspaceWatches.TryRemove(ticketId, out var old))
+            {
+                old.Handle.Dispose();
+            }
+        }
+
+        var handle = workspaces.WatchWorkspace(projectId, ticketId, fullPath);
+
+        if (!_workspaceWatches.TryAdd(ticketId, (fullPath, handle)))
+        {
+            handle.Dispose();
+        }
+    }
+
+    internal void ReleaseWorkspaceWatch(string ticketId)
+    {
+        if (_workspaceWatches.TryRemove(ticketId, out var existing))
+        {
+            existing.Handle.Dispose();
+        }
+    }
+
+    private void ReleaseAllWorkspaceWatches()
+    {
+        foreach (var key in _workspaceWatches.Keys.ToList())
+        {
+            ReleaseWorkspaceWatch(key);
         }
     }
 
@@ -252,6 +315,8 @@ internal sealed partial class WorkflowEngine(
             {
                 throw new WorkflowException("workspace_" + ex.Code, ex.Message);
             }
+
+            EnsureWorkspaceWatched(project.Id, ticketId, workspace.Path);
 
             var jiraAc = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
             await ExecuteAsync(ticketId, new StartCommand(request.OpenTerminal, request.TargetColumn), "start", "user", async (c, tx, row) =>
@@ -391,6 +456,7 @@ internal sealed partial class WorkflowEngine(
             try
             {
                 CancelVerification(ticketId);
+                ReleaseWorkspaceWatch(ticketId);
                 var now = Now();
                 await db.WriteAsync(async (c, tx) =>
                 {
