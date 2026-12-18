@@ -219,6 +219,16 @@
   .dtab .who { color: var(--subtle-foreground); font-size: 11.5px; font-weight: 400; }
   .dtab.grouped .k { text-decoration: underline; text-decoration-color: var(--primary); text-decoration-thickness: 2px; text-underline-offset: 3px; }
   .iconbtn[aria-pressed="true"] { background: color-mix(in oklab, var(--primary) 14%, var(--muted)); color: var(--primary); }
+
+  /* Ticket Setup Gate Modal */
+  .modal-backdrop { position: fixed; inset: 0; z-index: 50; background: color-mix(in oklab, var(--foreground) 25%, transparent); backdrop-filter: blur(1px); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .modal-backdrop.hidden { display: none; }
+  .modal { width: 100%; max-width: 520px; max-height: 90vh; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 20px; box-shadow: 0 8px 24px rgb(28 27 24 / 0.14); display: flex; flex-direction: column; gap: 14px; }
+  .modal h2 { margin: 0; font: 500 18px/1.3 var(--serif); }
+  .mfield { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+  .mfield select, .mfield input { height: 36px; border: 1px solid var(--input); border-radius: 10px; background: var(--card); padding: 0 10px; font-size: 13px; }
+  .bpreview { border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+  .bpreview .mono { word-break: break-all; color: var(--foreground); font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -248,6 +258,7 @@
     <aside class="panel" id="panel" aria-label="Ticket panel"></aside>
   </div>
 </div>
+<div class="modal-backdrop hidden" id="setupModal"></div>
 
 <script>
 const I = {
@@ -283,15 +294,15 @@ const COLS = [
 ]
 
 const T = [
-  { id: 't1', key: 'DSDR-2466', type: 'story', col: 'backlog', title: 'Add Vietnam national ID datasource' },
-  { id: 't2', key: 'DSDR-2472', type: 'bug', col: 'backlog', title: 'Address match drops diacritics on retry', prio: true },
-  { id: 't3', key: 'DSDR-2468', type: 'story', col: 'explain', title: 'Validate user input in command-proxy', status: 'run', live: 'Reading src/CommandProxy/Datasources/UserService.cs to see where input is validated…', model: 'Claude Code · Opus 5.5 · High', ctx: 23 },
-  { id: 't4', key: 'DSDR-2470', type: 'task', col: 'plan', title: 'Retry policy for flaky vendor calls', status: 'ask', live: 'Which layer should own the retry? A) DatasourceClient  B) each datasource', model: 'Codex · gpt-6.2-sol · Medium', ctx: 41, needs: 'Needs your answer' },
-  { id: 't5', key: 'DSDR-2471', type: 'story', col: 'implement', title: 'Map new match statuses to DTOs', status: 'run', live: 'Edited MatchStatusMapper.cs (+42 −8). Running dotnet build…', model: 'Claude Code · Sonnet 5.5 · Medium', ctx: 61 },
-  { id: 't6', key: 'DSDR-2459', type: 'bug', col: 'implement', title: 'Timeout not honored for sandbox route', status: 'approve', live: 'Wants to run: git stash push -m "kanbanshift"', model: 'Claude Code · Opus 5.5 · Max', ctx: 78, needs: 'Approval needed' },
-  { id: 't7', key: 'DSDR-2455', type: 'task', col: 'testing', title: 'Sandbox mock cases for winr-dsdr', status: 'run', live: 'dotnet test · 128 passed, 0 failed so far', model: 'Verification · 2 commands', ctx: null },
-  { id: 't8', key: 'DSDR-2450', type: 'story', col: 'codeReview', title: 'Normalize phone numbers before lookup', status: 'ok', live: 'Approved · 0 blockers · 2 minor findings answered', model: 'Codex · gpt-6.2-sol · High', ctx: 35 },
-  { id: 't9', key: 'DSDR-2441', type: 'task', col: 'done', title: 'Upgrade Dapper and pin versions', status: 'done', live: 'Committed 3 files · pushed to origin/DSDR-2441', model: 'Claude Code · Sonnet 5.5', ctx: 18 },
+  { id: 't1', key: 'DSDR-2210', type: 'story', col: 'backlog', title: 'Karza Pan India: Update TruMatch Scenario 1 - Score Normalization & Input Field Transparency', branch: 'DSDR-2210-Karza-Pan-India-Update-TruMatch-Scenario-1-Score-Normalization-Input-Field-Transparency' },
+  { id: 't2', key: 'DSDR-2472', type: 'bug', col: 'backlog', title: 'Address match drops diacritics on retry', prio: true, branch: 'DSDR-2472-Address-match-drops-diacritics-on-retry' },
+  { id: 't3', key: 'DSDR-2468', type: 'story', col: 'explain', title: 'Validate user input in command-proxy', branch: 'DSDR-2468-Validate-user-input-in-command-proxy', status: 'run', live: 'Reading src/CommandProxy/Datasources/UserService.cs to see where input is validated…', model: 'Claude Code · Opus 5.5 · High', ctx: 23 },
+  { id: 't4', key: 'DSDR-2470', type: 'task', col: 'plan', title: 'Retry policy for flaky vendor calls', branch: 'DSDR-2470-Retry-policy-for-flaky-vendor-calls', status: 'ask', live: 'Which layer should own the retry? A) DatasourceClient  B) each datasource', model: 'Codex · gpt-6.2-sol · Medium', ctx: 41, needs: 'Needs your answer' },
+  { id: 't5', key: 'DSDR-2471', type: 'story', col: 'implement', title: 'Map new match statuses to DTOs', branch: 'DSDR-2471-Map-new-match-statuses-to-DTOs', status: 'run', live: 'Edited MatchStatusMapper.cs (+42 −8). Running dotnet build…', model: 'Claude Code · Sonnet 5.5 · Medium', ctx: 61 },
+  { id: 't6', key: 'DSDR-2459', type: 'bug', col: 'implement', title: 'Timeout not honored for sandbox route', branch: 'DSDR-2459-Timeout-not-honored-for-sandbox-route', status: 'approve', live: 'Wants to run: git stash push -m "kanbanshift"', model: 'Claude Code · Opus 5.5 · Max', ctx: 78, needs: 'Approval needed' },
+  { id: 't7', key: 'DSDR-2455', type: 'task', col: 'testing', title: 'Sandbox mock cases for winr-dsdr', branch: 'DSDR-2455-Sandbox-mock-cases-for-winr-dsdr', status: 'run', live: 'dotnet test · 128 passed, 0 failed so far', model: 'Verification · 2 commands', ctx: null },
+  { id: 't8', key: 'DSDR-2450', type: 'story', col: 'codeReview', title: 'Normalize phone numbers before lookup', branch: 'DSDR-2450-Normalize-phone-numbers-before-lookup', status: 'ok', live: 'Approved · 0 blockers · 2 minor findings answered', model: 'Codex · gpt-6.2-sol · High', ctx: 35 },
+  { id: 't9', key: 'DSDR-2441', type: 'task', col: 'done', title: 'Upgrade Dapper and pin versions', branch: 'DSDR-2441-Upgrade-Dapper-and-pin-versions', status: 'done', live: 'Committed 3 files · pushed to origin/DSDR-2441-Upgrade-Dapper-and-pin-versions', model: 'Claude Code · Sonnet 5.5', ctx: 18 },
 ]
 
 const TERM = {
@@ -334,7 +345,7 @@ const TERM = {
   ] },
 }
 
-const state = { view: 'board', mainTab: 'board', selected: 't4', dockTab: 't4', dockCollapsed: false, panelTab: 'overview', panelOpen: true, broadcast: false, group: new Set(), input: {} }
+const state = { view: 'board', mainTab: 'board', selected: 't4', dockTab: 't4', dockCollapsed: false, panelOpen: true, setupTicketId: null, broadcast: false, group: new Set(), input: {} }
 
 const statusChip = (t) => ({
   ask: `<span class="chip warn">${I.alert}<span>Needs your answer</span></span>`,
@@ -407,12 +418,20 @@ function changesHtml() {
 
 function dockHtml() {
   const agents = T.filter((t) => TERM[t.id])
-  const tabs = [`<button class="dtab" role="tab" aria-selected="${state.dockTab === 'activity'}" data-dock="activity">Activity</button>`]
+  const selectedTicket = T.find((x) => x.id === state.selected) ?? T[0]
+  const tabs = [
+    `<button class="dtab" role="tab" aria-selected="${state.dockTab === 'activity'}" data-dock="activity">Activity</button>`,
+    `<button class="dtab" role="tab" aria-selected="${state.dockTab === 'logs'}" data-dock="logs" title="Logs for ${selectedTicket.key}">Logs</button>`,
+  ]
     .concat(agents.map((t) => {
       const icon = t.status === 'run' ? `<span class="st-run">${I.spin}</span>` : t.status === 'ok' ? `<span class="st-ok">${I.check}</span>` : `<span class="st-warn">${I.alert}</span>`
       return `<button class="dtab ${state.group.has(t.id) ? 'grouped' : ''}" role="tab" aria-selected="${state.dockTab === t.id}" data-dock="${t.id}" title="Ctrl+click to add to the broadcast group">${icon}<span class="k">${t.key}</span><span class="who">${TERM[t.id].agent}</span></button>`
     })).join('')
-  const body = state.dockTab === 'activity' ? `<div class="dockbody">${activityHtml()}</div>` : termHtml(state.dockTab)
+  const body = state.dockTab === 'activity'
+    ? `<div class="dockbody">${activityHtml()}</div>`
+    : state.dockTab === 'logs'
+      ? `<div class="dockbody">${logsHtml(selectedTicket)}</div>`
+      : termHtml(state.dockTab)
   return `<section class="dock ${state.dockCollapsed ? 'collapsed' : ''}" id="dock" aria-label="Agent terminals">
       <div class="grip" id="grip" title="Drag to resize"></div>
       <div class="docktabs" role="tablist" aria-label="Agents">${tabs}
@@ -422,6 +441,17 @@ function dockHtml() {
       </div>
       ${body}
     </section>`
+}
+
+function logsHtml(t) {
+  return `<div style="display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:center;gap:8px"><b>Logs</b><span class="mono muted">${t.key}</span></div>
+      <div class="box"><h3>Steps</h3>
+        <div class="ac"><span class="chip ok">${I.check}<span>Explain</span></span><span class="muted">2.4 min · rev 1</span>${TERM[t.id] ? `<button class="btn small" style="margin-left:auto" data-dock="${t.id}">${I.term}Open in terminal</button>` : ''}</div>
+        <div class="ac"><span class="chip warn">${I.alert}<span>Plan</span></span><span class="muted">waiting for your answer</span></div></div>
+      <div class="box"><h3>Agent sessions</h3>
+        <div class="line"><span class="t">09:40:02</span><span>Plan · ${t.model ?? 'Not started'} · running</span></div>
+        <div class="line"><span class="t">09:21:40</span><span>Explain · completed · 2.4 min</span></div></div></div>`
 }
 
 function activityHtml() {
@@ -452,9 +482,6 @@ function termHtml(id) {
 
 function panelHtml() {
   const t = T.find((x) => x.id === state.selected) ?? T[0]
-  const tabs = `<div class="tabs" role="tablist" style="height:40px">
-      <button class="tab" role="tab" aria-selected="${state.panelTab === 'overview'}" data-ptab="overview">Overview</button>
-      <button class="tab" role="tab" aria-selected="${state.panelTab === 'logs'}" data-ptab="logs">Logs</button></div>`
   const colIndex = COLS.findIndex((c) => c.id === t.col)
   const steps = COLS.map((c, i) => `<i class="${i < colIndex ? 'done' : i === colIndex ? 'now' : ''}" title="${c.name}"></i>`).join('')
   const overview = `
@@ -467,20 +494,43 @@ function panelHtml() {
       <div class="box"><h3>Summary</h3><dl class="kv">
         <dt>Agent</dt><dd>${t.model ?? 'Not started'}</dd>
         <dt>Workspace</dt><dd class="mono" style="font-size:12px" title="C:\\Code\\command-proxy.worktrees\\${t.key}">command-proxy.worktrees\\${t.key}</dd>
-        <dt>Branch</dt><dd class="mono" style="font-size:12px">${t.key}-${t.title.toLowerCase().split(' ').slice(0, 3).join('-')}</dd>
+        <dt>Branch</dt><dd class="mono" style="font-size:12px" title="${t.branch}">${t.branch}</dd>
         <dt>Revision</dt><dd>1</dd></dl></div>`
-  const logs = `
-      <div class="box"><h3>Steps</h3>
-        <div class="ac"><span class="chip ok">${I.check}<span>Explain</span></span><span class="muted">2.4 min · rev 1</span></div>
-        <div class="ac"><span class="chip warn">${I.alert}<span>Plan</span></span><span class="muted">waiting for your answer</span></div></div>
-      <div class="box"><h3>Agent sessions</h3>
-        <div class="line"><span class="t">09:40:02</span><span>Plan · ${t.model ?? ''} · running</span></div>
-        <div class="line"><span class="t">09:21:40</span><span>Explain · completed · 2.4 min</span></div></div>`
-  const primary = t.col === 'backlog' ? 'Start' : TERM[t.id] ? 'Open terminal' : 'Open'
-  return `<div class="phead">
-      <div class="top"><span class="key mono muted" style="font-size:12.5px">${t.key}</span>${statusChip(t) || `<span class="chip">${I.circle}<span>${COLS.find((c) => c.id === t.col).name}</span></span>`}<span class="actions"><button class="btn primary small" ${TERM[t.id] ? `data-dock="${t.id}"` : ''}>${primary}</button><button class="iconbtn" title="More actions">${I.more}</button></span></div>
-      <h2>${t.title}</h2>${tabs}</div>
-    <div class="pbody">${state.panelTab === 'overview' ? overview : logs}</div>`
+  const primary = t.col === 'backlog'
+    ? `<button class="btn primary small" data-setup="${t.id}">Start</button>`
+    : TERM[t.id]
+      ? `<button class="btn primary small" data-dock="${t.id}">Open terminal</button>`
+      : `<button class="btn primary small">Open</button>`
+  return `<div class="phead" style="padding-bottom:12px">
+      <div class="top"><span class="key mono muted" style="font-size:12.5px">${t.key}</span>${statusChip(t) || `<span class="chip">${I.circle}<span>${COLS.find((c) => c.id === t.col).name}</span></span>`}<span class="actions">${primary}<button class="iconbtn" title="More actions">${I.more}</button></span></div>
+      <h2>${t.title}</h2></div>
+    <div class="pbody">${overview}</div>`
+}
+
+function setupModalHtml() {
+  const t = T.find((x) => x.id === state.setupTicketId)
+  if (!t) {
+    return ''
+  }
+
+  return `<section class="modal" role="dialog" aria-modal="true" aria-label="Set up ${t.key}">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
+        <div>
+          <h2>Set up <span class="mono" style="font-size:16px">${t.key}</span></h2>
+          <p class="muted" style="margin:4px 0 0;font-size:13px">${t.title}</p>
+        </div>
+        <button class="iconbtn" data-close-setup title="Close">${I.x}</button>
+      </div>
+      <div class="mfield"><span>Code agent</span><select><option>Claude Code · Opus 5.5 · High</option><option>Codex · gpt-6.2-sol · Medium</option></select></div>
+      <div class="mfield"><span>Review agent</span><select><option>Codex · gpt-6.2-sol · High</option><option>Same as code agent</option></select></div>
+      <div class="bpreview"><span class="muted">Branch preview</span><span class="mono">${t.branch}</span></div>
+      <div class="mfield"><span>Workspace</span><select><option>Separate worktree (recommended)</option><option>Branch in my checkout</option></select></div>
+      <div class="mfield"><span>Base branch</span><input class="mono" value="origin/main" readonly></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+        <button class="btn" data-close-setup>Cancel</button>
+        <button class="btn primary" data-confirm-setup="${t.id}">Start</button>
+      </div>
+    </section>`
 }
 
 function usageHtml() {
@@ -544,6 +594,9 @@ function render(focusTerm = false) {
     <div class="workarea">${state.mainTab === 'board' ? boardHtml() : changesHtml()}${dockHtml()}</div>`
   panel.classList.toggle('hidden', !state.panelOpen)
   panel.innerHTML = panelHtml()
+  const modal = document.getElementById('setupModal')
+  modal.classList.toggle('hidden', !state.setupTicketId)
+  modal.innerHTML = setupModalHtml()
   const q = document.getElementById('q')
   q.addEventListener('input', () => {
     const pos = q.selectionStart
@@ -623,8 +676,13 @@ document.addEventListener('keydown', (e) => {
 })
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-view],[data-mtab],[data-dock],[data-ptab],[data-collapse],[data-broadcast],.card,.term')
+  const el = e.target.closest('[data-view],[data-mtab],[data-dock],[data-setup],[data-close-setup],[data-confirm-setup],[data-collapse],[data-broadcast],.card,.term')
   if (!el) {
+    if (e.target.id === 'setupModal') {
+      state.setupTicketId = null
+      render()
+    }
+
     return
   }
 
@@ -637,6 +695,23 @@ document.addEventListener('click', (e) => {
     state.view = el.dataset.view
   } else if (el.dataset.mtab) {
     state.mainTab = el.dataset.mtab
+  } else if (el.dataset.setup) {
+    state.setupTicketId = el.dataset.setup
+  } else if (el.hasAttribute('data-close-setup')) {
+    state.setupTicketId = null
+  } else if (el.dataset.confirmSetup) {
+    const target = T.find((x) => x.id === el.dataset.confirmSetup)
+    if (target) {
+      target.col = 'explain'
+      target.status = 'run'
+      target.model = 'Claude Code · Opus 5.5 · High'
+      target.live = 'Reading repository files for ' + target.key + '…'
+      target.ctx = 12
+    }
+
+    state.setupTicketId = null
+    state.dockCollapsed = false
+    state.dockTab = 'activity'
   } else if (el.dataset.dock) {
     const id = el.dataset.dock
     if ((e.ctrlKey || e.metaKey) && TERM[id]) {
@@ -646,8 +721,6 @@ document.addEventListener('click', (e) => {
       state.dockTab = id
       state.dockCollapsed = false
     }
-  } else if (el.dataset.ptab) {
-    state.panelTab = el.dataset.ptab
   } else if (el.hasAttribute('data-collapse')) {
     state.dockCollapsed = !state.dockCollapsed
   } else if (el.hasAttribute('data-broadcast')) {
@@ -658,10 +731,11 @@ document.addEventListener('click', (e) => {
     state.panelOpen = true
     if (TERM[id]) {
       state.dockTab = id
+      state.dockCollapsed = false
     }
   }
 
-  render(state.dockTab !== 'activity' && el.hasAttribute('data-dock'))
+  render(state.dockTab !== 'activity' && state.dockTab !== 'logs' && (el.hasAttribute('data-dock') || (el.classList.contains('card') && Boolean(TERM[el.dataset.id]))))
 })
 
 document.getElementById('theme').addEventListener('click', () => document.documentElement.classList.toggle('dark'))

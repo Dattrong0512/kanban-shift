@@ -23,6 +23,7 @@ import {
   type JiraConnection,
 } from '../../lib/jira'
 import type { Realtime } from '../../lib/realtime'
+import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 import { JiraPermissions } from './JiraPermissions'
 import { useJiraConnection } from './JiraView'
 
@@ -56,6 +57,8 @@ export function JiraConnectPanel({
   const onConnectionChangeRef = useRef(onConnectionChange)
   const prevStatusRef = useRef<JiraConnection['status'] | null>(null)
   const lastRefreshTokenRef = useRef(refreshToken)
+
+  useTabReturnRefresh(reload, true)
 
   useEffect(() => {
     onConnectedRef.current = onConnected

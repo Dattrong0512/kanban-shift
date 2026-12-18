@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalDescriptor } from '../../lib/terminals'
 import type { ActivityEntry } from './activityFeed'
-import { ACTIVITY_TAB_ID, AgentDock, DOCK } from './AgentDock'
+import { ACTIVITY_TAB_ID, AgentDock, DOCK, LOGS_TAB_ID } from './AgentDock'
 
 vi.mock('./TerminalView', () => ({
   TerminalView: ({
@@ -62,10 +62,11 @@ const sampleActivities: ActivityEntry[] = [
 
 describe('AgentDock', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
-  it('renders Activity tab plus coding and read-only review terminal tabs with exact role labels and no chat composer', () => {
+  it('renders Activity and Logs tabs plus coding and read-only review terminal tabs with exact role labels and no chat composer', () => {
     const codeTerm = makeTerminal()
     const reviewTerm = makeTerminal({
       terminalId: 'term-review',
@@ -102,6 +103,7 @@ describe('AgentDock', () => {
     const tabs = within(tablist).getAllByRole('tab')
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       'Activity',
+      'Logs',
       'DSDR-2471 · Claude Code',
       'DSDR-2471 · Codex review',
     ])
@@ -197,10 +199,113 @@ describe('AgentDock', () => {
     expect(onToggleTerminalGroup).toHaveBeenCalledWith('term-code')
     expect(onSelectTab).not.toHaveBeenCalled()
 
-    // Ctrl+click on Activity never toggles broadcast grouping.
+    // Ctrl+click on Activity or Logs never toggles broadcast grouping.
     fireEvent.click(screen.getByRole('tab', { name: 'Activity' }), { ctrlKey: true })
     expect(onToggleTerminalGroup).toHaveBeenCalledTimes(1)
     expect(onSelectTab).toHaveBeenCalledWith(ACTIVITY_TAB_ID)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Logs' }), { ctrlKey: true })
+    expect(onToggleTerminalGroup).toHaveBeenCalledTimes(1)
+    expect(onSelectTab).toHaveBeenCalledWith(LOGS_TAB_ID)
+  })
+
+  it('renders selected ticket Logs inside the dock with Open in terminal for read-only review sessions', async () => {
+    const onResume = vi.fn(async () => undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.endsWith('/sessions')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                id: 'sess-review',
+                projectId: 'p1',
+                ticketId: 't1',
+                provider: 'codex',
+                profileId: null,
+                model: 'gpt-6.2-sol',
+                mode: 'review',
+                status: 'completed',
+                statusCode: null,
+                statusDetail: null,
+                lastSeq: 1,
+                steering: 'none',
+                usage: null,
+                createdAt: 2000,
+                startedAt: 2000,
+                endedAt: 2500,
+                queuePosition: null,
+                cliSessionId: 'codex-cli-9',
+                workflowStep: 'codeReview',
+              },
+              {
+                id: 'sess-code',
+                projectId: 'p1',
+                ticketId: 't1',
+                provider: 'claudeCode',
+                profileId: null,
+                model: 'sonnet',
+                mode: 'write',
+                status: 'completed',
+                statusCode: null,
+                statusDetail: null,
+                lastSeq: 1,
+                steering: 'none',
+                usage: null,
+                createdAt: 1000,
+                startedAt: 1000,
+                endedAt: 1500,
+                queuePosition: null,
+                cliSessionId: 'claude-cli-4',
+                workflowStep: 'implement',
+              },
+            ]),
+          )
+        }
+
+        if (url.endsWith('/workflow')) {
+          return Promise.resolve(Response.json({ steps: [] }))
+        }
+
+        return Promise.resolve(Response.json({ events: [] }))
+      }),
+    )
+
+    render(
+      <AgentDock
+        terminals={[makeTerminal()]}
+        activeTab={LOGS_TAB_ID}
+        onSelectTab={vi.fn()}
+        collapsed={false}
+        onCollapsedChange={vi.fn()}
+        height={300}
+        onHeightChange={vi.fn()}
+        activities={[]}
+        realtime={null}
+        projectId="p1"
+        selectedTicketId="t1"
+        selectedTicketKey="DSDR-2471"
+        onResumeSessionInTerminal={onResume}
+        onTerminalInput={vi.fn()}
+        onTerminalResize={vi.fn()}
+      />,
+    )
+
+    const reviewToggle = await screen.findByRole('button', { name: /Codex · Review agent/ })
+    expect(screen.getByRole('button', { name: /Claude Code · Code agent/ })).toBeInTheDocument()
+
+    fireEvent.click(reviewToggle)
+    expect(screen.getByText('Read-only · does not change the verdict')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open in terminal' }))
+    await waitFor(() =>
+      expect(onResume).toHaveBeenCalledWith('t1', {
+        provider: 'codex',
+        role: 'review',
+        permissionMode: 'readOnly',
+        resumeSessionId: 'sess-review',
+        cliSessionId: 'codex-cli-9',
+      }),
+    )
   })
 
   it('fans out terminal input to all Ctrl+clicked grouped tabs when Broadcast is enabled', () => {

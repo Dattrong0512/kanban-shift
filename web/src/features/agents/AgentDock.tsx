@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Hourglass,
   Loader2,
+  ScrollText,
   X,
   XCircle,
   type LucideIcon,
@@ -17,8 +18,10 @@ import type { Realtime } from '../../lib/realtime'
 import {
   isTerminalActive,
   terminalRoleLabel,
+  type StartTerminalRequest,
   type TerminalDescriptor,
 } from '../../lib/terminals'
+import { TicketLogs } from '../tickets/TicketLogs'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
 import { useBroadcastGroup } from './broadcastGroup'
 import { BroadcastToggleButton } from './BroadcastToggleButton'
@@ -26,6 +29,7 @@ import { TerminalView } from './TerminalView'
 
 export const DOCK = { min: 120, max: 600, initial: 300, collapsedHeight: 40 } as const
 export const ACTIVITY_TAB_ID = 'activity'
+export const LOGS_TAB_ID = 'logs'
 
 export interface AgentDockProps {
   terminals: readonly TerminalDescriptor[]
@@ -37,8 +41,12 @@ export interface AgentDockProps {
   onHeightChange: (height: number) => void
   activities: readonly ActivityEntry[]
   realtime: Realtime | null
+  projectId?: string | null
+  selectedTicketId?: string | null
+  selectedTicketKey?: string | null
   focusRequest?: number
   onSelectTicket?: (ticketId: string) => void
+  onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<void>
   onTerminalInput: (terminalId: string, data: string) => void
   onTerminalResize: (terminalId: string, cols: number, rows: number) => void
   onHandBack?: (terminalId: string) => void
@@ -46,7 +54,7 @@ export interface AgentDockProps {
   onDismissTerminal?: (terminalId: string) => void
   /** Phase 3 (@limits-broadcast): grouped terminal tab IDs shown underlined in `--primary`. */
   groupedTerminalIds?: ReadonlySet<string>
-  /** Phase 3 (@limits-broadcast): invoked on Ctrl+click / Meta+click of a terminal tab (never Activity). */
+  /** Phase 3 (@limits-broadcast): invoked on Ctrl+click / Meta+click of a terminal tab (never Activity or Logs). */
   onToggleTerminalGroup?: (terminalId: string) => void
   /** Phase 3 (@limits-broadcast): optional controls placed next to the collapse button in the dock tab bar. */
   tabBarActions?: ReactNode
@@ -74,7 +82,7 @@ function terminalTabStatus(t: TerminalDescriptor): { icon: LucideIcon; tone: str
 
 /**
  * Bottom terminal dock sitting beneath the Board/Changes canvas (D33).
- * Contains the project-wide Activity feed plus one interactive xterm.js tab per ticket terminal.
+ * Contains the project-wide Activity feed, selected-ticket Logs, plus one interactive xterm.js tab per ticket terminal.
  */
 export function AgentDock({
   terminals,
@@ -86,8 +94,12 @@ export function AgentDock({
   onHeightChange,
   activities,
   realtime,
+  projectId = null,
+  selectedTicketId = null,
+  selectedTicketKey = null,
   focusRequest = 0,
   onSelectTicket,
+  onResumeSessionInTerminal,
   onTerminalInput,
   onTerminalResize,
   onHandBack,
@@ -116,7 +128,9 @@ export function AgentDock({
   )
 
   const effectiveTab =
-    activeTab === ACTIVITY_TAB_ID || terminals.some((t) => t.terminalId === activeTab) ? activeTab : ACTIVITY_TAB_ID
+    activeTab === ACTIVITY_TAB_ID || activeTab === LOGS_TAB_ID || terminals.some((t) => t.terminalId === activeTab)
+      ? activeTab
+      : ACTIVITY_TAB_ID
 
   const activeTerminal = terminals.find((t) => t.terminalId === effectiveTab) ?? null
 
@@ -173,6 +187,24 @@ export function AgentDock({
           >
             <Activity aria-hidden="true" className="size-3.5 shrink-0" />
             <span>Activity</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="dock-tab-logs"
+            aria-selected={effectiveTab === LOGS_TAB_ID}
+            aria-controls="dock-panel-logs"
+            title={selectedTicketKey ? `Logs for ${selectedTicketKey}` : 'Selected ticket logs'}
+            onClick={(e) => handleTabClick(e, LOGS_TAB_ID, false)}
+            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] transition-colors duration-150 ease-out ${
+              effectiveTab === LOGS_TAB_ID
+                ? 'border-primary font-semibold text-foreground'
+                : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <ScrollText aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>Logs</span>
           </button>
 
           {terminals.map((t) => {
@@ -277,6 +309,29 @@ export function AgentDock({
               ))}
             </ol>
           )}
+        </div>
+
+        <div
+          id="dock-panel-logs"
+          role="tabpanel"
+          aria-labelledby="dock-tab-logs"
+          className={effectiveTab === LOGS_TAB_ID ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+        >
+          {effectiveTab === LOGS_TAB_ID &&
+            (selectedTicketId ? (
+              <TicketLogs
+                key={selectedTicketId}
+                ticketId={selectedTicketId}
+                ticketKey={selectedTicketKey}
+                projectId={projectId}
+                realtime={realtime}
+                onOpenInTerminal={
+                  onResumeSessionInTerminal ? (req) => onResumeSessionInTerminal(selectedTicketId, req) : undefined
+                }
+              />
+            ) : (
+              <p className="px-4 py-3 text-[13px] text-muted-foreground">Select a ticket on the board to view its logs.</p>
+            ))}
         </div>
 
         {terminals.map((t) => {

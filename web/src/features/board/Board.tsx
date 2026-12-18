@@ -233,15 +233,17 @@ export const Board = memo(function Board({
       </div>
       {/* The dragged card floats above every column (a portal), so a column's scroll area never clips it. */}
       {createPortal(
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay zIndex={9999} dropAnimation={null}>
           {activeTicket ? (
-            <TicketCardView
-              ticket={activeTicket}
-              workflow={workflows?.get(activeTicket.id) ?? null}
-              agentSummary={agentSummaries?.get(activeTicket.id) ?? null}
-              selected={activeTicket.id === selectedId}
-              dragging
-            />
+            <div className="pointer-events-none">
+              <TicketCardView
+                ticket={activeTicket}
+                workflow={workflows?.get(activeTicket.id) ?? null}
+                agentSummary={agentSummaries?.get(activeTicket.id) ?? null}
+                selected={activeTicket.id === selectedId}
+                dragging
+              />
+            </div>
           ) : null}
         </DragOverlay>,
         document.body,

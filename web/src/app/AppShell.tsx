@@ -34,7 +34,7 @@ import { CommandPalette, type Command } from '../components/CommandPalette'
 import { InlineCodeText } from '../components/InlineCodeText'
 import { ResizeHandle } from '../components/ResizeHandle'
 import { Tabs, type TabItem } from '../components/Tabs'
-import { AgentDock, DOCK } from '../features/agents/AgentDock'
+import { ACTIVITY_TAB_ID, AgentDock, DOCK } from '../features/agents/AgentDock'
 import { TerminalLaunchDialog } from '../features/agents/TerminalLaunchDialog'
 import { useProjectTerminals } from '../features/agents/useProjectTerminals'
 import { announcement } from '../features/board/announce'
@@ -50,6 +50,7 @@ import { SettingsView, type SettingsSection } from '../features/settings/Setting
 import { TicketPanel } from '../features/tickets/TicketPanel'
 import { useTickets } from '../features/tickets/useTickets'
 import { UsageView } from '../features/usage/UsageView'
+import { StartTicketModal } from '../features/workflow/StartTicketModal'
 import { apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
 import { isTerminalActive, type StartTerminalRequest } from '../lib/terminals'
@@ -120,7 +121,7 @@ interface Props {
   realtime?: Realtime | null
 }
 
-/** Board view: Board or Changes above the bottom terminal dock; right panel holds Overview and Logs. */
+/** Board view: Board or Changes above the bottom terminal dock; right panel holds ticket Overview only. */
 type MainTab = 'board' | 'changes'
 
 export function AppShell({
@@ -150,7 +151,8 @@ export function AppShell({
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
   const [focusedColumn, setFocusedColumn] = useState<Column | null>(null)
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
-  const [startRequest, setStartRequest] = useState<{ ticketId: string; nonce: number } | null>(null)
+  const [startModalTicketId, setStartModalTicketId] = useState<string | null>(null)
+  const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
   const [launchDialogTicketId, setLaunchDialogTicketId] = useState<string | null>(null)
 
   const filterMenuRef = useRef<HTMLDivElement>(null)
@@ -159,7 +161,7 @@ export function AppShell({
   const projectId = currentProject?.id ?? null
   const git = useGitStatus(projectId, realtime)
   const board = useTickets(projectId, realtime)
-  const workflows = useWorkflowCards(projectId, realtime)
+  const workflows = useWorkflowCards(projectId, realtime, workflowRefreshKey)
   const agentSummaries = useAgentSummaries(projectId, realtime)
   const terminals = useProjectTerminals(projectId, board.tickets, realtime)
   const jira = useJiraConnection(realtime)
@@ -209,6 +211,7 @@ export function AppShell({
 
   const selectedTicket = selectedTicketId ? board.tickets.find((t) => t.id === selectedTicketId) : undefined
   const selectedTicketTerminal = selectedTicketId ? (terminals.findTicketTerminal(selectedTicketId) ?? null) : null
+  const startModalTicket = startModalTicketId ? board.tickets.find((t) => t.id === startModalTicketId) : undefined
   const launchTicket = launchDialogTicketId ? board.tickets.find((t) => t.id === launchDialogTicketId) : undefined
   const launchWorkflow = launchDialogTicketId ? workflows.get(launchDialogTicketId) : undefined
 
@@ -290,6 +293,27 @@ export function AppShell({
     setFocusBoardSourceToken((n) => n + 1)
   }, [])
 
+  const isBacklogTicket = useCallback(
+    (ticketId: string): boolean => {
+      const column = workflows.get(ticketId)?.column ?? board.tickets.find((t) => t.id === ticketId)?.column ?? 'backlog'
+      return column === 'backlog'
+    },
+    [workflows, board.tickets],
+  )
+
+  const openSetupModal = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
+        return
+      }
+
+      setView('board')
+      setSelection({ projectId, ticketId })
+      setStartModalTicketId(ticketId)
+    },
+    [projectId],
+  )
+
   const selectTicket = useCallback(
     (ticketId: string) => {
       if (!projectId) {
@@ -303,7 +327,8 @@ export function AppShell({
       const existingTerminal = terminals.findTicketTerminal(ticketId)
 
       if (existingTerminal) {
-        terminals.setActiveTab(existingTerminal.terminalId)
+        setDockCollapsed(false)
+        terminals.focusTab(existingTerminal.terminalId)
       }
     },
     [projectId, setRightPanelOpen, terminals],
@@ -312,6 +337,11 @@ export function AppShell({
   const openTicketTerminal = useCallback(
     (ticketId: string) => {
       if (!projectId) {
+        return
+      }
+
+      if (isBacklogTicket(ticketId)) {
+        openSetupModal(ticketId)
         return
       }
 
@@ -327,16 +357,28 @@ export function AppShell({
         return
       }
 
-      const column = workflows.get(ticketId)?.column ?? board.tickets.find((t) => t.id === ticketId)?.column ?? 'backlog'
+      setLaunchDialogTicketId(ticketId)
+    },
+    [projectId, isBacklogTicket, openSetupModal, setRightPanelOpen, terminals],
+  )
 
-      if (column === 'backlog') {
-        setStartRequest((prev) => ({ ticketId, nonce: (prev?.nonce ?? 0) + 1 }))
+  const handleTicketStarted = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
         return
       }
 
-      setLaunchDialogTicketId(ticketId)
+      setStartModalTicketId(null)
+      setSelection({ projectId, ticketId })
+      setRightPanelOpen(true)
+      setWorkflowRefreshKey((n) => n + 1)
+      board.refresh()
+      setDockCollapsed(false)
+
+      const existingTerminal = terminals.findTicketTerminal(ticketId)
+      terminals.focusTab(existingTerminal ? existingTerminal.terminalId : ACTIVITY_TAB_ID)
     },
-    [projectId, setRightPanelOpen, terminals, workflows, board.tickets],
+    [projectId, setRightPanelOpen, board, terminals],
   )
 
   const handleResumeSessionInTerminal = useCallback(
@@ -371,22 +413,18 @@ export function AppShell({
     [terminals],
   )
 
-  // Drag-and-drop and "Move to…" both go through the workflow engine; it refuses forward moves (Testing/Code Review are never skipped).
+  // Drag-and-drop and "Move to…" both go through the workflow engine; Backlog cards must complete setup in StartTicketModal first.
   const moveTicket = useCallback(
     (ticketId: string, target: Column) => {
-      const from = workflows.get(ticketId)?.column ?? 'backlog'
-
-      if (from === 'backlog') {
-        // Starting needs the workspace and agent choices (BeforeTicketStart).
-        selectTicket(ticketId)
-        setStartRequest((prev) => ({ ticketId, nonce: (prev?.nonce ?? 0) + 1 }))
+      if (isBacklogTicket(ticketId)) {
+        openSetupModal(ticketId)
         return
       }
 
       setBoardError(null)
       dragTicket(ticketId, target).catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
     },
-    [workflows, selectTicket],
+    [isBacklogTicket, openSetupModal],
   )
 
   useEffect(() => {
@@ -524,6 +562,17 @@ export function AppShell({
   return (
     <>
       <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
+      {currentProject && startModalTicket && (
+        <StartTicketModal
+          open
+          projectId={currentProject.id}
+          ticketId={startModalTicket.id}
+          ticketKey={startModalTicket.issueKey}
+          ticketTitle={startModalTicket.title}
+          onClose={() => setStartModalTicketId(null)}
+          onStarted={() => handleTicketStarted(startModalTicket.id)}
+        />
+      )}
       {launchTicket && (
         <TerminalLaunchDialog
           open
@@ -828,8 +877,12 @@ export function AppShell({
                       onHeightChange={setDockHeight}
                       activities={terminals.activities}
                       realtime={realtime}
+                      projectId={projectId}
+                      selectedTicketId={selectedTicketId}
+                      selectedTicketKey={selectedTicket?.issueKey ?? null}
                       focusRequest={terminals.focusRequest}
                       onSelectTicket={selectTicket}
+                      onResumeSessionInTerminal={handleResumeSessionInTerminal}
                       onTerminalInput={terminals.sendInput}
                       onTerminalResize={terminals.resize}
                       onHandBack={(id) => void handleHandBackTerminal(id)}
@@ -889,9 +942,9 @@ export function AppShell({
                     ticketId={selectedTicketId}
                     projectId={currentProject.id}
                     realtime={realtime}
-                    initialStartOpen={startRequest?.ticketId === selectedTicketId}
-                    startRequestKey={startRequest?.ticketId === selectedTicketId ? startRequest.nonce : 0}
+                    workflowRefreshKey={workflowRefreshKey}
                     onRemoved={() => setSelection(null)}
+                    onRequestStart={() => openSetupModal(selectedTicketId)}
                     activeTerminal={selectedTicketTerminal}
                     onOpenTerminal={() => openTicketTerminal(selectedTicketId)}
                     onResumeSessionInTerminal={(req) => handleResumeSessionInTerminal(selectedTicketId, req)}
