@@ -567,7 +567,7 @@ export function AppShell({
       expandDock()
 
       if (startedWith.openTerminal && (startedWith.codeProvider === 'claudeCode' || startedWith.codeProvider === 'codex')) {
-        const permissionMode = startedWith.codeProvider === 'claudeCode' ? 'acceptEdits' : 'default'
+        const permissionMode = startedWith.permissionMode ?? (startedWith.codeProvider === 'claudeCode' ? 'acceptEdits' : 'default')
         void openNewProjectTerminal(projectId, ticketId, {
           provider: startedWith.codeProvider,
           profileId: startedWith.codeProfileId,
