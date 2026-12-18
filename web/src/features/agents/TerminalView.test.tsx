@@ -4,6 +4,7 @@ import type { ITheme } from '@xterm/xterm'
 import type { Realtime } from '../../lib/realtime'
 import type { TerminalDescriptor, TerminalOutputChunk } from '../../lib/terminals'
 import { createCspDocumentOverride, readTerminalTheme } from './terminalTheme'
+import { defaultTerminalPool } from './terminalPool'
 import { TerminalView } from './TerminalView'
 
 interface FakeTerminalInstance {
@@ -28,10 +29,12 @@ interface FakeTerminalInstance {
 const instances: FakeTerminalInstance[] = []
 let fitCalls = 0
 let nextFitSize: { cols: number; rows: number } = { cols: 100, rows: 30 }
+let webglShouldFail = false
 
 vi.mock('@xterm/xterm', () => {
   class FakeTerminal {
     options: { theme?: ITheme; fontFamily?: string; fontSize?: number; lineHeight?: number; scrollback?: number; cursorBlink?: boolean }
+    unicode = { activeVersion: '6' }
     cols = 80
     rows = 24
     writes: string[] = []
@@ -53,7 +56,9 @@ vi.mock('@xterm/xterm', () => {
       instances.push(this)
     }
 
-    loadAddon() {}
+    loadAddon(addon?: { activate?: (term: unknown) => void }) {
+      addon?.activate?.(this)
+    }
 
     open(container: HTMLElement) {
       const div = document.createElement('div')
@@ -152,9 +157,60 @@ vi.mock('@xterm/addon-fit', () => {
         latest.rows = nextFitSize.rows
       }
     }
+    dispose() {}
   }
 
   return { FitAddon: FakeFitAddon }
+})
+
+vi.mock('@xterm/addon-webgl', () => {
+  class FakeWebglAddon {
+    onContextLoss() {
+      return { dispose: () => undefined }
+    }
+    activate() {
+      if (webglShouldFail) {
+        throw new Error('WebGL disabled in test')
+      }
+    }
+    dispose() {}
+  }
+
+  return { WebglAddon: FakeWebglAddon }
+})
+
+vi.mock('@xterm/addon-unicode11', () => {
+  class FakeUnicode11Addon {
+    activate() {}
+    dispose() {}
+  }
+
+  return { Unicode11Addon: FakeUnicode11Addon }
+})
+
+vi.mock('@xterm/addon-search', () => {
+  class FakeSearchAddon {
+    activate() {}
+    findNext() {
+      return false
+    }
+    findPrevious() {
+      return false
+    }
+    clearDecorations() {}
+    dispose() {}
+  }
+
+  return { SearchAddon: FakeSearchAddon }
+})
+
+vi.mock('@xterm/addon-web-links', () => {
+  class FakeWebLinksAddon {
+    activate() {}
+    dispose() {}
+  }
+
+  return { WebLinksAddon: FakeWebLinksAddon }
 })
 
 const json = (body: unknown, status = 200) =>
@@ -286,13 +342,16 @@ describe('readTerminalTheme', () => {
 
 describe('TerminalView', () => {
   beforeEach(() => {
+    defaultTerminalPool.disposeAll()
     instances.length = 0
     fitCalls = 0
     nextFitSize = { cols: 100, rows: 30 }
+    webglShouldFail = false
     document.documentElement.classList.remove('dark')
   })
 
   afterEach(() => {
+    defaultTerminalPool.disposeAll()
     vi.unstubAllGlobals()
   })
 
@@ -346,17 +405,17 @@ describe('TerminalView', () => {
 
     // Overlapping chunk (starts at offset 4, ends at 12) should only append non-overlapping suffix ("world\n").
     emitChunk({ terminalId: 'term-1', data: 'o world\n', startOffset: 4, endOffset: 12 })
-    expect(instances[0]?.writes).toEqual(['hello ', 'world\n'])
+    await waitFor(() => expect(instances[0]?.writes).toEqual(['hello ', 'world\n']))
 
     // Stale duplicate chunk is ignored.
     emitChunk({ terminalId: 'term-1', data: 'old', startOffset: 0, endOffset: 10 })
-    expect(instances[0]?.writes).toEqual(['hello ', 'world\n'])
+    await waitFor(() => expect(instances[0]?.writes).toEqual(['hello ', 'world\n']))
 
-    // Keystrokes from xterm go directly to onInput.
+    // Keystrokes from xterm go to onInput on the microtask batch.
     act(() => {
       instances[0]?.emitData('y\r')
     })
-    expect(onInput).toHaveBeenCalledWith('term-1', 'y\r')
+    await waitFor(() => expect(onInput).toHaveBeenCalledWith('term-1', 'y\r'))
 
     // Reconnect replays scrollback and resets when truncated.
     emitReconnected()
@@ -430,8 +489,8 @@ describe('TerminalView', () => {
       observerCallback?.([], {} as ResizeObserver)
     })
 
-    expect(fitCalls).toBeGreaterThan(0)
-    expect(onResize).toHaveBeenCalledWith('term-1', 112, 32)
+    await waitFor(() => expect(fitCalls).toBeGreaterThan(0))
+    await waitFor(() => expect(onResize).toHaveBeenCalledWith('term-1', 112, 32))
   })
 
   it('shows read-only review notice for review terminals and Hand back to workflow for editing terminals', async () => {
@@ -670,5 +729,49 @@ describe('TerminalView', () => {
       instances[0]?.emitData('\x1b[<35;10;10M')
     })
     expect(onInput).not.toHaveBeenCalled()
+  })
+
+  it('subscribes ONLY while active and surfaces Colors are limited when WebGL falls back to DOM', async () => {
+    webglShouldFail = true
+    const descriptor = makeTerminal({ terminalId: 'term-fallback' })
+    const subscribeCalls: string[] = []
+    const unsubscribeCalls: string[] = []
+    const realtime = {
+      subscribeTerminal(id: string) {
+        subscribeCalls.push(id)
+        return () => {
+          unsubscribeCalls.push(id)
+        }
+      },
+      onReconnected() {
+        return () => undefined
+      },
+    } as unknown as Realtime
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(json({ terminal: descriptor, scrollback: '', startOffset: 0, endOffset: 0, truncated: false })),
+      ),
+    )
+
+    const { rerender } = render(
+      <TerminalView terminal={descriptor} realtime={realtime} active={false} onInput={vi.fn()} onResize={vi.fn()} />,
+    )
+
+    // Inactive tab must neither create xterm nor subscribe to SignalR terminalOutput.
+    expect(instances).toHaveLength(0)
+    expect(subscribeCalls).toEqual([])
+
+    rerender(<TerminalView terminal={descriptor} realtime={realtime} active onInput={vi.fn()} onResize={vi.fn()} />)
+
+    await waitFor(() => expect(subscribeCalls).toEqual(['term-fallback']))
+    expect(screen.getByTestId('terminal-colors-limited')).toHaveTextContent('Colors are limited')
+
+    // Switching away immediately calls UnsubscribeTerminal.
+    rerender(
+      <TerminalView terminal={descriptor} realtime={realtime} active={false} onInput={vi.fn()} onResize={vi.fn()} />,
+    )
+    expect(unsubscribeCalls).toEqual(['term-fallback'])
   })
 })

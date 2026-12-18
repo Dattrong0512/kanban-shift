@@ -48,4 +48,7 @@ internal static class VietnameseSamples
 
     // Pinned multilingual tokenizer reference sentence ("Sync user sign-in.").
     public const string SyncUserSignInSentence = "Đồng bộ đăng nhập của người dùng.";
+
+    // UTF-8 scrollback boundary test sample ("Correct result: mapping complete").
+    public const string TerminalUtf8Result = "KẾT QUẢ ĐÚNG: ánh xạ hoàn tất";
 }

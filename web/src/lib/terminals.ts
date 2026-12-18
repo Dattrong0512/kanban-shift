@@ -346,8 +346,24 @@ export async function startTerminal(ticketId: string, body: StartTerminalRequest
   return normalizeTerminalDescriptor(descriptor)
 }
 
-export async function getTerminalSnapshot(terminalId: string, afterOffset?: number): Promise<TerminalSnapshot> {
-  const query = afterOffset !== undefined ? `?afterOffset=${encodeURIComponent(String(afterOffset))}` : ''
+export const DEFAULT_TERMINAL_TAIL_BYTES = 512 * 1024
+
+export async function getTerminalSnapshot(
+  terminalId: string,
+  afterOffset?: number,
+  tailBytes?: number,
+): Promise<TerminalSnapshot> {
+  const params = new URLSearchParams()
+
+  if (afterOffset !== undefined) {
+    params.set('afterOffset', String(afterOffset))
+  }
+
+  if (tailBytes !== undefined && tailBytes > 0) {
+    params.set('tailBytes', String(tailBytes))
+  }
+
+  const query = params.size > 0 ? `?${params.toString()}` : ''
   const snapshot = await api<TerminalSnapshot>(`/api/terminals/${encodeURIComponent(terminalId)}${query}`)
   return {
     ...snapshot,

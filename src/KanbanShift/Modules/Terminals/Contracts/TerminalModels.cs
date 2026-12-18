@@ -125,7 +125,7 @@ public interface ITerminalsModule
 
     TerminalDescriptor? GetTerminal(string terminalId);
 
-    TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null);
+    TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null, int? tailBytes = null);
 
     Task SendInputAsync(string terminalId, string data, CancellationToken ct = default);
 

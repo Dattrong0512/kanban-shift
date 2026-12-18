@@ -596,4 +596,40 @@ describe('AgentDock', () => {
       cliSessionId: 'claude-cli-42',
     })
   })
+
+  it('mutates dock height directly on the DOM during pointer drag and commits React state only on pointer-up', () => {
+    const onHeightChange = vi.fn()
+    render(
+      <AgentDock
+        terminals={[makeTerminal()]}
+        activeTab="term-code"
+        onSelectTab={vi.fn()}
+        collapsed={false}
+        onCollapsedChange={vi.fn()}
+        height={300}
+        onHeightChange={onHeightChange}
+        activities={[]}
+        realtime={null}
+        onTerminalInput={vi.fn()}
+        onTerminalResize={vi.fn()}
+      />,
+    )
+
+    const dock = screen.getByRole('region', { name: 'Agent terminals' })
+    const handle = screen.getByRole('separator', { name: 'Resize terminal dock' })
+    expect(dock.style.height).toBe('300px')
+
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 500 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 460 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 420 })
+
+    // DOM height updates live during drag without calling React state setter.
+    expect(dock.style.height).toBe('380px')
+    expect(onHeightChange).not.toHaveBeenCalled()
+
+    // React state commits once on pointer-up.
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 420 })
+    expect(onHeightChange).toHaveBeenCalledTimes(1)
+    expect(onHeightChange).toHaveBeenCalledWith(380)
+  })
 })

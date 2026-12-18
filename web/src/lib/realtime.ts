@@ -229,17 +229,26 @@ export class Realtime {
     }
   }
 
-  /** Send raw keystrokes over the active SignalR connection. Returns false when disconnected so callers fall back to REST. */
+  /** Returns true when the underlying SignalR HubConnection is currently connected. */
+  isHubConnected(): boolean {
+    return this.connection.state === HubConnectionState.Connected
+  }
+
+  /**
+   * Sends raw keystrokes over the active SignalR connection using fire-and-forget `connection.send`.
+   * Returns `false` ONLY when SignalR is currently disconnected so callers may fall back to REST.
+   * Never signals REST fallback after a connected send error to avoid duplicate keystrokes.
+   */
   async sendTerminalInput(terminalId: string, data: string): Promise<boolean> {
     if (this.connection.state !== HubConnectionState.Connected) {
       return false
     }
 
     try {
-      await this.connection.invoke('SendTerminalInput', terminalId, data)
+      await this.connection.send('SendTerminalInput', terminalId, data)
       return true
     } catch {
-      return false
+      return true
     }
   }
 

@@ -5,6 +5,8 @@ interface Props {
   min: number
   max: number
   onChange: (value: number) => void
+  /** Optional direct-DOM drag callback so drag frames avoid React state re-renders; `onChange` commits once on pointer-up. */
+  onDragChange?: (value: number) => void
   onDoubleClick?: () => void
   label: string
   orientation?: 'vertical' | 'horizontal'
@@ -15,14 +17,21 @@ interface Props {
  * - `vertical` (default): left edge of the right panel — drag left/right or ArrowLeft/ArrowRight (16px, Shift = 64px), Home/End.
  * - `horizontal`: top edge of the bottom terminal dock — drag up/down or ArrowUp/ArrowDown (16px, Shift = 64px), Home/End, double-click maximizes/restores.
  */
-export function ResizeHandle({ value, min, max, onChange, onDoubleClick, label, orientation = 'vertical' }: Props) {
-  const start = useRef<{ coord: number; value: number } | null>(null)
+export function ResizeHandle({ value, min, max, onChange, onDragChange, onDoubleClick, label, orientation = 'vertical' }: Props) {
+  const start = useRef<{ coord: number; value: number; lastValue: number; moved: boolean } | null>(null)
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)))
   const isHorizontal = orientation === 'horizontal'
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId)
-    start.current = { coord: isHorizontal ? e.clientY : e.clientX, value }
+    if (typeof e.currentTarget.setPointerCapture === 'function') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        // Ignore synthetic pointer events in tests without an active pointer.
+      }
+    }
+
+    start.current = { coord: isHorizontal ? e.clientY : e.clientX, value, lastValue: value, moved: false }
   }
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -32,11 +41,34 @@ export function ResizeHandle({ value, min, max, onChange, onDoubleClick, label, 
 
     // Right panel grows when dragging left; bottom dock grows when dragging up.
     const coord = isHorizontal ? e.clientY : e.clientX
-    onChange(clamp(start.current.value + (start.current.coord - coord)))
+    const next = clamp(start.current.value + (start.current.coord - coord))
+    start.current.lastValue = next
+    start.current.moved = true
+
+    if (onDragChange) {
+      e.currentTarget.setAttribute('aria-valuenow', String(next))
+      onDragChange(next)
+      return
+    }
+
+    onChange(next)
+  }
+
+  const finishDrag = () => {
+    const activeDrag = start.current
+    start.current = null
+
+    if (activeDrag && activeDrag.moved && onDragChange) {
+      onChange(activeDrag.lastValue)
+    }
   }
 
   const onPointerUp = () => {
-    start.current = null
+    finishDrag()
+  }
+
+  const onPointerCancel = () => {
+    finishDrag()
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -71,6 +103,7 @@ export function ResizeHandle({ value, min, max, onChange, onDoubleClick, label, 
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onDoubleClick={onDoubleClick}
       onKeyDown={onKeyDown}
       className={
