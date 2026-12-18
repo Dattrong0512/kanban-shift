@@ -117,7 +117,7 @@ public class WorktreeTests
         var worktrees = Service();
 
         // Simulate a ticket started before D29 moved new worktrees beside the project.
-        const string legacyBranch = "PROJ-50-legacy-ticket";
+        const string legacyBranch = "PROJ-50-Legacy-ticket";
         var legacyPath = Path.Combine(root, "abc123", "PROJ-50");
         Directory.CreateDirectory(Path.GetDirectoryName(legacyPath)!);
         await repo.GitAsync("worktree", "add", "-b", legacyBranch, legacyPath, "main");
@@ -130,6 +130,37 @@ public class WorktreeTests
         var freshPreview = await worktrees.PreviewAsync(repo.Path, root, "abc123",
             new WorkspaceRequest("PROJ-51", "Fresh ticket", WorkspaceMode.Worktree, null, ReuseExisting: false));
         Assert.Equal(WorktreeService.BesideProject(repo.Path, "PROJ-51"), freshPreview.Path);
+    }
+
+    [Fact]
+    public async Task Preview_preserves_full_title_case_branch_and_strips_redundant_ticket_key()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        var root = Path.Combine(repo.Root, "wt");
+        var worktrees = Service();
+
+        var full = await worktrees.PreviewAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest(
+                "DSDR-2210",
+                "Karza Pan India: Update TruMatch Scenario 1 - Score Normalization & Input Field Transparency",
+                WorkspaceMode.Worktree,
+                null,
+                ReuseExisting: false));
+        Assert.Equal(
+            "DSDR-2210-Karza-Pan-India-Update-TruMatch-Scenario-1-Score-Normalization-Input-Field-Transparency",
+            full.Branch);
+        Assert.Empty(full.Problems);
+
+        var bareKey = await worktrees.PreviewAsync(
+            repo.Path,
+            root,
+            "abc123",
+            new WorkspaceRequest("DSDR-2468", "DSDR-2468", WorkspaceMode.Worktree, null, ReuseExisting: false));
+        Assert.Equal("DSDR-2468", bareKey.Branch);
+        Assert.Empty(bareKey.Problems);
     }
 
     [Theory]
