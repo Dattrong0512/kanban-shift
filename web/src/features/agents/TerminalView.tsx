@@ -1,13 +1,9 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
-import '@xterm/xterm/css/xterm.css'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import {
   AlertTriangle,
   ArrowDownToLine,
   Check,
   CheckCircle2,
-  Clock,
   Copy,
   Eraser,
   Eye,
@@ -17,6 +13,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Palette,
   RotateCcw,
   RotateCw,
   Shield,
@@ -29,22 +26,16 @@ import { Button } from '../../components/Button'
 import { Chip, type ChipTone } from '../../components/Chip'
 import type { Realtime } from '../../lib/realtime'
 import {
-  getTerminalSnapshot,
   isTerminalActive,
   normalizeTerminalDescriptor,
   terminalPermissionLabel,
   terminalProviderLabel,
   type TerminalDescriptor,
-  type TerminalOutputChunk,
 } from '../../lib/terminals'
 import { effortLabel } from '../providers/ModelEffortPicker'
-import {
-  createCspDocumentOverride,
-  ensureGlobalStyleNonce,
-  observeDocumentTheme,
-  readTerminalFontFamily,
-  readTerminalTheme,
-} from './terminalTheme'
+import { TerminalElapsedClock } from './TerminalElapsedClock'
+import { defaultTerminalPool, type TerminalPool } from './terminalPool'
+import type { TerminalSession } from './terminalSession'
 
 export interface TerminalViewProps {
   terminal: TerminalDescriptor
@@ -54,6 +45,8 @@ export interface TerminalViewProps {
   branch?: string | null
   contextPercent?: number | null
   maximized?: boolean
+  pool?: TerminalPool
+  onDiagnostic?: (note: string) => void
   onToggleMaximize?: () => void
   onInput: (terminalId: string, data: string) => void
   onResize: (terminalId: string, cols: number, rows: number) => void
@@ -96,21 +89,6 @@ function terminalStatusChip(terminal: TerminalDescriptor): { tone: ChipTone; ico
   }
 }
 
-function formatDuration(elapsedMs: number): string {
-  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  const mm = String(minutes).padStart(2, '0')
-  const ss = String(seconds).padStart(2, '0')
-
-  if (hours > 0) {
-    return `${hours}:${mm}:${ss}`
-  }
-
-  return `${mm}:${ss}`
-}
-
 function compactWorkspaceName(workspacePath: string | null): string | null {
   if (!workspacePath) {
     return null
@@ -122,9 +100,8 @@ function compactWorkspaceName(workspacePath: string | null): string | null {
 }
 
 /**
- * Interactive xterm.js view backed by a KanbanShift ConPTY terminal session (D33).
- * Renders a rich context header bar, syncs Warm Charcoal / Warm Paper ANSI tokens live,
- * replays backend scrollback on attach and reconnect, fits on resize, and provides Windows Terminal clipboard ergonomics.
+ * Thin React shell over an imperative `TerminalSession` managed in `TerminalPool` (D33).
+ * Mounts and attaches the pooled xterm instance only while active, detaching and unsubscribing on tab switch or collapse.
  */
 export function TerminalView({
   terminal: rawTerminal,
@@ -134,6 +111,8 @@ export function TerminalView({
   branch = null,
   contextPercent = null,
   maximized = false,
+  pool = defaultTerminalPool,
+  onDiagnostic,
   onToggleMaximize,
   onInput,
   onResize,
@@ -155,19 +134,15 @@ export function TerminalView({
       : propTerminal
 
   const hostRef = useRef<HTMLDivElement>(null)
-  const termRef = useRef<Terminal | null>(null)
-  const fitRef = useRef<FitAddon | null>(null)
-  const lastOffsetRef = useRef<number>(0)
-  const lastSizeRef = useRef<{ cols: number; rows: number }>({ cols: terminal.cols, rows: terminal.rows })
+  const sessionRef = useRef<TerminalSession | null>(null)
+  const initialSizeRef = useRef({ cols: terminal.cols, rows: terminal.rows })
   const onInputRef = useRef(onInput)
   const onResizeRef = useRef(onResize)
+  const onDiagnosticRef = useRef(onDiagnostic)
   const onTerminalSyncRef = useRef(onTerminalSync)
   const rawTerminalRef = useRef(rawTerminal)
   const statusRef = useRef(terminal.status)
-  const [snapshotError, setSnapshotError] = useState<string | null>(null)
-  const [isScrolledUp, setIsScrolledUp] = useState(false)
   const [copiedWorkspace, setCopiedWorkspace] = useState(false)
-  const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
   const isActiveProcess = isTerminalActive(terminal.status)
   const isActiveProcessRef = useRef(isActiveProcess)
@@ -175,448 +150,91 @@ export function TerminalView({
   useEffect(() => {
     onInputRef.current = onInput
     onResizeRef.current = onResize
+    onDiagnosticRef.current = onDiagnostic
     onTerminalSyncRef.current = onTerminalSync
     rawTerminalRef.current = rawTerminal
     statusRef.current = terminal.status
     isActiveProcessRef.current = isActiveProcess
-  }, [onInput, onResize, onTerminalSync, rawTerminal, terminal.status, isActiveProcess])
+  }, [onInput, onResize, onDiagnostic, onTerminalSync, rawTerminal, terminal.status, isActiveProcess])
+
+  const subscribeSessionState = useCallback(
+    (listener: () => void) => pool.subscribeSessionState(terminal.terminalId, listener),
+    [pool, terminal.terminalId],
+  )
+
+  const getSessionState = useCallback(
+    () => pool.getSessionState(terminal.terminalId),
+    [pool, terminal.terminalId],
+  )
+
+  const sessionState = useSyncExternalStore(subscribeSessionState, getSessionState)
+
+  const applySnapshotDescriptor = useCallback((snapshotTerminal: TerminalDescriptor) => {
+    const normalized = normalizeTerminalDescriptor(snapshotTerminal)
+
+    if (
+      normalized.status !== statusRef.current ||
+      normalized.holdsWorkspaceLease !== rawTerminalRef.current.holdsWorkspaceLease
+    ) {
+      statusRef.current = normalized.status
+      isActiveProcessRef.current = isTerminalActive(normalized.status)
+      setSnapshotSync({
+        terminalId: normalized.terminalId,
+        sourceProp: rawTerminalRef.current,
+        synced: normalized,
+      })
+      onTerminalSyncRef.current?.(normalized)
+    }
+  }, [])
 
   useEffect(() => {
-    if (!isActiveProcess) {
+    if (!active) {
+      sessionRef.current = null
       return undefined
     }
 
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now())
-    }, 1000)
-
-    return () => {
-      window.clearInterval(timer)
-    }
-  }, [isActiveProcess])
-
-  useEffect(() => {
     const container = hostRef.current
 
     if (!container) {
       return undefined
     }
 
-    let disposed = false
-    let hydrated = false
-    const pendingChunks: TerminalOutputChunk[] = []
-    lastOffsetRef.current = 0
-
-    ensureGlobalStyleNonce()
-    const documentOverride = createCspDocumentOverride()
-
-    const term = new Terminal({
-      theme: readTerminalTheme(),
-      fontFamily: readTerminalFontFamily(),
-      fontSize: 13,
-      lineHeight: 1.35,
-      cursorBlink: true,
-      scrollback: 10000,
-      convertEol: false,
-      ...(documentOverride ? { documentOverride } : {}),
-    })
-    const fitAddon = new FitAddon()
-    term.loadAddon(fitAddon)
-    term.open(container)
-
-    termRef.current = term
-    fitRef.current = fitAddon
-
-    const updateScrollState = () => {
-      if (disposed) {
-        return
-      }
-
-      const activeBuf = term.buffer?.active
-
-      if (!activeBuf) {
-        return
-      }
-
-      setIsScrolledUp(activeBuf.viewportY < activeBuf.baseY)
-    }
-
-    const copySelection = (): boolean => {
-      if (typeof term.hasSelection !== 'function' || !term.hasSelection()) {
-        return false
-      }
-
-      const selectedText = typeof term.getSelection === 'function' ? term.getSelection() : ''
-
-      if (!selectedText) {
-        return false
-      }
-
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(selectedText).catch(() => undefined)
-      }
-
-      if (typeof term.clearSelection === 'function') {
-        term.clearSelection()
-      }
-
-      return true
-    }
-
-    const pasteText = (text: string) => {
-      if (disposed || !text || !isActiveProcessRef.current) {
-        return
-      }
-
-      if (typeof term.paste === 'function') {
-        term.paste(text)
-      } else {
-        onInputRef.current(terminal.terminalId, text)
-      }
-    }
-
-    const pasteClipboard = (fallbackCtrlVOnImage: boolean) => {
-      if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
-        if (fallbackCtrlVOnImage && !disposed && isActiveProcessRef.current) {
-          onInputRef.current(terminal.terminalId, '\x16')
-        }
-
-        return
-      }
-
-      void navigator.clipboard
-        .readText()
-        .then((text) => {
-          if (disposed) {
-            return
-          }
-
-          if (text && text.length > 0) {
-            pasteText(text)
-            return
-          }
-
-          if (fallbackCtrlVOnImage && isActiveProcessRef.current) {
-            // Empty text (e.g. image on clipboard): pass Ctrl+V (\x16) to the PTY so the CLI handles image paste.
-            onInputRef.current(terminal.terminalId, '\x16')
-          }
-        })
-        .catch(() => {
-          if (fallbackCtrlVOnImage && !disposed && isActiveProcessRef.current) {
-            onInputRef.current(terminal.terminalId, '\x16')
-          }
-        })
-    }
-
-    if (typeof term.attachCustomKeyEventHandler === 'function') {
-      term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
-        const key = event.key.toLowerCase()
-
-        if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && key === 'c') {
-          event.preventDefault()
-
-          if (event.type === 'keydown') {
-            copySelection()
-          }
-
-          return false
-        }
-
-        if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && key === 'v') {
-          event.preventDefault()
-
-          if (event.type === 'keydown') {
-            pasteClipboard(false)
-          }
-
-          return false
-        }
-
-        if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && key === 'v') {
-          event.preventDefault()
-
-          if (event.type === 'keydown') {
-            pasteClipboard(true)
-          }
-
-          return false
-        }
-
-        if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && key === 'c') {
-          if (typeof term.hasSelection === 'function' && term.hasSelection()) {
-            event.preventDefault()
-
-            if (event.type === 'keydown') {
-              copySelection()
-            }
-
-            return false
-          }
-
-          // No text selected: let xterm forward SIGINT (\x03) directly to the PTY.
-          return true
-        }
-
-        return true
-      })
-    }
-
-    let resyncInFlight = false
-
-    const applySnapshotDescriptor = (snapshotTerminal: TerminalDescriptor | undefined) => {
-      if (!snapshotTerminal || disposed) {
-        return
-      }
-
-      const normalized = normalizeTerminalDescriptor(snapshotTerminal)
-
-      if (normalized.status !== statusRef.current || normalized.holdsWorkspaceLease !== rawTerminalRef.current.holdsWorkspaceLease) {
-        statusRef.current = normalized.status
-        isActiveProcessRef.current = isTerminalActive(normalized.status)
-        setSnapshotSync({
-          terminalId: terminal.terminalId,
-          sourceProp: rawTerminalRef.current,
-          synced: normalized,
-        })
-        onTerminalSyncRef.current?.(normalized)
-      }
-    }
-
-    const writeChunk = (chunk: TerminalOutputChunk) => {
-      if (disposed || chunk.endOffset <= lastOffsetRef.current) {
-        return
-      }
-
-      if (statusRef.current !== 'running' && !resyncInFlight) {
-        resyncInFlight = true
-        void getTerminalSnapshot(terminal.terminalId, chunk.endOffset)
-          .then((snap) => {
-            applySnapshotDescriptor(snap.terminal)
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            resyncInFlight = false
-          })
-      }
-
-      let payload = chunk.data
-
-      if (chunk.startOffset < lastOffsetRef.current) {
-        const overlap = lastOffsetRef.current - chunk.startOffset
-
-        if (overlap >= payload.length) {
-          lastOffsetRef.current = chunk.endOffset
-          return
-        }
-
-        payload = payload.slice(overlap)
-      }
-
-      if (payload.length > 0) {
-        term.write(payload)
-      }
-
-      lastOffsetRef.current = chunk.endOffset
-      updateScrollState()
-    }
-
-    const fitAndNotify = () => {
-      if (disposed || container.clientWidth <= 0 || container.clientHeight <= 0) {
-        return
-      }
-
-      try {
-        fitAddon.fit()
-      } catch {
-        return
-      }
-
-      const cols = term.cols
-      const rows = term.rows
-
-      if (cols > 0 && rows > 0 && (cols !== lastSizeRef.current.cols || rows !== lastSizeRef.current.rows)) {
-        lastSizeRef.current = { cols, rows }
-        onResizeRef.current(terminal.terminalId, cols, rows)
-      }
-    }
-
-    const dataDisposable = term.onData((data) => {
-      if (!isActiveProcessRef.current) {
-        return
-      }
-
-      onInputRef.current(terminal.terminalId, data)
+    const session = pool.acquire({
+      terminalId: terminal.terminalId,
+      cols: initialSizeRef.current.cols,
+      rows: initialSizeRef.current.rows,
+      realtime,
+      onInput: (id, data) => onInputRef.current(id, data),
+      onResize: (id, cols, rows) => onResizeRef.current(id, cols, rows),
+      onDiagnostic: (note) => onDiagnosticRef.current?.(note),
+      isProcessActive: () => isActiveProcessRef.current,
+      onSnapshotTerminal: applySnapshotDescriptor,
     })
 
-    const scrollDisposable = typeof term.onScroll === 'function' ? term.onScroll(updateScrollState) : null
-
-    const stopThemeObserver = observeDocumentTheme(() => {
-      if (!disposed) {
-        term.options.theme = readTerminalTheme()
-      }
-    })
-
-    const hydrate = async (afterOffset?: number) => {
-      try {
-        const snapshot = await getTerminalSnapshot(terminal.terminalId, afterOffset)
-
-        if (disposed) {
-          return
-        }
-
-        setSnapshotError(null)
-        applySnapshotDescriptor(snapshot.terminal)
-
-        if (afterOffset !== undefined && snapshot.truncated) {
-          term.reset()
-        }
-
-        if (snapshot.scrollback.length > 0) {
-          term.write(snapshot.scrollback)
-        }
-
-        lastOffsetRef.current = Math.max(lastOffsetRef.current, snapshot.endOffset)
-        hydrated = true
-
-        while (pendingChunks.length > 0) {
-          const next = pendingChunks.shift()
-
-          if (next) {
-            writeChunk(next)
-          }
-        }
-
-        updateScrollState()
-      } catch {
-        if (!disposed) {
-          setSnapshotError('Could not load terminal scrollback.')
-          hydrated = true
-        }
-      }
-    }
-
-    const unsubscribeOutput = realtime?.subscribeTerminal(terminal.terminalId, (chunk) => {
-      if (!hydrated) {
-        pendingChunks.push(chunk)
-        return
-      }
-
-      writeChunk(chunk)
-    })
-
-    const offReconnected = realtime?.onReconnected(() => {
-      void hydrate(lastOffsetRef.current)
-    })
-
-    void hydrate()
-
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => {
-            fitAndNotify()
-          })
-        : null
-    resizeObserver?.observe(container)
-
-    const onWindowResize = () => {
-      fitAndNotify()
-    }
-
-    window.addEventListener('resize', onWindowResize)
-    fitAndNotify()
+    sessionRef.current = session
+    session.attach(container)
+    session.setActive(true)
 
     return () => {
-      disposed = true
-      window.removeEventListener('resize', onWindowResize)
-      resizeObserver?.disconnect()
-      stopThemeObserver()
-      unsubscribeOutput?.()
-      offReconnected?.()
-      scrollDisposable?.dispose()
-      dataDisposable.dispose()
-      term.dispose()
-      termRef.current = null
-      fitRef.current = null
-    }
-  }, [terminal.terminalId, realtime])
+      session.setActive(false)
+      session.detach()
 
-  // Fit and focus whenever this terminal tab becomes active or is explicitly focused.
-  useEffect(() => {
-    if (!active) {
-      return
-    }
-
-    const container = hostRef.current
-    const term = termRef.current
-    const fitAddon = fitRef.current
-
-    if (!container || !term || !fitAddon) {
-      return
-    }
-
-    if (container.clientWidth > 0 && container.clientHeight > 0) {
-      try {
-        fitAddon.fit()
-        const cols = term.cols
-        const rows = term.rows
-
-        if (cols > 0 && rows > 0 && (cols !== lastSizeRef.current.cols || rows !== lastSizeRef.current.rows)) {
-          lastSizeRef.current = { cols, rows }
-          onResizeRef.current(terminal.terminalId, cols, rows)
-        }
-      } catch {
-        // Ignore transient layout measurements while hidden.
+      if (sessionRef.current === session) {
+        sessionRef.current = null
       }
     }
+  }, [active, terminal.terminalId, realtime, pool, applySnapshotDescriptor])
 
-    if (focusRequest > 0) {
-      term.focus()
+  useEffect(() => {
+    if (!active || focusRequest <= 0) {
+      return
     }
+
+    sessionRef.current?.focus()
   }, [active, focusRequest, terminal.terminalId])
 
   const handleContextMenu = (e: MouseEvent<HTMLDivElement>) => {
-    const term = termRef.current
-
-    if (!term) {
-      return
-    }
-
-    e.preventDefault()
-
-    if (typeof term.hasSelection === 'function' && term.hasSelection()) {
-      const selected = typeof term.getSelection === 'function' ? term.getSelection() : ''
-
-      if (selected && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(selected).catch(() => undefined)
-      }
-
-      if (typeof term.clearSelection === 'function') {
-        term.clearSelection()
-      }
-
-      return
-    }
-
-    if (!isActiveProcessRef.current) {
-      return
-    }
-
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
-      void navigator.clipboard
-        .readText()
-        .then((text) => {
-          const currentTerm = termRef.current
-
-          if (text && text.length > 0 && currentTerm && isActiveProcessRef.current) {
-            if (typeof currentTerm.paste === 'function') {
-              currentTerm.paste(text)
-            } else {
-              onInputRef.current(terminal.terminalId, text)
-            }
-          }
-        })
-        .catch(() => undefined)
-    }
+    sessionRef.current?.handleContextMenu(e)
   }
 
   const handleCopyWorkspace = (e: MouseEvent<HTMLButtonElement>) => {
@@ -639,20 +257,12 @@ export function TerminalView({
 
   const handleClearViewport = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation()
-
-    if (termRef.current && typeof termRef.current.clear === 'function') {
-      termRef.current.clear()
-      setIsScrolledUp(false)
-    }
+    sessionRef.current?.clear()
   }
 
   const handleJumpToBottom = (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation()
-
-    if (termRef.current && typeof termRef.current.scrollToBottom === 'function') {
-      termRef.current.scrollToBottom()
-      setIsScrolledUp(false)
-    }
+    sessionRef.current?.scrollToBottom()
   }
 
   const statusChip = terminalStatusChip(terminal)
@@ -663,9 +273,6 @@ export function TerminalView({
   ].filter((part): part is string => Boolean(part))
   const permissionText = terminalPermissionLabel(terminal.permissionMode, terminal.isReadOnly)
   const workspaceBadgeLabel = branch || compactWorkspaceName(terminal.workspacePath)
-  const startReference = terminal.startedAt ?? terminal.createdAt
-  const endReference = isActiveProcess ? nowMs : (terminal.endedAt ?? nowMs)
-  const elapsedText = formatDuration(Math.max(0, endReference - startReference))
   const roundedContext =
     contextPercent !== null && contextPercent !== undefined ? Math.max(0, Math.min(100, Math.round(contextPercent))) : null
 
@@ -673,13 +280,13 @@ export function TerminalView({
   const showLeaseBar = !terminal.isReadOnly && terminal.holdsWorkspaceLease && isActiveProcess
   const showQueuedBar = terminal.status === 'queued' && !!terminal.waitingDetail
   const showFailedDetail = terminal.status === 'failed' && !!terminal.errorDetail
-  const showNoticeStrip = showReadOnlyBar || showLeaseBar || showQueuedBar || showFailedDetail || !!snapshotError
+  const showNoticeStrip = showReadOnlyBar || showLeaseBar || showQueuedBar || showFailedDetail || !!sessionState.snapshotError
 
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-card"
       data-terminal-view={terminal.terminalId}
-      onClick={() => termRef.current?.focus()}
+      onClick={() => sessionRef.current?.focus()}
     >
       {/* Rich Terminal Context Header Bar */}
       <div
@@ -730,15 +337,25 @@ export function TerminalView({
           </button>
         )}
 
-        <div className="ml-auto flex flex-wrap items-center gap-1">
+        {sessionState.colorsLimited && (
           <span
-            aria-label={`Elapsed ${elapsedText}`}
-            title="Session duration"
-            className="inline-flex items-center gap-1 px-1.5 font-mono text-[12px] text-muted-foreground"
+            data-testid="terminal-colors-limited"
+            title={sessionState.diagnosticNote ?? 'WebGL renderer unavailable; using DOM fallback'}
+            className="inline-flex items-center gap-1 rounded-pill border border-warning/40 bg-warning/10 px-2 py-0.5 text-[12px] text-warning"
           >
-            <Clock aria-hidden="true" className="size-3 shrink-0" />
-            <span>{elapsedText}</span>
+            <Palette aria-hidden="true" className="size-3 shrink-0" />
+            <span>Colors are limited</span>
           </span>
+        )}
+
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          <TerminalElapsedClock
+            startedAt={terminal.startedAt}
+            createdAt={terminal.createdAt}
+            endedAt={terminal.endedAt}
+            isRunning={isActiveProcess}
+            active={active}
+          />
 
           {roundedContext !== null && (
             <span
@@ -752,7 +369,7 @@ export function TerminalView({
             </span>
           )}
 
-          {isScrolledUp && (
+          {sessionState.isScrolledUp && (
             <Button variant="secondary" onClick={handleJumpToBottom} className="h-7 px-2 text-[12px]">
               <ArrowDownToLine aria-hidden="true" className="size-3.5" />
               <span>Jump to bottom</span>
@@ -880,10 +497,10 @@ export function TerminalView({
             </span>
           )}
 
-          {snapshotError && (
+          {sessionState.snapshotError && (
             <span role="alert" className="inline-flex items-center gap-1.5 text-danger">
               <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-              <span>{snapshotError}</span>
+              <span>{sessionState.snapshotError}</span>
             </span>
           )}
         </div>

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace KanbanShift.Modules.Terminals;
@@ -27,6 +28,34 @@ internal sealed class ScrollbackRingBuffer
     }
 
     public int Capacity => _buffer.Length;
+
+    /// <summary>
+    /// Counts how many trailing bytes (0..3) at the end of <paramref name="data"/> form an incomplete
+    /// multi-byte UTF-8 sequence waiting for continuation bytes in a subsequent chunk.
+    /// </summary>
+    internal static int CountTrailingIncompleteUtf8Bytes(ReadOnlySpan<byte> data)
+    {
+        if (data.IsEmpty)
+        {
+            return 0;
+        }
+
+        var searchStart = Math.Max(0, data.Length - 4);
+        var leadIndex = data.Length - 1;
+        while (leadIndex >= searchStart && (data[leadIndex] & 0xC0) == 0x80)
+        {
+            leadIndex--;
+        }
+
+        if (leadIndex < searchStart)
+        {
+            return 0;
+        }
+
+        var tail = data[leadIndex..];
+        var status = Rune.DecodeFromUtf8(tail, out _, out _);
+        return status == OperationStatus.NeedMoreData ? tail.Length : 0;
+    }
 
     public (long StartOffset, long EndOffset) Append(ReadOnlySpan<byte> data)
     {
@@ -61,10 +90,12 @@ internal sealed class ScrollbackRingBuffer
         }
     }
 
-    public (string Text, long StartOffset, long EndOffset, bool Truncated) ReadSince(long? afterOffset)
+    public (string Text, long StartOffset, long EndOffset, bool Truncated) ReadSince(long? afterOffset, int? tailBytes = null)
     {
         lock (_lock)
         {
+            var validEnd = GetValidUtf8EndOffsetLocked();
+
             long from;
             bool truncated;
             if (afterOffset is null || afterOffset.Value <= 0)
@@ -77,9 +108,9 @@ internal sealed class ScrollbackRingBuffer
                 from = _startOffset;
                 truncated = true;
             }
-            else if (afterOffset.Value >= _endOffset)
+            else if (afterOffset.Value >= validEnd)
             {
-                return (string.Empty, _startOffset, _endOffset, false);
+                return (string.Empty, _startOffset, validEnd, false);
             }
             else
             {
@@ -87,30 +118,85 @@ internal sealed class ScrollbackRingBuffer
                 truncated = false;
             }
 
-            var length = (int)(_endOffset - from);
+            var tailTruncated = false;
+            if (tailBytes is > 0 && validEnd - from > tailBytes.Value)
+            {
+                from = validEnd - tailBytes.Value;
+                truncated = true;
+                tailTruncated = true;
+            }
+
+            var length = (int)(validEnd - from);
             if (length <= 0)
             {
-                return (string.Empty, _startOffset, _endOffset, truncated);
+                return (string.Empty, _startOffset, validEnd, truncated);
             }
 
             var slice = new byte[length];
             ReadRange(from, slice);
 
             var skip = 0;
-            if (from == _startOffset && _startOffset > 0)
+            if (tailTruncated)
             {
-                // Skip up to 3 orphan UTF-8 continuation bytes left at the ring boundary after wraparound.
-                while (skip < slice.Length && skip < 3 && (slice[skip] & 0xC0) == 0x80)
+                var startsAtLineBoundary = false;
+                if (from > _startOffset)
                 {
-                    skip++;
+                    Span<byte> prev = stackalloc byte[1];
+                    ReadRange(from - 1, prev);
+                    startsAtLineBoundary = prev[0] == (byte)'\n';
                 }
+
+                if (!startsAtLineBoundary)
+                {
+                    var nlIndex = slice.AsSpan().IndexOf((byte)'\n');
+                    if (nlIndex >= 0 && nlIndex + 1 < slice.Length)
+                    {
+                        skip = nlIndex + 1;
+                    }
+                    else
+                    {
+                        skip = CountLeadingContinuationBytes(slice);
+                    }
+                }
+            }
+            else if (from > 0)
+            {
+                // Skip up to 3 orphan UTF-8 continuation bytes left at the ring or offset boundary.
+                skip = CountLeadingContinuationBytes(slice);
             }
 
             var text = skip >= slice.Length
                 ? string.Empty
                 : Utf8Safe.GetString(slice, skip, slice.Length - skip);
-            return (text, _startOffset, _endOffset, truncated);
+            var startOffset = tailTruncated ? from + skip : _startOffset;
+            return (text, startOffset, validEnd, truncated);
         }
+    }
+
+    private long GetValidUtf8EndOffsetLocked()
+    {
+        var available = (int)Math.Min(_endOffset - _startOffset, 4);
+        if (available <= 0)
+        {
+            return _endOffset;
+        }
+
+        Span<byte> tail = stackalloc byte[available];
+        ReadRange(_endOffset - available, tail);
+        var incomplete = CountTrailingIncompleteUtf8Bytes(tail);
+        var validEnd = _endOffset - incomplete;
+        return validEnd < _startOffset ? _startOffset : validEnd;
+    }
+
+    private static int CountLeadingContinuationBytes(ReadOnlySpan<byte> slice)
+    {
+        var skip = 0;
+        while (skip < slice.Length && skip < 3 && (slice[skip] & 0xC0) == 0x80)
+        {
+            skip++;
+        }
+
+        return skip;
     }
 
     private void WriteAt(long offset, ReadOnlySpan<byte> data)
