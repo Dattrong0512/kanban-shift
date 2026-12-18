@@ -155,7 +155,7 @@ internal sealed partial class SessionManager
             var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId, row.Workflow_Step, row.Provider_Kind);
             var effectiveApproval = mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
             var spec = new AgentSessionSpec(live.Id, row.Workspace_Path, mode, profile, row.Model ?? profile.Model, row.System_Prompt,
-                row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval);
+                row.Output_Schema, access.Endpoint, access.BearerToken, row.Cli_Session_Id, effectiveApproval, row.Effort);
             agent = await launcher.StartAsync(spec, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

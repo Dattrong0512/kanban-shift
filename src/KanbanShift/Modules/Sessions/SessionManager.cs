@@ -137,7 +137,8 @@ internal sealed partial class SessionManager(
         long? Ended_At,
         string Approval_Mode,
         string? Expected_Branch,
-        string? Workflow_Step);
+        string? Workflow_Step,
+        string? Effort);
 
     private sealed record MessageRow(string Id, long Seq_First, long Seq_Last, string Role, string Content, string Status, long Created_At, long? Completed_At);
 
@@ -145,7 +146,7 @@ internal sealed partial class SessionManager(
 
     private const string SessionColumns =
         "id, project_id, ticket_id, provider_kind, profile_id, model, mode, workspace_path, system_prompt, output_schema, cli_session_id, status, " +
-        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode, expected_branch, workflow_step";
+        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode, expected_branch, workflow_step, effort";
 
     // ================================================================ hosted service
 
@@ -236,6 +237,11 @@ internal sealed partial class SessionManager(
             throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
         }
 
+        if (!string.IsNullOrWhiteSpace(request.Effort) && !EffortLevels.IsValid(request.Effort.Trim()))
+        {
+            throw new SessionException("invalid_effort", "Choose a reasoning effort the agent offers (for example low, medium or high).");
+        }
+
         var text = redactor.Redact(ValidateText(request.Text));
         var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
                      ?? throw new SessionException("not_found", "Ticket not found.");
@@ -281,10 +287,10 @@ internal sealed partial class SessionManager(
 
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, approval_mode, workspace_path, expected_branch,
-                                               workflow_step, system_prompt, output_schema, status, last_seq, created_at, queued_at)
-                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @approvalMode, @workspace, @expectedBranch,
-                            @workflowStep, @prompt, @schema, 'queued', 1, @now, @now)
+                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, effort, mode, approval_mode, workspace_path,
+                                               expected_branch, workflow_step, system_prompt, output_schema, status, last_seq, created_at, queued_at)
+                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @effort, @mode, @approvalMode, @workspace,
+                            @expectedBranch, @workflowStep, @prompt, @schema, 'queued', 1, @now, @now)
                     """, new
                     {
                         id,
@@ -293,6 +299,7 @@ internal sealed partial class SessionManager(
                         kind = KindDb(request.Provider),
                         profile = request.ProfileId,
                         model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+                        effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(),
                         mode = ModeDb(request.Mode),
                         approvalMode = ApprovalPreferences.ModeDb(approvalMode),
                         workspace,

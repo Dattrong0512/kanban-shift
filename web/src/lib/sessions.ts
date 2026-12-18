@@ -37,6 +37,7 @@ export interface Session {
   queuePosition: number | null
   approvalMode?: ApprovalMode
   pendingApprovalMode?: ApprovalMode | null
+  effort?: string | null
 }
 
 export interface SessionMessage {
@@ -79,7 +80,15 @@ export const listTicketSessions = (ticketId: string) => api<Session[]>(`/api/tic
 
 export const startTicketSession = (
   ticketId: string,
-  body: { provider: ProviderKind; mode: AgentMode; text: string; model?: string; approvalMode?: ApprovalMode; confirmFullAccess?: boolean },
+  body: {
+    provider: ProviderKind
+    mode: AgentMode
+    text: string
+    model?: string
+    effort?: string
+    approvalMode?: ApprovalMode
+    confirmFullAccess?: boolean
+  },
 ) => api<Session>(`/api/tickets/${encodeURIComponent(ticketId)}/sessions`, { method: 'POST', body })
 
 export const getSession = (id: string) => api<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`)

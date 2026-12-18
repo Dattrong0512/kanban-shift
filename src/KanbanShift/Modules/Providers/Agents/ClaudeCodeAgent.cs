@@ -285,6 +285,11 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             args.AddRange(["--model", spec.Model]);
         }
 
+        if (EffortLevels.IsValid(spec.Effort))
+        {
+            args.AddRange(["--effort", spec.Effort!]);
+        }
+
         args.AddRange(["--strict-mcp-config", "--mcp-config", mcpConfigPath]);
         if (!string.IsNullOrWhiteSpace(spec.SystemPrompt))
         {

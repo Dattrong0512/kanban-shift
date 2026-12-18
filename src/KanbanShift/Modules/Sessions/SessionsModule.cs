@@ -16,7 +16,8 @@ public sealed record StartTicketSessionRequest(
     string? ProfileId,
     string? Model,
     ApprovalMode? ApprovalMode = null,
-    bool ConfirmFullAccess = false);
+    bool ConfirmFullAccess = false,
+    string? Effort = null);
 
 public sealed record SendSessionMessageRequest(
     string Text,
@@ -56,6 +57,7 @@ public sealed class SessionsModule : IAppModule
             {
                 ApprovalMode = body.ApprovalMode,
                 ConfirmFullAccess = body.ConfirmFullAccess,
+                Effort = body.Effort,
             }, ct)));
 
         var session = api.MapGroup("/sessions/{sessionId}");

@@ -163,6 +163,11 @@ internal sealed class CodexAgent : IAgentSession
             parameters["outputSchema"] = JsonNode.Parse(spec.OutputJsonSchema);
         }
 
+        if (EffortLevels.IsValid(spec.Effort))
+        {
+            parameters["effort"] = spec.Effort;
+        }
+
         return parameters;
     }
 

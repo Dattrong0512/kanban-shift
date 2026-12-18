@@ -29,6 +29,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 - [x] **Simpler Start**: choose the agent and start; workspace options (worktree or branch, base branch, reuse) are folded into `Workspace options`.
 - [x] **One place per setting**: the Atlassian connection and its read-only permission list live only in Settings → Jira; the project's requirement rules live only in the Jira view (the Jira project is picked in Board source); verification commands live only in Settings → AI agent → Verification.
 - [x] **Steadier layout**: the page itself no longer scrolls away leaving a blank area, the Settings section list stays in one place, and the KanbanShift logo returns to the board.
+- [x] **Model and reasoning-effort pickers**: choose each agent's model and reasoning effort from what the CLI reports when starting a ticket (separately for Code and Review agents) or starting a chat session, wired to Claude Code `--effort` and Codex turn `effort`.
 
 ## v0.3.0
 

@@ -60,6 +60,7 @@ import {
   type SessionStatus,
 } from '../../lib/sessions'
 import { columnLabel, getWorkflow, workflowAction, type Workflow } from '../../lib/workflow'
+import { DEFAULT_CHOICE, effortLabel, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
 import { ApprovalMenu } from './ApprovalMenu'
 import { CalmError } from './CalmError'
 import { ChatTimeline } from './ChatTimeline'
@@ -182,6 +183,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [additional, setAdditional] = useState<AdditionalCliReadiness[]>([])
   const [provider, setProvider] = useState<ProviderKind | ''>('')
+  const [modelChoices, setModelChoices] = useState<Partial<Record<ProviderKind, ModelChoice>>>({})
   const [text, setText] = useState('')
   const [proposal, setProposal] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -361,7 +363,11 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
   }
 
   // D8: Ask (read-only) may only continue an ended Ask session — never resume an ended workflow write or review session.
-  const canContinueAsk = session !== null && !active && session.mode === 'ask' && (provider === '' || provider === session.provider)
+  const choice: ModelChoice = (provider ? modelChoices[provider] : undefined) ?? DEFAULT_CHOICE
+  const choiceChanged =
+    session !== null && ((choice.model !== '' && choice.model !== session.model) || (choice.effort !== '' && choice.effort !== (session.effort ?? '')))
+  // A different model or reasoning effort needs a new session: a CLI session keeps the model it started with.
+  const canContinueAsk = session !== null && !active && session.mode === 'ask' && (provider === '' || provider === session.provider) && !choiceChanged
 
   const send = async (delivery: MessageDelivery) => {
     const value = text.trim()
@@ -395,7 +401,13 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             throw new ApiError(400, 'Choose an agent first. Set one up in Settings → Providers.')
           }
 
-          await startTicketSession(ticketId, { provider, mode: 'ask', text: value })
+          await startTicketSession(ticketId, {
+            provider,
+            mode: 'ask',
+            text: value,
+            model: choice.model || undefined,
+            effort: choice.effort || undefined,
+          })
         }
       },
       'Could not send the message.',
@@ -627,6 +639,7 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
             >
               {PROVIDER_NAME[session.provider]}
               {session.model && <span className="font-mono text-[12.5px]"> · {session.model}</span>}
+              {session.effort && <span> · {effortLabel(session.effort)}</span>}
               <span> · {SESSION_MODE[session.mode] ?? session.mode}</span>
             </span>
             <div ref={menuRef} className="relative shrink-0">
@@ -968,6 +981,16 @@ export function ChatPanel({ ticketId, projectId = null, realtime }: Props) {
                   ))}
                 </select>
               </label>
+            )}
+
+            {!active && !rework && provider && (
+              <ModelEffortPicker
+                idPrefix={`chat-${ticketId}`}
+                models={providers?.find((p) => p.kind === provider)?.models ?? []}
+                value={choice}
+                disabled={busy || viewingOld}
+                onChange={(next) => setModelChoices((prev) => ({ ...prev, [provider]: next }))}
+              />
             )}
 
             <div className="ml-auto flex items-center gap-2">
