@@ -107,6 +107,53 @@ internal sealed partial class SessionManager : ISessionUsageQuery
         }
     }
 
+    private sealed record ConversationSessionRow(
+        string Id,
+        string Project_Id,
+        string? Ticket_Id,
+        string Provider_Kind,
+        string? Cli_Session_Id,
+        string? Workflow_Step,
+        string Workspace_Path,
+        string Status,
+        long Created_At,
+        long? Started_At,
+        long? Ended_At);
+
+    public async Task<IReadOnlyList<SessionConversationRecord>> ListRecentConversationsAsync(int limit = 100, CancellationToken ct = default)
+    {
+        var clamped = Math.Clamp(limit, 1, 500);
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var rows = await c.QueryAsync<ConversationSessionRow>(new CommandDefinition(
+            """
+            SELECT id, project_id, ticket_id, provider_kind, cli_session_id, workflow_step, workspace_path, status,
+                   created_at, started_at, ended_at
+            FROM agent_sessions
+            ORDER BY COALESCE(ended_at, started_at, created_at) DESC, id DESC
+            LIMIT @limit
+            """,
+            new
+            {
+                limit = clamped,
+            },
+            cancellationToken: ct)).ConfigureAwait(false);
+        return
+        [
+            .. rows.Select(r => new SessionConversationRecord(
+                r.Id,
+                r.Project_Id,
+                r.Ticket_Id,
+                KindOf(r.Provider_Kind),
+                r.Cli_Session_Id,
+                r.Workflow_Step,
+                r.Workspace_Path,
+                StatusOf(r.Status),
+                r.Created_At,
+                r.Started_At,
+                r.Ended_At)),
+        ];
+    }
+
     public async Task<SessionActivityCounts> GetActivityCountsAsync(CancellationToken ct = default)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);

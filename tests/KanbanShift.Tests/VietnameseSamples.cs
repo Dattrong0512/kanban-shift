@@ -48,4 +48,9 @@ internal static class VietnameseSamples
 
     // Pinned multilingual tokenizer reference sentence ("Sync user sign-in.").
     public const string SyncUserSignInSentence = "Đồng bộ đăng nhập của người dùng.";
+
+    // Conversation FTS5 diacritic-insensitive search samples ("Director").
+    public const string DirectorTitle = "giám đốc";
+    public const string DirectorSentence = "Phê duyệt quyền giám đốc điều hành cho hệ thống nội bộ.";
+    public const string DirectorFoldedQuery = "giam doc";
 }

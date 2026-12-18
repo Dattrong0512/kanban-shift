@@ -45,6 +45,33 @@ internal sealed class SessionLogReader(SecretRedactor redactor, TimeProvider tim
         return null;
     }
 
+    public async Task<SessionLogConversationBatch> ReadConversationTurnsAsync(
+        ProviderKind provider,
+        string filePath,
+        long byteOffset,
+        CancellationToken ct = default)
+    {
+        if (provider is not (ProviderKind.ClaudeCode or ProviderKind.Codex))
+        {
+            return new SessionLogConversationBatch(provider, null, null, [], byteOffset, FileMissing: false, WasReset: false, LastTimestampMs: 0);
+        }
+
+        var read = await SessionLogFileReader.ReadLinesFromOffsetAsync(filePath, byteOffset, ct).ConfigureAwait(false);
+        if (read.FileMissing)
+        {
+            return new SessionLogConversationBatch(provider, null, null, [], read.NewByteOffset, FileMissing: true, read.WasReset, LastTimestampMs: 0);
+        }
+
+        var fallbackMs = read.FileLastWriteMs > 0 ? read.FileLastWriteMs : time.GetUtcNow().ToUnixTimeMilliseconds();
+        if (read.Lines.Count == 0)
+        {
+            return new SessionLogConversationBatch(provider, null, null, [], read.NewByteOffset, FileMissing: false, read.WasReset, fallbackMs);
+        }
+
+        var (cliSessionId, workspacePath, turns, lastTs) = ConversationLogParser.ParseLines(provider, read.Lines, fallbackMs, redactor);
+        return new SessionLogConversationBatch(provider, cliSessionId, workspacePath, turns, read.NewByteOffset, FileMissing: false, read.WasReset, lastTs);
+    }
+
     private sealed class SessionLogTailer : ISessionLogTailer
     {
         private readonly ProviderKind _provider;

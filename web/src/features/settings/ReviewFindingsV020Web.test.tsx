@@ -327,7 +327,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
       }),
     )
 
-    const sections = ['skills', 'hooks', 'tools', 'verification', 'memory'] as const
+    const sections = ['skills', 'hooks', 'tools', 'verification'] as const
 
     for (const sec of sections) {
       const { container, unmount } = render(

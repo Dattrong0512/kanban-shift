@@ -66,6 +66,7 @@ internal sealed class TerminalManager(
     private Action? _onLeaseReleased;
     private volatile bool _stopping;
     private int _disposed;
+    private long _lastOutputUtcMs;
 
     public event Action<TerminalDescriptor>? Changed;
 
@@ -665,6 +666,18 @@ internal sealed class TerminalManager(
         }
     }
 
+    public bool HasActiveStreamingTerminal()
+    {
+        var active = GetLiveCounts().Active;
+        if (active == 0)
+        {
+            return false;
+        }
+
+        var lastOutput = Interlocked.Read(ref _lastOutputUtcMs);
+        return lastOutput > 0 && Now() - lastOutput < 2_000;
+    }
+
     // ================================================================ queue & launch
 
     private async Task PumpQueueAsync()
@@ -898,6 +911,7 @@ internal sealed class TerminalManager(
             if (count > 0)
             {
                 live.AppendPendingOutput(rented.AsSpan(0, count), chunkStart, chunkEnd);
+                Interlocked.Exchange(ref _lastOutputUtcMs, Now());
                 live.OutputSignal.Writer.TryWrite(true);
             }
         }
