@@ -478,6 +478,8 @@ public class GitPerfAndWatcherTests
         public Task<ProjectDto?> GetAsync(string id, CancellationToken ct = default) =>
             Task.FromResult<ProjectDto?>(null);
         public Task<AddProjectResult> AddAsync(string path, string? name = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<UpdateProjectResult> UpdateDefaultBaseBranchAsync(string id, string? defaultBaseBranch, CancellationToken ct = default) =>
+            throw new NotImplementedException();
         public Task<bool> RemoveAsync(string id, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<bool> MarkOpenedAsync(string id, CancellationToken ct = default) => throw new NotImplementedException();
     }
