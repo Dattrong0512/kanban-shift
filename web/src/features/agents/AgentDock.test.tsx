@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { AgentSummary } from '../../lib/agents'
 import { ApiError } from '../../lib/api'
 import type { TerminalDescriptor } from '../../lib/terminals'
 import type { ActivityEntry } from './activityFeed'
 import { ACTIVITY_TAB_ID, AgentDock, DOCK, LOGS_TAB_ID } from './AgentDock'
+import { resetDockProvidersStore } from './useDockProviders'
 
 vi.mock('./TerminalView', () => ({
   TerminalView: ({
@@ -67,6 +69,7 @@ describe('AgentDock', () => {
   }, 15000)
 
   afterEach(() => {
+    resetDockProvidersStore()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -313,7 +316,7 @@ describe('AgentDock', () => {
     )
   })
 
-  it('fans out terminal input to all Ctrl+clicked grouped tabs when Broadcast is enabled', () => {
+  it('moves Broadcast toggle into the overflow menu, shows Broadcast indicator in tab bar only while ON, and fans out input to grouped tabs', () => {
     const first = makeTerminal({ terminalId: 'term-a', ticketId: 't1', ticketKey: 'SHOP-1054' })
     const second = makeTerminal({ terminalId: 'term-b', ticketId: 't2', ticketKey: 'SHOP-1055', provider: 'codex' })
     const onTerminalInput = vi.fn()
@@ -336,25 +339,29 @@ describe('AgentDock', () => {
 
     const tabA = screen.getByRole('tab', { name: /SHOP-1054 · Claude Code/ })
     const tabB = screen.getByRole('tab', { name: /SHOP-1055 · Codex/ })
-    const broadcastBtn = screen.getByRole('button', { name: /Broadcast input/ })
-    expect(broadcastBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Tab bar does NOT show a Broadcast pill when broadcast is OFF.
+    expect(screen.queryByTestId('broadcast-active-indicator')).not.toBeInTheDocument()
 
     fireEvent.click(tabA, { ctrlKey: true })
     fireEvent.click(tabB, { ctrlKey: true })
 
     expect(tabA).toHaveAttribute('data-grouped', 'true')
     expect(tabB).toHaveAttribute('data-grouped', 'true')
-    expect(broadcastBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('broadcast-active-indicator')).toHaveTextContent('Broadcast · 2 tabs')
 
     fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
     expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
     expect(onTerminalInput).toHaveBeenCalledWith('term-b', 'run tests\r')
 
-    // Turning Broadcast off routes input only to the active terminal while keeping tabs underlined.
-    expect(screen.getByTestId('broadcast-active-indicator')).toHaveTextContent('Broadcast · 2 tabs')
+    // Turning Broadcast off via the ⋯ overflow menu hides the tab-bar pill and routes input only to the active terminal.
     onTerminalInput.mockClear()
-    fireEvent.click(broadcastBtn)
-    expect(broadcastBtn).toHaveAttribute('aria-pressed', 'false')
+    const panelA = document.getElementById('dock-panel-term-a')!
+    fireEvent.click(within(panelA).getByRole('button', { name: 'More terminal actions' }))
+    const broadcastItem = screen.getByRole('menuitemcheckbox', { name: /Broadcast input/ })
+    expect(broadcastItem).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(broadcastItem)
+
     expect(screen.queryByTestId('broadcast-active-indicator')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
     expect(onTerminalInput).toHaveBeenCalledTimes(1)
@@ -441,8 +448,8 @@ describe('AgentDock', () => {
     )
     expect(screen.getByRole('tab', { name: /SHOP-1051 · Claude Code/ })).toBeInTheDocument()
 
-    // Dock header × button also confirms on an active tab, and Stop agent dismisses it.
-    fireEvent.click(screen.getByRole('button', { name: 'Close SHOP-1051 terminal tab' }))
+    // Tab close × confirms on an active tab, and Stop agent dismisses it.
+    fireEvent.click(screen.getByRole('button', { name: 'Close SHOP-1051 · Claude Code terminal' }))
     const stopDialog = screen.getByRole('alertdialog')
     fireEvent.click(within(stopDialog).getByRole('button', { name: 'Stop agent' }))
     expect(onDismissTerminal).toHaveBeenCalledWith('term-run')
@@ -451,10 +458,14 @@ describe('AgentDock', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open terminal for SHOP-1051' }))
     expect(onOpenTerminalForSelected).toHaveBeenCalledTimes(1)
 
-    // Double-clicking the resize handle toggles maximize height.
-    fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize terminal dock' }))
+    // Tab bar maximize button toggles maximize height.
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize terminal dock height' }))
     expect(onHeightChange).toHaveBeenCalled()
     expect(onHeightChange.mock.calls[0]?.[0]).toBeGreaterThan(300)
+
+    // Double-clicking the resize handle restores height.
+    fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize terminal dock' }))
+    expect(onHeightChange).toHaveBeenCalledTimes(2)
   })
 
   it('surfaces inline errors and 409 terminal_already_open conflict dialog with Go to open terminal and Stop it and resume from Logs (B03, B14)', async () => {
@@ -631,5 +642,115 @@ describe('AgentDock', () => {
     fireEvent.pointerUp(handle, { pointerId: 1, clientY: 420 })
     expect(onHeightChange).toHaveBeenCalledTimes(1)
     expect(onHeightChange).toHaveBeenCalledWith(380)
+  })
+
+  it('drives tab status icons, tooltips, and aria-labels from AgentSummary activity across Working, Needs you, Your turn, Resumable, and Failed (B21)', () => {
+    const working = makeTerminal({ terminalId: 'term-w', ticketId: 't1', ticketKey: 'SHOP-101', status: 'running' })
+    const needsYou = makeTerminal({ terminalId: 'term-n', ticketId: 't2', ticketKey: 'SHOP-102', status: 'running' })
+    const yourTurn = makeTerminal({ terminalId: 'term-y', ticketId: 't3', ticketKey: 'SHOP-103', status: 'running' })
+    const resumable = makeTerminal({
+      terminalId: 'term-r',
+      ticketId: 't4',
+      ticketKey: 'SHOP-104',
+      status: 'interrupted',
+      resume: { state: 'ready', reason: null },
+    })
+    const failed = makeTerminal({
+      terminalId: 'term-f',
+      ticketId: 't5',
+      ticketKey: 'SHOP-105',
+      status: 'failed',
+      errorDetail: 'CLI crashed',
+    })
+
+    const baseSummary = (over: Partial<AgentSummary>): AgentSummary => ({
+      ticketId: 't1',
+      projectId: 'p1',
+      status: 'running',
+      provider: 'claudeCode',
+      model: 'opus',
+      effort: 'high',
+      lastLine: null,
+      contextPercent: 40,
+      needsUser: false,
+      needsUserReason: null,
+      updatedAt: 1000,
+      ...over,
+    })
+
+    const summaries = new Map<string, AgentSummary>([
+      ['t1', baseSummary({ ticketId: 't1', status: 'running', needsUser: false })],
+      ['t2', baseSummary({ ticketId: 't2', status: 'needs_user', needsUser: true, needsUserReason: 'Waiting for answer' })],
+      ['t3', baseSummary({ ticketId: 't3', status: 'completed', needsUser: false })],
+    ])
+
+    render(
+      <AgentDock
+        terminals={[working, needsYou, yourTurn, resumable, failed]}
+        activeTab="term-r"
+        onSelectTab={vi.fn()}
+        collapsed={false}
+        onCollapsedChange={vi.fn()}
+        height={300}
+        onHeightChange={vi.fn()}
+        activities={[]}
+        realtime={null}
+        agentSummaries={summaries}
+        onTerminalInput={vi.fn()}
+        onTerminalResize={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('tab', { name: 'SHOP-101 · Claude Code, Working' })).toHaveAttribute('data-tab-status', 'working')
+    expect(screen.getByRole('tab', { name: 'SHOP-102 · Claude Code, Needs you' })).toHaveAttribute('data-tab-status', 'needs_you')
+    expect(screen.getByRole('tab', { name: 'SHOP-103 · Claude Code, Your turn' })).toHaveAttribute('data-tab-status', 'your_turn')
+    expect(screen.getByRole('tab', { name: 'SHOP-104 · Claude Code, Resumable' })).toHaveAttribute('data-tab-status', 'resumable')
+    expect(screen.getByRole('tab', { name: 'SHOP-105 · Claude Code, Failed' })).toHaveAttribute('data-tab-status', 'failed')
+
+    // Ended/interrupted active terminal keeps scrollback surface mounted AND renders SessionEndedBar.
+    expect(screen.getByTestId('mock-term-term-r')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Session ended for SHOP-104' })).toBeInTheDocument()
+  })
+
+  it('handles Alt+1..9 tab focus and Alt+` dock collapse/expand keyboard shortcuts (B26)', () => {
+    const first = makeTerminal({ terminalId: 'term-1', ticketId: 't1', ticketKey: 'SHOP-1051' })
+    const second = makeTerminal({ terminalId: 'term-2', ticketId: 't2', ticketKey: 'SHOP-1054', provider: 'codex' })
+    const onSelectTab = vi.fn()
+    const onCollapsedChange = vi.fn()
+
+    render(
+      <AgentDock
+        terminals={[first, second]}
+        activeTab={ACTIVITY_TAB_ID}
+        onSelectTab={onSelectTab}
+        collapsed
+        onCollapsedChange={onCollapsedChange}
+        height={300}
+        onHeightChange={vi.fn()}
+        activities={[]}
+        realtime={null}
+        onTerminalInput={vi.fn()}
+        onTerminalResize={vi.fn()}
+      />,
+    )
+
+    // Alt+` toggles dock expand when collapsed.
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', altKey: true })
+    expect(onCollapsedChange).toHaveBeenCalledWith(false)
+
+    // Alt+2 selects Logs and expands dock.
+    fireEvent.keyDown(window, { key: '2', code: 'Digit2', altKey: true })
+    expect(onSelectTab).toHaveBeenCalledWith(LOGS_TAB_ID)
+
+    // Alt+3 selects first terminal tab; Alt+4 selects second terminal tab.
+    fireEvent.keyDown(window, { key: '3', code: 'Digit3', altKey: true })
+    expect(onSelectTab).toHaveBeenCalledWith('term-1')
+
+    fireEvent.keyDown(window, { key: '4', code: 'Digit4', altKey: true })
+    expect(onSelectTab).toHaveBeenCalledWith('term-2')
+
+    // Alt+1 selects Activity.
+    fireEvent.keyDown(window, { key: '1', code: 'Digit1', altKey: true })
+    expect(onSelectTab).toHaveBeenCalledWith(ACTIVITY_TAB_ID)
   })
 })

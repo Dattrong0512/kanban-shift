@@ -1,19 +1,23 @@
 import { memo, useCallback, useState } from 'react'
 import { AgentDock, DOCK } from '../features/agents/AgentDock'
+import { loadPersistedDockState, savePersistedDockState } from '../features/agents/dockPersistence'
 import {
   dismissProjectTerminal,
   focusProjectTab,
   hideProjectTerminal,
   resizeProjectTerminal,
+  restartProjectTerminal,
   sendProjectTerminalInput,
+  startFreshProjectTerminal,
   useActiveTerminalTab,
   useProjectActivities,
   useTerminalFocusRequest,
   useVisibleTerminals,
 } from '../features/agents/useProjectTerminals'
 import { useTicket } from '../features/tickets/useTickets'
+import { openProviderLogin, type ProviderKind } from '../lib/providers'
 import type { Realtime } from '../lib/realtime'
-import type { StartTerminalRequest, TerminalDescriptor } from '../lib/terminals'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../lib/terminals'
 
 export interface DockContainerProps {
   projectId: string | null
@@ -29,9 +33,25 @@ export interface DockContainerProps {
   onStopTerminal: (terminalId: string) => void
 }
 
+interface DockLayoutState {
+  projectId: string | null
+  height: number
+  collapsed: boolean
+}
+
+function readLayoutForProject(projectId: string | null): DockLayoutState {
+  const persisted = loadPersistedDockState(projectId)
+  return {
+    projectId,
+    height: persisted.height ?? DOCK.initial,
+    collapsed: persisted.collapsed ?? false,
+  }
+}
+
 /**
  * Isolated bottom terminal dock container.
- * Owns dock height and collapsed state locally so resizing or toggling the dock never re-renders BoardWorkspace or Board.
+ * Owns per-project persisted dock height and collapsed state locally (B26) so resizing or toggling
+ * the dock never re-renders BoardWorkspace or Board.
  */
 export const DockContainer = memo(function DockContainer({
   projectId,
@@ -45,17 +65,37 @@ export const DockContainer = memo(function DockContainer({
   onHandBackTerminal,
   onStopTerminal,
 }: DockContainerProps) {
-  const [dockHeight, setDockHeight] = useState<number>(DOCK.initial)
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false)
+  const [layout, setLayout] = useState<DockLayoutState>(() => readLayoutForProject(projectId))
   const [handledExpandRequest, setHandledExpandRequest] = useState<number>(expandRequest)
+
+  if (layout.projectId !== projectId) {
+    setLayout(readLayoutForProject(projectId))
+  }
 
   if (expandRequest !== handledExpandRequest) {
     setHandledExpandRequest(expandRequest)
 
-    if (dockCollapsed) {
-      setDockCollapsed(false)
+    if (layout.collapsed) {
+      setLayout((prev) => ({ ...prev, collapsed: false }))
+      savePersistedDockState(projectId, { collapsed: false })
     }
   }
+
+  const handleHeightChange = useCallback(
+    (nextHeight: number) => {
+      setLayout((prev) => ({ ...prev, height: nextHeight }))
+      savePersistedDockState(projectId, { height: nextHeight })
+    },
+    [projectId],
+  )
+
+  const handleCollapsedChange = useCallback(
+    (nextCollapsed: boolean) => {
+      setLayout((prev) => ({ ...prev, collapsed: nextCollapsed }))
+      savePersistedDockState(projectId, { collapsed: nextCollapsed })
+    },
+    [projectId],
+  )
 
   const terminals = useVisibleTerminals(projectId)
   const activities = useProjectActivities(projectId)
@@ -111,15 +151,38 @@ export const DockContainer = memo(function DockContainer({
     [projectId],
   )
 
+  const handleSwitchModelEffort = useCallback(
+    async (terminal: TerminalDescriptor, next: { model: string; effort: string }) => {
+      await restartProjectTerminal(projectId, terminal, next)
+    },
+    [projectId],
+  )
+
+  const handleNewSession = useCallback(
+    (terminal: TerminalDescriptor) => {
+      if (!isTerminalActive(terminal.status)) {
+        onOpenTerminal(terminal.ticketId)
+        return
+      }
+
+      void startFreshProjectTerminal(projectId, terminal)
+    },
+    [projectId, onOpenTerminal],
+  )
+
+  const handleSignInProvider = useCallback(async (provider: ProviderKind) => {
+    await openProviderLogin(provider)
+  }, [])
+
   return (
     <AgentDock
       terminals={terminals}
       activeTab={activeTab}
       onSelectTab={handleSelectTab}
-      collapsed={dockCollapsed}
-      onCollapsedChange={setDockCollapsed}
-      height={dockHeight}
-      onHeightChange={setDockHeight}
+      collapsed={layout.collapsed}
+      onCollapsedChange={handleCollapsedChange}
+      height={layout.height}
+      onHeightChange={handleHeightChange}
       activities={activities}
       realtime={realtime}
       projectId={projectId}
@@ -128,8 +191,12 @@ export const DockContainer = memo(function DockContainer({
       focusRequest={focusRequest}
       onSelectTicket={onSelectTicket}
       onOpenTerminalForSelected={handleOpenTerminalForSelected}
+      onOpenTerminalForTicket={onOpenTerminal}
       onResumeSessionInTerminal={onResumeSessionInTerminal}
       onRestartTerminal={onRestartTerminal}
+      onSwitchModelEffort={handleSwitchModelEffort}
+      onNewSession={handleNewSession}
+      onSignInProvider={handleSignInProvider}
       onTerminalInput={handleTerminalInput}
       onTerminalResize={handleTerminalResize}
       onHandBack={handleHandBack}

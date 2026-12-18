@@ -19,7 +19,7 @@ import {
 } from '../../lib/terminals'
 import { getTicketsSnapshot } from '../tickets/useTickets'
 import { eventToActivity, mergeActivityEntries, type ActivityEntry } from './activityFeed'
-import { ACTIVITY_TAB_ID } from './AgentDock'
+import { ACTIVITY_TAB_ID, loadPersistedDockState, savePersistedDockState } from './dockPersistence'
 
 const ACTIVITY_EVENTS = new Set([
   'TerminalChanged',
@@ -194,6 +194,8 @@ export function setProjectActiveTab(projectId: string | null, tabId: string): vo
     return
   }
 
+  savePersistedDockState(projectId, { activeTab: tabId })
+
   const entry = terminalsRegistry.getEntry(projectId)
   entry.store.setState((prev) => {
     if (prev.activeTab === tabId) {
@@ -211,6 +213,8 @@ export function focusProjectTab(projectId: string | null, tabId: string): void {
   if (!projectId) {
     return
   }
+
+  savePersistedDockState(projectId, { activeTab: tabId })
 
   const entry = terminalsRegistry.getEntry(projectId)
   entry.store.setState((prev) => ({
@@ -273,10 +277,15 @@ export function dismissProjectTerminal(projectId: string | null, terminalId: str
   if (projectId) {
     const entry = terminalsRegistry.getEntry(projectId)
     entry.requestId += 1
+    let persistedTab: string | null = null
     entry.store.setState((prev) => {
       const nextTab = nextActiveTabAfterRemoval(prev.terminals, prev.dismissedIds, terminalId, prev.activeTab)
       const dismissedIds = new Set(prev.dismissedIds)
       dismissedIds.add(terminalId)
+
+      if (nextTab !== prev.activeTab) {
+        persistedTab = nextTab
+      }
 
       return {
         ...prev,
@@ -285,6 +294,10 @@ export function dismissProjectTerminal(projectId: string | null, terminalId: str
         activeTab: nextTab,
       }
     })
+
+    if (persistedTab !== null) {
+      savePersistedDockState(projectId, { activeTab: persistedTab })
+    }
   }
 
   void dismissTerminal(terminalId)
@@ -299,9 +312,15 @@ export function hideProjectTerminal(projectId: string | null, terminalId: string
   void hideTerminal(terminalId).catch(() => undefined)
 }
 
+export interface RestartTerminalOverrides {
+  model?: string
+  effort?: string
+}
+
 export async function restartProjectTerminal(
   projectId: string | null,
   terminal: TerminalDescriptor,
+  overrides?: RestartTerminalOverrides,
 ): Promise<TerminalDescriptor> {
   if (projectId) {
     terminalsRegistry.getEntry(projectId).requestId += 1
@@ -309,11 +328,14 @@ export async function restartProjectTerminal(
 
   const cliSessionId = terminal.cliSessionId?.trim() || undefined
   const replaceTerminalId = isTerminalActive(terminal.status) ? terminal.terminalId : undefined
+  const model = overrides?.model !== undefined ? (overrides.model.trim() || undefined) : (terminal.model ?? undefined)
+  const effort = overrides?.effort !== undefined ? (overrides.effort.trim() || undefined) : (terminal.effort ?? undefined)
+
   const created = await startTerminal(terminal.ticketId, {
     provider: terminal.provider,
     profileId: terminal.profileId ?? undefined,
-    model: terminal.model ?? undefined,
-    effort: terminal.effort ?? undefined,
+    model,
+    effort,
     permissionMode: terminal.permissionMode,
     role: terminal.role,
     cliSessionId,
@@ -338,6 +360,50 @@ export async function restartProjectTerminal(
   })
 
   await dismissTerminal(terminal.terminalId)
+  return created
+}
+
+/**
+ * Starts a brand-new conversation terminal (without cliSessionId), atomically replacing an active terminal
+ * when requested and removing the previous tab only after the new session starts.
+ */
+export async function startFreshProjectTerminal(
+  projectId: string | null,
+  terminal: TerminalDescriptor,
+): Promise<TerminalDescriptor> {
+  if (projectId) {
+    terminalsRegistry.getEntry(projectId).requestId += 1
+  }
+
+  const replaceTerminalId = isTerminalActive(terminal.status) ? terminal.terminalId : undefined
+  const created = await startTerminal(terminal.ticketId, {
+    provider: terminal.provider,
+    profileId: terminal.profileId ?? undefined,
+    model: terminal.model ?? undefined,
+    effort: terminal.effort ?? undefined,
+    permissionMode: terminal.permissionMode,
+    role: terminal.role,
+    replaceTerminalId,
+  })
+  const pid = projectId ?? created.projectId
+  const entry = terminalsRegistry.getEntry(pid)
+  entry.requestId += 1
+  upsertProjectTerminal(pid, created)
+  focusProjectTab(pid, created.terminalId)
+
+  if (replaceTerminalId) {
+    entry.store.setState((prev) => {
+      const dismissedIds = new Set(prev.dismissedIds)
+      dismissedIds.add(terminal.terminalId)
+      return {
+        ...prev,
+        dismissedIds,
+        terminals: prev.terminals.filter((t) => t.terminalId !== terminal.terminalId),
+      }
+    })
+    await dismissTerminal(terminal.terminalId)
+  }
+
   return created
 }
 
@@ -429,6 +495,16 @@ export function useSyncProjectTerminals(
     const { isFirst, release } = terminalsRegistry.acquire(projectId)
 
     if (isFirst) {
+      const persisted = loadPersistedDockState(projectId)
+
+      if (persisted.activeTab) {
+        const entry = terminalsRegistry.getEntry(projectId)
+        entry.store.setState((prev) => ({
+          ...prev,
+          activeTab: persisted.activeTab!,
+        }))
+      }
+
       loadProjectTerminals(projectId)
     }
 
@@ -445,9 +521,15 @@ export function useSyncProjectTerminals(
       const nextActivities: ActivityEntry[] = []
       const updatedTerminals: TerminalDescriptor[] = []
       const dismissedFromServer: string[] = []
+      let providerChanged = false
       let ticketKeys: ReadonlyMap<string, string> | null = null
 
       for (const envelope of batch) {
+        if (envelope.type === 'ProviderChanged') {
+          providerChanged = true
+          continue
+        }
+
         if (envelope.projectId && envelope.projectId !== projectId) {
           continue
         }
@@ -481,11 +563,16 @@ export function useSyncProjectTerminals(
         }
       }
 
+      if (providerChanged) {
+        loadProjectTerminals(projectId)
+      }
+
       if (nextActivities.length === 0 && updatedTerminals.length === 0 && dismissedFromServer.length === 0) {
         return
       }
 
       const storeEntry = terminalsRegistry.getEntry(projectId)
+      let persistedTab: string | null = null
       storeEntry.store.setState((prev) => {
         const dismissedIds = new Set(prev.dismissedIds)
         let activeTab = prev.activeTab
@@ -493,6 +580,10 @@ export function useSyncProjectTerminals(
         for (const id of dismissedFromServer) {
           activeTab = nextActiveTabAfterRemoval(prev.terminals, dismissedIds, id, activeTab)
           dismissedIds.add(id)
+        }
+
+        if (activeTab !== prev.activeTab) {
+          persistedTab = activeTab
         }
 
         let nextTerminals = prev.terminals
@@ -530,6 +621,10 @@ export function useSyncProjectTerminals(
           activities: nextActivities.length > 0 ? mergeActivityEntries(prev.activities, nextActivities) : prev.activities,
         }
       })
+
+      if (persistedTab !== null) {
+        savePersistedDockState(projectId, { activeTab: persistedTab })
+      }
     })
 
     const offReconnected = realtime.onReconnected(() => {
@@ -582,7 +677,7 @@ export interface ProjectTerminalsState {
   focusTab: (tabId: string) => void
   findTicketTerminal: (ticketId: string) => TerminalDescriptor | undefined
   openNewTerminal: (ticketId: string, body: StartTerminalRequest) => Promise<TerminalDescriptor>
-  restartTerminal: (terminal: TerminalDescriptor) => Promise<TerminalDescriptor>
+  restartTerminal: (terminal: TerminalDescriptor, overrides?: RestartTerminalOverrides) => Promise<TerminalDescriptor>
   sendInput: (terminalId: string, data: string) => void
   resize: (terminalId: string, cols: number, rows: number) => void
   handBack: (terminalId: string) => Promise<TerminalDescriptor>
@@ -638,7 +733,8 @@ export function useProjectTerminals(
   )
 
   const restartTerminal = useCallback(
-    (terminal: TerminalDescriptor) => restartProjectTerminal(projectId, terminal),
+    (terminal: TerminalDescriptor, overrides?: RestartTerminalOverrides) =>
+      restartProjectTerminal(projectId, terminal, overrides),
     [projectId],
   )
 
