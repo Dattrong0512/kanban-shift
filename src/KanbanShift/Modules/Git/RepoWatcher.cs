@@ -1,34 +1,83 @@
-using System.Collections.Concurrent;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Modules.Projects.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Modules.Git;
 
 /// <summary>
-/// Watches each project's working tree and pushes a realtime-only <c>GitChanged</c> event (debounced 500 ms) so the UI
-/// refreshes status and diff. It never computes fingerprints or invalidates results by itself (D6).
+/// Watches each project's main working tree and any open ticket worktrees, pushing realtime-only
+/// <c>GitChanged</c> events (with <c>workspaceId</c>) using a 500 ms quiet debounce and 2 000 ms max-wait throttle.
+/// Invalidates <see cref="WorkspaceGitCache"/> immediately on change. Never computes fingerprints (D6).
 /// </summary>
-internal sealed class RepoWatcher(IProjectsFacade projects, RealtimeBatcher realtime, ILogger<RepoWatcher> logger)
-    : BackgroundService, IEventHandler
+internal sealed class RepoWatcher : BackgroundService, IEventHandler
 {
     public const string ChangedEvent = "GitChanged";
-    private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(500);
 
-    private static readonly string[] IgnoredFragments =
-    [
-        @"\.git\objects\", @"\.git\logs\", @"\.git\lfs\", @"\node_modules\", "ks-fp-", "index.lock", @"\.vs\",
-    ];
+    public static readonly TimeSpan DefaultDebounce = TimeSpan.FromMilliseconds(500);
+    public static readonly TimeSpan DefaultMaxWait = TimeSpan.FromMilliseconds(2000);
 
-    private readonly ConcurrentDictionary<string, Watch> _watches = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "node_modules",
+        ".vs",
+        "bin",
+        "obj",
+        "dist",
+        ".artifacts",
+        "target",
+        ".next",
+    };
+
+    private readonly IProjectsFacade _projects;
+    private readonly RealtimeBatcher _realtime;
+    private readonly WorkspaceGitCache _cache;
+    private readonly TimeProvider _time;
+    private readonly ILogger<RepoWatcher> _logger;
+    private readonly TimeSpan _debounce;
+    private readonly TimeSpan _maxWait;
+
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, PathWatch> _watchesByPath = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IDisposable> _projectHandles = new(StringComparer.Ordinal);
+    private long _nextTokenId;
+
+    [ActivatorUtilitiesConstructor]
+    public RepoWatcher(
+        IProjectsFacade projects,
+        RealtimeBatcher realtime,
+        WorkspaceGitCache cache,
+        TimeProvider time,
+        ILogger<RepoWatcher> logger)
+        : this(projects, realtime, cache, time, logger, DefaultDebounce, DefaultMaxWait)
+    {
+    }
+
+    internal RepoWatcher(
+        IProjectsFacade projects,
+        RealtimeBatcher realtime,
+        WorkspaceGitCache cache,
+        TimeProvider time,
+        ILogger<RepoWatcher> logger,
+        TimeSpan debounce,
+        TimeSpan maxWait)
+    {
+        _projects = projects;
+        _realtime = realtime;
+        _cache = cache;
+        _time = time;
+        _logger = logger;
+        _debounce = debounce;
+        _maxWait = maxWait;
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        foreach (var project in await projects.ListAsync(stoppingToken).ConfigureAwait(false))
+        foreach (var project in await _projects.ListAsync(stoppingToken).ConfigureAwait(false))
         {
-            Start(project.Id, project.RepoPath);
+            StartProject(project.Id, project.RepoPath);
         }
     }
 
@@ -43,98 +92,560 @@ internal sealed class RepoWatcher(IProjectsFacade projects, RealtimeBatcher real
 
         if (envelope.Type == ProjectEvents.Removed)
         {
-            Stop(envelope.ProjectId);
+            StopProject(envelope.ProjectId);
             return;
         }
 
-        var project = await projects.GetAsync(envelope.ProjectId, ct).ConfigureAwait(false);
+        var project = await _projects.GetAsync(envelope.ProjectId, ct).ConfigureAwait(false);
 
         if (project is not null)
         {
-            Start(project.Id, project.RepoPath);
+            StartProject(project.Id, project.RepoPath);
         }
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        foreach (var id in _watches.Keys)
+        List<PathWatch> toDispose;
+        List<IDisposable> handles;
+
+        lock (_lock)
         {
-            Stop(id);
+            handles = [.. _projectHandles.Values];
+            _projectHandles.Clear();
+            toDispose = [.. _watchesByPath.Values];
+            _watchesByPath.Clear();
+        }
+
+        foreach (var handle in handles)
+        {
+            handle.Dispose();
+        }
+
+        foreach (var watch in toDispose)
+        {
+            watch.Dispose();
         }
 
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private void Start(string projectId, string repoPath)
+    /// <summary>
+    /// Starts watching a main repo or ticket worktree directory and emits <c>GitChanged</c> with
+    /// <paramref name="workspaceId"/>. Dispose the returned handle to release the watch.
+    /// </summary>
+    public IDisposable WatchWorkspace(string projectId, string workspaceId, string path)
     {
-        if (_watches.ContainsKey(projectId) || !Directory.Exists(repoPath))
+        if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(path))
+        {
+            return NoopDisposable.Instance;
+        }
+
+        string normalizedPath;
+
+        try
+        {
+            normalizedPath = WorkspaceGitCache.NormalizeKey(path);
+        }
+        catch (ArgumentException)
+        {
+            return NoopDisposable.Instance;
+        }
+
+        if (!Directory.Exists(normalizedPath))
+        {
+            return NoopDisposable.Instance;
+        }
+
+        var tokenId = Interlocked.Increment(ref _nextTokenId);
+        var binding = new WorkspaceBinding(tokenId, projectId, workspaceId);
+
+        lock (_lock)
+        {
+            if (!_watchesByPath.TryGetValue(normalizedPath, out var watch))
+            {
+                watch = TryCreateWatch(normalizedPath);
+
+                if (watch is null)
+                {
+                    return NoopDisposable.Instance;
+                }
+
+                _watchesByPath[normalizedPath] = watch;
+            }
+
+            watch.Bindings.Add(binding);
+        }
+
+        return new WatchRegistration(this, normalizedPath, tokenId);
+    }
+
+    public void UnwatchWorkspace(string projectId, string workspaceId)
+    {
+        List<PathWatch>? toDispose = null;
+
+        lock (_lock)
+        {
+            foreach (var (path, watch) in _watchesByPath.ToList())
+            {
+                watch.Bindings.RemoveAll(b =>
+                    string.Equals(b.ProjectId, projectId, StringComparison.Ordinal)
+                    && string.Equals(b.WorkspaceId, workspaceId, StringComparison.Ordinal));
+
+                if (watch.Bindings.Count == 0)
+                {
+                    _watchesByPath.Remove(path);
+                    toDispose ??= [];
+                    toDispose.Add(watch);
+                }
+            }
+        }
+
+        if (toDispose is not null)
+        {
+            foreach (var watch in toDispose)
+            {
+                watch.Dispose();
+            }
+        }
+    }
+
+    public void UnwatchPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
         {
             return;
         }
 
+        string normalizedPath;
+
         try
         {
-            var watcher = new FileSystemWatcher(repoPath)
+            normalizedPath = WorkspaceGitCache.NormalizeKey(path);
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+
+        PathWatch? removed;
+
+        lock (_lock)
+        {
+            if (!_watchesByPath.Remove(normalizedPath, out removed))
+            {
+                return;
+            }
+        }
+
+        removed.Dispose();
+    }
+
+    internal bool IsWatchingWorkspace(string projectId, string workspaceId)
+    {
+        lock (_lock)
+        {
+            return _watchesByPath.Values.Any(w =>
+                w.Bindings.Any(b =>
+                    string.Equals(b.ProjectId, projectId, StringComparison.Ordinal)
+                    && string.Equals(b.WorkspaceId, workspaceId, StringComparison.Ordinal)));
+        }
+    }
+
+    internal void NotifyChangeForTest(string workspacePath, string fullPath)
+    {
+        var normalized = WorkspaceGitCache.NormalizeKey(workspacePath);
+        PathWatch? watch;
+
+        lock (_lock)
+        {
+            _watchesByPath.TryGetValue(normalized, out watch);
+        }
+
+        if (watch is not null)
+        {
+            OnChange(watch, fullPath);
+        }
+    }
+
+    internal static bool IsIgnoredPath(string rootPath, string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return true;
+        }
+
+        string relative;
+
+        try
+        {
+            relative = Path.GetRelativePath(rootPath, fullPath);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+
+        if (Path.IsPathRooted(relative)
+            || relative == ".."
+            || relative.StartsWith(@"..\", StringComparison.Ordinal)
+            || relative.StartsWith("../", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var segments = relative.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+
+        if (segments.Length == 0)
+        {
+            return false;
+        }
+
+        if (segments[0].Equals(".git", StringComparison.OrdinalIgnoreCase))
+        {
+            if (segments.Length == 1)
+            {
+                return true;
+            }
+
+            if (segments[1].Equals("objects", StringComparison.OrdinalIgnoreCase)
+                || segments[1].Equals("logs", StringComparison.OrdinalIgnoreCase)
+                || segments[1].Equals("lfs", StringComparison.OrdinalIgnoreCase)
+                || segments[1].Equals("rr-cache", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            foreach (var segment in segments)
+            {
+                if (segment.Contains("ks-fp-", StringComparison.OrdinalIgnoreCase)
+                    || segment.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        foreach (var segment in segments)
+        {
+            if (IgnoredDirectories.Contains(segment))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void StartProject(string projectId, string repoPath)
+    {
+        lock (_lock)
+        {
+            if (_projectHandles.ContainsKey(projectId))
+            {
+                return;
+            }
+        }
+
+        var handle = WatchWorkspace(projectId, projectId, repoPath);
+
+        if (ReferenceEquals(handle, NoopDisposable.Instance))
+        {
+            return;
+        }
+
+        lock (_lock)
+        {
+            if (!_projectHandles.TryAdd(projectId, handle))
+            {
+                handle.Dispose();
+            }
+        }
+    }
+
+    private void StopProject(string projectId)
+    {
+        IDisposable? projectHandle = null;
+        List<PathWatch>? toDispose = null;
+
+        lock (_lock)
+        {
+            _projectHandles.Remove(projectId, out projectHandle);
+
+            foreach (var (path, watch) in _watchesByPath.ToList())
+            {
+                watch.Bindings.RemoveAll(b => string.Equals(b.ProjectId, projectId, StringComparison.Ordinal));
+
+                if (watch.Bindings.Count == 0)
+                {
+                    _watchesByPath.Remove(path);
+                    toDispose ??= [];
+                    toDispose.Add(watch);
+                }
+            }
+        }
+
+        projectHandle?.Dispose();
+
+        if (toDispose is not null)
+        {
+            foreach (var watch in toDispose)
+            {
+                watch.Dispose();
+            }
+        }
+    }
+
+    private void ReleaseToken(string normalizedPath, long tokenId)
+    {
+        PathWatch? toDispose = null;
+
+        lock (_lock)
+        {
+            if (!_watchesByPath.TryGetValue(normalizedPath, out var watch))
+            {
+                return;
+            }
+
+            watch.Bindings.RemoveAll(b => b.TokenId == tokenId);
+
+            if (watch.Bindings.Count == 0)
+            {
+                _watchesByPath.Remove(normalizedPath);
+                toDispose = watch;
+            }
+        }
+
+        toDispose?.Dispose();
+    }
+
+    private PathWatch? TryCreateWatch(string normalizedPath)
+    {
+        try
+        {
+            var watcher = new FileSystemWatcher(normalizedPath)
             {
                 IncludeSubdirectories = true,
                 InternalBufferSize = 64 * 1024,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
             };
 
-            var watch = new Watch(watcher, () => Publish(projectId));
-            watcher.Changed += (_, e) => OnChange(watch, e.FullPath);
+            PathWatch? watch = null;
+            watch = new PathWatch(normalizedPath, watcher, _time, _debounce, _maxWait, () => Publish(watch!));
+            watcher.Changed += (_, e) =>
+            {
+                // Ignore directory-only Changed metadata notifications (NTFS/Windows fires these on reads);
+                // file edits, creates, deletes, and renames all deliver their own file-level events.
+                if (!Directory.Exists(e.FullPath))
+                {
+                    OnChange(watch, e.FullPath);
+                }
+            };
             watcher.Created += (_, e) => OnChange(watch, e.FullPath);
             watcher.Deleted += (_, e) => OnChange(watch, e.FullPath);
-            watcher.Renamed += (_, e) => OnChange(watch, e.FullPath);
-            watcher.Error += (_, _) => watch.Trigger(); // buffer overflow: just refresh everything
-            watcher.EnableRaisingEvents = true;
-
-            if (!_watches.TryAdd(projectId, watch))
+            watcher.Renamed += (_, e) =>
             {
-                watch.Dispose();
-            }
+                if (!IsIgnoredPath(watch.RootPath, e.FullPath) || !IsIgnoredPath(watch.RootPath, e.OldFullPath))
+                {
+                    _cache.Invalidate(watch.RootPath);
+                    watch.Trigger();
+                }
+            };
+            watcher.Error += (_, _) =>
+            {
+                // Buffer overflow: invalidate cached state and force a refresh.
+                _cache.Invalidate(watch.RootPath);
+                watch.Trigger();
+            };
+            watcher.EnableRaisingEvents = true;
+            return watch;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
         {
-            logger.LogWarning("Cannot watch project {ProjectId}: {Error}", projectId, ex.Message);
+            _logger.LogWarning("Cannot watch workspace {Path}: {Error}", normalizedPath, ex.Message);
+            return null;
         }
     }
 
-    private void Stop(string projectId)
+    private void OnChange(PathWatch watch, string fullPath)
     {
-        if (_watches.TryRemove(projectId, out var watch))
+        if (IsIgnoredPath(watch.RootPath, fullPath))
         {
-            watch.Dispose();
-        }
-    }
-
-    private static void OnChange(Watch watch, string fullPath)
-    {
-        foreach (var fragment in IgnoredFragments)
-        {
-            if (fullPath.Contains(fragment, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
+            return;
         }
 
+        _cache.Invalidate(watch.RootPath);
         watch.Trigger();
     }
 
-    private void Publish(string projectId) =>
-        realtime.Enqueue(EventEnvelope.Create(ChangedEvent, new { projectId }, projectId: projectId));
-
-    private sealed class Watch(FileSystemWatcher watcher, Action fire) : IDisposable
+    private void Publish(PathWatch watch)
     {
-        private readonly Timer _timer = new(_ => fire(), null, Timeout.Infinite, Timeout.Infinite);
+        List<(string ProjectId, string WorkspaceId)> targets;
 
-        public void Trigger() => _timer.Change(Debounce, Timeout.InfiniteTimeSpan);
+        lock (_lock)
+        {
+            if (watch.Bindings.Count == 0)
+            {
+                return;
+            }
+
+            targets = watch.Bindings
+                .Select(b => (b.ProjectId, b.WorkspaceId))
+                .Distinct()
+                .ToList();
+        }
+
+        foreach (var (projectId, workspaceId) in targets)
+        {
+            _realtime.Enqueue(EventEnvelope.Create(
+                ChangedEvent,
+                new
+                {
+                    projectId,
+                    workspaceId,
+                },
+                projectId: projectId));
+        }
+    }
+
+    private sealed record WorkspaceBinding(long TokenId, string ProjectId, string WorkspaceId);
+
+    private sealed class WatchRegistration(RepoWatcher owner, string normalizedPath, long tokenId) : IDisposable
+    {
+        private int _disposed;
 
         public void Dispose()
         {
-            watcher.EnableRaisingEvents = false;
-            watcher.Dispose();
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                owner.ReleaseToken(normalizedPath, tokenId);
+            }
+        }
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class PathWatch : IDisposable
+    {
+        private readonly FileSystemWatcher _watcher;
+        private readonly TimeProvider _time;
+        private readonly TimeSpan _debounce;
+        private readonly TimeSpan _maxWait;
+        private readonly Action _fire;
+        private readonly ITimer _timer;
+        private readonly Lock _gate = new();
+        private bool _pending;
+        private long _batchStartedAt;
+        private bool _disposed;
+
+        public PathWatch(
+            string rootPath,
+            FileSystemWatcher watcher,
+            TimeProvider time,
+            TimeSpan debounce,
+            TimeSpan maxWait,
+            Action fire)
+        {
+            RootPath = rootPath;
+            _watcher = watcher;
+            _time = time;
+            _debounce = debounce;
+            _maxWait = maxWait;
+            _fire = fire;
+            _timer = time.CreateTimer(static state => ((PathWatch)state!).OnTimer(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        public string RootPath { get; }
+
+        public List<WorkspaceBinding> Bindings { get; } = [];
+
+        public void Trigger()
+        {
+            var fireNow = false;
+
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                var now = _time.GetTimestamp();
+
+                if (!_pending)
+                {
+                    _pending = true;
+                    _batchStartedAt = now;
+                    _timer.Change(_debounce, Timeout.InfiniteTimeSpan);
+                    return;
+                }
+
+                var elapsed = _time.GetElapsedTime(_batchStartedAt, now);
+                var remainingMaxWait = _maxWait - elapsed;
+
+                if (remainingMaxWait <= TimeSpan.Zero)
+                {
+                    _pending = false;
+                    _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                    fireNow = true;
+                }
+                else
+                {
+                    var delay = remainingMaxWait < _debounce ? remainingMaxWait : _debounce;
+                    _timer.Change(delay, Timeout.InfiniteTimeSpan);
+                }
+            }
+
+            if (fireNow)
+            {
+                _fire();
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _pending = false;
+            }
+
+            _watcher.EnableRaisingEvents = false;
+            _watcher.Dispose();
             _timer.Dispose();
+        }
+
+        private void OnTimer()
+        {
+            var shouldFire = false;
+
+            lock (_gate)
+            {
+                if (!_disposed && _pending)
+                {
+                    _pending = false;
+                    shouldFire = true;
+                }
+            }
+
+            if (shouldFire)
+            {
+                _fire();
+            }
         }
     }
 }

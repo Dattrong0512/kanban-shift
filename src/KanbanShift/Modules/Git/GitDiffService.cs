@@ -8,81 +8,35 @@ namespace KanbanShift.Modules.Git;
 /// Diff in two modes:
 /// - Current: HEAD ↔ working tree (staged + unstaged), untracked files listed separately;
 /// - Base: merge-base(base, HEAD) ↔ working tree — "everything this branch changes".
-/// Never fetches. Files over 1 MB or 5 000 lines only report stats.
+/// Never fetches. Files over 1 MB or 5 000 lines only report stats unless <c>force=true</c>.
 /// </summary>
-internal sealed class GitDiffService
+internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
 {
     public const long MaxFileBytes = 1024 * 1024;
+    public const long ForcedMaxFileBytes = 20L * 1024 * 1024;
     public const int MaxPatchLines = 5000;
 
     /// <summary>The empty tree object; diffing against it shows everything as added (repository without commits).</summary>
-    private const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    internal const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-    public async Task<DiffSummary> GetSummaryAsync(string repo, DiffMode mode, string? baseRef, CancellationToken ct = default)
+    private readonly WorkspaceGitCache _cache = cache ?? new WorkspaceGitCache();
+
+    public Task<DiffSummary> GetSummaryAsync(string repo, DiffMode mode, string? baseRef, CancellationToken ct = default)
     {
-        var (baseRevision, label, mergeBase) = await ResolveBaseAsync(repo, mode, baseRef, ct).ConfigureAwait(false);
-
-        var numstat = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--numstat", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-
-        var nameStatus = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-
-        var untracked = await ListUntrackedAsync(repo, ct).ConfigureAwait(false);
-        var statuses = ParseNameStatus(nameStatus);
-        var files = ParseNumstat(numstat)
-            .Select(f => f with { Status = statuses.TryGetValue(f.Path, out var s) ? s : 'M' })
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        return new DiffSummary(mode, label, mergeBase, files, untracked);
+        var trimmedBase = baseRef?.Trim() ?? "";
+        var key = $"diff:summary:{mode}:{trimmedBase}";
+        return _cache.CoalesceAsync(repo, key, innerCt => ComputeSummaryAsync(repo, mode, baseRef, innerCt), ct);
     }
 
-    public async Task<FileDiff> GetFileDiffAsync(string repo, DiffMode mode, string? baseRef, string path, CancellationToken ct = default)
+    public Task<FileDiff> GetFileDiffAsync(string repo, DiffMode mode, string? baseRef, string path, CancellationToken ct = default) =>
+        GetFileDiffAsync(repo, mode, baseRef, path, force: false, ct);
+
+    public Task<FileDiff> GetFileDiffAsync(string repo, DiffMode mode, string? baseRef, string path, bool force, CancellationToken ct = default)
     {
         var relative = GitRefs.NormalizeRelativePath(repo, path);
-        var fullPath = Path.Combine(repo, relative.Replace('/', Path.DirectorySeparatorChar));
-
-        var untracked = await GitRunner
-            .RunAsync(repo, ["ls-files", "--others", "--exclude-standard", "--", relative], readOnly: true, literalPathspecs: true, ct: ct)
-            .ConfigureAwait(false);
-
-        if (untracked.Ok && untracked.Stdout.Trim().Length > 0)
-        {
-            return await DiffUntrackedAsync(repo, relative, fullPath, ct).ConfigureAwait(false);
-        }
-
-        if (File.Exists(fullPath) && new FileInfo(fullPath).Length > MaxFileBytes)
-        {
-            return new FileDiff(relative, null, false, true, false, "", 0);
-        }
-
-        var (baseRevision, _, _) = await ResolveBaseAsync(repo, mode, baseRef, ct).ConfigureAwait(false);
-
-        // Rename detection needs both sides of the pair in the pathspec, so diff the whole tree for this one file's pair.
-        var summary = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct)
-            .ConfigureAwait(false);
-
-        var oldPath = FindRenameSource(summary, relative);
-        string[] pathspec = oldPath is null ? [relative] : [oldPath, relative];
-
-        var patch = await GitRunner
-            .RunCheckedAsync(repo, ["diff", "--find-renames", "--no-ext-diff", baseRevision, "--", .. pathspec], "diff_failed", readOnly: true,
-                literalPathspecs: true, ct: ct)
-            .ConfigureAwait(false);
-
-        var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal) || patch.StartsWith("Binary files ", StringComparison.Ordinal);
-        var lines = CountLines(patch);
-
-        if (lines > MaxPatchLines)
-        {
-            return new FileDiff(relative, oldPath, binary, true, false, "", lines);
-        }
-
-        return new FileDiff(relative, oldPath, binary, false, false, binary ? "" : patch, lines);
+        var trimmedBase = baseRef?.Trim() ?? "";
+        var key = $"diff:file:{mode}:{trimmedBase}:{relative}:{(force ? "1" : "0")}";
+        return _cache.CoalesceAsync(repo, key, innerCt => ComputeFileDiffAsync(repo, mode, baseRef, relative, force, innerCt), ct);
     }
 
     /// <summary>Default base branch: the remote's HEAD (e.g. origin/main), else main, else master.</summary>
@@ -112,12 +66,88 @@ internal sealed class GitDiffService
         return "main";
     }
 
-    private static async Task<(string Revision, string Label, string? MergeBase)> ResolveBaseAsync(
-        string repo, DiffMode mode, string? baseRef, CancellationToken ct)
+    private async Task<DiffSummary> ComputeSummaryAsync(string repo, DiffMode mode, string? baseRef, CancellationToken ct)
     {
-        var head = await GitRunner.RunAsync(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], readOnly: true, ct: ct).ConfigureAwait(false);
+        var generation = _cache.GetGeneration(repo);
+        var (baseRevision, label, mergeBase) = await ResolveBaseAsync(repo, mode, baseRef, generation, ct).ConfigureAwait(false);
 
-        if (!head.Ok)
+        var numstat = await GitRunner
+            .RunCheckedAsync(repo, ["diff", "--numstat", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var nameStatus = await GitRunner
+            .RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var renameMap = ParseRenameMap(nameStatus);
+        _cache.SetRenameMap(repo, generation, baseRevision, renameMap);
+
+        var untrackedSet = await GetUntrackedFilesAsync(repo, generation, ct).ConfigureAwait(false);
+        var untracked = untrackedSet.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        var statuses = ParseNameStatus(nameStatus);
+        var files = ParseNumstat(numstat)
+            .Select(f => f with { Status = statuses.TryGetValue(f.Path, out var s) ? s : 'M' })
+            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return new DiffSummary(mode, label, mergeBase, files, untracked);
+    }
+
+    private async Task<FileDiff> ComputeFileDiffAsync(
+        string repo,
+        DiffMode mode,
+        string? baseRef,
+        string relative,
+        bool force,
+        CancellationToken ct)
+    {
+        var generation = _cache.GetGeneration(repo);
+        var fullPath = Path.Combine(repo, relative.Replace('/', Path.DirectorySeparatorChar));
+
+        // Always verify untracked status against server-side non-ignored untracked metadata (never trust client flags).
+        var untrackedFiles = await GetUntrackedFilesAsync(repo, generation, ct).ConfigureAwait(false);
+
+        if (untrackedFiles.Contains(relative))
+        {
+            return await DiffUntrackedAsync(repo, relative, fullPath, force, ct).ConfigureAwait(false);
+        }
+
+        if (!force && File.Exists(fullPath) && new FileInfo(fullPath).Length > MaxFileBytes)
+        {
+            return new FileDiff(relative, null, false, true, false, "", 0);
+        }
+
+        var (baseRevision, _, _) = await ResolveBaseAsync(repo, mode, baseRef, generation, ct).ConfigureAwait(false);
+        var renameMap = await GetRenameMapAsync(repo, baseRevision, generation, ct).ConfigureAwait(false);
+        renameMap.TryGetValue(relative, out var oldPath);
+        string[] pathspec = oldPath is null ? [relative] : [oldPath, relative];
+
+        var patch = await GitRunner
+            .RunCheckedAsync(repo, ["diff", "--find-renames", "--no-ext-diff", baseRevision, "--", .. pathspec], "diff_failed", readOnly: true,
+                literalPathspecs: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal) || patch.StartsWith("Binary files ", StringComparison.Ordinal);
+        var lines = CountLines(patch);
+
+        if (!force && lines > MaxPatchLines)
+        {
+            return new FileDiff(relative, oldPath, binary, true, false, "", lines);
+        }
+
+        return new FileDiff(relative, oldPath, binary, false, false, binary ? "" : patch, lines);
+    }
+
+    private async Task<(string Revision, string Label, string? MergeBase)> ResolveBaseAsync(
+        string repo,
+        DiffMode mode,
+        string? baseRef,
+        long generation,
+        CancellationToken ct)
+    {
+        var head = await GetHeadAsync(repo, generation, ct).ConfigureAwait(false);
+
+        if (!head.HasCommits)
         {
             return (EmptyTree, mode == DiffMode.Current ? "HEAD" : baseRef ?? "(no commits)", null);
         }
@@ -127,27 +157,116 @@ internal sealed class GitDiffService
             return ("HEAD", "HEAD", null);
         }
 
-        var label = string.IsNullOrWhiteSpace(baseRef) ? await DetectDefaultBaseAsync(repo, ct).ConfigureAwait(false) : baseRef.Trim();
-        var baseCommit = await GitRefs.ResolveCommitAsync(repo, label, ct).ConfigureAwait(false);
+        var label = string.IsNullOrWhiteSpace(baseRef)
+            ? await GetDefaultBaseAsync(repo, generation, ct).ConfigureAwait(false)
+            : baseRef.Trim();
 
-        var mergeBase = await GitRunner
-            .RunCheckedAsync(repo, ["merge-base", baseCommit, "HEAD"], "no_merge_base", readOnly: true, ct: ct)
-            .ConfigureAwait(false);
+        if (_cache.TryGetMergeBase(repo, label, out var cachedMergeBase))
+        {
+            return (cachedMergeBase.MergeBaseSha, label, cachedMergeBase.MergeBaseSha);
+        }
 
-        var sha = mergeBase.Trim();
-        return (sha, label, sha);
+        var computed = await _cache.CoalesceAsync(repo, "meta:merge-base:" + label, async innerCt =>
+        {
+            var baseCommit = await GitRefs.ResolveCommitAsync(repo, label, innerCt).ConfigureAwait(false);
+            var mergeBase = await GitRunner
+                .RunCheckedAsync(repo, ["merge-base", baseCommit, "HEAD"], "no_merge_base", readOnly: true, ct: innerCt)
+                .ConfigureAwait(false);
+
+            var sha = mergeBase.Trim();
+            _cache.SetMergeBase(repo, generation, label, baseCommit, sha);
+            return new WorkspaceGitCache.MergeBaseSnapshot(baseCommit, sha);
+        }, ct).ConfigureAwait(false);
+
+        return (computed.MergeBaseSha, label, computed.MergeBaseSha);
     }
 
-    private static async Task<IReadOnlyList<string>> ListUntrackedAsync(string repo, CancellationToken ct)
+    private async Task<WorkspaceGitCache.HeadSnapshot> GetHeadAsync(string repo, long generation, CancellationToken ct)
     {
-        var output = await GitRunner
-            .RunCheckedAsync(repo, ["ls-files", "--others", "--exclude-standard", "-z"], "diff_failed", readOnly: true, ct: ct)
-            .ConfigureAwait(false);
+        if (_cache.TryGetHead(repo, out var cached))
+        {
+            return cached;
+        }
 
-        return output.Split('\0', StringSplitOptions.RemoveEmptyEntries).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        return await _cache.CoalesceAsync(repo, "meta:head", async innerCt =>
+        {
+            var headResult = await GitRunner.RunAsync(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], readOnly: true, ct: innerCt).ConfigureAwait(false);
+            var hasCommits = headResult.Ok && headResult.Stdout.Trim().Length > 0;
+            var sha = hasCommits ? headResult.Stdout.Trim() : null;
+            string? branch = null;
+            var detached = false;
+
+            if (WorkspaceGitCache.TryReadHeadFromDisk(repo, out var diskBranch, out var diskDetached, out _))
+            {
+                branch = diskBranch;
+                detached = diskDetached;
+            }
+
+            _cache.SetHead(repo, generation, branch, detached, sha, hasCommits);
+            return new WorkspaceGitCache.HeadSnapshot(branch, detached, sha, hasCommits, null);
+        }, ct).ConfigureAwait(false);
     }
 
-    private static async Task<FileDiff> DiffUntrackedAsync(string repo, string relative, string fullPath, CancellationToken ct)
+    private async Task<string> GetDefaultBaseAsync(string repo, long generation, CancellationToken ct)
+    {
+        if (_cache.TryGetDefaultBase(repo, out var cached))
+        {
+            return cached;
+        }
+
+        return await _cache.CoalesceAsync(repo, "meta:default-base", async innerCt =>
+        {
+            var detected = await DetectDefaultBaseAsync(repo, innerCt).ConfigureAwait(false);
+            _cache.SetDefaultBase(repo, generation, detected);
+            return detected;
+        }, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>> GetRenameMapAsync(
+        string repo,
+        string baseRevision,
+        long generation,
+        CancellationToken ct)
+    {
+        if (_cache.TryGetRenameMap(repo, baseRevision, out var cached))
+        {
+            return cached;
+        }
+
+        return await _cache.CoalesceAsync(repo, "meta:renames:" + baseRevision, async innerCt =>
+        {
+            var summary = await GitRunner
+                .RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: innerCt)
+                .ConfigureAwait(false);
+
+            var map = ParseRenameMap(summary);
+            _cache.SetRenameMap(repo, generation, baseRevision, map);
+            return map;
+        }, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlySet<string>> GetUntrackedFilesAsync(string repo, long generation, CancellationToken ct)
+    {
+        if (_cache.TryGetUntrackedFiles(repo, out var cached))
+        {
+            return cached;
+        }
+
+        return await _cache.CoalesceAsync(repo, "meta:untracked", async innerCt =>
+        {
+            var output = await GitRunner
+                .RunCheckedAsync(repo, ["ls-files", "--others", "--exclude-standard", "-z"], "diff_failed", readOnly: true, ct: innerCt)
+                .ConfigureAwait(false);
+
+            var set = output
+                .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .ToHashSet(StringComparer.Ordinal);
+            _cache.SetUntrackedFiles(repo, generation, set);
+            return (IReadOnlySet<string>)set;
+        }, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<FileDiff> DiffUntrackedAsync(string repo, string relative, string fullPath, bool force, CancellationToken ct)
     {
         if (!PathContainment.TryResolveInsideRoot(repo, fullPath, out var safePath, allowRoot: false))
         {
@@ -161,7 +280,9 @@ internal sealed class GitDiffService
             return new FileDiff(relative, null, false, false, true, "", 0);
         }
 
-        if (info.Length > MaxFileBytes)
+        var maxBytes = force ? ForcedMaxFileBytes : MaxFileBytes;
+
+        if (info.Length > maxBytes)
         {
             return new FileDiff(relative, null, false, true, true, "", 0);
         }
@@ -178,7 +299,7 @@ internal sealed class GitDiffService
         var body = hasTrailingNewline ? text[..^1] : text;
         var lines = text.Length == 0 ? [] : body.Split('\n');
 
-        if (lines.Length > MaxPatchLines)
+        if (!force && lines.Length > MaxPatchLines)
         {
             return new FileDiff(relative, null, false, true, true, "", lines.Length);
         }
@@ -277,9 +398,10 @@ internal sealed class GitDiffService
         return map;
     }
 
-    private static string? FindRenameSource(string nameStatus, string path)
+    internal static Dictionary<string, string> ParseRenameMap(string nameStatus)
     {
         // `-z` records are STATUS\0PATH\0 or, for renames/copies, STATUS\0OLD\0NEW\0; a path starting with "R" is not a status.
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
         var parts = nameStatus.Split('\0');
         var i = 0;
 
@@ -288,15 +410,15 @@ internal sealed class GitDiffService
             var status = parts[i];
             var pair = status[0] is 'R' or 'C';
 
-            if (pair && i + 2 < parts.Length && status[0] == 'R' && parts[i + 2] == path)
+            if (pair && i + 2 < parts.Length && status[0] == 'R')
             {
-                return parts[i + 1];
+                map[parts[i + 2]] = parts[i + 1];
             }
 
             i += pair ? 3 : 2;
         }
 
-        return null;
+        return map;
     }
 
     private static int CountLines(string text)

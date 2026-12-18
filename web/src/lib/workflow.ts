@@ -361,5 +361,12 @@ export const markFinding = (ticketId: string, reviewId: string, findingId: strin
   })
 
 /** Uncommitted diff of one file in the ticket's workspace (not the project checkout). */
-export const workspaceDiff = (ticketId: string, path: string) =>
-  api<FileDiff>(`${base(ticketId)}/diff?${new URLSearchParams({ path }).toString()}`)
+export const workspaceDiff = (ticketId: string, path: string, options?: { force?: boolean; signal?: AbortSignal }) => {
+  const q = new URLSearchParams({ path })
+
+  if (options?.force) {
+    q.set('force', 'true')
+  }
+
+  return api<FileDiff>(`${base(ticketId)}/diff?${q.toString()}`, { signal: options?.signal })
+}

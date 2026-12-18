@@ -1,10 +1,41 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { Realtime, RealtimeContext, type EventEnvelope } from '../../lib/realtime'
 import { TicketChanges } from './ChangesPanel'
 
 afterEach(() => {
   vi.unstubAllGlobals()
 })
+
+function createFakeRealtime() {
+  let eventsHandler: ((batch: EventEnvelope[]) => void) | null = null
+  const invokes: { method: string; args: unknown[] }[] = []
+  const connection = {
+    state: 'Connected',
+    on: (name: string, fn: (batch: EventEnvelope[]) => void) => {
+      if (name === 'events') {
+        eventsHandler = fn
+      }
+    },
+    onreconnecting: () => undefined,
+    onreconnected: () => undefined,
+    onclose: () => undefined,
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+    invoke: (method: string, ...args: unknown[]) => {
+      invokes.push({ method, args })
+      return Promise.resolve()
+    },
+  }
+  const rt = new Realtime('/hubs/app', connection as never)
+  return {
+    rt,
+    invokes,
+    emit: (batch: EventEnvelope[]) => {
+      eventsHandler?.(batch)
+    },
+  }
+}
 
 it('loads status, stages files, switches diff modes, and commits staged ticket files without touching the project checkout', async () => {
   const calls: string[] = []
@@ -77,4 +108,95 @@ it('loads status, stages files, switches diff modes, and commits staged ticket f
   fireEvent.click(screen.getByRole('button', { name: 'Commit 1 file' }))
   await waitFor(() => expect(calls).toContain(root + '/delivery/commit'))
   expect(calls.every((path) => path.startsWith(root + '/'))).toBe(true)
+})
+
+it('subscribes TicketChanges to realtime via context, filters by workspaceId, and skips reloading diff when status signature is unchanged', async () => {
+  const fake = createFakeRealtime()
+  let statusCalls = 0
+  let diffCalls = 0
+  let staged = false
+
+  const makeStatus = () => ({
+    branch: 'PROJ-1',
+    detached: false,
+    headSha: '1111111',
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    hasCommits: true,
+    hasRemote: true,
+    lastFetchedAt: null,
+    hasTrackedChanges: staged,
+    isClean: false,
+    files: [
+      staged
+        ? { path: 'ticket.txt', originalPath: null, indexStatus: 'A', worktreeStatus: '.', kind: 'staged' }
+        : { path: 'ticket.txt', originalPath: null, indexStatus: '?', worktreeStatus: '?', kind: 'untracked' },
+    ],
+  })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+
+      if (url.endsWith('/status')) {
+        statusCalls += 1
+        return Response.json(makeStatus())
+      }
+
+      if (url.includes('/diff?')) {
+        diffCalls += 1
+        return Response.json({
+          path: 'ticket.txt',
+          oldPath: null,
+          binary: false,
+          tooLarge: false,
+          untracked: !staged,
+          lines: 2,
+          patch: staged ? '@@ -0,0 +1 @@\n+staged-version' : '@@ -0,0 +1 @@\n+initial-version',
+        })
+      }
+
+      return Response.json({})
+    }),
+  )
+
+  render(
+    <RealtimeContext.Provider value={fake.rt}>
+      <TicketChanges projectId="p1" ticketId="t1" branch="PROJ-1" running={false} />
+    </RealtimeContext.Provider>,
+  )
+
+  // Wait for initial status + auto-selected file diff + SignalR project subscription.
+  await waitFor(() => expect(screen.getByText('initial-version')).toBeInTheDocument())
+  expect(fake.invokes).toContainEqual({ method: 'SubscribeProject', args: ['p1'] })
+  expect(statusCalls).toBe(1)
+  expect(diffCalls).toBe(1)
+
+  // GitChanged for a different workspaceId must be ignored.
+  await act(async () => {
+    fake.emit([{ id: 'e1', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't2' } }])
+    await Promise.resolve()
+  })
+  expect(statusCalls).toBe(1)
+  expect(diffCalls).toBe(1)
+
+  // GitChanged for matching workspaceId with unchanged status signature skips reloading the open file diff.
+  await act(async () => {
+    fake.emit([{ id: 'e2', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1' } }])
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(statusCalls).toBe(2))
+  expect(diffCalls).toBe(1)
+
+  // GitChanged for matching workspaceId with changed status signature reloads the open file diff.
+  staged = true
+  await act(async () => {
+    fake.emit([{ id: 'e3', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1' } }])
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(screen.getByText('staged-version')).toBeInTheDocument())
+  expect(statusCalls).toBe(3)
+  expect(diffCalls).toBe(2)
 })

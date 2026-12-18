@@ -1,8 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DiffView, parsePatch, toSplit } from './DiffView'
 
 const patch = ['diff --git a/a.txt b/a.txt', 'index 1..2 100644', '--- a/a.txt', '+++ a/a.txt', '@@ -1,3 +1,3 @@', ' one', '-two', '+TWO', ' three', ''].join('\n')
+
+function buildLargePatch(lineCount: number): string {
+  const body = Array.from({ length: lineCount }, (_, i) => `+const line_${i + 1} = ${i + 1}`)
+  return ['--- /dev/null', '+++ b/large.ts', `@@ -0,0 +1,${lineCount} @@`, ...body, ''].join('\n')
+}
 
 describe('DiffView', () => {
   it('numbers lines and pairs a replaced line with its replacement', () => {
@@ -38,5 +43,97 @@ describe('DiffView', () => {
 
     const deletedRow = screen.getByText('two').closest('div')
     expect(deletedRow).toHaveClass('bg-danger/10', 'text-foreground')
+  })
+
+  it('virtualizes a 4,900-line diff under 1,500 DOM nodes in both unified and split modes', () => {
+    const bigPatch = buildLargePatch(4900)
+    const { container } = render(
+      <DiffView
+        diff={{
+          path: 'large.ts',
+          oldPath: null,
+          binary: false,
+          tooLarge: false,
+          untracked: true,
+          patch: bigPatch,
+          lines: 4903,
+        }}
+      />,
+    )
+
+    const diff = screen.getByLabelText('Diff of large.ts')
+    expect(diff).toHaveAttribute('data-virtualized', 'true')
+    expect(screen.getByText('const line_1 = 1')).toBeInTheDocument()
+
+    const unifiedNodeCount = container.querySelectorAll('*').length
+    expect(unifiedNodeCount).toBeLessThan(1500)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }))
+    const splitNodeCount = container.querySelectorAll('*').length
+    expect(splitNodeCount).toBeLessThan(1500)
+  })
+
+  it('renders an inline Load anyway button for too-large diffs and invokes onLoadAnyway', () => {
+    const onLoadAnyway = vi.fn()
+    render(
+      <DiffView
+        diff={{
+          path: 'huge.ts',
+          oldPath: null,
+          binary: false,
+          tooLarge: true,
+          untracked: false,
+          patch: '',
+          lines: 6400,
+        }}
+        onLoadAnyway={onLoadAnyway}
+      />,
+    )
+
+    expect(screen.getByText(/too large/i)).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'Load anyway' })
+    fireEvent.click(button)
+    expect(onLoadAnyway).toHaveBeenCalledOnce()
+  })
+
+  it('preserves multi-line text selection across virtualized rows with non-selectable gutters', () => {
+    const bigPatch = buildLargePatch(600)
+    render(
+      <DiffView
+        diff={{
+          path: 'selectable.ts',
+          oldPath: null,
+          binary: false,
+          tooLarge: false,
+          untracked: true,
+          patch: bigPatch,
+          lines: 603,
+        }}
+      />,
+    )
+
+    const diff = screen.getByLabelText('Diff of selectable.ts')
+    const firstCodeSpan = screen.getByText('const line_1 = 1')
+    const fourthCodeSpan = screen.getByText('const line_4 = 4')
+    const firstRow = firstCodeSpan.closest('[data-diff-row]')!
+    const gutters = firstRow.querySelectorAll('.select-none')
+    expect(gutters.length).toBeGreaterThanOrEqual(2)
+    expect(firstCodeSpan).not.toHaveClass('select-none')
+
+    // Simulate a cross-scroll copy where the original mouseDown anchor row differs from the current selection anchor.
+    fireEvent.mouseDown(firstCodeSpan)
+    const setData = vi.fn()
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      anchorNode: document.createTextNode('detached'),
+      focusNode: fourthCodeSpan.firstChild,
+    } as unknown as Selection)
+
+    fireEvent.copy(diff, { clipboardData: { setData } })
+    expect(setData).toHaveBeenCalledWith(
+      'text/plain',
+      ['const line_1 = 1', 'const line_2 = 2', 'const line_3 = 3', 'const line_4 = 4'].join('\n'),
+    )
+    vi.restoreAllMocks()
   })
 })

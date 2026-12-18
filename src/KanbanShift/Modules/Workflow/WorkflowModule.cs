@@ -129,8 +129,8 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.WorkspacePublishAsync(ticketId, ct)));
         g.MapGet("/git/diff", (string ticketId, string? mode, string? @base, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspaceSummaryAsync(ticketId, mode, @base, ct)));
-        g.MapGet("/diff", (string ticketId, string? path, string? mode, string? @base, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, ct)));
+        g.MapGet("/diff", (string ticketId, string? path, string? mode, string? @base, bool? force, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, force == true, ct)));
         g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", ct)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>

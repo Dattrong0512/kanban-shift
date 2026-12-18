@@ -12,6 +12,18 @@ public interface IWorkspaces
     /// <summary>Uncommitted changes of one file in a ticket workspace (HEAD ↔ working tree).</summary>
     Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default);
 
+    /// <summary>Uncommitted changes of one file in a ticket workspace, optionally forcing large diffs.</summary>
+    Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, bool force, CancellationToken ct = default);
+
+    /// <summary>Current checked-out branch of a workspace (cached / fast disk lookup; null when detached).</summary>
+    Task<string?> CurrentBranchAsync(string workspacePath, CancellationToken ct = default);
+
+    /// <summary>Registers a workspace directory with the Git file watcher so <c>GitChanged</c> emits for <paramref name="workspaceId"/>.</summary>
+    IDisposable WatchWorkspace(string projectId, string workspaceId, string path);
+
+    /// <summary>Releases any active file watch for <paramref name="workspaceId"/>.</summary>
+    void UnwatchWorkspace(string projectId, string workspaceId);
+
     Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default);
 
     Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default);
