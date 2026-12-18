@@ -169,6 +169,10 @@ jobs:
         env:
           KANBANSHIFT_E2E: "1"
         run: dotnet test --solution kanban-shift.slnx -c Release --no-build
+      - name: Performance benchmark (warn-only)
+        if: env.FULL_TESTS == 'true'
+        working-directory: web
+        run: node e2e/perf.mjs
       - name: Test (docs only)
         if: env.FULL_TESTS != 'true' && env.DOCS_TESTS == 'true'
         run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "*ReadmeLinksTest" --filter-class "*EnglishOnlyCodeTest"
