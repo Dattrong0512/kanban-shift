@@ -58,15 +58,31 @@ public enum ApprovalScope
 public sealed record PermissionRuleDto(string Id, string ProjectId, string? TicketId, PermissionRuleKind Kind, string Pattern,
     PermissionRuleDecision Decision, string Source, long CreatedAt);
 
-/// <summary>The built-in D15 permission tiers in words, shared by Settings and agent-config preview.</summary>
+/// <summary>One switchable built-in D15 rule used in structured runs (all ON by default per project).</summary>
+public sealed record BuiltInPermissionRuleDto(
+    string Id,
+    string Tier,
+    string Title,
+    string Description,
+    string? RiskWarning,
+    bool Enabled);
+
+/// <summary>The built-in D15 permission tiers in words and per-rule switch state, shared by Settings and agent-config preview.</summary>
 public sealed record BuiltInPermissionTiersDto(
     IReadOnlyList<string> AlwaysDenied,
-    IReadOnlyList<string> AlwaysAllowed);
+    IReadOnlyList<string> AlwaysAllowed)
+{
+    public IReadOnlyList<BuiltInPermissionRuleDto> Rules { get; init; } = [];
+}
+
+public sealed record UpdateBuiltInPermissionRuleRequest(bool Enabled, bool ConfirmDisableDenial = false);
 
 /// <summary>Read-only public facade for D15 built-in tiers and project-scoped custom rules (owned by Sessions).</summary>
 public interface IPermissionPolicyQuery
 {
     BuiltInPermissionTiersDto BuiltInTiers { get; }
+
+    Task<BuiltInPermissionTiersDto> GetBuiltInTiersAsync(string projectId, CancellationToken ct = default);
 
     Task<IReadOnlyList<PermissionRuleDto>> ListProjectRulesAsync(string projectId, CancellationToken ct = default);
 }

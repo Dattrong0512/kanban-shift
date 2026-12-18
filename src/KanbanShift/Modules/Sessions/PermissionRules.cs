@@ -7,11 +7,11 @@ using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Sessions;
 
-/// <summary>Store for the user's D15 rules (<c>permission_rules</c>, owned by Sessions).</summary>
+/// <summary>Store for the user's D15 rules (<c>permission_rules</c> and <c>project_builtin_permissions</c>, owned by Sessions).</summary>
 internal sealed class PermissionRules(
     SqliteDatabase db,
     IProjectsFacade projects,
-    IHookPolicy hookPolicy,
+    BuiltInPermissionStore builtIns,
     IRepositoryManifestReader manifestReader,
     TimeProvider time) : IPermissionPolicyQuery, IPermissionManifestStore
 {
@@ -20,6 +20,95 @@ internal sealed class PermissionRules(
     private const string Columns = "id, project_id, ticket_id, kind, pattern, decision, source, source_hash, enabled, created_at";
 
     public BuiltInPermissionTiersDto BuiltInTiers => PermissionPolicy.BuiltInSummary;
+
+    public Task<IReadOnlySet<string>> GetDisabledBuiltInRulesAsync(string projectId, CancellationToken ct = default) =>
+        builtIns.GetDisabledRuleIdsAsync(projectId, ct);
+
+    public async Task<BuiltInPermissionTiersDto> GetBuiltInTiersAsync(string projectId, CancellationToken ct = default)
+    {
+        var disabled = await builtIns.GetDisabledRuleIdsAsync(projectId, ct).ConfigureAwait(false);
+        return PermissionPolicy.BuiltInSummaryFor(disabled);
+    }
+
+    /// <summary>
+    /// Enables or disables one built-in D15 rule for a project's structured runs.
+    /// Turning OFF a built-in denial requires <paramref name="confirmDisableDenial"/> = true.
+    /// Turning a built-in denial back ON reconciles any conflicting repository-manifest allow rules.
+    /// </summary>
+    public async Task<BuiltInPermissionTiersDto> SetBuiltInRuleAsync(
+        string projectId,
+        string ruleId,
+        bool enabled,
+        bool confirmDisableDenial,
+        CancellationToken ct = default)
+    {
+        var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false)
+                      ?? throw new SessionException("not_found", "Project not found.");
+        var rule = PermissionPolicy.FindBuiltInRule(ruleId)
+                   ?? throw new SessionException("unknown_rule", $"Built-in permission rule '{ruleId}' was not found.");
+
+        if (!enabled && rule.Tier == "deny" && !confirmDisableDenial)
+        {
+            throw new SessionException(
+                "confirmation_required",
+                rule.RiskWarning ?? "Confirm the safety risk before disabling a built-in denial rule.");
+        }
+
+        await builtIns.SetEnabledAsync(projectId, rule.Id, enabled, ct).ConfigureAwait(false);
+        var disabled = await builtIns.GetDisabledRuleIdsAsync(projectId, ct).ConfigureAwait(false);
+
+        if (enabled && rule.Tier == "deny")
+        {
+            await ReconcileRepoAllowRulesAsync(projectId, project.RepoPath, disabled, ct).ConfigureAwait(false);
+        }
+
+        return PermissionPolicy.BuiltInSummaryFor(disabled);
+    }
+
+    private async Task ReconcileRepoAllowRulesAsync(
+        string projectId,
+        string repoPath,
+        IReadOnlySet<string> disabledBuiltInRules,
+        CancellationToken ct)
+    {
+        List<(string Id, string Pattern)> repoAllowRows;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            repoAllowRows = [.. await c.QueryAsync<(string Id, string Pattern)>(new CommandDefinition(
+                """
+                SELECT id AS Id, pattern AS Pattern
+                FROM permission_rules
+                WHERE project_id = @projectId AND ticket_id IS NULL
+                  AND kind = 'command' AND decision = 'allow'
+                  AND enabled = 1 AND source_hash IS NOT NULL
+                """,
+                new
+                {
+                    projectId,
+                },
+                cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        var toDisable = repoAllowRows
+            .Where(r => PermissionPolicy.ForbiddenAllowPatternReason(r.Pattern, repoPath, disabledBuiltInRules) is not null)
+            .Select(r => r.Id)
+            .ToList();
+
+        if (toDisable.Count == 0)
+        {
+            return;
+        }
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE permission_rules SET enabled = 0 WHERE project_id = @projectId AND id IN @ids",
+            new
+            {
+                projectId,
+                ids = toDisable,
+            },
+            tx,
+            cancellationToken: ct)), ct).ConfigureAwait(false);
+    }
 
     /// <summary>Rules that apply to a session: the project's, plus the ticket's own.</summary>
     public async Task<IReadOnlyList<PermissionRuleDto>> ForSessionAsync(string projectId, string? ticketId, CancellationToken ct = default)
@@ -132,10 +221,11 @@ internal sealed class PermissionRules(
         if (decision == PermissionRuleDecision.Allow && kind == PermissionRuleKind.Command)
         {
             var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false);
-            if (hookPolicy.ForbiddenAllowRuleReason(normalized, project?.RepoPath ?? string.Empty) is { } forbiddenReason)
+            var disabled = await builtIns.GetDisabledRuleIdsAsync(projectId, ct).ConfigureAwait(false);
+            if (PermissionPolicy.ForbiddenAllowPatternReason(normalized, project?.RepoPath ?? string.Empty, disabled) is { } forbiddenReason)
             {
                 throw new SessionException("forbidden_rule",
-                    $"Rule '{normalized}' is always denied by KanbanShift's built-in D15 policy and cannot be allowed. {forbiddenReason}");
+                    $"Rule '{normalized}' is denied by an active built-in D15 rule and cannot be allowed while that rule is enabled. {forbiddenReason}");
             }
         }
 
@@ -203,10 +293,11 @@ internal sealed class PermissionRules(
         if (request.Decision == PermissionRuleDecision.Allow && request.Kind == PermissionRuleKind.Command)
         {
             var project = await projects.GetAsync(projectId, ct).ConfigureAwait(false);
-            if (hookPolicy.ForbiddenAllowRuleReason(normalized, project?.RepoPath ?? string.Empty) is { } forbiddenReason)
+            var disabled = await builtIns.GetDisabledRuleIdsAsync(projectId, ct).ConfigureAwait(false);
+            if (PermissionPolicy.ForbiddenAllowPatternReason(normalized, project?.RepoPath ?? string.Empty, disabled) is { } forbiddenReason)
             {
                 throw new SessionException("forbidden_rule",
-                    $"Built-in D15 always-denied commands cannot be overridden by a project allow rule. {forbiddenReason}");
+                    $"Built-in D15 denial rules cannot be overridden by a project allow rule while enabled. {forbiddenReason}");
             }
         }
 
@@ -288,7 +379,7 @@ internal sealed class PermissionRules(
                 ruleId,
             }, tx, cancellationToken: ct)), ct).ConfigureAwait(false) > 0;
 
-    internal static bool CanStore(PermissionRuleKind kind, string pattern)
+    internal static bool CanStore(PermissionRuleKind kind, string pattern, IReadOnlySet<string>? disabledBuiltInRules = null)
     {
         var normalized = PermissionPolicy.NormalizePattern(pattern ?? string.Empty);
         if (normalized.Length == 0 || normalized.Length > MaxPatternLength)
@@ -306,7 +397,7 @@ internal sealed class PermissionRules(
             return !normalized.Contains(' ', StringComparison.Ordinal);
         }
 
-        return PermissionPolicy.ForbiddenAllowPatternReason(normalized, null) is null;
+        return PermissionPolicy.ForbiddenAllowPatternReason(normalized, null, disabledBuiltInRules) is null;
     }
 
     internal static string Validate(PermissionRuleKind kind, string pattern)

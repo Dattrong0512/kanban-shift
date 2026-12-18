@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Bot, Plus, RefreshCw, ShieldCheck, ShieldX, Trash2 } from 'lucide-react'
+import { Bot, CircleOff, Plus, RefreshCw, ShieldCheck, ShieldOff, ShieldX, Trash2, Wrench } from 'lucide-react'
 import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../../components'
 import { FullAccessConfirmDialog } from '../../../components/FullAccessConfirmDialog'
 import { PROVIDER_OPTIONS } from '../../../lib/agentLabels'
@@ -17,6 +17,8 @@ import {
   addPermissionRule,
   listPermissionRules,
   removePermissionRule,
+  setBuiltInPermissionRule,
+  type BuiltInPermissionRule,
   type PermissionRuleDecision,
   type PermissionRuleKind,
   type PermissionRules,
@@ -25,7 +27,10 @@ import type { ProviderKind } from '../../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../../lib/realtime'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
+import { DisableBuiltInRuleDialog } from './DisableBuiltInRuleDialog'
 import { FormFeedback } from './FormFeedback'
+import { McpToolCatalogGroups } from './McpToolCatalogView'
+import { fetchMcpToolCatalog, type AgentConfigPreviewMcpTools } from './OverviewPreviewApi'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
   actAutomationRule,
@@ -65,6 +70,7 @@ function normalizePermissionRules(r: PermissionRules | null | undefined): Permis
     builtIn: {
       alwaysDenied: Array.isArray(r?.builtIn?.alwaysDenied) ? r.builtIn.alwaysDenied : [],
       alwaysAllowed: Array.isArray(r?.builtIn?.alwaysAllowed) ? r.builtIn.alwaysAllowed : [],
+      rules: Array.isArray(r?.builtIn?.rules) ? r.builtIn.rules : undefined,
     },
   }
 }
@@ -132,6 +138,7 @@ export function ToolsPermissionsTab({
   const [approvalError, setApprovalError] = useState<string | null>(null)
 
   const [automation, setAutomation] = useState<AutomationOverview | null>(null)
+  const [mcpCatalog, setMcpCatalog] = useState<AgentConfigPreviewMcpTools | null>(null)
   const [mcpDraft, setMcpDraft] = useState<AutomationRule>(() => createInitialRule('mcp'))
   const [editingMcp, setEditingMcp] = useState(false)
   const [mcpBusy, setMcpBusy] = useState(false)
@@ -140,6 +147,8 @@ export function ToolsPermissionsTab({
   const [mcpListError, setMcpListError] = useState<string | null>(null)
 
   const [permissions, setPermissions] = useState<PermissionRules | null>(null)
+  const [savingBuiltInId, setSavingBuiltInId] = useState<string | null>(null)
+  const [pendingDisableRule, setPendingDisableRule] = useState<BuiltInPermissionRule | null>(null)
   const [permBusy, setPermBusy] = useState(false)
   const [permFormError, setPermFormError] = useState<string | null>(null)
   const [permFormStatus, setPermFormStatus] = useState<string | null>(null)
@@ -153,6 +162,20 @@ export function ToolsPermissionsTab({
       .then((res) => {
         if (res && Array.isArray(res.providers)) {
           setApprovals(res)
+        }
+      })
+      .catch(() => {
+        // Ignore when endpoint is unavailable in isolated unit tests.
+      })
+  }, [projectId])
+
+  const loadMcpCatalog = useCallback(() => {
+    fetchMcpToolCatalog(projectId)
+      .then((catalog) => {
+        if (catalog.kanbanshift.length > 0 || catalog.jira.length > 0 || catalog.project.length > 0) {
+          setMcpCatalog(catalog)
+        } else {
+          setMcpCatalog(null)
         }
       })
       .catch(() => {
@@ -185,6 +208,10 @@ export function ToolsPermissionsTab({
   useEffect(() => {
     loadApprovals()
   }, [loadApprovals, externalRefreshKey])
+
+  useEffect(() => {
+    loadMcpCatalog()
+  }, [loadMcpCatalog, externalRefreshKey])
 
   useEffect(() => {
     void loadAutomation()
@@ -273,6 +300,7 @@ export function ToolsPermissionsTab({
     try {
       await actAutomationRule(projectId, entry, action)
       setAutomation(await fetchAutomation(projectId))
+      loadMcpCatalog()
       setSuggestionsRefreshKey((value) => value + 1)
       setSyncToken((value) => value + 1)
     } catch (e) {
@@ -280,6 +308,37 @@ export function ToolsPermissionsTab({
     } finally {
       setMcpBusy(false)
     }
+  }
+
+  const commitBuiltInRule = async (rule: BuiltInPermissionRule, nextEnabled: boolean, confirmDisableDenial: boolean) => {
+    setSavingBuiltInId(rule.id)
+    setPermListError(null)
+    setPermFormStatus(null)
+
+    try {
+      const updated = await setBuiltInPermissionRule(projectId, rule.id, nextEnabled, confirmDisableDenial)
+      setPermissions(normalizePermissionRules(updated))
+      setSuggestionsRefreshKey((value) => value + 1)
+      setSyncToken((value) => value + 1)
+      setPermFormStatus(nextEnabled ? `Enabled built-in rule: ${rule.title}.` : `Disabled built-in rule: ${rule.title}.`)
+    } catch (e) {
+      setPermListError(apiErrorMessage(e, 'Could not update the built-in permission rule.'))
+    } finally {
+      setSavingBuiltInId(null)
+    }
+  }
+
+  const handleToggleBuiltInRule = (rule: BuiltInPermissionRule) => {
+    if (savingBuiltInId !== null) {
+      return
+    }
+
+    if (rule.tier === 'deny' && rule.enabled) {
+      setPendingDisableRule(rule)
+      return
+    }
+
+    void commitBuiltInRule(rule, !rule.enabled, false)
   }
 
   const removeRule = async (ruleId: string) => {
@@ -417,6 +476,7 @@ export function ToolsPermissionsTab({
 
   const refreshAll = () => {
     loadApprovals()
+    loadMcpCatalog()
     void loadAutomation()
     void loadPermissions()
     setSuggestionsRefreshKey((value) => value + 1)
@@ -425,9 +485,10 @@ export function ToolsPermissionsTab({
 
   const handleSuggestionTrusted = useCallback(async () => {
     await Promise.all([loadAutomation(), loadPermissions()])
+    loadMcpCatalog()
     setSuggestionsRefreshKey((value) => value + 1)
     setSyncToken((value) => value + 1)
-  }, [loadAutomation, loadPermissions])
+  }, [loadAutomation, loadMcpCatalog, loadPermissions])
 
   return (
     <>
@@ -593,44 +654,82 @@ export function ToolsPermissionsTab({
                   ))}
                 </div>
               )}
+
+              {mcpCatalog && (
+                <section aria-label="Available MCP tools catalog" className="mt-2 flex flex-col gap-3 rounded-card border border-border bg-card p-3.5">
+                  <div className="flex flex-col gap-0.5">
+                    <h4 className="flex items-center gap-1.5 text-[14px] font-semibold text-foreground">
+                      <Wrench aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      <span>Available MCP tools</span>
+                    </h4>
+                    <p className="text-[13px] text-muted-foreground">
+                      Click any tool to read a plain-English explanation of what data it reads, its parameters, scope, and when agents use it.
+                    </p>
+                  </div>
+                  <McpToolCatalogGroups mcpTools={mcpCatalog} />
+                </section>
+              )}
             </section>
 
             {/* 3. Permission rules (D15) */}
             <section aria-label="Permission rules" className="flex flex-col gap-3 border-t border-border pt-5">
               <div className="flex flex-col gap-0.5">
                 <h3 className="text-[15px] font-semibold text-foreground">Permission rules</h3>
-                <p className="text-[13px] text-muted-foreground">Control which tools and commands agents can run without asking in chat.</p>
+                <p className="text-[13px] text-muted-foreground">
+                  Control built-in D15 guardrails and custom command or tool rules for structured agent runs in {projectName}. Interactive terminals follow D33.
+                </p>
               </div>
 
-              {permissions && (
-                <div className="grid gap-3 @[480px]:grid-cols-2">
-                  <section aria-label="Always denied" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
-                    <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-danger">
-                      <ShieldX aria-hidden="true" className="size-4 shrink-0" />
-                      <span>Always denied</span>
-                    </h4>
-                    <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
-                      {permissions.builtIn.alwaysDenied.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </section>
-                  <section aria-label="Allowed without asking" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
-                    <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-success">
-                      <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />
-                      <span>Allowed without asking</span>
-                    </h4>
-                    <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
-                      {permissions.builtIn.alwaysAllowed.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </section>
+              {permissions && permissions.builtIn.rules && permissions.builtIn.rules.length > 0 ? (
+                <div className="flex flex-col gap-3">
+                  <BuiltInRulesPanel
+                    title="Built-in denials"
+                    ariaLabel="Always denied"
+                    tier="deny"
+                    rules={permissions.builtIn.rules.filter((rule) => rule.tier === 'deny')}
+                    savingId={savingBuiltInId}
+                    onToggle={handleToggleBuiltInRule}
+                  />
+                  <BuiltInRulesPanel
+                    title="Allowed without asking"
+                    ariaLabel="Allowed without asking"
+                    tier="allow"
+                    rules={permissions.builtIn.rules.filter((rule) => rule.tier === 'allow')}
+                    savingId={savingBuiltInId}
+                    onToggle={handleToggleBuiltInRule}
+                  />
                 </div>
+              ) : (
+                permissions && (
+                  <div className="grid gap-3 @[480px]:grid-cols-2">
+                    <section aria-label="Always denied" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
+                      <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-danger">
+                        <ShieldX aria-hidden="true" className="size-4 shrink-0" />
+                        <span>Always denied</span>
+                      </h4>
+                      <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+                        {permissions.builtIn.alwaysDenied.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </section>
+                    <section aria-label="Allowed without asking" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
+                      <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-success">
+                        <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />
+                        <span>Allowed without asking</span>
+                      </h4>
+                      <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+                        {permissions.builtIn.alwaysAllowed.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  </div>
+                )
               )}
 
               <p className="text-[13px] text-muted-foreground">
-                Built-in denials always win, then custom deny rules, then allow rules; anything else asks you in chat.
+                Enabled built-in denials always win, then custom deny rules, then allow rules; anything else asks you in structured runs.
               </p>
 
               <FormFeedback error={permListError} />
@@ -733,6 +832,98 @@ export function ToolsPermissionsTab({
           void commitApproval(target, 'fullAccess', true)
         }}
       />
+
+      <DisableBuiltInRuleDialog
+        rule={pendingDisableRule}
+        projectName={projectName}
+        busy={savingBuiltInId !== null}
+        onCancel={() => setPendingDisableRule(null)}
+        onConfirm={() => {
+          if (!pendingDisableRule) {
+            return
+          }
+
+          const target = pendingDisableRule
+          setPendingDisableRule(null)
+          void commitBuiltInRule(target, false, true)
+        }}
+      />
     </>
+  )
+}
+
+function BuiltInRulesPanel({
+  title,
+  ariaLabel,
+  tier,
+  rules,
+  savingId,
+  onToggle,
+}: {
+  title: string
+  ariaLabel: string
+  tier: 'deny' | 'allow'
+  rules: BuiltInPermissionRule[]
+  savingId: string | null
+  onToggle: (rule: BuiltInPermissionRule) => void
+}) {
+  const isDeny = tier === 'deny'
+  const HeadingIcon = isDeny ? ShieldX : ShieldCheck
+
+  return (
+    <section aria-label={ariaLabel} className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className={`flex items-center gap-1.5 text-[13px] font-semibold ${isDeny ? 'text-danger' : 'text-success'}`}>
+          <HeadingIcon aria-hidden="true" className="size-4 shrink-0" />
+          <span>{title}</span>
+        </h4>
+        <span className="font-mono text-[12px] text-muted-foreground">
+          {rules.filter((r) => r.enabled).length}/{rules.length} on
+        </span>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {rules.map((rule) => {
+          const busy = savingId === rule.id
+          return (
+            <li
+              key={rule.id}
+              className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-border bg-card px-3 py-2.5"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13.5px] font-medium text-foreground">{rule.title}</span>
+                  {rule.enabled ? (
+                    <Chip tone={isDeny ? 'danger' : 'success'} icon={isDeny ? ShieldX : ShieldCheck}>
+                      On
+                    </Chip>
+                  ) : (
+                    <Chip tone={isDeny ? 'warning' : 'neutral'} icon={isDeny ? ShieldOff : CircleOff}>
+                      Off
+                    </Chip>
+                  )}
+                </div>
+                <span className="text-[12.5px] text-muted-foreground">{rule.description}</span>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={rule.enabled}
+                aria-label={rule.title}
+                disabled={savingId !== null}
+                onClick={() => onToggle(rule)}
+                className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border px-3 text-[12.5px] font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-50 ${
+                  rule.enabled
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-input bg-surface text-foreground hover:bg-muted'
+                }`}
+              >
+                <span>{busy ? 'Saving…' : rule.enabled ? 'On' : 'Off'}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }

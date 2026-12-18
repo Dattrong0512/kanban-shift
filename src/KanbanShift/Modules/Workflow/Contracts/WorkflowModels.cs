@@ -286,7 +286,9 @@ public sealed record DeliveryDto(
     public bool SecretScanFailed { get; init; }
 }
 
-public sealed record DeliveryCommitRequest(string? Message, IReadOnlyList<string>? Paths);
+public sealed record DeliveryCommitRequest(string? Message, IReadOnlyList<string>? Paths, bool StagedOnly = false);
+
+public sealed record DeliveryStageRequest(IReadOnlyList<string>? Paths);
 
 public sealed record DeliveryPushRequest(bool AcknowledgeSecrets, string? PreviewToken = null);
 

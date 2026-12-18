@@ -27,14 +27,33 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
     public Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.GetStatusAsync(workspacePath, ct));
 
+    public Task<BranchList> BranchesAsync(string workspacePath, CancellationToken ct = default) =>
+        Wrap(() => git.GetBranchesAsync(workspacePath, ct));
+
+    public Task<WorkingTreeStatus> StageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default) =>
+        Wrap(() => git.StageAsync(workspacePath, paths, ct));
+
+    public Task<WorkingTreeStatus> UnstageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default) =>
+        Wrap(() => git.UnstageAsync(workspacePath, paths, ct));
+
     public Task<PublishPreview> PublishPreviewAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.PreviewPublishAsync(workspacePath, null, ct));
 
     public Task<CommitResult> CommitAsync(string workspacePath, string message, IReadOnlyList<string> paths, CancellationToken ct = default) =>
         Wrap(() => git.CommitAsync(workspacePath, message, paths, ct));
 
+    public Task<CommitResult> CommitStagedAsync(string workspacePath, string message, CancellationToken ct = default) =>
+        Wrap(() => git.CommitStagedAsync(workspacePath, message, ct));
+
+    public Task<CommitMessageSuggestion> GenerateCommitMessageAsync(string workspacePath, string? ticketKey = null, string? ticketTitle = null,
+        string? planSummary = null, CancellationToken ct = default) =>
+        Wrap(() => git.GenerateCommitMessageAsync(workspacePath, ticketKey, ticketTitle, planSummary, ct));
+
     public Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default) =>
         Wrap(() => git.PushAsync(workspacePath, null, acknowledgeSecrets, previewToken, ct));
+
+    public Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default) =>
+        Wrap(() => git.MergeAsync(repoPath, sourceBranch, ct));
 
     private static async Task<T> Wrap<T>(Func<Task<T>> action)
     {

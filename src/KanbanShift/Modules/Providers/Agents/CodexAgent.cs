@@ -54,7 +54,7 @@ internal sealed class CodexAgent : IAgentSession
         TimeSpan? startupTimeout = null)
     {
         // D15 Layer 1: ensure Starlark forbidden rules exist in $CODEX_HOME\rules\kanbanshift.rules before app-server starts.
-        CodexRules.EnsureRulesFile(codexHome);
+        CodexRules.EnsureRulesFile(codexHome, spec.DisabledBuiltInRules);
         var parameters = BuildThreadParams(spec);
         var initTimeout = startupTimeout ?? TimeSpan.FromSeconds(20);
         var rpcTimeout = startupTimeout ?? RequestTimeout;

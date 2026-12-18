@@ -189,7 +189,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                     spec.ResumeCliSessionId, redactor, log);
             }
 
-            policyPath = PrivateFile.Write(privateDirectory, "gemini-policy-" + spec.SessionId, GeminiPolicy.BuildToml(spec.Mode), ".toml");
+            policyPath = PrivateFile.Write(privateDirectory, "gemini-policy-" + spec.SessionId, GeminiPolicy.BuildToml(spec.Mode, spec.DisabledBuiltInRules), ".toml");
             var args = BuildAcpArguments(spec, policyPath, capabilities.StrictMcp, supportsAdminPolicy);
             var env = BuildEnvironment(geminiHome, settingsPath, systemPromptPath);
 

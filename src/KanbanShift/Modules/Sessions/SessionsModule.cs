@@ -43,6 +43,7 @@ public sealed class SessionsModule : IAppModule
         services.TryAddSingleton(new AgentSummaryOptions());
         services.AddSingleton<ISessionLogReader, SessionLogReader>();
         services.AddSingleton<StructuredSessionTracker>();
+        services.AddSingleton<BuiltInPermissionStore>();
         services.AddSingleton<IHookPolicy, HookPolicy>();
         services.AddSingleton<PermissionRules>();
         services.AddSingleton<IPermissionPolicyQuery>(sp => sp.GetRequiredService<PermissionRules>());
@@ -113,12 +114,22 @@ public sealed class SessionsModule : IAppModule
         api.MapGet("/projects/{projectId}/agents", async (string projectId, IAgentSummaries summaries, CancellationToken ct) =>
             Results.Ok(await summaries.ListForProjectAsync(projectId, ct).ConfigureAwait(false)));
 
-        // D15 user rules (built-in tiers are in code and listed for the settings screen).
+        // D15 user rules and per-project switchable built-in rules (structured runs; all ON by default).
         var rules = api.MapGroup("/projects/{projectId}/permission-rules");
         rules.MapGet("", async (string projectId, PermissionRules store, CancellationToken ct) => Results.Ok(new
         {
             rules = await store.ListAsync(projectId, ct).ConfigureAwait(false),
-            builtIn = PermissionPolicy.BuiltInSummary,
+            builtIn = await store.GetBuiltInTiersAsync(projectId, ct).ConfigureAwait(false),
+        }));
+        rules.MapPut("/built-in/{ruleId}", (string projectId, string ruleId, UpdateBuiltInPermissionRuleRequest body, PermissionRules store,
+            CancellationToken ct) => Run(async () =>
+        {
+            var builtIn = await store.SetBuiltInRuleAsync(projectId, ruleId, body.Enabled, body.ConfirmDisableDenial, ct).ConfigureAwait(false);
+            return new
+            {
+                rules = await store.ListAsync(projectId, ct).ConfigureAwait(false),
+                builtIn,
+            };
         }));
         rules.MapPost("", (string projectId, AddPermissionRuleRequest body, PermissionRules store, CancellationToken ct) =>
             Run(() => store.AddAsync(projectId, null, body.Kind, body.Pattern, body.Decision, "settings", ct)));
@@ -189,8 +200,9 @@ public sealed class SessionsModule : IAppModule
     {
         var status = ex.Code switch
         {
-            "not_found" => StatusCodes.Status404NotFound,
-            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "full_access_confirmation_required" => StatusCodes.Status409Conflict,
+            "not_found" or "unknown_rule" => StatusCodes.Status404NotFound,
+            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "full_access_confirmation_required"
+                or "confirmation_required" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
         return Results.Json(new

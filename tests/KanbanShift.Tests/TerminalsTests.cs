@@ -594,6 +594,33 @@ public sealed partial class TerminalsTests
         Assert.Contains($"<meta name=\"csp-nonce\" content=\"{nonceMatch.Groups[1].Value}\" />", body, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Malformed_json_on_terminal_endpoints_returns_400_instead_of_500()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        using var client = env.Ctx.F.Client();
+
+        using var startReq = new HttpRequestMessage(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals")
+        {
+            Content = new StringContent("{not-json", Encoding.UTF8, "application/json"),
+        };
+        startReq.Headers.Add("Cookie", env.Ctx.Cookie);
+        startReq.Headers.Add("Origin", env.Ctx.F.Origin);
+        startReq.Headers.Add(KanbanShift.Infrastructure.Security.LocalSecurityMiddleware.CsrfHeader, env.Ctx.Csrf);
+        using var startRes = await client.SendAsync(startReq);
+        Assert.Equal(HttpStatusCode.BadRequest, startRes.StatusCode);
+
+        using var stopReq = new HttpRequestMessage(HttpMethod.Post, "/api/terminals/01AAAAAAAAAAAAAAAAAAAAAAAA/stop")
+        {
+            Content = new StringContent("{not-json", Encoding.UTF8, "application/json"),
+        };
+        stopReq.Headers.Add("Cookie", env.Ctx.Cookie);
+        stopReq.Headers.Add("Origin", env.Ctx.F.Origin);
+        stopReq.Headers.Add(KanbanShift.Infrastructure.Security.LocalSecurityMiddleware.CsrfHeader, env.Ctx.Csrf);
+        using var stopRes = await client.SendAsync(stopReq);
+        Assert.Equal(HttpStatusCode.BadRequest, stopRes.StatusCode);
+    }
+
     private sealed class MapWorkspaceLookup(ConcurrentDictionary<string, string> map) : ITicketWorkspaceLookup
     {
         public Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default) =>

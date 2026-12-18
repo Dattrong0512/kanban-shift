@@ -25,7 +25,7 @@ export interface WorkingTreeStatus {
   isClean: boolean
 }
 
-interface BranchInfo {
+export interface BranchInfo {
   name: string
   isCurrent: boolean
   upstream: string | null
@@ -37,7 +37,7 @@ interface BranchInfo {
   subject: string
 }
 
-interface RemoteBranchInfo {
+export interface RemoteBranchInfo {
   name: string
   remote: string
   shortName: string
@@ -91,17 +91,51 @@ export interface FileDiff {
   lines: number
 }
 
+export interface CommitMessageSuggestion {
+  message: string
+  fileCount: number
+  fromStaged: boolean
+}
+
+export interface MergeResult {
+  sourceBranch: string
+  targetBranch: string
+  headSha: string
+  alreadyUpToDate: boolean
+  output: string
+}
+
 const ticketWorkflow = (id: string) => `/api/tickets/${encodeURIComponent(id)}/workflow`
-const base = (projectId: string, ticketId?: string) => ticketId ? `${ticketWorkflow(ticketId)}/git` : `/api/projects/${encodeURIComponent(projectId)}/git`
+const base = (projectId: string, ticketId?: string) => (ticketId ? `${ticketWorkflow(ticketId)}/git` : `/api/projects/${encodeURIComponent(projectId)}/git`)
 
 export const gitStatus = (projectId: string, ticketId?: string) => api<WorkingTreeStatus>(`${base(projectId, ticketId)}/status`)
 
-export const gitBranches = (projectId: string) => api<BranchList>(`${base(projectId)}/branches`)
+export const gitBranches = (projectId: string, ticketId?: string) => api<BranchList>(`${base(projectId, ticketId)}/branches`)
 
 export const gitFetch = (projectId: string) => api<WorkingTreeStatus>(`${base(projectId)}/fetch`, { method: 'POST' })
 
 export const gitSwitch = (projectId: string, branch: string, fromRemote?: string) =>
   api<WorkingTreeStatus>(`${base(projectId)}/switch`, { method: 'POST', body: { branch, fromRemote: fromRemote ?? null } })
+
+export const gitStage = (projectId: string, paths: string[], ticketId?: string) =>
+  api<WorkingTreeStatus>(`${base(projectId, ticketId)}/stage`, { method: 'POST', body: { paths } })
+
+export const gitUnstage = (projectId: string, paths: string[], ticketId?: string) =>
+  api<WorkingTreeStatus>(`${base(projectId, ticketId)}/unstage`, { method: 'POST', body: { paths } })
+
+export const gitGenerateCommitMessage = (
+  projectId: string,
+  options?: { ticketId?: string; ticketKey?: string; ticketTitle?: string },
+) =>
+  api<CommitMessageSuggestion>(`${base(projectId, options?.ticketId)}/commit-message`, {
+    method: 'POST',
+    body: options?.ticketId
+      ? {}
+      : {
+          ticketKey: options?.ticketKey ?? null,
+          ticketTitle: options?.ticketTitle ?? null,
+        },
+  })
 
 export const gitPublishPreview = (projectId: string, ticketId?: string) => api<PublishPreview>(`${base(projectId, ticketId)}/publish/preview`)
 
@@ -113,6 +147,18 @@ export const gitPush = (projectId: string, acknowledgeSecrets: boolean, previewT
 
 export const gitCommit = (projectId: string, message: string, paths: string[]) =>
   api<{ sha: string; summary: string; hookOutput: string }>(`${base(projectId)}/commit`, { method: 'POST', body: { message, paths } })
+
+export const gitCommitStaged = (projectId: string, message: string) =>
+  api<{ sha: string; summary: string; hookOutput: string }>(`${base(projectId)}/commit`, {
+    method: 'POST',
+    body: { message, paths: null, stagedOnly: true },
+  })
+
+export const gitMerge = (projectId: string, sourceBranch: string, ticketId?: string) =>
+  api<MergeResult>(`${base(projectId, ticketId)}/merge`, {
+    method: 'POST',
+    body: ticketId ? {} : { sourceBranch },
+  })
 
 export const gitDiff = (projectId: string, mode: DiffMode, baseRef?: string, ticketId?: string) => {
   const q = new URLSearchParams({ mode })

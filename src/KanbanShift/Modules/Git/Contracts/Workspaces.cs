@@ -19,14 +19,33 @@ public interface IWorkspaces
     /// <summary>Working-tree status of a ticket workspace (D26 delivery).</summary>
     Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default);
 
+    /// <summary>Local and remote branches of a repository checkout.</summary>
+    Task<BranchList> BranchesAsync(string workspacePath, CancellationToken ct = default);
+
+    /// <summary>Stages explicit relative file or folder paths (<c>git add --</c>).</summary>
+    Task<WorkingTreeStatus> StageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default);
+
+    /// <summary>Unstages explicit relative file or folder paths (<c>git restore --staged --</c>).</summary>
+    Task<WorkingTreeStatus> UnstageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default);
+
     /// <summary>What Push would do from a ticket workspace (remote, first push or not, commits to push, secret warnings).</summary>
     Task<PublishPreview> PublishPreviewAsync(string workspacePath, CancellationToken ct = default);
 
     /// <summary>Commits exactly the selected paths; the repository's hooks run (no --no-verify).</summary>
     Task<CommitResult> CommitAsync(string workspacePath, string message, IReadOnlyList<string> paths, CancellationToken ct = default);
 
+    /// <summary>Commits currently staged files; the repository's hooks run (no --no-verify).</summary>
+    Task<CommitResult> CommitStagedAsync(string workspacePath, string message, CancellationToken ct = default);
+
+    /// <summary>Generates a deterministic commit message suggestion from staged/current diff without committing (D26).</summary>
+    Task<CommitMessageSuggestion> GenerateCommitMessageAsync(string workspacePath, string? ticketKey = null, string? ticketTitle = null,
+        string? planSummary = null, CancellationToken ct = default);
+
     /// <summary><c>push -u</c> the first time, plain push afterwards; never forced (D26).</summary>
     Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default);
+
+    /// <summary>Merges a local branch into the repository's current branch; refuses cleanly on dirty working trees or conflicts (D26).</summary>
+    Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default);
 }
 
 /// <summary>A workspace operation failed; <see cref="Code"/> is stable (e.g. "exists", "preview_problems").</summary>

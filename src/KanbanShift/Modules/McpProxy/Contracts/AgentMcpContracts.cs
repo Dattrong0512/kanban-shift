@@ -5,8 +5,24 @@ namespace KanbanShift.Modules.McpProxy.Contracts;
 /// <summary>What an agent process receives in its temporary MCP config: the loopback endpoint and its bearer token.</summary>
 public sealed record AgentMcpAccess(Uri Endpoint, string BearerToken);
 
-/// <summary>Name and description of one read-only MCP tool exposed by the Agent MCP Proxy (D14).</summary>
-public sealed record AgentMcpToolDescriptor(string Name, string Description);
+/// <summary>One parameter accepted by a read-only MCP tool, described in plain English for Settings.</summary>
+public sealed record AgentMcpToolParameter(
+    string Name,
+    string Type,
+    bool Required,
+    string Description);
+
+/// <summary>Name, description, and plain-English explanation of one read-only MCP tool exposed by the Agent MCP Proxy (D14).</summary>
+public sealed record AgentMcpToolDescriptor(
+    string Name,
+    string Description,
+    string? ReadsData = null,
+    string? Scope = null,
+    string? WhenUsed = null,
+    IReadOnlyList<AgentMcpToolParameter>? Parameters = null,
+    string? Source = null,
+    bool Available = true,
+    string? AvailabilityNote = null);
 
 /// <summary>Exact read-only MCP tool catalog that <c>tools/list</c> exposes for a project, grouped by source.</summary>
 public sealed record AgentMcpToolCatalog(

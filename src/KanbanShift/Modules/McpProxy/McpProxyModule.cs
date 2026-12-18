@@ -3,7 +3,9 @@ using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.McpProxy.Contracts;
+using KanbanShift.Modules.Projects.Contracts;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
@@ -38,6 +40,23 @@ public sealed class McpProxyModule : IAppModule
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
+        api.MapGet("/projects/{projectId}/mcp-tools", async (
+            string projectId,
+            IProjectsFacade projects,
+            IAgentMcpToolCatalog catalog,
+            CancellationToken ct) =>
+        {
+            if (await projects.GetAsync(projectId, ct).ConfigureAwait(false) is null)
+            {
+                return Results.Json(new
+                {
+                    error = "Project not found.",
+                    code = "not_found",
+                }, statusCode: StatusCodes.Status404NotFound);
+            }
+
+            return Results.Ok(await catalog.ListForProjectAsync(projectId, null, null, ct).ConfigureAwait(false));
+        });
     }
 
     public void MapRootEndpoints(IEndpointRouteBuilder app) => app.MapMcp(LocalSecurityMiddleware.AgentPath);
