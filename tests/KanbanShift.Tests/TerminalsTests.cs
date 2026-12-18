@@ -3,7 +3,13 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dapper;
+using KanbanShift.Cli;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Infrastructure.Windows;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
@@ -15,6 +21,7 @@ using KanbanShift.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 
 namespace KanbanShift.Tests;
 
@@ -352,9 +359,17 @@ public sealed partial class TerminalsTests
     [InlineData("codex")]
     public async Task Read_only_review_resume_uses_read_only_flags_and_takes_no_workspace_lease(string provider)
     {
-        await using var env = await SessionsTests.SetupAsync();
+        using var claudeRoot = new TempDir();
+        await using var env = await SessionsTests.SetupAsync(configure: services =>
+        {
+            services.AddSingleton(new TerminalOptions
+            {
+                ClaudeProjectsRoot = claudeRoot.Path,
+            });
+        });
         var sessions = env.Ctx.F.App.Services.GetRequiredService<ISessions>();
         var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+        var paths = env.Ctx.F.App.Services.GetRequiredService<AppPaths>();
 
         // Run a real structured review session so agent_sessions has a recorded CLI session id.
         var review = await sessions.StartAsync(new StartSessionRequest(
@@ -374,6 +389,30 @@ public sealed partial class TerminalsTests
 
         var reviewFinished = await sessions.EndAsync(review.Id, SessionStatus.Completed, "step_completed");
         Assert.False(string.IsNullOrWhiteSpace(reviewFinished.CliSessionId));
+
+        // Seed the CLI transcript file on disk so TerminalResumeAssessor validates resume readiness.
+        if (provider == "claudeCode")
+        {
+            var slugDir = Path.Combine(claudeRoot.Path, SessionLogLocator.ClaudeWorkspaceSlug(env.Repo.Path));
+            Directory.CreateDirectory(slugDir);
+            await File.WriteAllTextAsync(Path.Combine(slugDir, reviewFinished.CliSessionId + ".jsonl"), "{\"type\":\"assistant\"}\n");
+        }
+        else
+        {
+            var codexDir = Path.Combine(paths.Providers, "codex", "sessions", "2026", "12", "18");
+            Directory.CreateDirectory(codexDir);
+            var rolloutPath = Path.Combine(codexDir, $"rollout-2026-12-18T10-00-00-{reviewFinished.CliSessionId}.jsonl");
+            await File.WriteAllTextAsync(rolloutPath, JsonSerializer.Serialize(new
+            {
+                timestamp = "2026-12-18T10:00:00.000Z",
+                type = "session_meta",
+                payload = new
+                {
+                    id = reviewFinished.CliSessionId,
+                    cwd = env.Repo.Path,
+                },
+            }) + "\n");
+        }
 
         // Even if a caller passes bypassPermissions, resuming a review session ALWAYS enforces read-only & no writer lease.
         var resumed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
@@ -537,12 +576,14 @@ public sealed partial class TerminalsTests
         var t0Id = t0.GetProperty("terminalId").GetString()!;
         Assert.Equal("running", t0.GetProperty("status").GetString());
 
-        // Maximum 1 active terminal per ticket.
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        // Maximum 1 active writable terminal per ticket (returns 409 with activeTerminalId).
+        var conflict = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
         {
             provider = "claudeCode",
             permissionMode = "default",
         }, HttpStatusCode.Conflict);
+        Assert.Equal("terminal_already_open", conflict.GetProperty("code").GetString());
+        Assert.Equal(t0Id, conflict.GetProperty("activeTerminalId").GetString());
 
         var t1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/terminals", new
         {
@@ -977,6 +1018,651 @@ public sealed partial class TerminalsTests
 
         // Large pending output always flushes immediately.
         Assert.Equal(TimeSpan.Zero, TerminalManager.ComputeFlushDelay(32 * 1024, interval, t0.AddMilliseconds(1), t0, lastInputUtc: null));
+    }
+
+    [Fact]
+    public async Task Per_ticket_limits_allow_one_writable_and_three_read_only_terminals()
+    {
+        var limits = new MutableLimitsProvider(maxConcurrent: 6, maxPerSubscription: 6);
+        await using var env = await SessionsTests.SetupAsync(configure: services =>
+        {
+            services.AddSingleton<IAgentLimitsProvider>(limits);
+        });
+
+        // Start a read-only terminal first: must NOT take the workspace lease or block a writable terminal.
+        var ro1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "readOnly",
+            role = "review",
+        });
+        var ro1Id = ro1.GetProperty("terminalId").GetString()!;
+        Assert.True(ro1.GetProperty("isReadOnly").GetBoolean());
+        Assert.False(ro1.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        var rw = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "acceptEdits",
+        });
+        var rwId = rw.GetProperty("terminalId").GetString()!;
+        Assert.False(rw.GetProperty("isReadOnly").GetBoolean());
+        Assert.True(rw.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        // 2nd writable terminal is blocked with 409 + activeTerminalId.
+        var rw2 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "codex",
+            permissionMode = "default",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("terminal_already_open", rw2.GetProperty("code").GetString());
+        Assert.Equal(rwId, rw2.GetProperty("activeTerminalId").GetString());
+
+        // 2nd and 3rd read-only terminals succeed alongside the writable terminal.
+        var ro2 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "codex",
+            permissionMode = "readOnly",
+            role = "review",
+        });
+        var ro2Id = ro2.GetProperty("terminalId").GetString()!;
+        Assert.True(ro2.GetProperty("isReadOnly").GetBoolean());
+        Assert.False(ro2.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        var ro3 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "readOnly",
+        });
+        var ro3Id = ro3.GetProperty("terminalId").GetString()!;
+        Assert.True(ro3.GetProperty("isReadOnly").GetBoolean());
+        Assert.False(ro3.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        // 4th read-only terminal exceeds the per-ticket cap of 3.
+        var ro4 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "codex",
+            permissionMode = "readOnly",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("terminal_limit_reached", ro4.GetProperty("code").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{rwId}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{ro1Id}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{ro2Id}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{ro3Id}/stop");
+    }
+
+    [Fact]
+    public async Task Terminal_sessions_persist_across_restart_as_interrupted_without_storing_pty_bytes()
+    {
+        using var dataDir = new TempDir();
+        using var claudeRoot = new TempDir();
+        using var repo = await GitTestRepo.CreateAsync();
+        using var claude = FakeAgent.Create(ProviderKind.ClaudeCode, new { loggedIn = true });
+        using var codex = FakeAgent.Create(ProviderKind.Codex, new { loggedIn = true });
+        await using var fakeJira = await FakeAtlassianMcp.StartAsync();
+        var creds = new KanbanShift.Infrastructure.Credentials.CredentialStore("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+
+            async Task<Microsoft.AspNetCore.Builder.WebApplication> StartHostAsync()
+            {
+                var identity = new InstanceIdentity("term-persist-" + Guid.NewGuid().ToString("N")[..8]);
+                var app = KanbanShiftHost.Build(new KanbanShiftHostOptions(
+                    dataDir.AppPaths,
+                    0,
+                    identity,
+                    _ => { },
+                    Modules: AppModules.All(),
+                    ConfigureServices: s =>
+                    {
+                        s.AddLogging(logging =>
+                        {
+                            logging.SetMinimumLevel(LogLevel.Warning);
+                            logging.AddFilter("KanbanShift", LogLevel.Warning);
+                        });
+                        s.AddSingleton(creds);
+                        s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
+                        {
+                            Endpoint = fakeJira.Endpoint,
+                            CallTimeout = TimeSpan.FromSeconds(20),
+                        });
+                        s.AddSingleton(new TerminalOptions
+                        {
+                            ClaudeProjectsRoot = claudeRoot.Path,
+                        });
+                    }));
+                dataDir.AppPaths.EnsureCreated();
+                await KanbanShiftHost.InitializeAsync(app);
+                await app.StartAsync();
+                return app;
+            }
+
+            string projectId;
+            string ticketId;
+            string termId;
+            string cliSessionId;
+            string crashedId = "01ZZZZZZZZZZZZZZZZZZZZZZZZ";
+
+            await using (var app1 = await StartHostAsync())
+            {
+                var origin1 = app1.Services.GetRequiredService<LocalEndpoint>().Origin;
+                using var http1 = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri(origin1) };
+                var (cookie1, csrf1) = await LoginHostAsync(app1, http1, origin1);
+
+                var project = await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+                projectId = project.GetProperty("id").GetString()!;
+                await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Post, "/api/jira/connection/api-token", new
+                {
+                    email = FakeAtlassianMcp.Email,
+                    token = FakeAtlassianMcp.Token,
+                });
+                fakeJira.AddIssue("DUR-1", "Durable terminals", "Persist metadata.");
+                var imported = await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new { issueKeys = new[] { "DUR-1" } });
+                ticketId = imported[0].GetProperty("ticketId").GetString()!;
+                await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Put, "/api/providers/claudeCode/path", new { path = claude.Exe });
+                await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Put, "/api/providers/codex/path", new { path = codex.Exe });
+
+                var started = await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Post, $"/api/tickets/{ticketId}/terminals", new
+                {
+                    provider = "claudeCode",
+                    model = "sonnet",
+                    effort = "high",
+                    permissionMode = "acceptEdits",
+                });
+                termId = started.GetProperty("terminalId").GetString()!;
+                cliSessionId = started.GetProperty("cliSessionId").GetString()!;
+                Assert.False(string.IsNullOrWhiteSpace(cliSessionId));
+
+                await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Post, $"/api/terminals/{termId}/input", new
+                {
+                    data = "ECHO secret-keystroke-d33-check\r",
+                }, HttpStatusCode.NoContent);
+
+                var deadline = DateTime.UtcNow + WaitLimit;
+                while (DateTime.UtcNow < deadline)
+                {
+                    var snap = await SendJsonAsync(http1, origin1, cookie1, csrf1, HttpMethod.Get, $"/api/terminals/{termId}");
+                    if (snap.GetProperty("scrollback").GetString()?.Contains("ECHOED:secret-keystroke-d33-check", StringComparison.Ordinal) == true)
+                    {
+                        break;
+                    }
+
+                    await Task.Delay(50);
+                }
+
+                // Simulate an ungracefully crashed 'running' row in SQLite alongside our live terminal.
+                var db1 = app1.Services.GetRequiredService<SqliteDatabase>();
+                await db1.WriteAsync((c, tx) => c.ExecuteAsync(
+                    """
+                INSERT INTO terminal_sessions (
+                    id, project_id, ticket_id, provider_kind, role, permission_mode, workspace_path, status, created_at, started_at
+                )
+                VALUES (@id, @projectId, @ticketId, 'claudeCode', 'code', 'default', @workspacePath, 'running', @now, @now)
+                """,
+                    new
+                    {
+                        id = crashedId,
+                        projectId,
+                        ticketId,
+                        workspacePath = repo.Path,
+                        now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1000,
+                    }, tx));
+
+                // D33: verify SQLite schema and persisted metadata contain ZERO terminal output or keystrokes.
+                await using (var read = await db1.OpenReadAsync())
+                {
+                    var persistedText = await read.QuerySingleAsync<string>(
+                        "SELECT COALESCE(error_detail, '') || '|' || COALESCE(cli_session_id, '') FROM terminal_sessions WHERE id = @id",
+                        new { id = termId });
+                    Assert.DoesNotContain("secret-keystroke-d33-check", persistedText, StringComparison.Ordinal);
+                    Assert.DoesNotContain("ECHOED:", persistedText, StringComparison.Ordinal);
+                }
+
+                await app1.StopAsync();
+            }
+
+            // Write transcript file for the interrupted terminal so Resume is 'ready' after restart.
+            var slugDir = Path.Combine(claudeRoot.Path, SessionLogLocator.ClaudeWorkspaceSlug(repo.Path));
+            Directory.CreateDirectory(slugDir);
+            await File.WriteAllTextAsync(Path.Combine(slugDir, cliSessionId + ".jsonl"), "{\"type\":\"assistant\"}\n");
+
+            // Start a brand-new host over the SAME SQLite database (empty RAM).
+            await using (var app2 = await StartHostAsync())
+            {
+                var origin2 = app2.Services.GetRequiredService<LocalEndpoint>().Origin;
+                using var http2 = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri(origin2) };
+                var (cookie2, csrf2) = await LoginHostAsync(app2, http2, origin2);
+
+                var restored = await SendJsonAsync(http2, origin2, cookie2, csrf2, HttpMethod.Get, $"/api/tickets/{ticketId}/terminals");
+                var list = restored.EnumerateArray().ToList();
+                var restoredGraceful = Assert.Single(list, t => t.GetProperty("terminalId").GetString() == termId);
+                Assert.Equal("interrupted", restoredGraceful.GetProperty("status").GetString());
+                Assert.Equal(cliSessionId, restoredGraceful.GetProperty("cliSessionId").GetString());
+                Assert.Equal(ResumeStates.Ready, restoredGraceful.GetProperty("resume").GetProperty("state").GetString());
+
+                var restoredCrashed = Assert.Single(list, t => t.GetProperty("terminalId").GetString() == crashedId);
+                Assert.Equal("interrupted", restoredCrashed.GetProperty("status").GetString());
+                Assert.Equal(ResumeStates.TranscriptMissing, restoredCrashed.GetProperty("resume").GetProperty("state").GetString());
+
+                // Resume the interrupted terminal with the persisted cliSessionId.
+                var resumed = await SendJsonAsync(http2, origin2, cookie2, csrf2, HttpMethod.Post, $"/api/tickets/{ticketId}/terminals", new
+                {
+                    provider = "claudeCode",
+                    cliSessionId,
+                    permissionMode = "acceptEdits",
+                });
+                var resumedId = resumed.GetProperty("terminalId").GetString()!;
+                Assert.Equal("running", resumed.GetProperty("status").GetString());
+                Assert.Equal(cliSessionId, resumed.GetProperty("cliSessionId").GetString());
+
+                await SendJsonAsync(http2, origin2, cookie2, csrf2, HttpMethod.Post, $"/api/terminals/{resumedId}/stop");
+                await app2.StopAsync();
+            }
+        }
+        finally
+        {
+            creds.DeleteAll();
+        }
+    }
+
+    [Fact]
+    public async Task Hide_keeps_terminal_running_while_delete_stops_and_preserves_resumable_history()
+    {
+        using var claudeRoot = new TempDir();
+        await using var env = await SessionsTests.SetupAsync(configure: services =>
+        {
+            services.AddSingleton(new TerminalOptions
+            {
+                ClaudeProjectsRoot = claudeRoot.Path,
+            });
+        });
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "acceptEdits",
+        });
+        var terminalId = started.GetProperty("terminalId").GetString()!;
+        var cliSessionId = started.GetProperty("cliSessionId").GetString()!;
+        await WaitScrollbackContainsAsync(env, terminalId, "FAKE_TERM_READY");
+
+        var slugDir = Path.Combine(claudeRoot.Path, SessionLogLocator.ClaudeWorkspaceSlug(env.Repo.Path));
+        Directory.CreateDirectory(slugDir);
+        await File.WriteAllTextAsync(Path.Combine(slugDir, cliSessionId + ".jsonl"), "{\"type\":\"assistant\"}\n");
+
+        // Q2 "Keep running": POST /hide hides tab from listings WITHOUT killing the PTY.
+        var hidden = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/hide");
+        Assert.Equal("running", hidden.GetProperty("status").GetString());
+        Assert.True(hidden.GetProperty("hiddenAt").GetInt64() > 0);
+
+        var visibleList = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/terminals");
+        Assert.DoesNotContain(visibleList.EnumerateArray(), t => t.GetProperty("terminalId").GetString() == terminalId);
+
+        // PTY is still alive, accepts input, and still blocks a 2nd writable terminal.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new { data = "ECHO still-alive\r" }, HttpStatusCode.NoContent);
+        await WaitScrollbackContainsAsync(env, terminalId, "ECHOED:still-alive");
+
+        var conflict = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "default",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal(terminalId, conflict.GetProperty("activeTerminalId").GetString());
+
+        // DELETE stops the active terminal, hides/dismisses it, and keeps its cli_session_id resumable in resumable-sessions.
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/terminals/{terminalId}", expected: HttpStatusCode.NoContent);
+        await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}", expected: HttpStatusCode.NotFound);
+
+        var resumable = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/resumable-sessions");
+        var entry = Assert.Single(resumable.EnumerateArray(), s => s.GetProperty("id").GetString() == terminalId);
+        Assert.Equal("terminal", entry.GetProperty("source").GetString());
+        Assert.Equal(cliSessionId, entry.GetProperty("cliSessionId").GetString());
+        Assert.Equal(ResumeStates.Ready, entry.GetProperty("resume").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Codex_rollout_id_discovery_captures_unowned_session_excludes_owned_and_verifies_exact_id()
+    {
+        await using var env = await SessionsTests.SetupAsync(configure: services =>
+        {
+            services.AddSingleton(new TerminalOptions
+            {
+                CodexDiscoveryDelays = [TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(150)],
+            });
+        });
+
+        var paths = env.Ctx.F.App.Services.GetRequiredService<AppPaths>();
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        var codexHome = Path.Combine(paths.Providers, "codex");
+        var dayDir = Path.Combine(codexHome, "sessions", "2026", "12", "18");
+        Directory.CreateDirectory(dayDir);
+
+        // Create a rollout file owned by an older terminal in SQLite.
+        var ownedRollout = Path.Combine(dayDir, "rollout-2026-12-18T10-00-00-codex-owned-1.jsonl");
+        await File.WriteAllTextAsync(ownedRollout, JsonSerializer.Serialize(new
+        {
+            timestamp = "2026-12-18T10:00:00.000Z",
+            type = "session_meta",
+            payload = new { id = "codex-owned-1", cwd = env.Repo.Path },
+        }) + "\n");
+
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(
+            """
+            INSERT INTO terminal_sessions (
+                id, project_id, ticket_id, provider_kind, role, permission_mode, cli_session_id,
+                workspace_path, codex_home_path, status, created_at, ended_at
+            )
+            VALUES ('01OWNEDTERMINAL00000000000', @projectId, @ticketId, 'codex', 'code', 'default', 'codex-owned-1',
+                    @workspacePath, @codexHome, 'exited', @now, @now)
+            """,
+            new
+            {
+                projectId = env.ProjectId,
+                ticketId = env.Tickets[0],
+                workspacePath = env.Repo.Path,
+                codexHome,
+                now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 5000,
+            }, tx));
+
+        var events = new ConcurrentQueue<JsonElement>();
+        await using var hub = CreateHub(env);
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            foreach (var item in batch)
+            {
+                events.Enqueue(item.Clone());
+            }
+        });
+        await hub.StartAsync();
+        await hub.InvokeAsync("SubscribeProject", env.ProjectId);
+        await hub.InvokeAsync("SubscribeTicket", env.Tickets[0]);
+
+        // Launch a fresh Codex terminal with no cliSessionId: must NOT claim codex-owned-1.
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "codex",
+            permissionMode = "default",
+        });
+        var terminalId = started.GetProperty("terminalId").GetString()!;
+        await WaitScrollbackContainsAsync(env, terminalId, "FAKE_TERM_READY");
+        await Task.Delay(200);
+        var beforeFresh = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
+        var beforeFreshTerm = beforeFresh.GetProperty("terminal");
+        Assert.False(beforeFreshTerm.TryGetProperty("cliSessionId", out var beforeId) && beforeId.ValueKind == JsonValueKind.String);
+
+        // Now write a brand-new rollout file matching cwd and createdAt -> watcher discovers and broadcasts it.
+        var freshRollout = Path.Combine(dayDir, "rollout-2026-12-18T10-00-05-codex-fresh-2.jsonl");
+        await File.WriteAllTextAsync(freshRollout, JsonSerializer.Serialize(new
+        {
+            timestamp = "2026-12-18T10:00:05.000Z",
+            type = "session_meta",
+            payload = new { id = "codex-fresh-2", cwd = env.Repo.Path },
+        }) + "\n");
+
+        await WaitConditionAsync(() =>
+        {
+            foreach (var e in events)
+            {
+                if (e.GetProperty("type").GetString() == TerminalEventTypes.Changed
+                    && e.GetProperty("payload").TryGetProperty("terminal", out var term)
+                    && term.GetProperty("terminalId").GetString() == terminalId
+                    && term.TryGetProperty("cliSessionId", out var cid)
+                    && cid.GetString() == "codex-fresh-2")
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }, "TerminalChanged with discovered Codex cliSessionId");
+
+        // Verify persisted in SQLite.
+        await using (var read = await db.OpenReadAsync())
+        {
+            var storedId = await read.QuerySingleAsync<string?>(
+                "SELECT cli_session_id FROM terminal_sessions WHERE id = @id",
+                new { id = terminalId });
+            Assert.Equal("codex-fresh-2", storedId);
+        }
+
+        // Exact verification MUST return null when an explicit cliSessionId file is missing (never guess a recent file).
+        Assert.Null(SessionLogLocator.FindCodexRolloutLog(codexHome, cliSessionId: "missing-codex-id", workspacePath: env.Repo.Path));
+        Assert.Equal(freshRollout, SessionLogLocator.FindCodexRolloutLog(codexHome, cliSessionId: "codex-fresh-2", workspacePath: env.Repo.Path));
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
+    }
+
+    [Fact]
+    public async Task Resume_assessor_reports_all_states_blocks_missing_transcript_and_merges_resumable_sessions()
+    {
+        using var claudeRoot = new TempDir();
+        await using var env = await SessionsTests.SetupAsync(configure: services =>
+        {
+            services.AddSingleton(new TerminalOptions
+            {
+                ClaudeProjectsRoot = claudeRoot.Path,
+            });
+        });
+
+        var assessor = env.Ctx.F.App.Services.GetRequiredService<TerminalResumeAssessor>();
+        var sessions = env.Ctx.F.App.Services.GetRequiredService<ISessions>();
+        var snapshot = await assessor.RefreshProvidersAsync();
+
+        // 1. unsupported (GeminiCli)
+        var unsupported = assessor.AssessWithSnapshot(
+            new ResumeAssessmentInput(ProviderKind.GeminiCli, null, "gem-1", env.Repo.Path, null, false),
+            snapshot);
+        Assert.Equal(ResumeStates.Unsupported, unsupported.State);
+
+        // 2. workspace_missing (reason includes missing path)
+        var missingPath = Path.Combine(claudeRoot.Path, "does-not-exist-wt");
+        var missingWs = assessor.AssessWithSnapshot(
+            new ResumeAssessmentInput(ProviderKind.ClaudeCode, null, "cli-1", missingPath, null, false),
+            snapshot);
+        Assert.Equal(ResumeStates.WorkspaceMissing, missingWs.State);
+        Assert.Contains(missingPath, missingWs.Reason, StringComparison.Ordinal);
+
+        // 3. transcript_missing (exact reason + blocks launching Claude --resume via POST /terminals)
+        var missingTx = assessor.AssessWithSnapshot(
+            new ResumeAssessmentInput(ProviderKind.ClaudeCode, null, "cli-deleted-1", env.Repo.Path, null, false),
+            snapshot);
+        Assert.Equal(ResumeStates.TranscriptMissing, missingTx.State);
+        Assert.Equal("The CLI no longer has this conversation", missingTx.Reason);
+
+        var claudeCallsBefore = env.Claude.Log().Count;
+        var blockedResume = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            cliSessionId = "cli-deleted-1",
+            permissionMode = "default",
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal(ResumeStates.TranscriptMissing, blockedResume.GetProperty("code").GetString());
+        Assert.Equal("The CLI no longer has this conversation", blockedResume.GetProperty("error").GetString());
+        Assert.Equal(claudeCallsBefore, env.Claude.Log().Count);
+
+        // Create a structured workflow session and write its transcript on disk.
+        var wfSession = await sessions.StartAsync(new StartSessionRequest(env.Tickets[0], ProviderKind.ClaudeCode, AgentMode.Write, "Plan work")
+        {
+            WorkflowStep = "implement",
+        });
+        await WaitConditionAsync(async () =>
+        {
+            var s = await sessions.GetAsync(wfSession.Id);
+            return s is { Status: SessionStatus.Idle, CliSessionId.Length: > 0 };
+        }, "workflow session idle");
+        var wfEnded = await sessions.EndAsync(wfSession.Id, SessionStatus.Completed, "step_completed");
+        var slugDir = Path.Combine(claudeRoot.Path, SessionLogLocator.ClaudeWorkspaceSlug(env.Repo.Path));
+        Directory.CreateDirectory(slugDir);
+        await File.WriteAllTextAsync(Path.Combine(slugDir, wfEnded.CliSessionId + ".jsonl"), "{\"type\":\"assistant\"}\n");
+
+        // 4. ready when transcript + workspace exist, logged in, and no writable terminal open.
+        var ready = assessor.AssessWithSnapshot(
+            new ResumeAssessmentInput(ProviderKind.ClaudeCode, null, wfEnded.CliSessionId, env.Repo.Path, null, false),
+            snapshot);
+        Assert.Equal(ResumeStates.Ready, ready.State);
+
+        // 5. busy when another writable terminal is open on the ticket (includes activeTerminalId); read-only review stays ready.
+        var openTerm = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "codex",
+            permissionMode = "default",
+        });
+        var openTermId = openTerm.GetProperty("terminalId").GetString()!;
+
+        var resumableBusy = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/resumable-sessions");
+        var merged = resumableBusy.EnumerateArray().ToList();
+        Assert.True(merged.Count >= 2);
+        Assert.Contains(merged, x => x.GetProperty("id").GetString() == openTermId && x.GetProperty("source").GetString() == "terminal");
+        var wfItem = Assert.Single(merged, x => x.GetProperty("id").GetString() == wfSession.Id);
+        Assert.Equal("workflow", wfItem.GetProperty("source").GetString());
+        Assert.Equal("implement", wfItem.GetProperty("workflowStep").GetString());
+        Assert.Equal(ResumeStates.Busy, wfItem.GetProperty("resume").GetProperty("state").GetString());
+        Assert.Equal(openTermId, wfItem.GetProperty("resume").GetProperty("activeTerminalId").GetString());
+
+        var roReady = assessor.AssessWithSnapshot(
+            new ResumeAssessmentInput(ProviderKind.ClaudeCode, null, wfEnded.CliSessionId, env.Repo.Path, null, IsReadOnly: true, ActiveWritableTerminalId: openTermId),
+            snapshot);
+        Assert.Equal(ResumeStates.Ready, roReady.State);
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{openTermId}/stop");
+
+        // 6. signed_out when provider loses login.
+        env.Claude.SetState(new { loggedIn = false });
+        await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
+        var resumableSignedOut = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/resumable-sessions");
+        var wfSignedOut = Assert.Single(resumableSignedOut.EnumerateArray(), x => x.GetProperty("id").GetString() == wfSession.Id);
+        Assert.Equal(ResumeStates.SignedOut, wfSignedOut.GetProperty("resume").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Atomic_replace_terminal_transfers_lease_continuously_blocking_queued_workflow()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Sign-in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } });
+
+        await WorkflowTests.StartAsync(env);
+        var blocked = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        var workspace = blocked.GetProperty("workspacePath").GetString()!;
+
+        // Open an editing terminal holding the workspace writer lease.
+        var oldTerm = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            model = "sonnet",
+            permissionMode = "acceptEdits",
+        });
+        var oldTermId = oldTerm.GetProperty("terminalId").GetString()!;
+        await WaitScrollbackContainsAsync(env, oldTermId, "FAKE_TERM_READY");
+
+        // Queue a workflow rework step that waits on the workspace writer lease.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
+        {
+            text = "Keep waiting during atomic replace.",
+        });
+        await WaitConditionAsync(async () =>
+        {
+            var wf = await WorkflowTests.GetAsync(env);
+            return wf.TryGetProperty("waiting", out var w) && w.GetString() == WorkflowWaiting.WorkspaceBusy;
+        }, "workflow queued on workspace lease");
+
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+        var releasedCount = 0;
+        Action onReleased = () => Interlocked.Increment(ref releasedCount);
+        leases.Released += onReleased;
+        try
+        {
+            // Atomically replace the terminal (e.g. model/effort switch) while workflow is waiting.
+            var replacement = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+            {
+                provider = "claudeCode",
+                model = "opus",
+                effort = "high",
+                permissionMode = "acceptEdits",
+                replaceTerminalId = oldTermId,
+            });
+            var newTermId = replacement.GetProperty("terminalId").GetString()!;
+            Assert.NotEqual(oldTermId, newTermId);
+            Assert.Equal("running", replacement.GetProperty("status").GetString());
+            Assert.True(replacement.GetProperty("holdsWorkspaceLease").GetBoolean());
+            Assert.Equal(oldTermId, replacement.GetProperty("replacedTerminalId").GetString());
+            await WaitScrollbackContainsAsync(env, newTermId, "FAKE_TERM_READY");
+
+            // Workspace lease was NEVER released between stop and start, and now belongs to the replacement terminal.
+            Assert.Equal(0, Volatile.Read(ref releasedCount));
+            var holder = await leases.HolderAsync(workspace);
+            Assert.NotNull(holder);
+            Assert.Equal(WorkspaceLeaseHolders.ForTerminal(newTermId), holder!.HolderId);
+
+            // Workflow step must STILL be queued waiting on workspace lease (never hijacked!).
+            var sessionsAfter = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+            var queuedImplement = Assert.Single(sessionsAfter.EnumerateArray(), s => s.GetProperty("status").GetString() == "queued");
+            Assert.Equal(SessionQueueCodes.WorkspaceBusy, queuedImplement.GetProperty("statusCode").GetString());
+
+            // Verify replaced_terminal_id persisted in SQLite.
+            var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+            await using (var read = await db.OpenReadAsync())
+            {
+                var recordedReplaced = await read.QuerySingleAsync<string?>(
+                    "SELECT replaced_terminal_id FROM terminal_sessions WHERE id = @id",
+                    new { id = newTermId });
+                Assert.Equal(oldTermId, recordedReplaced);
+            }
+
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{newTermId}/hand-back");
+        }
+        finally
+        {
+            leases.Released -= onReleased;
+        }
+    }
+
+    private static async Task<(string Cookie, string Csrf)> LoginHostAsync(Microsoft.AspNetCore.Builder.WebApplication app, HttpClient client, string origin)
+    {
+        var token = app.Services.GetRequiredService<KanbanShift.Infrastructure.Security.BootstrapTokens>().Issue();
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/auth/exchange")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { token }), Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Add("Origin", origin);
+        using var res = await client.SendAsync(req);
+        res.EnsureSuccessStatusCode();
+        var cookie = res.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+        var body = JsonElement.Parse(await res.Content.ReadAsStringAsync());
+        return (cookie, body.GetProperty("csrfToken").GetString()!);
+    }
+
+    private static async Task<JsonElement> SendJsonAsync(
+        HttpClient client,
+        string origin,
+        string cookie,
+        string csrf,
+        HttpMethod method,
+        string path,
+        object? body = null,
+        HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        using var req = new HttpRequestMessage(method, path);
+        req.Headers.Add("Cookie", cookie);
+        req.Headers.Add("Origin", origin);
+        if (method != HttpMethod.Get)
+        {
+            req.Headers.Add(KanbanShift.Infrastructure.Security.LocalSecurityMiddleware.CsrfHeader, csrf);
+        }
+
+        if (body is not null)
+        {
+            req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        }
+
+        using var res = await client.SendAsync(req);
+        var text = await res.Content.ReadAsStringAsync();
+        Assert.True(res.StatusCode == expected, $"{method} {path} returned {(int)res.StatusCode} ({res.StatusCode}), expected {(int)expected}: {text}");
+        return string.IsNullOrWhiteSpace(text) ? default : JsonElement.Parse(text);
     }
 
     private sealed class MapWorkspaceLookup(ConcurrentDictionary<string, string> map) : ITicketWorkspaceLookup

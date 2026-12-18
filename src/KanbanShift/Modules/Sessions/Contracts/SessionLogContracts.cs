@@ -164,15 +164,24 @@ public static class SessionLogLocator
 
     /// <summary>
     /// Locates a Codex rollout JSONL file under <c>&lt;codexHomePath&gt;\sessions\...\rollout-*.jsonl</c>.
+    /// When <paramref name="cliSessionId"/> is provided, matches ONLY that exact session ID (by filename or
+    /// <c>session_meta.id</c>) and returns <c>null</c> when missing — never guessing an unrelated recent file.
     /// Never accesses any file outside the <c>sessions</c> directory.
     /// </summary>
     public static string? FindCodexRolloutLog(
         string? codexHomePath,
         string? cliSessionId = null,
         string? workspacePath = null,
-        long? startedAfterMs = null)
+        long? startedAfterMs = null,
+        IReadOnlySet<string>? excludeSessionIds = null)
     {
         if (string.IsNullOrWhiteSpace(codexHomePath))
+        {
+            return null;
+        }
+
+        var hasExplicitId = !string.IsNullOrWhiteSpace(cliSessionId);
+        if (hasExplicitId && !IsSafeSessionId(cliSessionId))
         {
             return null;
         }
@@ -183,7 +192,6 @@ public static class SessionLogLocator
             return null;
         }
 
-        var hasSafeId = IsSafeSessionId(cliSessionId);
         List<FileInfo> files;
         try
         {
@@ -201,7 +209,7 @@ public static class SessionLogLocator
             return null;
         }
 
-        if (hasSafeId)
+        if (hasExplicitId)
         {
             var exactSuffix = "-" + cliSessionId + ".jsonl";
             var exactName = cliSessionId + ".jsonl";
@@ -214,6 +222,17 @@ public static class SessionLogLocator
             {
                 return matched.FullName;
             }
+
+            foreach (var file in files.OrderByDescending(f => f.LastWriteTimeUtc))
+            {
+                var meta = ReadCodexSessionMeta(file.FullName);
+                if (string.Equals(meta.SessionId, cliSessionId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return file.FullName;
+                }
+            }
+
+            return null;
         }
 
         var cutoffUtc = startedAfterMs is { } ms
@@ -229,13 +248,16 @@ public static class SessionLogLocator
                 continue;
             }
 
-            if (normalizedWorkspace is null)
+            var meta = ReadCodexSessionMeta(file.FullName);
+            var candidateId = meta.SessionId ?? ExtractCodexSessionIdFromFileName(file.Name);
+            if (excludeSessionIds is not null
+                && !string.IsNullOrWhiteSpace(candidateId)
+                && excludeSessionIds.Contains(candidateId))
             {
-                return file.FullName;
+                continue;
             }
 
-            var meta = ReadCodexSessionMeta(file.FullName);
-            if (hasSafeId && string.Equals(meta.SessionId, cliSessionId, StringComparison.OrdinalIgnoreCase))
+            if (normalizedWorkspace is null)
             {
                 return file.FullName;
             }
@@ -245,10 +267,112 @@ public static class SessionLogLocator
                 return file.FullName;
             }
 
-            fallback ??= meta.Cwd is null ? file : null;
+            if (excludeSessionIds is null)
+            {
+                fallback ??= meta.Cwd is null ? file : null;
+            }
         }
 
         return fallback?.FullName;
+    }
+
+    /// <summary>
+    /// Discovers a newly created Codex rollout file and session ID matching <paramref name="workspacePath"/> and
+    /// <paramref name="startedAfterMs"/> while excluding any session IDs already owned by other terminals.
+    /// Returns <c>null</c> when zero or multiple ambiguous unowned candidates match.
+    /// </summary>
+    public static (string FilePath, string SessionId)? DiscoverCodexRolloutSession(
+        string? codexHomePath,
+        string workspacePath,
+        long startedAfterMs,
+        IReadOnlySet<string> excludeSessionIds)
+    {
+        if (string.IsNullOrWhiteSpace(codexHomePath) || string.IsNullOrWhiteSpace(workspacePath))
+        {
+            return null;
+        }
+
+        var sessionsRoot = Path.Combine(codexHomePath, "sessions");
+        if (!Directory.Exists(sessionsRoot))
+        {
+            return null;
+        }
+
+        List<FileInfo> files;
+        try
+        {
+            files = Directory.EnumerateFiles(sessionsRoot, "rollout-*.jsonl", SearchOption.AllDirectories)
+                .Select(p => new FileInfo(p))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        var cutoffUtc = DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(0, startedAfterMs - CodexDiscoverySkewMs)).UtcDateTime;
+        var normalizedWorkspace = NormalizeWorkspacePath(workspacePath);
+        var matches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var file in files.OrderByDescending(f => f.LastWriteTimeUtc))
+        {
+            if (file.LastWriteTimeUtc < cutoffUtc && file.CreationTimeUtc < cutoffUtc)
+            {
+                continue;
+            }
+
+            var meta = ReadCodexSessionMeta(file.FullName);
+            if (meta.Cwd is null || !string.Equals(NormalizeWorkspacePath(meta.Cwd), normalizedWorkspace, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var sessionId = meta.SessionId ?? ExtractCodexSessionIdFromFileName(file.Name);
+            if (!IsSafeSessionId(sessionId) || excludeSessionIds.Contains(sessionId!))
+            {
+                continue;
+            }
+
+            matches.TryAdd(sessionId!, file.FullName);
+            if (matches.Count > 1)
+            {
+                // Ambiguous concurrent Codex sessions in the same workspace: leave empty instead of guessing.
+                return null;
+            }
+        }
+
+        if (matches.Count != 1)
+        {
+            return null;
+        }
+
+        var match = matches.First();
+        return (match.Value, match.Key);
+    }
+
+    internal static string? ExtractCodexSessionIdFromFileName(string fileName)
+    {
+        if (!fileName.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase)
+            || !fileName.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var stem = fileName["rollout-".Length..^".jsonl".Length];
+
+        // Typical Codex rollout stem: YYYY-MM-DDTHH-mm-ss-<sessionId> (19 chars for timestamp + '-').
+        if (stem.Length > 20 && stem[4] == '-' && stem[7] == '-' && (stem[10] is 'T' or 't') && stem[13] == '-' && stem[16] == '-' && stem[19] == '-')
+        {
+            var candidate = stem[20..];
+            return IsSafeSessionId(candidate) ? candidate : null;
+        }
+
+        return null;
     }
 
     /// <summary>Enumerates all Codex rollout JSONL files under <c>&lt;codexHomePath&gt;\sessions</c>.</summary>

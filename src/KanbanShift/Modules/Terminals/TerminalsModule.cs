@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -17,22 +18,34 @@ public sealed class TerminalsModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.TryAddSingleton(new TerminalOptions());
+        services.AddSingleton<TerminalStore>();
+        services.AddSingleton<TerminalResumeAssessor>();
         services.AddSingleton<TerminalManager>();
         services.AddSingleton<ITerminalsModule>(sp => sp.GetRequiredService<TerminalManager>());
         services.AddSingleton<ITerminalSessionSource, TerminalSessionSourceAdapter>();
         services.AddSingleton<ITerminalHubHandler>(sp => sp.GetRequiredService<TerminalManager>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<TerminalManager>());
+        services.AddSingleton<IEventHandler>(sp => sp.GetRequiredService<TerminalManager>());
         services.AddHostedService(sp => sp.GetRequiredService<TerminalManager>());
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        api.MapGet("/projects/{projectId}/terminals", (string projectId, bool? includeEnded, ITerminalsModule terminals) =>
-            Results.Ok(terminals.ListForProject(projectId, includeEnded ?? true)));
+        api.MapGet("/projects/{projectId}/terminals", async (string projectId, bool? includeEnded, ITerminalsModule terminals, CancellationToken ct) =>
+        {
+            await terminals.RefreshProviderCacheAsync(ct).ConfigureAwait(false);
+            return Results.Ok(terminals.ListForProject(projectId, includeEnded ?? true));
+        });
+
+        api.MapGet("/tickets/{ticketId}/resumable-sessions", (string ticketId, ITerminalsModule terminals, CancellationToken ct) =>
+            Run(() => terminals.ListResumableSessionsAsync(ticketId, ct)));
 
         var ticketTerminals = api.MapGroup("/tickets/{ticketId}/terminals");
-        ticketTerminals.MapGet("", (string ticketId, bool? includeEnded, ITerminalsModule terminals) =>
-            Results.Ok(terminals.ListForTicket(ticketId, includeEnded ?? true)));
+        ticketTerminals.MapGet("", async (string ticketId, bool? includeEnded, ITerminalsModule terminals, CancellationToken ct) =>
+        {
+            await terminals.RefreshProviderCacheAsync(ct).ConfigureAwait(false);
+            return Results.Ok(terminals.ListForTicket(ticketId, includeEnded ?? true));
+        });
         ticketTerminals.MapPost("", (string ticketId, HttpContext ctx, ITerminalsModule terminals, CancellationToken ct) =>
             Run(async () =>
             {
@@ -41,8 +54,11 @@ public sealed class TerminalsModule : IAppModule
             }));
 
         var terminal = api.MapGroup("/terminals/{terminalId}");
-        terminal.MapGet("", (string terminalId, long? afterOffset, int? tailBytes, ITerminalsModule terminals) =>
-            terminals.GetSnapshot(terminalId, afterOffset, tailBytes) is { } snapshot ? Results.Ok(snapshot) : NotFound());
+        terminal.MapGet("", async (string terminalId, long? afterOffset, int? tailBytes, ITerminalsModule terminals, CancellationToken ct) =>
+        {
+            await terminals.RefreshProviderCacheAsync(ct).ConfigureAwait(false);
+            return terminals.GetSnapshot(terminalId, afterOffset, tailBytes) is { } snapshot ? Results.Ok(snapshot) : NotFound();
+        });
         terminal.MapPost("/input", async (string terminalId, TerminalInputRequest body, ITerminalsModule terminals, CancellationToken ct) =>
         {
             try
@@ -75,6 +91,18 @@ public sealed class TerminalsModule : IAppModule
             }));
         terminal.MapPost("/hand-back", (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
             Run(() => terminals.StopAsync(terminalId, "hand_back", ct)));
+        terminal.MapPost("/hide", async (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
+        {
+            try
+            {
+                var hidden = await terminals.HideAsync(terminalId, ct).ConfigureAwait(false);
+                return hidden is null ? NotFound() : Results.Ok(hidden);
+            }
+            catch (TerminalException ex)
+            {
+                return Error(ex);
+            }
+        });
         terminal.MapDelete("", async (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
         {
             try
@@ -129,10 +157,10 @@ public sealed class TerminalsModule : IAppModule
         var status = ex.Code switch
         {
             "not_found" or "session_not_found" => StatusCodes.Status404NotFound,
-            "terminal_already_open" or "session_active" or "not_running" or "rate_limited" => StatusCodes.Status409Conflict,
+            "terminal_already_open" or "terminal_limit_reached" or "session_active" or "not_running" or "rate_limited" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
-        if (ex.ActiveTerminalId is not null)
+        if (!string.IsNullOrWhiteSpace(ex.ActiveTerminalId))
         {
             return Results.Json(new
             {
