@@ -24,11 +24,7 @@ internal sealed partial class SessionManager
         {
             while (!_stopping)
             {
-                if (_live.Count >= options.MaxConcurrent)
-                {
-                    await MarkAllQueuedAsync(SessionQueueCodes.ConcurrencyLimit).ConfigureAwait(false);
-                    return;
-                }
+                var slotSnapshot = await slots.GetSnapshotAsync().ConfigureAwait(false);
 
                 // FIFO, scanning across ordered keyset pages so blocked sessions on earlier pages never starve eligible ones behind them.
                 var pageSize = Math.Max(1, options.QueueScanPageSize);
@@ -60,20 +56,56 @@ internal sealed partial class SessionManager
 
                     foreach (var candidate in page)
                     {
+                        // D17/D33: check the workspace writer lease BEFORE global/subscription caps so a ticket whose
+                        // editing terminal holds its workspace always surfaces waiting_workspace ("Terminal open · workflow paused").
+                        if (candidate.Mode == "write" || candidate.Workflow_Step is not null)
+                        {
+                            var existingHolder = await leases.HolderAsync(candidate.Workspace_Path).ConfigureAwait(false);
+                            if (existingHolder is not null
+                                && existingHolder.HolderId != candidate.Id
+                                && (candidate.Mode == "write" || WorkspaceLeaseHolders.IsTerminal(existingHolder)))
+                            {
+                                var leaseDetail = WorkspaceLeaseHolders.IsTerminal(existingHolder) ? "Terminal open · workflow paused" : null;
+                                await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy, leaseDetail).ConfigureAwait(false);
+                                continue;
+                            }
+                        }
+
+                        if (slotSnapshot.ActiveTotal >= slotSnapshot.MaxConcurrent)
+                        {
+                            await MarkQueuedAsync(candidate, SessionQueueCodes.ConcurrencyLimit).ConfigureAwait(false);
+                            continue;
+                        }
+
                         var kind = KindOf(candidate.Provider_Kind);
                         var isSubscription = IsSubscription(statuses, kind, candidate.Profile_Id);
-                        if (isSubscription && _live.Values.Count(l => !l.Finished && l.Kind == kind && l.Subscription) >= options.MaxPerSubscriptionProvider)
+                        var activeSubs = slotSnapshot.ActiveSubscriptions.TryGetValue(kind, out var subCount) ? subCount : 0;
+                        if (isSubscription && activeSubs >= slotSnapshot.MaxPerSubscription)
                         {
                             await MarkQueuedAsync(candidate, SessionQueueCodes.SubscriptionLimit).ConfigureAwait(false);
                             continue;
                         }
 
-                        // D17: a session that may write needs its workspace's writer lease; while another writer
-                        // (session or verification run) holds it, this one waits without blocking the others.
-                        if (candidate.Mode == "write"
-                            && await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false) is not null)
+                        if (candidate.Mode == "write")
                         {
-                            await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy).ConfigureAwait(false);
+                            var leaseHolder = await leases.TryAcquireAsync(candidate.Workspace_Path, "session", candidate.Id, candidate.Ticket_Id).ConfigureAwait(false);
+                            if (leaseHolder is not null)
+                            {
+                                var leaseDetail = WorkspaceLeaseHolders.IsTerminal(leaseHolder) ? "Terminal open · workflow paused" : null;
+                                await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy, leaseDetail).ConfigureAwait(false);
+                                continue;
+                            }
+                        }
+
+                        var acquired = await slots.TryAcquireAsync(candidate.Id, AgentSlotSource.Session, kind, isSubscription).ConfigureAwait(false);
+                        if (!acquired.Acquired)
+                        {
+                            if (candidate.Mode == "write")
+                            {
+                                await leases.ReleaseAsync(candidate.Id).ConfigureAwait(false);
+                            }
+
+                            await MarkQueuedAsync(candidate, acquired.WaitCode ?? SessionQueueCodes.ConcurrencyLimit).ConfigureAwait(false);
                             continue;
                         }
 
@@ -104,6 +136,7 @@ internal sealed partial class SessionManager
                     var row = await ReadRowAsync(next.Id, default).ConfigureAwait(false);
                     if (row is null || row.Status != "queued")
                     {
+                        slots.Release(next.Id);
                         await leases.ReleaseAsync(next.Id).ConfigureAwait(false);
                         continue;
                     }
@@ -358,6 +391,7 @@ internal sealed partial class SessionManager
             log.LogError(ex, "Session {Session}: could not release its workspace lease.", live.Id);
         }
 
+        slots.Release(live.Id);
         await PumpQueueAsync().ConfigureAwait(false);
     }
 

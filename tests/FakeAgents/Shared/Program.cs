@@ -4,6 +4,12 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--sleep-child")
+        {
+            await Task.Delay(TimeSpan.FromMinutes(2)).ConfigureAwait(false);
+            return 0;
+        }
+
         FakeIo.LogInvocation(args);
         var name = typeof(Program).Assembly.GetName().Name;
         return name switch

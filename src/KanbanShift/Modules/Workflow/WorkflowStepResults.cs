@@ -48,12 +48,13 @@ internal sealed partial class WorkflowEngine
         {
             var status = StringProp(p, "status");
             var queueCode = StringProp(p, "code");
-            if ((status == "queued" && SessionWaiting(queueCode) is not null) || status is "starting" or "running")
+            var queueDetail = StringProp(p, "detail");
+            if ((status == "queued" && SessionWaiting(queueCode, queueDetail) is not null) || status is "starting" or "running")
             {
                 var waitingRun = await FindRunAsync(sessionId, envelope.TicketId, wait: status == "queued", ct).ConfigureAwait(false);
                 if (waitingRun is { Status: "running" } && envelope.At >= waitingRun.Started_At)
                 {
-                    var reason = status == "queued" ? SessionWaiting(queueCode) : null;
+                    var reason = status == "queued" ? SessionWaiting(queueCode, queueDetail) : null;
                     await SetWaitingAsync(waitingRun.Ticket_Id, (int)waitingRun.Revision, reason?.Waiting, reason?.Detail).ConfigureAwait(false);
                 }
 

@@ -117,12 +117,13 @@ internal sealed partial class SessionManager
     }
 
     private Task AppendChangedAsync(SqliteConnection c, SqliteTransaction tx, string id, string projectId, string? ticketId, string status, string? code,
-        CancellationToken ct) =>
+        CancellationToken ct, string? detail = null) =>
         EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.Changed, new
         {
             sessionId = id,
             status,
             code,
+            detail,
         }, projectId, ticketId, id, at: time.GetUtcNow()), ct);
 
     private Task<int> InsertApprovalRequestAsync(Live live, string requestId, string? toolName, JsonNode? redactedInput, string status, string? decidedBy,
@@ -200,10 +201,11 @@ internal sealed partial class SessionManager
                 ? live!.ApprovalMode
                 : ApprovalPreferences.ModeOf(row.Approval_Mode);
         var pendingApprovalMode = mode == AgentMode.Write && isLive ? live!.PendingApprovalMode : null;
+        var cliSessionId = isLive ? live!.Agent?.CliSessionId ?? row.Cli_Session_Id : row.Cli_Session_Id;
         return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, row.Model, mode, StatusOf(row.Status),
             row.Status_Code, row.Status_Detail, lastSeq, launcher.CapabilitiesOf(kind).LiveSteering,
             row.Usage_Json is null ? null : JsonElement.Parse(row.Usage_Json), row.Created_At, row.Started_At, row.Ended_At, position,
-            approvalMode, pendingApprovalMode, row.Effort);
+            approvalMode, pendingApprovalMode, row.Effort, cliSessionId, row.Workflow_Step);
     }
 
     private static bool IsSubscription(IReadOnlyList<ProviderStatusDto> statuses, ProviderKind kind, string? profileId)

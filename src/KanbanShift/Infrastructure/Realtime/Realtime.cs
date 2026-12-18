@@ -72,14 +72,23 @@ public sealed class SessionConnections
     }
 }
 
+/// <summary>Bridge implemented by the Terminals module so AppHub forwards terminal input/resize without depending on Modules (D21).</summary>
+public interface ITerminalHubHandler
+{
+    Task SendInputAsync(string terminalId, string data, CancellationToken ct = default);
+
+    Task ResizeAsync(string terminalId, int cols, int rows, CancellationToken ct = default);
+}
+
 /// <summary>SignalR hub /hubs/app. Authentication + Origin are enforced by LocalSecurityMiddleware and re-checked per session.</summary>
-public sealed class AppHub(SessionStore sessions, SessionConnections connections) : Hub
+public sealed class AppHub(SessionStore sessions, SessionConnections connections, IEnumerable<ITerminalHubHandler> terminalHandlers) : Hub
 {
     public const string GlobalGroup = "global";
     private const string SessionHashKey = "ks:sessionHash";
 
     public static string ProjectGroup(string id) => "project:" + id;
     public static string TicketGroup(string id) => "ticket:" + id;
+    public static string TerminalGroup(string id) => "terminal:" + id;
 
     public override async Task OnConnectedAsync()
     {
@@ -135,6 +144,44 @@ public sealed class AppHub(SessionStore sessions, SessionConnections connections
     {
         RequireActiveSession();
         return Groups.RemoveFromGroupAsync(Context.ConnectionId, TicketGroup(Validate(ticketId)));
+    }
+
+    public Task SubscribeTerminal(string terminalId)
+    {
+        RequireActiveSession();
+        return Groups.AddToGroupAsync(Context.ConnectionId, TerminalGroup(Validate(terminalId)));
+    }
+
+    public Task UnsubscribeTerminal(string terminalId)
+    {
+        RequireActiveSession();
+        return Groups.RemoveFromGroupAsync(Context.ConnectionId, TerminalGroup(Validate(terminalId)));
+    }
+
+    public Task SendTerminalInput(string terminalId, string data)
+    {
+        RequireActiveSession();
+        var id = Validate(terminalId);
+        if (string.IsNullOrEmpty(data))
+        {
+            return Task.CompletedTask;
+        }
+
+        if (data.Length > 64 * 1024)
+        {
+            throw new HubException("input too large");
+        }
+
+        var handler = terminalHandlers.FirstOrDefault() ?? throw new HubException("terminals unavailable");
+        return handler.SendInputAsync(id, data, Context.ConnectionAborted);
+    }
+
+    public Task ResizeTerminal(string terminalId, int cols, int rows)
+    {
+        RequireActiveSession();
+        var id = Validate(terminalId);
+        var handler = terminalHandlers.FirstOrDefault() ?? throw new HubException("terminals unavailable");
+        return handler.ResizeAsync(id, cols, rows, Context.ConnectionAborted);
     }
 
     private void RequireActiveSession()

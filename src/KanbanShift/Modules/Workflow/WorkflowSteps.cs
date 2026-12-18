@@ -484,12 +484,14 @@ internal sealed partial class WorkflowEngine : IEventHandler
     }
 
     /// <summary>D17: the Sessions queue says why a step's agent session has not launched yet (its status code while queued).</summary>
-    private static (string Waiting, string Detail)? SessionWaiting(string? code) => code switch
+    private static (string Waiting, string Detail)? SessionWaiting(string? code, string? detail = null) => code switch
     {
         SessionQueueCodes.SubscriptionLimit => (WorkflowWaiting.SubscriptionLimit,
-            "Waiting for the provider's subscription: another session of this provider is running (one at a time)."),
-        SessionQueueCodes.WorkspaceBusy => (WorkflowWaiting.WorkspaceBusy, "Waiting for the workspace: another run is writing in it."),
-        SessionQueueCodes.ConcurrencyLimit => (WorkflowWaiting.AgentSlot, "Waiting for a free agent slot: the maximum number of sessions is running."),
+            detail ?? "Waiting for the provider's subscription: another session of this provider is running (one at a time)."),
+        SessionQueueCodes.WorkspaceBusy => (WorkflowWaiting.WorkspaceBusy,
+            detail ?? "Waiting for the workspace: another run is writing in it."),
+        SessionQueueCodes.ConcurrencyLimit => (WorkflowWaiting.AgentSlot,
+            detail ?? "Waiting for a free agent slot: the maximum number of sessions is running."),
         _ => null,
     };
 

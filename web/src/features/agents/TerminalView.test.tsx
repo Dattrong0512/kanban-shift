@@ -1,0 +1,421 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ITheme } from '@xterm/xterm'
+import type { Realtime } from '../../lib/realtime'
+import type { TerminalDescriptor, TerminalOutputChunk } from '../../lib/terminals'
+import { createCspDocumentOverride, readTerminalTheme } from './terminalTheme'
+import { TerminalView } from './TerminalView'
+
+interface FakeTerminalInstance {
+  options: { theme?: ITheme; fontFamily?: string; fontSize?: number }
+  cols: number
+  rows: number
+  writes: string[]
+  resets: number
+  focused: number
+  disposed: boolean
+  emitData: (data: string) => void
+}
+
+const instances: FakeTerminalInstance[] = []
+let fitCalls = 0
+let nextFitSize: { cols: number; rows: number } = { cols: 100, rows: 30 }
+
+vi.mock('@xterm/xterm', () => {
+  class FakeTerminal {
+    options: { theme?: ITheme; fontFamily?: string; fontSize?: number }
+    cols = 80
+    rows = 24
+    writes: string[] = []
+    resets = 0
+    focused = 0
+    disposed = false
+    private dataListeners: Array<(data: string) => void> = []
+
+    constructor(opts: { theme?: ITheme; fontFamily?: string; fontSize?: number } = {}) {
+      this.options = { ...opts }
+      instances.push(this)
+    }
+
+    loadAddon() {}
+
+    open(container: HTMLElement) {
+      const div = document.createElement('div')
+      div.className = 'xterm'
+      container.appendChild(div)
+    }
+
+    write(data: string) {
+      this.writes.push(data)
+    }
+
+    reset() {
+      this.resets += 1
+    }
+
+    focus() {
+      this.focused += 1
+    }
+
+    onData(listener: (data: string) => void) {
+      this.dataListeners.push(listener)
+      return {
+        dispose: () => {
+          this.dataListeners = this.dataListeners.filter((l) => l !== listener)
+        },
+      }
+    }
+
+    emitData(data: string) {
+      for (const l of this.dataListeners) {
+        l(data)
+      }
+    }
+
+    dispose() {
+      this.disposed = true
+    }
+  }
+
+  return { Terminal: FakeTerminal }
+})
+
+vi.mock('@xterm/addon-fit', () => {
+  class FakeFitAddon {
+    fit() {
+      fitCalls += 1
+      const latest = instances[instances.length - 1]
+
+      if (latest) {
+        latest.cols = nextFitSize.cols
+        latest.rows = nextFitSize.rows
+      }
+    }
+  }
+
+  return { FitAddon: FakeFitAddon }
+})
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+function makeTerminal(over: Partial<TerminalDescriptor> = {}): TerminalDescriptor {
+  return {
+    terminalId: 'term-1',
+    projectId: 'p1',
+    ticketId: 't1',
+    ticketKey: 'SHOP-1054',
+    provider: 'claudeCode',
+    profileId: null,
+    model: 'sonnet',
+    effort: 'medium',
+    role: 'code',
+    isReadOnly: false,
+    permissionMode: 'acceptEdits',
+    cliSessionId: 'cli-1',
+    resumedFromSessionId: null,
+    workspacePath: 'C:\\Code\\repo.worktrees\\SHOP-1054',
+    codexHomePath: null,
+    status: 'running',
+    waitingCode: null,
+    waitingDetail: null,
+    holdsWorkspaceLease: true,
+    exitCode: null,
+    errorDetail: null,
+    cols: 80,
+    rows: 24,
+    createdAt: 1000,
+    startedAt: 1001,
+    endedAt: null,
+    ...over,
+  }
+}
+
+function fakeRealtime() {
+  const terminalListeners = new Map<string, Set<(chunk: TerminalOutputChunk) => void>>()
+  const reconnectListeners = new Set<() => void>()
+
+  const realtime = {
+    subscribeTerminal(terminalId: string, listener: (chunk: TerminalOutputChunk) => void) {
+      let set = terminalListeners.get(terminalId)
+
+      if (!set) {
+        set = new Set()
+        terminalListeners.set(terminalId, set)
+      }
+
+      set.add(listener)
+      return () => {
+        set.delete(listener)
+      }
+    },
+    onReconnected(listener: () => void) {
+      reconnectListeners.add(listener)
+      return () => {
+        reconnectListeners.delete(listener)
+      }
+    },
+  } as unknown as Realtime
+
+  const emitChunk = (chunk: TerminalOutputChunk) => {
+    act(() => {
+      terminalListeners.get(chunk.terminalId)?.forEach((l) => l(chunk))
+    })
+  }
+
+  const emitReconnected = () => {
+    act(() => {
+      reconnectListeners.forEach((l) => l())
+    })
+  }
+
+  return { realtime, emitChunk, emitReconnected }
+}
+
+describe('readTerminalTheme', () => {
+  beforeEach(() => {
+    document.documentElement.classList.remove('dark')
+    document.documentElement.style.cssText = ''
+  })
+
+  it('reads Warm Paper light tokens and switches to Warm Charcoal dark tokens when .dark toggles', () => {
+    const light = readTerminalTheme()
+    expect(light.background).toBe('#FFFFFF')
+    expect(light.foreground).toBe('#1C1B18')
+    expect(light.green).toBe('#2A7044')
+    expect(light.red).toBe('#B4382F')
+    expect(light.yellow).toBe('#8C5810')
+    expect(light.cyan).toBe('#1F6F86')
+    expect(light.blue).toBe('#4B4FC0')
+
+    document.documentElement.classList.add('dark')
+    const dark = readTerminalTheme()
+    expect(dark.background).toBe('#292823')
+    expect(dark.foreground).toBe('#F2EFE6')
+    expect(dark.green).toBe('#7BC496')
+    expect(dark.red).toBe('#F08A80')
+    expect(dark.yellow).toBe('#E3B25C')
+    expect(dark.cyan).toBe('#6CC3D9')
+    expect(dark.blue).toBe('#8E92F0')
+  })
+
+  it('creates a Document proxy stamping the server CSP nonce onto dynamically created style elements', () => {
+    expect(createCspDocumentOverride()).toBeNull()
+
+    const meta = document.createElement('meta')
+    meta.name = 'csp-nonce'
+    meta.content = 'abc123nonce'
+    document.head.appendChild(meta)
+
+    try {
+      const proxy = createCspDocumentOverride()
+      expect(proxy).not.toBeNull()
+      expect(proxy instanceof Document).toBe(true)
+
+      const styleEl = proxy!.createElement('style')
+      expect(styleEl.getAttribute('nonce')).toBe('abc123nonce')
+
+      const divEl = proxy!.createElement('div')
+      expect(divEl.getAttribute('nonce')).toBeNull()
+    } finally {
+      meta.remove()
+    }
+  })
+})
+
+describe('TerminalView', () => {
+  beforeEach(() => {
+    instances.length = 0
+    fitCalls = 0
+    nextFitSize = { cols: 100, rows: 30 }
+    document.documentElement.classList.remove('dark')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('replays scrollback on attach, appends live chunks without duplicates, replays on reconnect, and forwards keystrokes', async () => {
+    const descriptor = makeTerminal()
+    const { realtime, emitChunk, emitReconnected } = fakeRealtime()
+    let snapshotCalls = 0
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        snapshotCalls += 1
+
+        if (url.includes('afterOffset=12')) {
+          return Promise.resolve(
+            json({
+              terminal: descriptor,
+              scrollback: 'after-reconnect\r\n',
+              startOffset: 0,
+              endOffset: 30,
+              truncated: true,
+            }),
+          )
+        }
+
+        return Promise.resolve(
+          json({
+            terminal: descriptor,
+            scrollback: 'hello ',
+            startOffset: 0,
+            endOffset: 6,
+            truncated: false,
+          }),
+        )
+      }),
+    )
+
+    const onInput = vi.fn()
+    const onResize = vi.fn()
+    render(
+      <TerminalView
+        terminal={descriptor}
+        realtime={realtime}
+        active
+        onInput={onInput}
+        onResize={onResize}
+      />,
+    )
+
+    await waitFor(() => expect(instances[0]?.writes).toEqual(['hello ']))
+
+    // Overlapping chunk (starts at offset 4, ends at 12) should only append non-overlapping suffix ("world\n").
+    emitChunk({ terminalId: 'term-1', data: 'o world\n', startOffset: 4, endOffset: 12 })
+    expect(instances[0]?.writes).toEqual(['hello ', 'world\n'])
+
+    // Stale duplicate chunk is ignored.
+    emitChunk({ terminalId: 'term-1', data: 'old', startOffset: 0, endOffset: 10 })
+    expect(instances[0]?.writes).toEqual(['hello ', 'world\n'])
+
+    // Keystrokes from xterm go directly to onInput.
+    act(() => {
+      instances[0]?.emitData('y\r')
+    })
+    expect(onInput).toHaveBeenCalledWith('term-1', 'y\r')
+
+    // Reconnect replays scrollback and resets when truncated.
+    emitReconnected()
+    await waitFor(() => expect(snapshotCalls).toBe(2))
+    expect(instances[0]?.resets).toBe(1)
+    expect(instances[0]?.writes).toEqual(['hello ', 'world\n', 'after-reconnect\r\n'])
+  })
+
+  it('updates the xterm theme live when .dark toggles on documentElement', async () => {
+    const descriptor = makeTerminal()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(json({ terminal: descriptor, scrollback: '', startOffset: 0, endOffset: 0, truncated: false }))),
+    )
+
+    render(
+      <TerminalView
+        terminal={descriptor}
+        realtime={null}
+        active
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(instances).toHaveLength(1))
+    expect(instances[0]?.options.theme?.background).toBe('#FFFFFF')
+
+    act(() => {
+      document.documentElement.classList.add('dark')
+    })
+
+    await waitFor(() => expect(instances[0]?.options.theme?.background).toBe('#292823'))
+  })
+
+  it('fits on ResizeObserver and notifies backend resize when cols or rows change', async () => {
+    let observerCallback: ResizeObserverCallback | null = null
+
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb
+      }
+      observe() {}
+      disconnect() {}
+    }
+
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const descriptor = makeTerminal()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(json({ terminal: descriptor, scrollback: '', startOffset: 0, endOffset: 0, truncated: false }))),
+    )
+
+    const onResize = vi.fn()
+    render(
+      <TerminalView
+        terminal={descriptor}
+        realtime={null}
+        active
+        onInput={vi.fn()}
+        onResize={onResize}
+      />,
+    )
+
+    const host = screen.getByRole('region', { name: 'Terminal for SHOP-1054' })
+    Object.defineProperty(host, 'clientWidth', { configurable: true, value: 800 })
+    Object.defineProperty(host, 'clientHeight', { configurable: true, value: 300 })
+
+    nextFitSize = { cols: 112, rows: 32 }
+    act(() => {
+      observerCallback?.([], {} as ResizeObserver)
+    })
+
+    expect(fitCalls).toBeGreaterThan(0)
+    expect(onResize).toHaveBeenCalledWith('term-1', 112, 32)
+  })
+
+  it('shows read-only review notice for review terminals and Hand back to workflow for editing terminals', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(json({ terminal: makeTerminal(), scrollback: '', startOffset: 0, endOffset: 0, truncated: false })),
+      ),
+    )
+
+    const onHandBack = vi.fn()
+    const { rerender } = render(
+      <TerminalView
+        terminal={makeTerminal({ holdsWorkspaceLease: true, isReadOnly: false })}
+        realtime={null}
+        active
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+        onHandBack={onHandBack}
+      />,
+    )
+
+    expect(screen.getByText('Terminal open · workflow paused')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Hand back to workflow' }))
+    expect(onHandBack).toHaveBeenCalledWith('term-1')
+
+    rerender(
+      <TerminalView
+        terminal={makeTerminal({
+          terminalId: 'term-review',
+          provider: 'codex',
+          role: 'review',
+          isReadOnly: true,
+          permissionMode: 'readOnly',
+          holdsWorkspaceLease: false,
+        })}
+        realtime={null}
+        active
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+        onHandBack={onHandBack}
+      />,
+    )
+
+    expect(screen.getByText(/Read-only review session/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Hand back to workflow' })).not.toBeInTheDocument()
+  })
+})

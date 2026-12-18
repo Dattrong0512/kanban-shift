@@ -1,5 +1,6 @@
-import { AlertTriangle, CheckCircle2, Clock, HelpCircle, MinusCircle, XCircle, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, HelpCircle, MinusCircle, Terminal, XCircle, type LucideIcon } from 'lucide-react'
 import { AnsiText } from '../../components/AnsiText'
+import { Button } from '../../components/Button'
 import { Markdown } from '../../components/Markdown'
 import { columnLabel, type ReviewResult, type StepRun, type TestResult } from '../../lib/workflow'
 import { FindingFollowups } from './FindingFollowups'
@@ -97,10 +98,19 @@ interface ReviewListProps {
   steps: StepRun[]
   busy?: boolean
   onMark?: (reviewId: string, findingId: string, resolved: boolean) => void
+  onOpenReviewInTerminal?: (review: ReviewResult, step: StepRun) => void
   emptyText?: string
 }
 
-export function ReviewRunList({ ticketId, reviews, steps, busy = false, onMark = () => {}, emptyText = 'No review has run yet.' }: ReviewListProps) {
+export function ReviewRunList({
+  ticketId,
+  reviews,
+  steps,
+  busy = false,
+  onMark = () => {},
+  onOpenReviewInTerminal,
+  emptyText = 'No review has run yet.',
+}: ReviewListProps) {
   if (reviews.length === 0) {
     return <p className="text-[13px] text-muted-foreground">{emptyText}</p>
   }
@@ -109,6 +119,7 @@ export function ReviewRunList({ ticketId, reviews, steps, busy = false, onMark =
     <ol className="flex flex-col gap-2">
       {reviews.map((r) => {
         const e = r.questions.length > 0 && !r.answers ? REVIEW_NEEDS_ANSWER : REVIEW_EFFECTIVE[r.effective]
+        const step = steps.find((s) => s.id === r.stepRunId)
         return (
           <li key={r.id} className="rounded-card border border-border bg-surface p-2.5 text-[12px]">
             <p className="flex items-center gap-2">
@@ -129,9 +140,23 @@ export function ReviewRunList({ ticketId, reviews, steps, busy = false, onMark =
             <FindingsList ticketId={ticketId} review={r} busy={busy} onMark={(id, v) => onMark(r.id, id, v)} />
             <FindingFollowups
               followups={r.followups}
-              threads={steps.find((s) => s.id === r.stepRunId)?.openFindings ?? []}
+              threads={step?.openFindings ?? []}
               answers={r.answers}
             />
+            {onOpenReviewInTerminal && step?.sessionId && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border pt-2">
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => onOpenReviewInTerminal(r, step)}
+                  className="h-7 px-2.5 text-[12px]"
+                >
+                  <Terminal aria-hidden="true" className="size-3.5" />
+                  Open in terminal
+                </Button>
+                <span className="text-[12px] text-muted-foreground">Read-only · does not change the verdict</span>
+              </div>
+            )}
           </li>
         )
       })}
@@ -139,7 +164,13 @@ export function ReviewRunList({ ticketId, reviews, steps, busy = false, onMark =
   )
 }
 
-export function StepHistoryList({ steps }: { steps: StepRun[] }) {
+export function StepHistoryList({
+  steps,
+  onOpenStepInTerminal,
+}: {
+  steps: StepRun[]
+  onOpenStepInTerminal?: (step: StepRun) => void
+}) {
   if (steps.length === 0) {
     return <p className="text-[12px] text-muted-foreground">No step runs yet.</p>
   }
@@ -149,9 +180,10 @@ export function StepHistoryList({ steps }: { steps: StepRun[] }) {
       {steps.map((step) => {
         const s = STEP_STATUS[step.status] ?? { icon: MinusCircle, tone: 'text-muted-foreground' }
         const duration = step.endedAt && step.startedAt ? `${Math.max(0, (step.endedAt - step.startedAt) / 1000).toFixed(1)} s` : null
+        const isReviewStep = step.step === 'planReview' || step.step === 'codeReview'
         return (
-          <li key={step.id} className="flex items-start gap-2">
-            <s.icon aria-hidden="true" className={`mt-0.5 size-3.5 shrink-0 ${s.tone}`} />
+          <li key={step.id} className="flex flex-wrap items-center gap-2">
+            <s.icon aria-hidden="true" className={`size-3.5 shrink-0 ${s.tone}`} />
             <span className="w-24 shrink-0 font-medium text-foreground">
               {columnLabel(step.step)}
               {step.attempt > 1 ? ` #${step.attempt}` : ''}
@@ -162,6 +194,17 @@ export function StepHistoryList({ steps }: { steps: StepRun[] }) {
             </span>
             {duration && <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">{duration}</span>}
             <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">rev {step.revision}</span>
+            {onOpenStepInTerminal && step.sessionId && (
+              <Button
+                variant="ghost"
+                onClick={() => onOpenStepInTerminal(step)}
+                title={isReviewStep ? 'Open reviewer session in terminal (read-only · does not change the verdict)' : 'Resume this step session in terminal'}
+                className="h-7 px-2 text-[12px]"
+              >
+                <Terminal aria-hidden="true" className="size-3.5" />
+                Open in terminal
+              </Button>
+            )}
           </li>
         )
       })}

@@ -59,6 +59,7 @@ public static class KanbanShiftHost
         s.AddSingleton<JobQueue>();
         s.AddSingleton<ProcessRegistry>();
         s.AddSingleton<ProcessLauncher>();
+        s.AddSingleton<KanbanShift.Infrastructure.Windows.ConPtyLauncher>();
         s.AddSingleton(_ => new CredentialStore());
         s.AddSingleton<LocalEndpoint>();
         s.AddSingleton<BootstrapTokens>();
@@ -106,18 +107,19 @@ public static class KanbanShiftHost
         app.UseWebSockets();
 
         var spa = options.SpaFiles ?? EmbeddedSpa();
-        app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = spa });
-        app.UseStaticFiles(new StaticFileOptions
-        {
-            FileProvider = spa,
-            OnPrepareResponse = ctx =>
+        app.UseWhen(
+            ctx => !ctx.Request.Path.Equals("/index.html", StringComparison.OrdinalIgnoreCase),
+            branch => branch.UseStaticFiles(new StaticFileOptions
             {
-                if (ctx.Context.Request.Path.StartsWithSegments("/assets", StringComparison.Ordinal))
+                FileProvider = spa,
+                OnPrepareResponse = ctx =>
                 {
-                    ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
-                }
-            },
-        });
+                    if (ctx.Context.Request.Path.StartsWithSegments("/assets", StringComparison.Ordinal))
+                    {
+                        ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                    }
+                },
+            }));
 
         app.MapHub<AppHub>("/hubs/app");
         ApiEndpoints.Map(app);
@@ -128,33 +130,54 @@ public static class KanbanShiftHost
             m.MapRootEndpoints(app);
         }
 
+        app.MapGet("/", ctx => ServeSpaIndexAsync(ctx, spa));
+        app.MapGet("/index.html", ctx => ServeSpaIndexAsync(ctx, spa));
+
         // SPA fallback for client-side routes (never for /api or /hubs).
-        app.MapFallback(async ctx =>
+        app.MapFallback(ctx =>
         {
             if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/hubs") || ctx.Request.Path.StartsWithSegments("/mcp")
                 || !HttpMethods.IsGet(ctx.Request.Method))
             {
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
-                return;
-            }
-            var index = spa.GetFileInfo("index.html");
-            if (!index.Exists)
-            {
-                ctx.Response.StatusCode = StatusCodes.Status404NotFound;
-                await ctx.Response.WriteAsync("UI not built.").ConfigureAwait(false);
-                return;
-            }
-            ctx.Response.ContentType = "text/html; charset=utf-8";
-            if (StringValues.IsNullOrEmpty(ctx.Response.Headers.CacheControl))
-            {
-                ctx.Response.Headers.CacheControl = "no-cache";
+                return Task.CompletedTask;
             }
 
-            await using var stream = index.CreateReadStream();
-            await stream.CopyToAsync(ctx.Response.Body).ConfigureAwait(false);
+            return ServeSpaIndexAsync(ctx, spa);
         });
 
         return app;
+    }
+
+    private static async Task ServeSpaIndexAsync(HttpContext ctx, IFileProvider spa)
+    {
+        var index = spa.GetFileInfo("index.html");
+        if (!index.Exists)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+            await ctx.Response.WriteAsync("UI not built.").ConfigureAwait(false);
+            return;
+        }
+
+        ctx.Response.ContentType = "text/html; charset=utf-8";
+        if (StringValues.IsNullOrEmpty(ctx.Response.Headers.CacheControl))
+        {
+            ctx.Response.Headers.CacheControl = "no-cache";
+        }
+
+        await using var stream = index.CreateReadStream();
+        using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+        var html = await reader.ReadToEndAsync(ctx.RequestAborted).ConfigureAwait(false);
+        if (ctx.Items.TryGetValue(LocalSecurityMiddleware.CspNonceItemKey, out var nonceValue) && nonceValue is string nonce)
+        {
+            var meta = $"<meta name=\"csp-nonce\" content=\"{nonce}\" />";
+            var headIndex = html.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
+            html = headIndex >= 0
+                ? html.Insert(headIndex + "<head>".Length, meta)
+                : meta + html;
+        }
+
+        await ctx.Response.WriteAsync(html, ctx.RequestAborted).ConfigureAwait(false);
     }
 
     private static IFileProvider EmbeddedSpa()

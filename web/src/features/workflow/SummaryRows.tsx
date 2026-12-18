@@ -10,7 +10,7 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
-import type { Workflow } from '../../lib/workflow'
+import type { ReviewResult, StepRun, Workflow } from '../../lib/workflow'
 import { PlanSection } from './PlanSection'
 import { REVIEW_EFFECTIVE, REVIEW_NEEDS_ANSWER, ReviewRunList, TEST_STATUS, TestRunList } from './WorkflowResults'
 
@@ -144,10 +144,19 @@ interface Props {
   exportRequested?: number
   onSavePlan: (markdown: string) => Promise<boolean>
   onMarkFinding: (reviewId: string, findingId: string, resolved: boolean) => void
+  onOpenReviewInTerminal?: (review: ReviewResult, step: StepRun) => void
 }
 
 /** Overview section 3: the three expandable summary rows (Plan · Tests · Code review). */
-export function SummaryRows({ ticketId, workflow, busy, exportRequested = 0, onSavePlan, onMarkFinding }: Props) {
+export function SummaryRows({
+  ticketId,
+  workflow,
+  busy,
+  exportRequested = 0,
+  onSavePlan,
+  onMarkFinding,
+  onOpenReviewInTerminal,
+}: Props) {
   const [planOpen, setPlanOpen] = useState(false)
   const [testsOpen, setTestsOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -201,6 +210,7 @@ export function SummaryRows({ ticketId, workflow, busy, exportRequested = 0, onS
                 steps={workflow.steps}
                 busy={busy}
                 onMark={onMarkFinding}
+                onOpenReviewInTerminal={onOpenReviewInTerminal}
               />
             </div>
           )}
@@ -230,6 +240,7 @@ export function SummaryRows({ ticketId, workflow, busy, exportRequested = 0, onS
           steps={workflow?.steps ?? []}
           busy={busy}
           onMark={onMarkFinding}
+          onOpenReviewInTerminal={onOpenReviewInTerminal}
           emptyText="No code review has run yet."
         />
       </SummaryRow>

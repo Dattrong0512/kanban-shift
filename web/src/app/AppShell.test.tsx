@@ -1,8 +1,17 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TerminalDescriptor } from '../lib/terminals'
 import type { Project } from '../lib/types'
 import { COLUMNS } from '../lib/workflow'
 import { AppShell, PANEL } from './AppShell'
+
+vi.mock('../features/agents/TerminalView', () => ({
+  TerminalView: ({ terminal, active }: { terminal: TerminalDescriptor; active: boolean }) => (
+    <div data-testid={`mock-term-${terminal.terminalId}`} data-active={active ? 'true' : 'false'}>
+      Mock terminal {terminal.ticketKey}
+    </div>
+  ),
+}))
 
 const system = { version: '0.1.0', startedAt: 1_765_700_000_000, workingSetMb: 61.4, activeAgents: 2, queueLength: 1 }
 
@@ -11,7 +20,23 @@ const sampleProjects: Project[] = [
   { id: 'p2', name: 'web-client', repoPath: 'C:\\src\\web-client', currentBranch: 'dev', inSyncedFolder: false, createdAt: 1, lastOpenedAt: 1 },
 ]
 
-function stubEmptyApiFetch() {
+interface StubOptions {
+  terminals?: TerminalDescriptor[]
+  workflows?: Array<{
+    ticketId: string
+    column: string
+    substate: string
+    reason: string | null
+    revision: number
+    branch: string | null
+    codeProvider: string | null
+    lastTest: string | null
+    lastCodeReview: string | null
+    updatedAt: number
+  }>
+}
+
+function stubEmptyApiFetch(opts: StubOptions = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn((input: string | URL | Request) => {
@@ -71,7 +96,42 @@ function stubEmptyApiFetch() {
         )
       }
 
-      if (url.includes('/tickets') && !url.includes('/workflows')) {
+      if (url.includes('/terminals')) {
+        return Promise.resolve(Response.json(opts.terminals ?? []))
+      }
+
+      if (url.includes('/workflows')) {
+        return Promise.resolve(Response.json(opts.workflows ?? []))
+      }
+
+      if (url.endsWith('/tickets/t1')) {
+        return Promise.resolve(
+          Response.json({
+            id: 't1',
+            projectId: 'p1',
+            issueKey: 'PROJ-42',
+            title: 'Add audit trail',
+            type: 'Story',
+            priority: 'Medium',
+            labels: [],
+            jiraStatus: 'To Do',
+            jiraUrl: null,
+            column: 'backlog',
+            substate: null,
+            version: 1,
+            description: 'Track user changes.',
+            acFound: true,
+            acceptanceCriteria: [{ key: 'AC-1', text: 'Log writes', state: 'active' }],
+            versions: [{ number: 1, changeSummary: 'Imported from Jira.', createdAt: 1 }],
+            lastRefreshedAt: 1,
+            createdAt: 1,
+            links: [],
+            commentCount: 0,
+          }),
+        )
+      }
+
+      if (url.includes('/projects/') && url.endsWith('/tickets')) {
         return Promise.resolve(
           Response.json([
             {
@@ -110,20 +170,33 @@ describe('AppShell', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders 3 sidebar items (Board, Jira, Settings), pill top bar controls, and removes the bottom status bar', async () => {
+  it('renders 64px left rail (Board, Jira, Usage, Settings), Board · Changes toolbar without Chat, search & filter, and removes bottom status bar', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
     const mainNav = screen.getByRole('navigation', { name: 'Main' })
+    expect(mainNav.className).toContain('w-[var(--layout-rail)]')
     const navButtons = within(mainNav)
       .getAllByRole('button')
       .map((b) => b.textContent)
       .filter((t) => t && t.length > 0)
-    expect(navButtons).toEqual(['Board', 'Jira', 'Settings'])
+    expect(navButtons).toEqual(['Board', 'Jira', 'Usage', 'Settings'])
 
+    // Board toolbar has only Board · Changes tabs, Search board… pill, and Filter button (no Chat tab).
+    const boardTabs = screen.getByRole('tablist', { name: 'Board view' })
+    expect(within(boardTabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Board', 'Changes'])
+    expect(screen.getByPlaceholderText('Search board…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Prompt agents/i })).not.toBeInTheDocument()
+
+    // All 8 workflow columns render.
     for (const c of COLUMNS) {
       expect(screen.getByRole('heading', { name: c.label })).toBeInTheDocument()
     }
+
+    // Bottom terminal dock renders with Activity tab.
+    expect(screen.getByRole('region', { name: 'Agent terminals' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Activity' })).toBeInTheDocument()
 
     const header = screen.getByRole('banner', { name: 'Top bar' })
     const projectSelect = within(header).getByLabelText('Project')
@@ -136,6 +209,90 @@ describe('AppShell', () => {
     expect(indicator).toHaveAttribute('title', 'Connected')
     expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument()
     expect(screen.queryByText('RAM 61 MB')).not.toBeInTheDocument()
+  })
+
+  it('shows warning badge count on Board rail when tickets need attention, hides right panel off Board, and logo returns to Board', async () => {
+    stubEmptyApiFetch({
+      workflows: [
+        {
+          ticketId: 't1',
+          column: 'plan',
+          substate: 'awaitingUser',
+          reason: 'reviewQuestion',
+          revision: 1,
+          branch: 'PROJ-42-audit',
+          codeProvider: 'claudeCode',
+          lastTest: null,
+          lastCodeReview: null,
+          updatedAt: 1,
+        },
+      ],
+    })
+    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+
+    expect(await screen.findByTestId('board-attention-badge')).toHaveTextContent('1')
+
+    // Open right panel on Board.
+    fireEvent.click(screen.getByRole('button', { name: 'Open right panel' }))
+    expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
+
+    // Switching to Usage hides right panel and renders Usage view.
+    fireEvent.click(screen.getByRole('button', { name: 'Usage' }))
+    expect(screen.getByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+
+    // Clicking KanbanShift brand logo always returns to Board view.
+    fireEvent.click(screen.getByRole('button', { name: 'KanbanShift' }))
+    expect(screen.getByRole('region', { name: 'Agent terminals' })).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
+  })
+
+  it('switches the dock to a ticket terminal tab when clicking its board card and filters cards via Search board…', async () => {
+    const openTerm: TerminalDescriptor = {
+      terminalId: 'term-42',
+      projectId: 'p1',
+      ticketId: 't1',
+      ticketKey: 'PROJ-42',
+      provider: 'claudeCode',
+      profileId: null,
+      model: 'sonnet',
+      effort: 'medium',
+      role: 'code',
+      isReadOnly: false,
+      permissionMode: 'acceptEdits',
+      cliSessionId: 'cli-42',
+      resumedFromSessionId: null,
+      workspacePath: 'C:/wt/PROJ-42',
+      codexHomePath: null,
+      status: 'running',
+      waitingCode: null,
+      waitingDetail: null,
+      holdsWorkspaceLease: true,
+      exitCode: null,
+      errorDetail: null,
+      cols: 80,
+      rows: 24,
+      createdAt: 1000,
+      startedAt: 1001,
+      endedAt: null,
+    }
+
+    stubEmptyApiFetch({ terminals: [openTerm] })
+    render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
+
+    const termTab = await screen.findByRole('tab', { name: 'PROJ-42 · Claude Code' })
+    expect(termTab).toHaveAttribute('aria-selected', 'false')
+
+    const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    fireEvent.click(cardBtn)
+    await waitFor(() => expect(termTab).toHaveAttribute('aria-selected', 'true'))
+
+    // Search board filters cards live.
+    const search = screen.getByPlaceholderText('Search board…')
+    fireEvent.change(search, { target: { value: 'does-not-match' } })
+    expect(screen.queryByRole('button', { name: /^PROJ-42 Add audit trail/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear board search' }))
+    expect(screen.getByRole('button', { name: /^PROJ-42 Add audit trail/ })).toBeInTheDocument()
   })
 
   it('opens Projects management when selecting Manage projects from the top bar', async () => {
@@ -173,13 +330,13 @@ describe('AppShell', () => {
 
     expect(document.documentElement).not.toHaveClass('dark')
 
-    // Open via top-bar search trigger button.
     fireEvent.click(screen.getByRole('button', { name: /Open command palette/ }))
     const dialog = screen.getByRole('dialog', { name: 'Command palette' })
     const searchInput = within(dialog).getByRole('combobox', { name: /command or ticket key/ })
     expect(searchInput).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Go to Board/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Go to Jira/ })).toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: /Go to Usage/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Go to Settings/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Settings: General/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: /Manage projects/ })).toBeInTheDocument()
@@ -222,17 +379,6 @@ describe('AppShell', () => {
     fireEvent.keyDown(secondInput, { key: 'Enter' })
 
     expect(document.documentElement.dataset.theme).toBe('system')
-  })
-
-  it('collapses and expands the sidebar with [ and ]', async () => {
-    stubEmptyApiFetch()
-    render(<AppShell connection="connected" system={null} />)
-    expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Board')
-    fireEvent.keyDown(window, { key: '[' })
-    expect(screen.getByRole('button', { name: 'Board' })).not.toHaveTextContent('Board')
-    fireEvent.keyDown(window, { key: ']' })
-    expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('Board')
   })
 
   it('resizes the right panel from the keyboard within Warm Paper limits (480px default, 360-760px)', async () => {

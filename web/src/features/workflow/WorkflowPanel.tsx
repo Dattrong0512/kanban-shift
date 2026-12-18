@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useState } from 'react'
-import { CheckCircle2, Hourglass, Loader2, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Hourglass, Loader2, RotateCcw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
+import { Card } from '../../components/Card'
 import { Chip } from '../../components/Chip'
 import { Disclosure } from '../../components/Disclosure'
 import { api, apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
 import {
   answerReview,
   COLUMNS,
@@ -19,6 +21,8 @@ import {
   workflowAction,
   type Column,
   type Delivery,
+  type ReviewResult,
+  type StepRun,
   type Workflow,
   type WorkflowAction,
 } from '../../lib/workflow'
@@ -39,10 +43,23 @@ interface Props {
   projectId: string
   realtime: Realtime | null
   initialStartOpen?: boolean
+  activeTerminal?: TerminalDescriptor | null
+  onOpenTerminal?: () => void
+  onResumeSessionInTerminal?: (request: StartTerminalRequest) => Promise<void>
+  onHandBackTerminal?: (terminalId: string) => Promise<void>
 }
 
 /** Standalone Workflow Overview panel using the same Warm Paper Overview blocks as TicketPanel. */
-export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen = true }: Props) {
+export function WorkflowPanel({
+  ticketId,
+  projectId,
+  realtime,
+  initialStartOpen = true,
+  activeTerminal = null,
+  onOpenTerminal,
+  onResumeSessionInTerminal,
+  onHandBackTerminal,
+}: Props) {
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
   const [delivery, setDelivery] = useState<Delivery | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -93,6 +110,63 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
     } finally {
       setBusy(false)
     }
+  }
+
+  const handleHandBack = async () => {
+    if (!activeTerminal || !onHandBackTerminal) {
+      return
+    }
+
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+
+    try {
+      await onHandBackTerminal(activeTerminal.terminalId)
+      setNotice('Handed back to workflow.')
+      load()
+    } catch (e) {
+      setError(apiErrorMessage(e, 'Could not hand back to workflow.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleOpenReviewInTerminal = (_review: ReviewResult, step: StepRun) => {
+    if (!step.sessionId || !onResumeSessionInTerminal) {
+      return
+    }
+
+    const provider = workflow?.reviewProvider ?? workflow?.codeProvider ?? undefined
+    void onResumeSessionInTerminal({
+      provider,
+      role: 'review',
+      permissionMode: 'readOnly',
+      resumeSessionId: step.sessionId,
+    }).catch((e: unknown) => setError(apiErrorMessage(e, 'Could not open review in terminal.')))
+  }
+
+  const handleOpenStepInTerminal = (step: StepRun) => {
+    if (!step.sessionId || !onResumeSessionInTerminal) {
+      return
+    }
+
+    const isReview = step.step === 'planReview' || step.step === 'codeReview'
+    const provider = (isReview ? workflow?.reviewProvider ?? workflow?.codeProvider : workflow?.codeProvider) ?? undefined
+    void onResumeSessionInTerminal(
+      isReview
+        ? {
+            provider,
+            role: 'review',
+            permissionMode: 'readOnly',
+            resumeSessionId: step.sessionId,
+          }
+        : {
+            provider,
+            role: 'code',
+            resumeSessionId: step.sessionId,
+          },
+    ).catch((e: unknown) => setError(apiErrorMessage(e, 'Could not open step in terminal.')))
   }
 
   const handleRemoveWorktree = async () => {
@@ -173,6 +247,14 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
     startFormVisible: startFormOpen,
   })
 
+  const hasEditingLease =
+    !!activeTerminal &&
+    isTerminalActive(activeTerminal.status) &&
+    activeTerminal.holdsWorkspaceLease &&
+    !activeTerminal.isReadOnly
+
+  const canOpenTerminal = !!onOpenTerminal && workflow.column !== 'backlog'
+
   const runPrimary = (id: PrimaryActionId) => {
     switch (id) {
       case 'start':
@@ -212,18 +294,29 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-surface px-4 py-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-serif text-[18px] font-medium text-foreground">{columnLabel(workflow.column)}</h2>
           <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
             {status.label}
           </Chip>
           <div className="ml-auto flex items-center gap-1.5">
-            {primaryAction && (
+            {hasEditingLease && onHandBackTerminal ? (
+              <Button variant="primary" disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-[13px]">
+                <RotateCcw aria-hidden="true" className="size-3.5" />
+                Hand back to workflow
+              </Button>
+            ) : primaryAction ? (
               <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)}>
                 <primaryAction.icon aria-hidden="true" className="size-4" />
                 {primaryAction.label}
               </Button>
-            )}
+            ) : canOpenTerminal ? (
+              <Button variant="primary" disabled={busy} onClick={onOpenTerminal}>
+                <Terminal aria-hidden="true" className="size-4" />
+                Open terminal
+              </Button>
+            ) : null}
+
             <TicketOverflowMenu
               busy={busy}
               canCancel={can('cancel')}
@@ -268,6 +361,15 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
           )}
         </div>
 
+        {hasEditingLease && (
+          <Card as="section" padding="md" aria-label="Workspace paused by terminal" className="border-warning/45">
+            <p className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+              <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
+              <span>Terminal open · workflow paused</span>
+            </p>
+          </Card>
+        )}
+
         <NeedsInputSection
           ticketId={ticketId}
           projectId={projectId}
@@ -282,6 +384,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
           onConfirmAc={(items) => run(() => confirmAc(ticketId, items))}
           onAnswerReview={(answers) => run(() => answerReview(ticketId, answers))}
           onRework={(scope, text) => run(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
+          onOpenTerminal={canOpenTerminal ? onOpenTerminal : undefined}
         />
 
         {workflow.column !== 'backlog' && (
@@ -293,6 +396,7 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
               exportRequested={exportRequested}
               onSavePlan={(markdown) => run(() => editPlan(ticketId, markdown))}
               onMarkFinding={(reviewId, findingId, resolved) => void run(() => markFinding(ticketId, reviewId, findingId, resolved))}
+              onOpenReviewInTerminal={onResumeSessionInTerminal ? handleOpenReviewInTerminal : undefined}
             />
 
             {isDoneWithWorkspace && (
@@ -340,7 +444,10 @@ export function WorkflowPanel({ ticketId, projectId, realtime, initialStartOpen 
                 {workflow.steps.length > 0 && (
                   <section aria-label="Step history" className="flex flex-col gap-2">
                     <h4 className="text-[13px] font-semibold text-muted-foreground">Step history</h4>
-                    <StepHistoryList steps={workflow.steps} />
+                    <StepHistoryList
+                      steps={workflow.steps}
+                      onOpenStepInTerminal={onResumeSessionInTerminal ? handleOpenStepInTerminal : undefined}
+                    />
                   </section>
                 )}
               </div>

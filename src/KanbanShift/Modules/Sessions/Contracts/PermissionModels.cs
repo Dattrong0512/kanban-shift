@@ -85,6 +85,19 @@ public interface IApprovedCommandSource
 /// <summary>Who holds a workspace's writer lease (D17).</summary>
 public sealed record WorkspaceLeaseHolder(string Workspace, string HolderKind, string HolderId, string? TicketId, long AcquiredAt);
 
+/// <summary>Shared holder-id conventions for <see cref="IWorkspaceLeases"/> (keeps 0015_workspace_leases CHECK constraint intact).</summary>
+public static class WorkspaceLeaseHolders
+{
+    public const string TerminalPrefix = "terminal:";
+
+    public static string ForTerminal(string terminalId) => TerminalPrefix + terminalId;
+
+    public static bool IsTerminal(WorkspaceLeaseHolder? holder) =>
+        holder is not null
+        && (string.Equals(holder.HolderKind, "terminal", StringComparison.Ordinal)
+            || holder.HolderId.StartsWith(TerminalPrefix, StringComparison.Ordinal));
+}
+
 /// <summary>
 /// D17: one writer per workspace. Write sessions take the lease when they launch (Sessions); verification runs take it
 /// before running the project's commands (Workflow). Released when the holder ends, dropped when KanbanShift restarts.

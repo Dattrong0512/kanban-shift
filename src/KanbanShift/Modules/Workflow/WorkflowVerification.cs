@@ -52,9 +52,12 @@ internal sealed partial class WorkflowEngine
             slot = true;
             while (await leases.TryAcquireAsync(row.Workspace_Path, "verification", holderId, ticketId, cts.Token).ConfigureAwait(false) is { } holder)
             {
-                await SetWaitingAsync(ticketId, revision, WorkflowWaiting.WorkspaceBusy, holder.HolderKind == "session"
-                    ? "Waiting for the workspace: an agent session is writing in it."
-                    : "Waiting for the workspace: another run is using it.").ConfigureAwait(false);
+                var waitingDetail = KanbanShift.Modules.Sessions.Contracts.WorkspaceLeaseHolders.IsTerminal(holder)
+                    ? "Terminal open · workflow paused"
+                    : holder.HolderKind == "session"
+                        ? "Waiting for the workspace: an agent session is writing in it."
+                        : "Waiting for the workspace: another run is using it.";
+                await SetWaitingAsync(ticketId, revision, WorkflowWaiting.WorkspaceBusy, waitingDetail).ConfigureAwait(false);
                 await Task.Delay(options.LeasePollInterval, cts.Token).ConfigureAwait(false);
             }
 

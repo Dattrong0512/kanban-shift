@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TicketDetail } from '../../lib/jira'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
+import type { TerminalDescriptor } from '../../lib/terminals'
 import type { Delivery, Workflow } from '../../lib/workflow'
 import { TicketPanel } from './TicketPanel'
 
@@ -79,6 +80,7 @@ interface Routes {
   delivery?: () => Delivery
   watch?: () => unknown
   refresh?: () => Response
+  sessions?: () => unknown[]
 }
 
 function stub(routes: Routes = {}) {
@@ -120,6 +122,10 @@ function stub(routes: Routes = {}) {
         return Promise.resolve(json({ rules: [], builtIn: { alwaysDenied: ['git push'], alwaysAllowed: [] } }))
       }
 
+      if (url.endsWith('/sessions')) {
+        return Promise.resolve(json(routes.sessions?.() ?? []))
+      }
+
       if (url.includes('/verification')) {
         return Promise.resolve(json({ configHash: 'h', commands: [] }))
       }
@@ -152,14 +158,14 @@ function fakeRealtime() {
 }
 
 describe('TicketPanel', () => {
-  it('has a sticky header with key, serif title, one status chip and four tabs', async () => {
+  it('has a sticky header with key, serif title, one status chip and Overview · Logs tabs only', async () => {
     stub()
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     const title = await screen.findByRole('heading', { name: 'Sign in with email' })
     expect(title).toHaveClass('font-serif', 'text-[18px]')
     expect(screen.getByText('PROJ-1')).toHaveClass('font-mono')
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Chat', 'Changes', 'Logs'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Logs'])
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('navigation', { name: 'Workflow progress' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Start' })).toHaveLength(1)
@@ -195,18 +201,19 @@ describe('TicketPanel', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
   })
 
-  it('shows the manual-changes guidance with Run tests as the one primary action', async () => {
+  it('shows the manual-changes guidance with Run tests and Open terminal actions', async () => {
+    const onOpenTerminal = vi.fn()
     stub({
       workflow: () =>
         workflow({ column: 'testing', substate: 'awaitingUser', reason: 'manualChanges', allowedActions: ['runTests', 'changeCode', 'changeScope'] }),
     })
-    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} onOpenTerminal={onOpenTerminal} />)
 
     const block = await screen.findByRole('region', { name: 'Needs your input' })
     expect(block).toHaveTextContent('Files changed outside an agent step')
     expect(screen.getByRole('button', { name: 'Run tests' })).toBeInTheDocument()
-    fireEvent.click(within(block).getByRole('button', { name: /Ask AI to change/ }))
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(within(block).getByRole('button', { name: 'Open terminal' }))
+    expect(onOpenTerminal).toHaveBeenCalledTimes(1)
   })
 
   it('collapses requirements to four lines with Show more / Show less', async () => {
@@ -321,24 +328,127 @@ describe('TicketPanel', () => {
     expect(trigger).toHaveFocus()
   })
 
-  it('renders Chat and Changes through the provided slots', async () => {
-    stub()
+  it('shows Open terminal, Hand back to workflow for editing terminal leases, and read-only Open in terminal on review logs', async () => {
+    const onOpenTerminal = vi.fn()
+    const onResume = vi.fn(async () => undefined)
+    const onHandBack = vi.fn(async () => undefined)
+    const activeTerminal: TerminalDescriptor = {
+      terminalId: 'term-edit',
+      projectId: 'p1',
+      ticketId: 't1',
+      ticketKey: 'PROJ-1',
+      provider: 'claudeCode',
+      profileId: null,
+      model: 'sonnet',
+      effort: 'medium',
+      role: 'code',
+      isReadOnly: false,
+      permissionMode: 'acceptEdits',
+      cliSessionId: 'cli-1',
+      resumedFromSessionId: null,
+      workspacePath: 'C:/wt/PROJ-1',
+      codexHomePath: null,
+      status: 'running',
+      waitingCode: null,
+      waitingDetail: null,
+      holdsWorkspaceLease: true,
+      exitCode: null,
+      errorDetail: null,
+      cols: 80,
+      rows: 24,
+      createdAt: 1000,
+      startedAt: 1001,
+      endedAt: null,
+    }
+
+    stub({
+      workflow: () =>
+        workflow({
+          column: 'codeReview',
+          substate: 'running',
+          codeProvider: 'claudeCode',
+          reviewProvider: 'codex',
+          allowedActions: ['cancel'],
+        }),
+      sessions: () => [
+        {
+          id: 'sess-review',
+          projectId: 'p1',
+          ticketId: 't1',
+          provider: 'codex',
+          profileId: null,
+          model: 'gpt-6.2-sol',
+          mode: 'review',
+          status: 'completed',
+          statusCode: null,
+          statusDetail: null,
+          lastSeq: 1,
+          steering: 'none',
+          usage: null,
+          createdAt: 2000,
+          startedAt: 2000,
+          endedAt: 2500,
+          queuePosition: null,
+          cliSessionId: 'codex-cli-9',
+          workflowStep: 'codeReview',
+        },
+        {
+          id: 'sess-code',
+          projectId: 'p1',
+          ticketId: 't1',
+          provider: 'claudeCode',
+          profileId: null,
+          model: 'sonnet',
+          mode: 'write',
+          status: 'completed',
+          statusCode: null,
+          statusDetail: null,
+          lastSeq: 1,
+          steering: 'none',
+          usage: null,
+          createdAt: 1000,
+          startedAt: 1000,
+          endedAt: 1500,
+          queuePosition: null,
+          cliSessionId: 'claude-cli-4',
+          workflowStep: 'implement',
+        },
+      ],
+    })
+
     render(
       <TicketPanel
         ticketId="t1"
         projectId="p1"
         realtime={null}
-        changesBadge={2}
-        renderChat={() => <p>chat slot</p>}
-        renderChanges={() => <p>changes slot</p>}
+        activeTerminal={activeTerminal}
+        onOpenTerminal={onOpenTerminal}
+        onResumeSessionInTerminal={onResume}
+        onHandBackTerminal={onHandBack}
       />,
     )
 
-    await screen.findByRole('heading', { name: 'Sign in with email' })
-    expect(screen.getByRole('tab', { name: /Changes/ })).toHaveTextContent('2')
-    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }))
-    expect(screen.getByText('chat slot')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('tab', { name: /Changes/ }))
-    expect(screen.getByText('changes slot')).toBeInTheDocument()
+    const pausedCard = await screen.findByRole('region', { name: 'Workspace paused by terminal' })
+    expect(pausedCard).toHaveTextContent('Terminal open · workflow paused')
+    fireEvent.click(within(pausedCard).getByRole('button', { name: 'Hand back to workflow' }))
+    await waitFor(() => expect(onHandBack).toHaveBeenCalledWith('term-edit'))
+
+    // Switch to Logs tab: both Review agent and Code agent sessions appear with Open in terminal.
+    fireEvent.click(screen.getByRole('tab', { name: 'Logs' }))
+    const reviewToggle = await screen.findByRole('button', { name: /Codex · Review agent/ })
+    expect(screen.getByRole('button', { name: /Claude Code · Code agent/ })).toBeInTheDocument()
+
+    fireEvent.click(reviewToggle)
+    expect(screen.getByText('Read-only · does not change the verdict')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open in terminal' }))
+    await waitFor(() =>
+      expect(onResume).toHaveBeenCalledWith({
+        provider: 'codex',
+        role: 'review',
+        permissionMode: 'readOnly',
+        resumeSessionId: 'sess-review',
+        cliSessionId: 'codex-cli-9',
+      }),
+    )
   })
 })

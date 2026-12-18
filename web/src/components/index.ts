@@ -1,4 +1,5 @@
 export { Button, type ButtonProps, type ButtonVariant } from './Button'
+export { CalmError, type CalmErrorProps } from './CalmError'
 export { Card, CardHeader, CardTitle, type CardHeaderProps, type CardPadding, type CardProps, type CardTitleProps } from './Card'
 export { Chip, type ChipProps, type ChipTone } from './Chip'
 export { Disclosure, type DisclosureProps } from './Disclosure'

@@ -30,8 +30,7 @@
   --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
 
   --layout-topbar: 52px;
-  --layout-sidebar: 200px;
-  --layout-sidebar-collapsed: 56px;
+  --layout-rail: 64px;
   --layout-column: 296px;
   color-scheme: light;
 }
