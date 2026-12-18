@@ -69,6 +69,25 @@ public sealed record SessionResumeInfo(
     string? CliSessionId,
     SessionStatus Status);
 
+/// <summary>Structured session summary exposed via <see cref="ISessions"/> for the ticket resumable-sessions list (D21, D33).</summary>
+public sealed record ResumableWorkflowSessionInfo(
+    string SessionId,
+    string ProjectId,
+    string? TicketId,
+    ProviderKind Provider,
+    string? ProfileId,
+    string? Model,
+    string? Effort,
+    AgentMode Mode,
+    string? WorkflowStep,
+    string WorkspacePath,
+    string? CliSessionId,
+    SessionStatus Status,
+    long CreatedAt,
+    long? StartedAt,
+    long? EndedAt,
+    string? LastLine);
+
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
 
 /// <summary>One numbered session event. Types: userMessage, delta, message, started, toolStarted, toolCompleted,
@@ -171,4 +190,7 @@ public interface ISessions
 
     Task<SessionResumeInfo?> GetResumeInfoAsync(string sessionId, CancellationToken ct = default) =>
         Task.FromResult<SessionResumeInfo?>(null);
+
+    Task<IReadOnlyList<ResumableWorkflowSessionInfo>> ListResumableForTicketAsync(string ticketId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ResumableWorkflowSessionInfo>>([]);
 }

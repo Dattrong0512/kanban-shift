@@ -90,6 +90,50 @@ internal sealed class AgentSlotCoordinator : IAgentSlotCoordinator, IDisposable
         }
     }
 
+    public async Task<bool> TryTransferAsync(
+        string fromHolderId,
+        string toHolderId,
+        AgentSlotSource source,
+        ProviderKind provider,
+        bool isSubscription,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(fromHolderId) || string.IsNullOrWhiteSpace(toHolderId) || Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!_active.TryGetValue(fromHolderId, out var current))
+            {
+                return false;
+            }
+
+            var limits = await _limits.GetLimitsAsync(ct).ConfigureAwait(false);
+            var maxPerSubscription = Math.Max(1, limits.MaxPerSubscription);
+            var activeForProviderSub = CountProviderSubscription(provider);
+            if (current.IsSubscription && current.Provider == provider)
+            {
+                activeForProviderSub = Math.Max(0, activeForProviderSub - 1);
+            }
+
+            if (isSubscription && activeForProviderSub >= maxPerSubscription)
+            {
+                return false;
+            }
+
+            _active.Remove(fromHolderId);
+            _active[toHolderId] = new SlotLease(toHolderId, source, provider, isSubscription);
+            return true;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<AgentSlotSnapshot> GetSnapshotAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);

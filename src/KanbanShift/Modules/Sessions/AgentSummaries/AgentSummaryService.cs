@@ -377,6 +377,16 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
             return;
         }
 
+        // If another active terminal (such as the ticket's writable code terminal) leads this ticket, do not let
+        // a secondary or ended terminal overwrite the card's live summary.
+        var preferredActive = FindActiveTerminalForTicket(descriptor.TicketId);
+        if (preferredActive is not null
+            && !string.Equals(preferredActive.TerminalId, descriptor.TerminalId, StringComparison.Ordinal)
+            && IsPreferredTerminal(preferredActive, descriptor))
+        {
+            return;
+        }
+
         var wf = await RefreshWorkflowCardAsync(descriptor.ProjectId, descriptor.TicketId, ct).ConfigureAwait(false);
         var structuredSnap = _structured.SnapshotForTicket(descriptor.TicketId);
         var hasTerminalLease = descriptor.HoldsWorkspaceLease && !descriptor.IsReadOnly && IsActiveTerminalStatus(descriptor.Status);
@@ -598,6 +608,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
             "exited" => AgentSummaryStatuses.Completed,
             "stopped" => AgentSummaryStatuses.Cancelled,
             "failed" => AgentSummaryStatuses.Failed,
+            "interrupted" => AgentSummaryStatuses.Interrupted,
             _ => AgentSummaryStatuses.Waiting,
         };
     }
@@ -649,18 +660,24 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
 
     private TerminalSessionDescriptor? FindActiveTerminalForTicket(string ticketId)
     {
+        TerminalSessionDescriptor? best = null;
         foreach (var source in _terminalSources)
         {
             foreach (var d in source.ListAll(includeEnded: false))
             {
-                if (string.Equals(d.TicketId, ticketId, StringComparison.Ordinal) && IsActiveTerminalStatus(d.Status))
+                if (!string.Equals(d.TicketId, ticketId, StringComparison.Ordinal) || !IsActiveTerminalStatus(d.Status))
                 {
-                    return d;
+                    continue;
+                }
+
+                if (best is null || IsPreferredTerminal(d, best))
+                {
+                    best = d;
                 }
             }
         }
 
-        return null;
+        return best;
     }
 
     private static bool IsPreferredTerminal(TerminalSessionDescriptor candidate, TerminalSessionDescriptor existing)
@@ -670,6 +687,11 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
         if (candActive != existActive)
         {
             return candActive;
+        }
+
+        if (candActive && candidate.IsReadOnly != existing.IsReadOnly)
+        {
+            return !candidate.IsReadOnly;
         }
 
         var candTs = candidate.EndedAt ?? candidate.StartedAt ?? candidate.CreatedAt;

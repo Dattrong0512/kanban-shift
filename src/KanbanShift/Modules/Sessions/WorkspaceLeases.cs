@@ -74,6 +74,31 @@ internal sealed class WorkspaceLeases(SqliteDatabase db, TimeProvider time) : IW
         }
     }
 
+    public Task<bool> TransferAsync(string workspace, string fromHolderId, string toHolderId, string? ticketId, CancellationToken ct = default)
+    {
+        var key = Key(workspace);
+        return db.WriteAsync(async (c, tx) =>
+        {
+            var updated = await c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE workspace_leases
+                SET holder_id = @toHolderId, ticket_id = COALESCE(@ticketId, ticket_id),
+                    process_id = @pid, process_started_at = @started, acquired_at = @now
+                WHERE workspace = @key AND holder_id = @fromHolderId
+                """, new
+                {
+                    key,
+                    fromHolderId,
+                    toHolderId,
+                    ticketId,
+                    pid = ProcessId,
+                    started = ProcessStartedAt,
+                    now = time.GetUtcNow().ToUnixTimeMilliseconds(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            return updated == 1;
+        }, ct);
+    }
+
     public async Task<WorkspaceLeaseHolder?> HolderAsync(string workspace, CancellationToken ct = default)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
