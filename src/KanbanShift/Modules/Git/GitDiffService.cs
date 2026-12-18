@@ -54,6 +54,19 @@ internal sealed class GitDiffService
             return await DiffUntrackedAsync(repo, relative, fullPath, ct).ConfigureAwait(false);
         }
 
+        if (GitRefs.IsNestedRepository(repo, relative))
+        {
+            var trackedCheck = await GitRunner
+                .RunAsync(repo, ["ls-files", "--error-unmatch", "--", relative], readOnly: true, literalPathspecs: true, ct: ct)
+                .ConfigureAwait(false);
+            return new FileDiff(relative, null, false, false, !trackedCheck.Ok, "", 0, FileDiffKind.NestedRepository);
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            return new FileDiff(relative, null, false, false, false, "", 0, FileDiffKind.Directory);
+        }
+
         if (File.Exists(fullPath) && new FileInfo(fullPath).Length > MaxFileBytes)
         {
             return new FileDiff(relative, null, false, true, false, "", 0);
@@ -77,12 +90,18 @@ internal sealed class GitDiffService
         var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal) || patch.StartsWith("Binary files ", StringComparison.Ordinal);
         var lines = CountLines(patch);
 
+        var isSymlink = patch.Contains("new file mode 120000", StringComparison.Ordinal)
+            || patch.Contains("deleted file mode 120000", StringComparison.Ordinal)
+            || patch.Contains("old mode 120000", StringComparison.Ordinal)
+            || patch.Contains("new mode 120000", StringComparison.Ordinal);
+        var kind = isSymlink ? FileDiffKind.Symlink : FileDiffKind.File;
+
         if (lines > MaxPatchLines)
         {
-            return new FileDiff(relative, oldPath, binary, true, false, "", lines);
+            return new FileDiff(relative, oldPath, binary, true, false, "", lines, kind);
         }
 
-        return new FileDiff(relative, oldPath, binary, false, false, binary ? "" : patch, lines);
+        return new FileDiff(relative, oldPath, binary, false, false, binary ? "" : patch, lines, kind);
     }
 
     /// <summary>Default base branch: the remote's HEAD (e.g. origin/main), else main, else master.</summary>
@@ -152,6 +171,12 @@ internal sealed class GitDiffService
         if (!PathContainment.TryResolveInsideRoot(repo, fullPath, out var safePath, allowRoot: false))
         {
             throw new GitOperationException("invalid_path", "Paths must stay inside the repository.");
+        }
+
+        if (Directory.Exists(safePath))
+        {
+            var dirKind = GitRefs.HasGitMarker(safePath) ? FileDiffKind.NestedRepository : FileDiffKind.Directory;
+            return new FileDiff(relative, null, false, false, true, "", 0, dirKind);
         }
 
         var info = new FileInfo(safePath);

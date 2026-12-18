@@ -155,7 +155,7 @@ internal static class GitEndpoints
     private static int StatusFor(string code)
     {
         if (code.StartsWith("invalid_", StringComparison.Ordinal)
-            || code is "message_required" or "message_too_long" or "nothing_selected" or "nothing_staged" or "nothing_to_summarize")
+            || code is "message_required" or "message_too_long" or "nothing_selected" or "nothing_staged" or "nothing_to_summarize" or "nested_repository")
         {
             return StatusCodes.Status400BadRequest;
         }

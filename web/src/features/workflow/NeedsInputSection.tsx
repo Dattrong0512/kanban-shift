@@ -3,8 +3,10 @@ import { AlertTriangle, Hand, Terminal } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Disclosure } from '../../components/Disclosure'
+import type { ApprovalChoice, PendingApproval } from '../../lib/sessions'
 import type { ReviewAnswer, StartTicketBody, Workflow } from '../../lib/workflow'
 import { AcEditor } from './AcEditor'
+import { ApprovalCard } from './ApprovalCard'
 import { ReviewQuestions } from './ReviewQuestions'
 import { StartTicketForm } from './StartTicketForm'
 
@@ -36,6 +38,11 @@ interface ReconnectBanner {
   message: string
 }
 
+interface PendingSessionApproval {
+  sessionId: string
+  approval: PendingApproval
+}
+
 interface Props {
   ticketId: string
   projectId: string
@@ -43,6 +50,9 @@ interface Props {
   busy: boolean
   startFormOpen: boolean
   reconnectBanner: ReconnectBanner | null
+  pendingApprovals?: readonly PendingSessionApproval[]
+  approvalBusyId?: string | null
+  approvalError?: string | null
   acFormId: string
   answerFormId: string
   onStart: (body: StartTicketBody) => Promise<boolean>
@@ -50,6 +60,7 @@ interface Props {
   onConfirmAc: (items: string[]) => Promise<boolean>
   onAnswerReview: (answers: ReviewAnswer[]) => Promise<boolean>
   onRework: (scope: boolean, text: string) => Promise<boolean>
+  onResolveApproval?: (sessionId: string, requestId: string, choice: ApprovalChoice) => void | Promise<void>
   onOpenTerminal?: () => void
 }
 
@@ -61,6 +72,9 @@ export function NeedsInputSection({
   busy,
   startFormOpen,
   reconnectBanner,
+  pendingApprovals = [],
+  approvalBusyId = null,
+  approvalError = null,
   acFormId,
   answerFormId,
   onStart,
@@ -68,6 +82,7 @@ export function NeedsInputSection({
   onConfirmAc,
   onAnswerReview,
   onRework,
+  onResolveApproval,
   onOpenTerminal,
 }: Props) {
   const can = (action: string) => !!workflow?.allowedActions.includes(action as never)
@@ -81,6 +96,7 @@ export function NeedsInputSection({
   const showManualChanges = workflow?.substate === 'awaitingUser' && workflow.reason === 'manualChanges'
   const showBlocked = workflow?.substate === 'blocked' || workflow?.substate === 'interrupted'
   const showReconnect = reconnectBanner !== null
+  const showApprovals = pendingApprovals.length > 0 && Boolean(onResolveApproval)
 
   const hasContent =
     showStart ||
@@ -90,7 +106,8 @@ export function NeedsInputSection({
     showContinue ||
     showManualChanges ||
     showBlocked ||
-    showReconnect
+    showReconnect ||
+    showApprovals
 
   if (!hasContent) {
     return null
@@ -119,6 +136,19 @@ export function NeedsInputSection({
           onCancel={onCancelStart}
         />
       )}
+
+      {showApprovals &&
+        onResolveApproval &&
+        pendingApprovals.map(({ sessionId, approval }) => (
+          <ApprovalCard
+            key={`${sessionId}:${approval.requestId}`}
+            sessionId={sessionId}
+            approval={approval}
+            busy={busy || approvalBusyId === approval.requestId}
+            error={approvalError}
+            onDecide={onResolveApproval}
+          />
+        ))}
 
       {(showConfirmAc || showQuestions || showApprove || showContinue || showManualChanges || showBlocked) && workflow && (
         <Card

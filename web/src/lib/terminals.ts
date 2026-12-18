@@ -116,8 +116,15 @@ export function normalizeProviderKind(value: unknown): ProviderKind {
   return 'claudeCode'
 }
 
+interface TerminalStatusContext {
+  startedAt?: number | null
+  endedAt?: number | null
+  exitCode?: number | null
+  errorDetail?: string | null
+}
+
 /** Defensively normalizes TerminalStatus from camelCase, PascalCase, or legacy numeric enum values (0..5). */
-export function normalizeTerminalStatus(value: unknown): TerminalStatus {
+export function normalizeTerminalStatus(value: unknown, context?: TerminalStatusContext): TerminalStatus {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < STATUS_BY_ENUM_INDEX.length) {
     return STATUS_BY_ENUM_INDEX[value]!
   }
@@ -153,6 +160,20 @@ export function normalizeTerminalStatus(value: unknown): TerminalStatus {
 
     if (lower === 'failed') {
       return 'failed'
+    }
+  }
+
+  if (context) {
+    if (context.errorDetail) {
+      return 'failed'
+    }
+
+    if (context.exitCode !== null && context.exitCode !== undefined) {
+      return 'exited'
+    }
+
+    if (context.endedAt === null || context.endedAt === undefined) {
+      return context.startedAt !== null && context.startedAt !== undefined ? 'running' : 'queued'
     }
   }
 
@@ -221,12 +242,23 @@ export function normalizeTerminalPermissionMode(value: unknown): TerminalPermiss
 
 /** Normalizes all enum fields on a TerminalDescriptor so numeric legacy events never corrupt UI labels or status checks. */
 export function normalizeTerminalDescriptor(raw: TerminalDescriptor): TerminalDescriptor {
+  const record = raw as unknown as Record<string, unknown>
+  const rawProvider = raw.provider ?? record.Provider
+  const rawStatus = raw.status ?? record.Status
+  const rawRole = raw.role ?? record.Role
+  const rawPermission = raw.permissionMode ?? record.PermissionMode
+
   return {
     ...raw,
-    provider: normalizeProviderKind(raw.provider),
-    status: normalizeTerminalStatus(raw.status),
-    role: normalizeTerminalRole(raw.role),
-    permissionMode: normalizeTerminalPermissionMode(raw.permissionMode),
+    provider: normalizeProviderKind(rawProvider),
+    status: normalizeTerminalStatus(rawStatus, {
+      startedAt: raw.startedAt,
+      endedAt: raw.endedAt,
+      exitCode: raw.exitCode,
+      errorDetail: raw.errorDetail,
+    }),
+    role: normalizeTerminalRole(rawRole),
+    permissionMode: normalizeTerminalPermissionMode(rawPermission),
   }
 }
 

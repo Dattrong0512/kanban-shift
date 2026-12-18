@@ -8,6 +8,7 @@ export interface FileChange {
   indexStatus: string
   worktreeStatus: string
   kind: FileChangeKind
+  isNestedRepository?: boolean
 }
 
 export interface WorkingTreeStatus {
@@ -81,6 +82,8 @@ export interface DiffSummary {
   untracked: string[]
 }
 
+export type FileDiffKind = 'file' | 'nestedRepository' | 'directory' | 'symlink'
+
 export interface FileDiff {
   path: string
   oldPath: string | null
@@ -89,6 +92,7 @@ export interface FileDiff {
   untracked: boolean
   patch: string
   lines: number
+  kind?: FileDiffKind
 }
 
 export interface CommitMessageSuggestion {
@@ -170,14 +174,21 @@ export const gitDiff = (projectId: string, mode: DiffMode, baseRef?: string, tic
   return api<DiffSummary>(`${base(projectId, ticketId)}/diff?${q.toString()}`)
 }
 
-export const gitFileDiff = (projectId: string, mode: DiffMode, path: string, baseRef?: string, ticketId?: string) => {
+export const gitFileDiff = (
+  projectId: string,
+  mode: DiffMode,
+  path: string,
+  baseRef?: string,
+  ticketId?: string,
+  signal?: AbortSignal,
+) => {
   const q = new URLSearchParams({ mode, path })
 
   if (baseRef) {
     q.set('base', baseRef)
   }
 
-  return api<FileDiff>(`${ticketId ? ticketWorkflow(ticketId) + '/diff' : base(projectId) + '/diff/file'}?${q.toString()}`)
+  return api<FileDiff>(`${ticketId ? ticketWorkflow(ticketId) + '/diff' : base(projectId) + '/diff/file'}?${q.toString()}`, { signal })
 }
 
 /** Unique paths in a status, in display order: conflicted, staged, unstaged, untracked. */
