@@ -83,6 +83,10 @@ function terminalTabStatus(t: TerminalDescriptor): { icon: LucideIcon; tone: str
     return { icon: Hourglass, tone: 'text-warning', label: 'Waiting' }
   }
 
+  if (t.status === 'interrupted') {
+    return { icon: AlertTriangle, tone: 'text-warning', label: 'Interrupted' }
+  }
+
   if (t.status === 'failed' || (t.status === 'exited' && t.exitCode !== 0)) {
     return { icon: AlertTriangle, tone: 'text-warning', label: 'Attention' }
   }

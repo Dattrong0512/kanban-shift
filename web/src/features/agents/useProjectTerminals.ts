@@ -5,6 +5,7 @@ import { createProjectStoreRegistry, preserveArrayItems, useStore } from '../../
 import {
   dismissTerminal,
   handBackTerminal,
+  hideTerminal,
   isTerminalActive,
   listProjectTerminals,
   normalizeTerminalDescriptor,
@@ -289,6 +290,15 @@ export function dismissProjectTerminal(projectId: string | null, terminalId: str
   void dismissTerminal(terminalId)
 }
 
+export function hideProjectTerminal(projectId: string | null, terminalId: string): void {
+  if (projectId) {
+    const entry = terminalsRegistry.getEntry(projectId)
+    entry.requestId += 1
+  }
+
+  void hideTerminal(terminalId).catch(() => undefined)
+}
+
 export async function restartProjectTerminal(
   projectId: string | null,
   terminal: TerminalDescriptor,
@@ -297,14 +307,8 @@ export async function restartProjectTerminal(
     terminalsRegistry.getEntry(projectId).requestId += 1
   }
 
-  // If the current terminal is still active, stop it first (without removing the tab) so the ticket slot opens
-  // for the replacement launch while preserving the old tab if starting the replacement fails (B04).
-  if (isTerminalActive(terminal.status)) {
-    const stopped = await stopTerminal(terminal.terminalId, 'restarted')
-    upsertProjectTerminal(projectId, stopped)
-  }
-
   const cliSessionId = terminal.cliSessionId?.trim() || undefined
+  const replaceTerminalId = isTerminalActive(terminal.status) ? terminal.terminalId : undefined
   const created = await startTerminal(terminal.ticketId, {
     provider: terminal.provider,
     profileId: terminal.profileId ?? undefined,
@@ -314,6 +318,7 @@ export async function restartProjectTerminal(
     role: terminal.role,
     cliSessionId,
     resumeSessionId: !cliSessionId ? (terminal.resumedFromSessionId ?? undefined) : undefined,
+    replaceTerminalId,
   })
   const pid = projectId ?? created.projectId
   const entry = terminalsRegistry.getEntry(pid)

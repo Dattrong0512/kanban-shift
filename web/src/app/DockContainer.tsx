@@ -3,6 +3,7 @@ import { AgentDock, DOCK } from '../features/agents/AgentDock'
 import {
   dismissProjectTerminal,
   focusProjectTab,
+  hideProjectTerminal,
   resizeProjectTerminal,
   sendProjectTerminalInput,
   useActiveTerminalTab,
@@ -103,6 +104,13 @@ export const DockContainer = memo(function DockContainer({
     [projectId],
   )
 
+  const handleHideTerminal = useCallback(
+    (terminalId: string) => {
+      hideProjectTerminal(projectId, terminalId)
+    },
+    [projectId],
+  )
+
   return (
     <AgentDock
       terminals={terminals}
@@ -127,6 +135,7 @@ export const DockContainer = memo(function DockContainer({
       onHandBack={handleHandBack}
       onStopTerminal={onStopTerminal}
       onDismissTerminal={handleDismissTerminal}
+      onHideTerminal={handleHideTerminal}
     />
   )
 })

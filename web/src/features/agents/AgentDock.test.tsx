@@ -582,22 +582,18 @@ describe('AgentDock', () => {
     fireEvent.click(within(dialog1).getByRole('button', { name: 'Go to open terminal' }))
     expect(onSelectTab).toHaveBeenCalledWith('term-codex-open')
 
-    // B03: Second click hits 409 -> Stop it and resume stops active terminal and calls onResume with cliSessionId.
+    // B03/PR4: Second click hits 409 -> Stop it and resume atomically replaces active terminal via replaceTerminalId.
     fireEvent.click(screen.getByRole('button', { name: 'Open in terminal' }))
     const dialog2 = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog2).getByRole('button', { name: 'Stop it and resume this one' }))
 
-    await waitFor(() =>
-      expect(fetchCalls).toContainEqual(
-        expect.objectContaining({ url: '/api/terminals/term-codex-open/stop', method: 'POST' }),
-      ),
-    )
     await waitFor(() => expect(onResume).toHaveBeenCalledTimes(3))
     expect(onResume).toHaveBeenLastCalledWith('t1', {
       provider: 'claudeCode',
       role: 'code',
       resumeSessionId: 'sess-claude',
       cliSessionId: 'claude-cli-42',
+      replaceTerminalId: 'term-codex-open',
     })
   })
 

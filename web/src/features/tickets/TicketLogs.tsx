@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Eye, Loader2, RefreshCw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Disclosure } from '../../components/Disclosure'
@@ -14,12 +14,18 @@ import {
   type Session,
   type SessionEvent,
 } from '../../lib/sessions'
-import { stopTerminal, type StartTerminalRequest } from '../../lib/terminals'
+import {
+  listResumableSessions,
+  terminalProviderLabel,
+  type ResumableSession,
+  type ResumeInfo,
+  type StartTerminalRequest,
+} from '../../lib/terminals'
 import { getWorkflow, type StepRun, type Workflow } from '../../lib/workflow'
 import { ApprovalCard } from '../workflow/ApprovalCard'
 import { StepHistoryList } from '../workflow/WorkflowResults'
 
-const SESSION_EVENTS = ['SessionChanged'] as const
+const SESSION_EVENTS = ['SessionChanged', 'TerminalChanged', 'TerminalDismissed'] as const
 const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
 
 /** Streaming text and meters are noise in a log; everything else (tools, approvals, errors, results) is kept. */
@@ -87,17 +93,27 @@ export function summarizeEvent(event: SessionEvent): string {
   return parts.join(' · ')
 }
 
+function isResumeBlocked(resume: ResumeInfo | null | undefined): boolean {
+  if (!resume) {
+    return false
+  }
+
+  return resume.state !== 'ready' && resume.state !== 'busy'
+}
+
 function SessionLog({
   session,
+  resumeInfo,
   opening,
   openError,
   onOpenInTerminal,
   onApprovalResolved,
 }: {
   session: Session
+  resumeInfo?: ResumeInfo | null
   opening: boolean
   openError: string | null
-  onOpenInTerminal?: (sourceKey: string, req: StartTerminalRequest) => Promise<void>
+  onOpenInTerminal?: (sourceKey: string, req: StartTerminalRequest, resume?: ResumeInfo | null) => Promise<void>
   onApprovalResolved: () => void
 }) {
   const [events, setEvents] = useState<SessionEvent[] | null>(null)
@@ -137,10 +153,11 @@ function SessionLog({
   const title = `${time(session.createdAt)} · ${formatProviderScope(null, session.provider)} · ${roleLabel}`
   const summary = session.statusCode ? `${session.status} (${session.statusCode})` : session.status
   const resumable = Boolean(onOpenInTerminal) && canResumeInTerminal(session)
+  const resumeBlocked = isResumeBlocked(resumeInfo)
   const pendingApproval = extractPendingApproval(session, events ?? undefined)
 
   const handleOpenInTerminal = async () => {
-    if (!onOpenInTerminal || opening) {
+    if (!onOpenInTerminal || opening || resumeBlocked) {
       return
     }
 
@@ -159,7 +176,7 @@ function SessionLog({
           cliSessionId: session.cliSessionId ?? undefined,
         }
 
-    await onOpenInTerminal(`session:${session.id}`, request)
+    await onOpenInTerminal(`session:${session.id}`, request, resumeInfo)
   }
 
   const handleDecideApproval = async (sessionId: string, requestId: string, choice: ApprovalChoice) => {
@@ -194,7 +211,8 @@ function SessionLog({
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="secondary"
-                disabled={opening}
+                disabled={opening || resumeBlocked}
+                title={resumeBlocked && resumeInfo?.reason ? resumeInfo.reason : undefined}
                 onClick={() => void handleOpenInTerminal()}
                 className="h-7 px-2.5 text-[12px]"
               >
@@ -209,6 +227,12 @@ function SessionLog({
                 <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
                   <Eye aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
                   <span>Read-only · does not change the verdict</span>
+                </span>
+              )}
+              {resumeBlocked && resumeInfo?.reason && (
+                <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+                  <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+                  <span>{resumeInfo.reason}</span>
                 </span>
               )}
               {openError && (
@@ -361,7 +385,6 @@ export function TicketLogs({
   realtime,
   onOpenInTerminal,
   onFocusTerminal,
-  onStopTerminal,
 }: {
   ticketId: string
   ticketKey?: string | null
@@ -373,6 +396,7 @@ export function TicketLogs({
 }) {
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
   const [sessions, setSessions] = useState<Session[] | null>(null)
+  const [resumable, setResumable] = useState<ResumableSession[]>([])
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [openingKey, setOpeningKey] = useState<string | null>(null)
@@ -392,6 +416,14 @@ export function TicketLogs({
     [ticketId],
   )
 
+  const loadResumable = useCallback(
+    () =>
+      listResumableSessions(ticketId)
+        .then((list) => setResumable(list))
+        .catch(() => setResumable([])),
+    [ticketId],
+  )
+
   const loadWorkflow = useCallback(
     () =>
       getWorkflow(ticketId)
@@ -402,20 +434,55 @@ export function TicketLogs({
 
   const refresh = () => {
     setLoading(true)
-    void Promise.all([load(), loadWorkflow()]).finally(() => setLoading(false))
+    void Promise.all([load(), loadResumable(), loadWorkflow()]).finally(() => setLoading(false))
   }
 
   useEffect(() => {
     void load()
+    void loadResumable()
     void loadWorkflow()
-  }, [load, loadWorkflow])
+  }, [load, loadResumable, loadWorkflow])
 
-  useRealtimeEvents(realtime, SESSION_EVENTS, projectId, load)
+  const handleSessionOrTerminalEvent = useCallback(() => {
+    void load()
+    void loadResumable()
+  }, [load, loadResumable])
+
+  useRealtimeEvents(realtime, SESSION_EVENTS, projectId, handleSessionOrTerminalEvent)
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
 
+  const resumableById = useMemo(() => {
+    const map = new Map<string, ResumableSession>()
+
+    for (const item of resumable) {
+      map.set(item.id, item)
+    }
+
+    return map
+  }, [resumable])
+
+  const terminalHistory = useMemo(
+    () => resumable.filter((item) => item.source === 'terminal' && Boolean(item.cliSessionId)),
+    [resumable],
+  )
+
   const attemptOpenInTerminal = useCallback(
-    async (sourceKey: string, request: StartTerminalRequest) => {
+    async (sourceKey: string, request: StartTerminalRequest, resume?: ResumeInfo | null) => {
       if (!onOpenInTerminal) {
+        return
+      }
+
+      if (resume?.state === 'busy' && resume.activeTerminalId) {
+        setConflictError(null)
+        setConflict({ activeTerminalId: resume.activeTerminalId, request, sourceKey })
+        return
+      }
+
+      if (isResumeBlocked(resume)) {
+        setOpenError({
+          key: sourceKey,
+          message: resume?.reason ?? 'This session cannot be resumed right now.',
+        })
         return
       }
 
@@ -468,9 +535,10 @@ export function TicketLogs({
             cliSessionId: matched?.cliSessionId ?? undefined,
           }
 
-      await attemptOpenInTerminal(`step:${step.id}`, request)
+      const resume = resumableById.get(step.sessionId)?.resume ?? null
+      await attemptOpenInTerminal(`step:${step.id}`, request, resume)
     },
-    [onOpenInTerminal, sessions, workflow, attemptOpenInTerminal],
+    [onOpenInTerminal, sessions, workflow, resumableById, attemptOpenInTerminal],
   )
 
   const handleGoToOpenTerminal = (terminalId: string) => {
@@ -488,13 +556,11 @@ export function TicketLogs({
     setConflictError(null)
 
     try {
-      if (onStopTerminal) {
-        await onStopTerminal(activeConflict.activeTerminalId)
-      } else {
-        await stopTerminal(activeConflict.activeTerminalId, 'replaced_by_resume')
-      }
-
-      await onOpenInTerminal(activeConflict.request)
+      // Atomic server-side replacement transfers the workspace writer lease & slot continuously before stopping the old terminal.
+      await onOpenInTerminal({
+        ...activeConflict.request,
+        replaceTerminalId: activeConflict.activeTerminalId,
+      })
       setConflict(null)
     } catch (e: unknown) {
       setConflictError(apiErrorMessage(e, 'Could not stop the active terminal and resume this session.'))
@@ -545,6 +611,76 @@ export function TicketLogs({
         </section>
       )}
 
+      {terminalHistory.length > 0 && (
+        <section aria-label="Resumable terminal sessions" className="flex flex-col gap-1.5">
+          <h4 className="text-[13px] font-semibold text-muted-foreground">Terminal sessions</h4>
+          {terminalHistory.map((item) => {
+            const key = `term:${item.id}`
+            const blocked = isResumeBlocked(item.resume)
+            const opening = openingKey === key
+            const itemError = openError?.key === key ? openError.message : null
+            const isReview = item.role === 'review'
+
+            return (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px]"
+              >
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="font-medium text-foreground">
+                    {time(item.startedAt)} · {terminalProviderLabel(item.provider)}
+                    {item.model ? ` · ${item.model}` : ''}
+                    {isReview ? ' · Review' : ''}
+                  </span>
+                  {item.lastLine && <span className="truncate font-mono text-[12px] text-muted-foreground">{item.lastLine}</span>}
+                  {blocked && item.resume.reason && (
+                    <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+                      <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+                      <span>{item.resume.reason}</span>
+                    </span>
+                  )}
+                  {itemError && (
+                    <span role="alert" className="inline-flex items-center gap-1 text-[12px] text-danger">
+                      <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>{itemError}</span>
+                    </span>
+                  )}
+                </div>
+                {onOpenInTerminal && (
+                  <Button
+                    variant="secondary"
+                    disabled={opening || blocked}
+                    title={blocked && item.resume.reason ? item.resume.reason : undefined}
+                    onClick={() =>
+                      void attemptOpenInTerminal(
+                        key,
+                        {
+                          provider: item.provider,
+                          model: item.model ?? undefined,
+                          effort: item.effort ?? undefined,
+                          role: isReview ? 'review' : 'code',
+                          permissionMode: isReview ? 'readOnly' : undefined,
+                          cliSessionId: item.cliSessionId ?? undefined,
+                        },
+                        item.resume,
+                      )
+                    }
+                    className="h-7 px-2.5 text-[12px]"
+                  >
+                    {opening ? (
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    ) : (
+                      <Terminal aria-hidden="true" className="size-3.5" />
+                    )}
+                    {opening ? 'Opening…' : 'Resume in terminal'}
+                  </Button>
+                )}
+              </div>
+            )
+          })}
+        </section>
+      )}
+
       <section aria-label="Agent session logs" className="flex flex-col gap-2">
         <h4 className="text-[13px] font-semibold text-muted-foreground">Agent sessions</h4>
         {sessions === null && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
@@ -553,11 +689,13 @@ export function TicketLogs({
           <SessionLog
             key={s.id}
             session={s}
+            resumeInfo={resumableById.get(s.id)?.resume ?? null}
             opening={openingKey === `session:${s.id}`}
             openError={openError?.key === `session:${s.id}` ? openError.message : null}
             onOpenInTerminal={onOpenInTerminal ? attemptOpenInTerminal : undefined}
             onApprovalResolved={() => {
               void load()
+              void loadResumable()
               void loadWorkflow()
             }}
           />

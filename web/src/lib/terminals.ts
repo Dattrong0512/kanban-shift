@@ -3,9 +3,31 @@ import type { ProviderKind } from './providers'
 
 export type TerminalPermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'fullAccess' | 'readOnly'
 export type TerminalRole = 'code' | 'review'
-export type TerminalStatus = 'queued' | 'starting' | 'running' | 'exited' | 'stopped' | 'failed'
+export type TerminalStatus = 'queued' | 'starting' | 'running' | 'exited' | 'stopped' | 'failed' | 'interrupted'
 export type TerminalWaitingCode = 'waiting_slot' | 'waiting_subscription' | 'waiting_workspace'
-export type TerminalChangedAction = 'queued' | 'started' | 'exited' | 'stopped' | 'handed_back' | 'failed' | 'dismissed'
+export type TerminalChangedAction = 'queued' | 'started' | 'exited' | 'stopped' | 'handed_back' | 'failed' | 'dismissed' | 'interrupted' | 'hidden'
+export type ResumeState = 'ready' | 'busy' | 'signed_out' | 'transcript_missing' | 'workspace_missing' | 'unsupported'
+
+export interface ResumeInfo {
+  state: ResumeState
+  reason?: string | null
+  activeTerminalId?: string | null
+}
+
+export interface ResumableSession {
+  id: string
+  source: 'terminal' | 'workflow'
+  provider: ProviderKind
+  model: string | null
+  effort: string | null
+  role: string
+  workflowStep: string | null
+  cliSessionId: string | null
+  startedAt: number | null
+  endedAt: number | null
+  lastLine: string | null
+  resume: ResumeInfo
+}
 
 export interface TerminalDescriptor {
   terminalId: string
@@ -34,6 +56,9 @@ export interface TerminalDescriptor {
   createdAt: number
   startedAt: number | null
   endedAt: number | null
+  replacedTerminalId?: string | null
+  hiddenAt?: number | null
+  resume?: ResumeInfo | null
 }
 
 export interface StartTerminalRequest {
@@ -47,6 +72,7 @@ export interface StartTerminalRequest {
   cliSessionId?: string
   cols?: number
   rows?: number
+  replaceTerminalId?: string
 }
 
 export interface TerminalSnapshot {
@@ -73,7 +99,7 @@ export interface TerminalChangedPayload {
 const ACTIVE_TERMINAL_STATUSES: readonly TerminalStatus[] = ['queued', 'starting', 'running']
 
 const PROVIDER_BY_ENUM_INDEX: readonly ProviderKind[] = ['claudeCode', 'codex', 'geminiCli']
-const STATUS_BY_ENUM_INDEX: readonly TerminalStatus[] = ['queued', 'starting', 'running', 'exited', 'stopped', 'failed']
+const STATUS_BY_ENUM_INDEX: readonly TerminalStatus[] = ['queued', 'starting', 'running', 'exited', 'stopped', 'failed', 'interrupted']
 const ROLE_BY_ENUM_INDEX: readonly TerminalRole[] = ['code', 'review']
 const PERMISSION_BY_ENUM_INDEX: readonly TerminalPermissionMode[] = ['default', 'acceptEdits', 'bypassPermissions', 'fullAccess', 'readOnly']
 
@@ -123,7 +149,7 @@ interface TerminalStatusContext {
   errorDetail?: string | null
 }
 
-/** Defensively normalizes TerminalStatus from camelCase, PascalCase, or legacy numeric enum values (0..5). */
+/** Defensively normalizes TerminalStatus from camelCase, PascalCase, or legacy numeric enum values (0..6). */
 export function normalizeTerminalStatus(value: unknown, context?: TerminalStatusContext): TerminalStatus {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < STATUS_BY_ENUM_INDEX.length) {
     return STATUS_BY_ENUM_INDEX[value]!
@@ -132,7 +158,7 @@ export function normalizeTerminalStatus(value: unknown, context?: TerminalStatus
   if (typeof value === 'string') {
     const trimmed = value.trim()
 
-    if (/^[0-5]$/.test(trimmed)) {
+    if (/^[0-6]$/.test(trimmed)) {
       return STATUS_BY_ENUM_INDEX[Number(trimmed)]!
     }
 
@@ -160,6 +186,10 @@ export function normalizeTerminalStatus(value: unknown, context?: TerminalStatus
 
     if (lower === 'failed') {
       return 'failed'
+    }
+
+    if (lower === 'interrupted') {
+      return 'interrupted'
     }
   }
 
@@ -410,4 +440,24 @@ export async function handBackTerminal(terminalId: string): Promise<TerminalDesc
     body: {},
   })
   return normalizeTerminalDescriptor(descriptor)
+}
+
+/** Hides an active terminal tab without killing its PTY ("Keep running"). */
+export async function hideTerminal(terminalId: string): Promise<TerminalDescriptor> {
+  const descriptor = await api<TerminalDescriptor>(`/api/terminals/${encodeURIComponent(terminalId)}/hide`, {
+    method: 'POST',
+    body: {},
+  })
+  return normalizeTerminalDescriptor(descriptor)
+}
+
+/** Lists merged resumable terminal and workflow sessions with server-assessed resume state. */
+export async function listResumableSessions(ticketId: string): Promise<ResumableSession[]> {
+  const list = await api<ResumableSession[]>(`/api/tickets/${encodeURIComponent(ticketId)}/resumable-sessions`)
+  return Array.isArray(list)
+    ? list.map((item) => ({
+        ...item,
+        provider: normalizeProviderKind(item.provider),
+      }))
+    : []
 }
