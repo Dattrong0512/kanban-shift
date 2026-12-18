@@ -5,7 +5,9 @@ interface Props {
   min: number
   max: number
   onChange: (value: number) => void
-  /** Optional direct-DOM drag callback so drag frames avoid React state re-renders; `onChange` commits once on pointer-up. */
+  /** Optional live-drag callback for direct DOM updates during pointer movement; final value commits via `onChange` on pointer-up. */
+  onDrag?: (value: number) => void
+  /** Alias for `onDrag` supported for direct-DOM drag frames. */
   onDragChange?: (value: number) => void
   onDoubleClick?: () => void
   label: string
@@ -17,21 +19,22 @@ interface Props {
  * - `vertical` (default): left edge of the right panel — drag left/right or ArrowLeft/ArrowRight (16px, Shift = 64px), Home/End.
  * - `horizontal`: top edge of the bottom terminal dock — drag up/down or ArrowUp/ArrowDown (16px, Shift = 64px), Home/End, double-click maximizes/restores.
  */
-export function ResizeHandle({ value, min, max, onChange, onDragChange, onDoubleClick, label, orientation = 'vertical' }: Props) {
-  const start = useRef<{ coord: number; value: number; lastValue: number; moved: boolean } | null>(null)
+export function ResizeHandle({ value, min, max, onChange, onDrag, onDragChange, onDoubleClick, label, orientation = 'vertical' }: Props) {
+  const start = useRef<{ coord: number; value: number; latest: number; moved: boolean } | null>(null)
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)))
   const isHorizontal = orientation === 'horizontal'
+  const dragCallback = onDrag ?? onDragChange
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (typeof e.currentTarget.setPointerCapture === 'function') {
       try {
         e.currentTarget.setPointerCapture(e.pointerId)
       } catch {
-        // Ignore synthetic pointer events in tests without an active pointer.
+        // Synthetic pointer events in tests may not have an active pointer id to capture.
       }
     }
 
-    start.current = { coord: isHorizontal ? e.clientY : e.clientX, value, lastValue: value, moved: false }
+    start.current = { coord: isHorizontal ? e.clientY : e.clientX, value, latest: value, moved: false }
   }
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -42,12 +45,12 @@ export function ResizeHandle({ value, min, max, onChange, onDragChange, onDouble
     // Right panel grows when dragging left; bottom dock grows when dragging up.
     const coord = isHorizontal ? e.clientY : e.clientX
     const next = clamp(start.current.value + (start.current.coord - coord))
-    start.current.lastValue = next
+    start.current.latest = next
     start.current.moved = true
 
-    if (onDragChange) {
+    if (dragCallback) {
       e.currentTarget.setAttribute('aria-valuenow', String(next))
-      onDragChange(next)
+      dragCallback(next)
       return
     }
 
@@ -55,20 +58,12 @@ export function ResizeHandle({ value, min, max, onChange, onDragChange, onDouble
   }
 
   const finishDrag = () => {
-    const activeDrag = start.current
+    const active = start.current
     start.current = null
 
-    if (activeDrag && activeDrag.moved && onDragChange) {
-      onChange(activeDrag.lastValue)
+    if (active && dragCallback && active.moved) {
+      onChange(active.latest)
     }
-  }
-
-  const onPointerUp = () => {
-    finishDrag()
-  }
-
-  const onPointerCancel = () => {
-    finishDrag()
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -102,8 +97,8 @@ export function ResizeHandle({ value, min, max, onChange, onDragChange, onDouble
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
       onDoubleClick={onDoubleClick}
       onKeyDown={onKeyDown}
       className={
