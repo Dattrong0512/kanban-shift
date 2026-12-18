@@ -184,3 +184,13 @@ input[type='radio'] {
   background: color-mix(in oklab, var(--status-warning) 10%, var(--muted));
   color: var(--foreground);
 }
+
+/* Redesigned terminal dock: thin horizontal tab scrollbar so narrow viewports (< 1100px) scroll cleanly without clipping actions. */
+.dock-tabs-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.dock-info-strip {
+  height: 28px;
+}

@@ -1,22 +1,21 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Hourglass,
-  Loader2,
-  Plus,
-  Radio,
-  ScrollText,
-  X,
-  XCircle,
-  type LucideIcon,
-} from 'lucide-react'
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
+import { AlertTriangle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import type { AgentSummary } from '../../lib/agents'
+import { openProviderLogin, type ProviderKind, type ProviderStatus } from '../../lib/providers'
 import type { Realtime } from '../../lib/realtime'
 import {
   isTerminalActive,
@@ -30,15 +29,19 @@ import { useAgentSummary } from '../board/useAgentSummaries'
 import { useWorkflowCard } from '../board/useWorkflowCards'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
 import { useBroadcastGroup } from './broadcastGroup'
-import { BroadcastToggleButton } from './BroadcastToggleButton'
+import { ACTIVITY_TAB_ID, DOCK, LOGS_TAB_ID } from './dockPersistence'
+import { DockTabBar } from './DockTabBar'
+import { SessionEndedBar } from './SessionEndedBar'
+import { TerminalInfoStrip } from './TerminalInfoStrip'
 import { disposePooledTerminal } from './terminalPoolRegistry'
+import type { TerminalSessionState } from './terminalSession'
+import type { TerminalSurfaceActions } from './TerminalSurface'
+import { useDockProviderStatus, useSyncDockProviders } from './useDockProviders'
+
+export { ACTIVITY_TAB_ID, DOCK, LOGS_TAB_ID }
 
 const LazyTicketLogs = lazy(() => import('../tickets/TicketLogs').then((m) => ({ default: m.TicketLogs })))
 const LazyTerminalView = lazy(() => import('./TerminalView').then((m) => ({ default: m.TerminalView })))
-
-export const DOCK = { min: 120, max: 760, initial: 300, collapsedHeight: 40 } as const
-export const ACTIVITY_TAB_ID = 'activity'
-export const LOGS_TAB_ID = 'logs'
 
 export interface AgentDockProps {
   terminals: readonly TerminalDescriptor[]
@@ -55,52 +58,34 @@ export interface AgentDockProps {
   selectedTicketKey?: string | null
   workflows?: ReadonlyMap<string, WorkflowCard>
   agentSummaries?: ReadonlyMap<string, AgentSummary>
+  providers?: ReadonlyMap<ProviderKind, ProviderStatus>
   focusRequest?: number
   onSelectTicket?: (ticketId: string) => void
   onOpenTerminalForSelected?: () => void
+  onOpenTerminalForTicket?: (ticketId: string) => void
   onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<void>
   onRestartTerminal?: (terminal: TerminalDescriptor) => void
+  onSwitchModelEffort?: (terminal: TerminalDescriptor, next: { model: string; effort: string }) => Promise<void> | void
+  onNewSession?: (terminal: TerminalDescriptor) => void
+  onSignInProvider?: (provider: ProviderKind) => Promise<void>
   onTerminalInput: (terminalId: string, data: string) => void
   onTerminalResize: (terminalId: string, cols: number, rows: number) => void
   onHandBack?: (terminalId: string) => void
   onStopTerminal?: (terminalId: string) => void
   onDismissTerminal?: (terminalId: string) => void
   onHideTerminal?: (terminalId: string) => void
-  /** Phase 3 (@limits-broadcast): grouped terminal tab IDs shown underlined in `--primary`. */
+  /** Grouped terminal tab IDs shown underlined in `--primary`. */
   groupedTerminalIds?: ReadonlySet<string>
-  /** Phase 3 (@limits-broadcast): invoked on Ctrl+click / Meta+click of a terminal tab (never Activity or Logs). */
+  /** Invoked on Ctrl+click / Meta+click of a terminal tab (never Activity or Logs). */
   onToggleTerminalGroup?: (terminalId: string) => void
-  /** Phase 3 (@limits-broadcast): optional controls placed next to the collapse button in the dock tab bar. */
+  /** Optional extra controls placed in the dock tab bar. */
   tabBarActions?: ReactNode
 }
 
-function terminalTabStatus(t: TerminalDescriptor): { icon: LucideIcon; tone: string; spin?: boolean; label: string } {
-  if (t.status === 'running' || t.status === 'starting') {
-    return { icon: Loader2, tone: 'text-running', spin: true, label: 'Running' }
-  }
-
-  if (t.status === 'queued') {
-    return { icon: Hourglass, tone: 'text-warning', label: 'Waiting' }
-  }
-
-  if (t.status === 'interrupted') {
-    return { icon: AlertTriangle, tone: 'text-warning', label: 'Interrupted' }
-  }
-
-  if (t.status === 'failed' || (t.status === 'exited' && t.exitCode !== 0)) {
-    return { icon: AlertTriangle, tone: 'text-warning', label: 'Attention' }
-  }
-
-  if (t.status === 'exited') {
-    return { icon: CheckCircle2, tone: 'text-success', label: 'Exited' }
-  }
-
-  return { icon: XCircle, tone: 'text-muted-foreground', label: 'Stopped' }
-}
-
 /**
- * Bottom terminal dock sitting beneath the Board/Changes canvas (D33).
- * Contains the project-wide Activity feed, selected-ticket Logs, plus one interactive xterm.js tab per ticket terminal.
+ * Redesigned bottom terminal dock sitting beneath the Board/Changes canvas (Section 3.1, D33).
+ * Composes DockTabBar (with SessionsMenu), Activity/Logs tabs, lazy-loaded TerminalSurface,
+ * 28px TerminalInfoStrip, and SessionEndedBar, plus keyboard shortcuts (Alt+1..9, Alt+`, Ctrl+Shift+F).
  */
 export function AgentDock({
   terminals: rawTerminals,
@@ -117,11 +102,16 @@ export function AgentDock({
   selectedTicketKey = null,
   workflows,
   agentSummaries,
+  providers,
   focusRequest = 0,
   onSelectTicket,
   onOpenTerminalForSelected,
+  onOpenTerminalForTicket,
   onResumeSessionInTerminal,
   onRestartTerminal,
+  onSwitchModelEffort,
+  onNewSession,
+  onSignInProvider,
   onTerminalInput,
   onTerminalResize,
   onHandBack,
@@ -135,9 +125,11 @@ export function AgentDock({
   const [hiddenTerminalIds, setHiddenTerminalIds] = useState<Set<string>>(() => new Set())
   const [seenFocusRequest, setSeenFocusRequest] = useState(focusRequest)
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null)
-  const [syncedById, setSyncedById] = useState<Map<string, { source: TerminalDescriptor; synced: TerminalDescriptor }>>(() => new Map())
+  const [syncedById, setSyncedById] = useState<Map<string, { source: TerminalDescriptor; synced: TerminalDescriptor }>>(
+    () => new Map(),
+  )
 
-  // If the user focuses a previously hidden running terminal (e.g. clicking its ticket card or "Go to open terminal"), restore the tab.
+  // Restore a previously hidden running terminal when the user refocuses it (e.g., clicking its board card).
   if (focusRequest !== seenFocusRequest) {
     setSeenFocusRequest(focusRequest)
 
@@ -165,12 +157,17 @@ export function AgentDock({
     () => allTerminals.filter((t) => !hiddenTerminalIds.has(t.terminalId)),
     [allTerminals, hiddenTerminalIds],
   )
+
+  useSyncDockProviders(providers === undefined && terminals.length > 0, realtime)
+
   const openTerminalIds = useMemo(() => terminals.map((t) => t.terminalId), [terminals])
   const broadcast = useBroadcastGroup(openTerminalIds)
   const externallyControlledBroadcast = groupedTerminalIds !== undefined || onToggleTerminalGroup !== undefined
   const effectiveGroupedIds = groupedTerminalIds ?? broadcast.groupedIds
   const effectiveToggleGroup = onToggleTerminalGroup ?? broadcast.toggleTab
-  const isBroadcastActive = externallyControlledBroadcast ? effectiveGroupedIds.size > 1 : broadcast.broadcastEnabled && effectiveGroupedIds.size > 0
+  const isBroadcastActive = externallyControlledBroadcast
+    ? effectiveGroupedIds.size > 1
+    : broadcast.broadcastEnabled && effectiveGroupedIds.size > 0
 
   const [maximized, setMaximized] = useState(false)
   const restoreHeightRef = useRef<number>(height)
@@ -228,6 +225,10 @@ export function AgentDock({
     setMaximized(true)
     onHeightChange(targetHeight)
   }, [maximized, height, collapsed, onCollapsedChange, onHeightChange])
+
+  const handleToggleCollapsed = useCallback(() => {
+    onCollapsedChange(!collapsed)
+  }, [collapsed, onCollapsedChange])
 
   const handleTerminalInput = useCallback(
     (terminalId: string, data: string) => {
@@ -309,7 +310,7 @@ export function AgentDock({
     [performCloseTerminal],
   )
 
-  const handleFocusTerminalFromLogs = useCallback(
+  const handleFocusTerminal = useCallback(
     (terminalId: string) => {
       setHiddenTerminalIds((prev) => {
         if (!prev.has(terminalId)) {
@@ -346,6 +347,155 @@ export function AgentDock({
     [rawTerminals],
   )
 
+  const handleSignIn = useCallback(
+    async (provider: ProviderKind) => {
+      if (onSignInProvider) {
+        await onSignInProvider(provider)
+        return
+      }
+
+      await openProviderLogin(provider)
+    },
+    [onSignInProvider],
+  )
+
+  const handleNewSession = useCallback(
+    (terminal: TerminalDescriptor) => {
+      if (onNewSession) {
+        onNewSession(terminal)
+        return
+      }
+
+      if (onOpenTerminalForTicket) {
+        onOpenTerminalForTicket(terminal.ticketId)
+        return
+      }
+
+      onOpenTerminalForSelected?.()
+    },
+    [onNewSession, onOpenTerminalForTicket, onOpenTerminalForSelected],
+  )
+
+  const handleNewSessionForTicket = useCallback(
+    (ticketId: string) => {
+      if (onOpenTerminalForTicket) {
+        onOpenTerminalForTicket(ticketId)
+        return
+      }
+
+      onOpenTerminalForSelected?.()
+    },
+    [onOpenTerminalForTicket, onOpenTerminalForSelected],
+  )
+
+  const handleDefaultSwitchModelEffort = useCallback(
+    async (terminal: TerminalDescriptor, next: { model: string; effort: string }) => {
+      if (onSwitchModelEffort) {
+        await onSwitchModelEffort(terminal, next)
+        return
+      }
+
+      if (onResumeSessionInTerminal) {
+        await onResumeSessionInTerminal(terminal.ticketId, {
+          provider: terminal.provider,
+          profileId: terminal.profileId ?? undefined,
+          model: next.model || undefined,
+          effort: next.effort || undefined,
+          permissionMode: terminal.permissionMode,
+          role: terminal.role,
+          cliSessionId: terminal.cliSessionId?.trim() || undefined,
+          resumeSessionId: !terminal.cliSessionId?.trim() ? (terminal.resumedFromSessionId ?? undefined) : undefined,
+          replaceTerminalId: isTerminalActive(terminal.status) ? terminal.terminalId : undefined,
+        })
+      }
+    },
+    [onSwitchModelEffort, onResumeSessionInTerminal],
+  )
+
+  const handleResumeEndedTerminal = useCallback(
+    (terminal: TerminalDescriptor) => {
+      if (onRestartTerminal) {
+        onRestartTerminal(terminal)
+        return
+      }
+
+      if (onResumeSessionInTerminal) {
+        void onResumeSessionInTerminal(terminal.ticketId, {
+          provider: terminal.provider,
+          profileId: terminal.profileId ?? undefined,
+          model: terminal.model ?? undefined,
+          effort: terminal.effort ?? undefined,
+          permissionMode: terminal.permissionMode,
+          role: terminal.role,
+          cliSessionId: terminal.cliSessionId?.trim() || undefined,
+          resumeSessionId: !terminal.cliSessionId?.trim() ? (terminal.resumedFromSessionId ?? undefined) : undefined,
+        })
+      }
+    },
+    [onRestartTerminal, onResumeSessionInTerminal],
+  )
+
+  // Global dock keyboard shortcuts: Alt+` (collapse/expand) and Alt+1..9 (focus tab by index) (B26).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+        return
+      }
+
+      if (e.key === '`' || e.code === 'Backquote') {
+        e.preventDefault()
+        onCollapsedChange(!collapsed)
+        return
+      }
+
+      const digitMatch = /^[1-9]$/.exec(e.key) ?? /^Digit([1-9])$/.exec(e.code)
+
+      if (!digitMatch) {
+        return
+      }
+
+      const index = Number(digitMatch[1] ?? digitMatch[0])
+
+      if (index === 1) {
+        e.preventDefault()
+        onSelectTab(ACTIVITY_TAB_ID)
+
+        if (collapsed) {
+          onCollapsedChange(false)
+        }
+
+        return
+      }
+
+      if (index === 2) {
+        e.preventDefault()
+        onSelectTab(LOGS_TAB_ID)
+
+        if (collapsed) {
+          onCollapsedChange(false)
+        }
+
+        return
+      }
+
+      const targetTerminal = terminals[index - 3]
+
+      if (targetTerminal) {
+        e.preventDefault()
+        onSelectTab(targetTerminal.terminalId)
+
+        if (collapsed) {
+          onCollapsedChange(false)
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [collapsed, onCollapsedChange, onSelectTab, terminals])
+
   const confirmCloseTerminal = confirmCloseId ? (allTerminals.find((t) => t.terminalId === confirmCloseId) ?? null) : null
 
   const effectiveTab =
@@ -355,19 +505,22 @@ export function AgentDock({
 
   const activeTerminal = terminals.find((t) => t.terminalId === effectiveTab) ?? null
 
-  const handleTabClick = (event: MouseEvent<HTMLButtonElement>, tabId: string, isTerminalTab: boolean) => {
-    if (isTerminalTab && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault()
-      effectiveToggleGroup(tabId)
-      return
-    }
+  const handleTabClick = useCallback(
+    (event: MouseEvent<HTMLButtonElement>, tabId: string, isTerminalTab: boolean) => {
+      if (isTerminalTab && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault()
+        effectiveToggleGroup(tabId)
+        return
+      }
 
-    onSelectTab(tabId)
+      onSelectTab(tabId)
 
-    if (collapsed) {
-      onCollapsedChange(false)
-    }
-  }
+      if (collapsed) {
+        onCollapsedChange(false)
+      }
+    },
+    [effectiveToggleGroup, onSelectTab, collapsed, onCollapsedChange],
+  )
 
   const handleActivityTicketClick = (ticketId: string) => {
     onSelectTicket?.(ticketId)
@@ -409,153 +562,31 @@ export function AgentDock({
         />
       )}
 
-      <div className="flex h-[38px] shrink-0 items-stretch gap-1 border-b border-border bg-surface px-2">
-        <div role="tablist" aria-label="Terminal tabs" className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto">
-          <button
-            type="button"
-            role="tab"
-            id="dock-tab-activity"
-            aria-selected={effectiveTab === ACTIVITY_TAB_ID}
-            aria-controls="dock-panel-activity"
-            onClick={(e) => handleTabClick(e, ACTIVITY_TAB_ID, false)}
-            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] transition-colors duration-150 ease-out ${
-              effectiveTab === ACTIVITY_TAB_ID
-                ? 'border-primary font-semibold text-foreground'
-                : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <Activity aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>Activity</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            id="dock-tab-logs"
-            aria-selected={effectiveTab === LOGS_TAB_ID}
-            aria-controls="dock-panel-logs"
-            title={selectedTicketKey ? `Logs for ${selectedTicketKey}` : 'Selected ticket logs'}
-            onClick={(e) => handleTabClick(e, LOGS_TAB_ID, false)}
-            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] transition-colors duration-150 ease-out ${
-              effectiveTab === LOGS_TAB_ID
-                ? 'border-primary font-semibold text-foreground'
-                : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            <ScrollText aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>Logs</span>
-          </button>
-
-          {terminals.map((t) => {
-            const selected = effectiveTab === t.terminalId
-            const status = terminalTabStatus(t)
-            const StatusIcon = status.icon
-            const roleLabel = terminalRoleLabel(t)
-            const isGrouped = effectiveGroupedIds.has(t.terminalId)
-
-            return (
-              <div
-                key={t.terminalId}
-                className={`inline-flex shrink-0 items-center border-b-2 transition-colors duration-150 ease-out ${
-                  selected ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  id={`dock-tab-${t.terminalId}`}
-                  aria-selected={selected}
-                  aria-controls={`dock-panel-${t.terminalId}`}
-                  data-terminal-tab={t.terminalId}
-                  data-grouped={isGrouped ? 'true' : undefined}
-                  title={`${t.ticketKey} · ${roleLabel} (${status.label}) — Ctrl+click to toggle broadcast group`}
-                  onClick={(e) => handleTabClick(e, t.terminalId, true)}
-                  className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap pl-2.5 pr-1 text-[12.5px] ${
-                    selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  <StatusIcon
-                    aria-hidden="true"
-                    className={`size-3.5 shrink-0 ${status.tone} ${status.spin ? 'animate-spin motion-reduce:animate-none' : ''}`}
-                  />
-                  <span className={`font-mono ${isGrouped ? 'underline decoration-primary decoration-2 underline-offset-[3px]' : ''}`}>
-                    {t.ticketKey}
-                  </span>
-                  {' · '}
-                  <span className="text-[12px] font-normal text-muted-foreground">{roleLabel}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close ${t.ticketKey} · ${roleLabel} terminal`}
-                  title="Close terminal"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleCloseTerminal(t.terminalId)
-                  }}
-                  className="mr-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-                >
-                  <X aria-hidden="true" className="size-3" />
-                </button>
-              </div>
-            )
-          })}
-
-          {onOpenTerminalForSelected && (
-            <button
-              type="button"
-              disabled={!selectedTicketId}
-              aria-label={selectedTicketKey ? `Open terminal for ${selectedTicketKey}` : 'Open terminal'}
-              title={selectedTicketKey ? `Open terminal for ${selectedTicketKey}` : 'Select a ticket to open a terminal'}
-              onClick={onOpenTerminalForSelected}
-              className="ml-1 inline-flex size-7 shrink-0 self-center cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Plus aria-hidden="true" className="size-3.5" />
-            </button>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1 pl-1">
-          {isBroadcastActive && (
-            <span
-              data-testid="broadcast-active-indicator"
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-pill bg-primary/15 px-2 text-[12px] font-medium text-primary"
-            >
-              <Radio aria-hidden="true" className="size-3 shrink-0" />
-              <span>
-                Broadcast · {effectiveGroupedIds.size} {effectiveGroupedIds.size === 1 ? 'tab' : 'tabs'}
-              </span>
-            </span>
-          )}
-          {activeTerminal && (onDismissTerminal || onStopTerminal) && (
-            <Button
-              variant="icon"
-              aria-label={`Close ${activeTerminal.ticketKey} terminal tab`}
-              title="Close active terminal tab"
-              onClick={() => handleCloseTerminal(activeTerminal.terminalId)}
-              className="size-7"
-            >
-              <X aria-hidden="true" className="size-3.5" />
-            </Button>
-          )}
-          {!externallyControlledBroadcast && !tabBarActions && (
-            <BroadcastToggleButton
-              enabled={broadcast.broadcastEnabled}
-              groupedCount={effectiveGroupedIds.size}
-              onToggle={broadcast.toggleBroadcast}
-            />
-          )}
-          {tabBarActions}
-          <Button
-            variant="icon"
-            aria-label={collapsed ? 'Expand terminal dock' : 'Collapse terminal dock'}
-            aria-expanded={!collapsed}
-            onClick={() => onCollapsedChange(!collapsed)}
-            className="size-7"
-          >
-            {collapsed ? <ChevronUp aria-hidden="true" className="size-4" /> : <ChevronDown aria-hidden="true" className="size-4" />}
-          </Button>
-        </div>
-      </div>
+      <DockTabBar
+        projectId={projectId}
+        realtime={realtime}
+        terminals={terminals}
+        effectiveTab={effectiveTab}
+        collapsed={collapsed}
+        maximized={maximized}
+        selectedTicketId={selectedTicketId}
+        selectedTicketKey={selectedTicketKey}
+        activeTerminal={activeTerminal}
+        agentSummaries={agentSummaries}
+        groupedTerminalIds={effectiveGroupedIds}
+        isBroadcastActive={isBroadcastActive}
+        onTabClick={handleTabClick}
+        onCloseTerminal={handleCloseTerminal}
+        onOpenTerminalForSelected={onOpenTerminalForSelected}
+        onResumeSession={onResumeSessionInTerminal}
+        onFocusTerminal={handleFocusTerminal}
+        onSignIn={handleSignIn}
+        onNewSessionForTicket={handleNewSessionForTicket}
+        onToggleBroadcast={!externallyControlledBroadcast ? broadcast.toggleBroadcast : undefined}
+        onToggleMaximize={handleToggleMaximize}
+        onToggleCollapsed={handleToggleCollapsed}
+        tabBarActions={tabBarActions}
+      />
 
       <div className={collapsed ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
         <div
@@ -578,7 +609,7 @@ export function AgentDock({
                       interactive ? 'cursor-pointer transition-colors duration-150 hover:bg-muted/60' : ''
                     }`}
                   >
-                    <span className="w-[62px] shrink-0 font-mono text-[12px] text-subtle-foreground">
+                    <span className="w-[62px] shrink-0 font-mono text-[12px] text-muted-foreground">
                       {formatActivityTime(entry.at)}
                     </span>
                     {interactive ? (
@@ -621,7 +652,7 @@ export function AgentDock({
                   onOpenInTerminal={
                     onResumeSessionInTerminal ? (req) => onResumeSessionInTerminal(selectedTicketId, req) : undefined
                   }
-                  onFocusTerminal={handleFocusTerminalFromLogs}
+                  onFocusTerminal={handleFocusTerminal}
                 />
               </Suspense>
             ) : (
@@ -643,14 +674,22 @@ export function AgentDock({
               focusRequest={isSelected ? focusRequest : 0}
               workflowProp={workflows !== undefined ? (workflows.get(t.ticketId) ?? null) : undefined}
               summaryProp={agentSummaries !== undefined ? (agentSummaries.get(t.ticketId) ?? null) : undefined}
-              maximized={maximized}
-              onToggleMaximize={handleToggleMaximize}
+              providerProp={providers !== undefined ? (providers.get(t.provider) ?? null) : undefined}
+              broadcastEnabled={!externallyControlledBroadcast && broadcast.broadcastEnabled}
+              broadcastGroupedCount={effectiveGroupedIds.size}
+              onToggleBroadcast={!externallyControlledBroadcast ? broadcast.toggleBroadcast : undefined}
               onInput={handleTerminalInput}
               onResize={onTerminalResize}
-              onRestart={onRestartTerminal}
+              onSwitchModelEffort={
+                onSwitchModelEffort || onResumeSessionInTerminal ? handleDefaultSwitchModelEffort : undefined
+              }
+              onResumeTerminal={onRestartTerminal || onResumeSessionInTerminal ? handleResumeEndedTerminal : undefined}
+              onNewSession={handleNewSession}
+              onSignIn={handleSignIn}
               onHandBack={onHandBack}
               onStop={onStopTerminal}
               onClose={onDismissTerminal || onStopTerminal ? handleCloseTerminal : undefined}
+              onFocusTerminal={handleFocusTerminal}
               onTerminalSync={handleTerminalSync}
             />
           )
@@ -771,14 +810,20 @@ interface TerminalTabPanelProps {
   focusRequest: number
   workflowProp?: WorkflowCard | null
   summaryProp?: AgentSummary | null
-  maximized: boolean
-  onToggleMaximize: () => void
+  providerProp?: ProviderStatus | null
+  broadcastEnabled: boolean
+  broadcastGroupedCount: number
+  onToggleBroadcast?: () => void
   onInput: (terminalId: string, data: string) => void
   onResize: (terminalId: string, cols: number, rows: number) => void
-  onRestart?: (terminal: TerminalDescriptor) => void
+  onSwitchModelEffort?: (terminal: TerminalDescriptor, next: { model: string; effort: string }) => Promise<void> | void
+  onResumeTerminal?: (terminal: TerminalDescriptor) => void
+  onNewSession: (terminal: TerminalDescriptor) => void
+  onSignIn: (provider: ProviderKind) => Promise<void>
   onHandBack?: (terminalId: string) => void
   onStop?: (terminalId: string) => void
   onClose?: (terminalId: string) => void
+  onFocusTerminal: (terminalId: string) => void
   onTerminalSync?: (terminal: TerminalDescriptor) => void
 }
 
@@ -791,20 +836,58 @@ const TerminalTabPanel = memo(function TerminalTabPanel({
   focusRequest,
   workflowProp,
   summaryProp,
-  maximized,
-  onToggleMaximize,
+  providerProp,
+  broadcastEnabled,
+  broadcastGroupedCount,
+  onToggleBroadcast,
   onInput,
   onResize,
-  onRestart,
+  onSwitchModelEffort,
+  onResumeTerminal,
+  onNewSession,
+  onSignIn,
   onHandBack,
   onStop,
   onClose,
+  onFocusTerminal,
   onTerminalSync,
 }: TerminalTabPanelProps) {
   const storeWorkflow = useWorkflowCard(workflowProp === undefined ? projectId : null, terminal.ticketId)
   const storeSummary = useAgentSummary(summaryProp === undefined ? projectId : null, terminal.ticketId)
+  const storeProvider = useDockProviderStatus(terminal.provider)
   const ticketWorkflow = workflowProp !== undefined ? workflowProp : storeWorkflow
   const ticketSummary = summaryProp !== undefined ? summaryProp : storeSummary
+  const providerStatus = providerProp !== undefined ? providerProp : storeProvider
+
+  const surfaceActionsRef = useRef<TerminalSurfaceActions | null>(null)
+  const [surfaceState, setSurfaceState] = useState<{ colorsLimited: boolean; diagnosticNote: string | null }>({
+    colorsLimited: false,
+    diagnosticNote: null,
+  })
+
+  const handleSessionStateChange = useCallback((state: TerminalSessionState) => {
+    setSurfaceState((prev) => {
+      if (prev.colorsLimited === state.colorsLimited && prev.diagnosticNote === state.diagnosticNote) {
+        return prev
+      }
+
+      return {
+        colorsLimited: state.colorsLimited,
+        diagnosticNote: state.diagnosticNote,
+      }
+    })
+  }, [])
+
+  const handleOpenSearch = useCallback(() => {
+    surfaceActionsRef.current?.openSearch()
+  }, [])
+
+  const handleClear = useCallback(() => {
+    surfaceActionsRef.current?.clear()
+  }, [])
+
+  const isEnded = !isTerminalActive(terminal.status)
+  const activeVisible = isSelected && !collapsed
 
   return (
     <div
@@ -817,21 +900,51 @@ const TerminalTabPanel = memo(function TerminalTabPanel({
         <LazyTerminalView
           terminal={terminal}
           realtime={realtime}
-          active={isSelected && !collapsed}
+          active={activeVisible}
           focusRequest={focusRequest}
-          branch={ticketWorkflow?.branch ?? null}
-          contextPercent={ticketSummary?.contextPercent ?? null}
-          maximized={maximized}
-          onToggleMaximize={onToggleMaximize}
+          actionsRef={surfaceActionsRef}
           onInput={onInput}
           onResize={onResize}
-          onRestart={onRestart}
-          onHandBack={onHandBack}
-          onStop={onStop}
-          onClose={onClose}
           onTerminalSync={onTerminalSync}
+          onSessionStateChange={handleSessionStateChange}
         />
       </Suspense>
+
+      {isEnded && (
+        <SessionEndedBar
+          terminal={terminal}
+          realtime={realtime}
+          providerStatus={providerStatus}
+          onResume={(t) => onResumeTerminal?.(t)}
+          onSignIn={onSignIn}
+          onNewSession={onNewSession}
+          onClose={(id) => onClose?.(id)}
+          onGoToOpenTerminal={onFocusTerminal}
+        />
+      )}
+
+      <TerminalInfoStrip
+        terminal={terminal}
+        active={activeVisible}
+        realtime={realtime}
+        branch={ticketWorkflow?.branch ?? null}
+        agentSummary={ticketSummary}
+        providerStatus={providerStatus}
+        colorsLimited={surfaceState.colorsLimited}
+        diagnosticNote={surfaceState.diagnosticNote}
+        broadcastEnabled={broadcastEnabled}
+        broadcastGroupedCount={broadcastGroupedCount}
+        hidePrimaryAction={isEnded}
+        onSwitchModelEffort={onSwitchModelEffort}
+        onHandBack={onHandBack}
+        onResumeTerminal={onResumeTerminal}
+        onSignIn={onSignIn}
+        onOpenSearch={handleOpenSearch}
+        onClear={handleClear}
+        onToggleBroadcast={onToggleBroadcast}
+        onNewSession={onNewSession}
+        onStop={onStop}
+      />
     </div>
   )
 })

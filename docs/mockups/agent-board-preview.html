@@ -123,17 +123,56 @@
   .bar i.hot { background: var(--warning); }
 
   /* Dock */
-  .dock { flex: none; height: 300px; border-top: 1px solid var(--border); background: var(--card); display: flex; flex-direction: column; min-height: 0; }
+  .dock { flex: none; height: 300px; border-top: 1px solid var(--border); background: var(--card); display: flex; flex-direction: column; min-height: 0; position: relative; }
   .dock.collapsed { height: 40px; }
-  .dock.collapsed .dockbody, .dock.collapsed .composer, .dock.collapsed .grip { display: none; }
+  .dock.collapsed .dockbody, .dock.collapsed .termwrap, .dock.collapsed .grip { display: none; }
   .grip { height: 6px; cursor: row-resize; margin-top: -3px; }
   .grip:hover { background: color-mix(in oklab, var(--primary) 25%, transparent); }
-  .docktabs { display: flex; align-items: stretch; gap: 2px; padding: 0 8px; height: 38px; border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
-  .dtab { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0 10px; font-size: 12.5px; color: var(--muted-foreground); border-bottom: 2px solid transparent; white-space: nowrap; }
+  .dockbar { display: flex; align-items: stretch; gap: 4px; padding: 0 8px; height: 38px; border-bottom: 1px solid var(--border); background: var(--surface); flex: none; }
+  .docktabs { display: flex; align-items: stretch; gap: 2px; min-width: 0; flex: 1; overflow-x: auto; scrollbar-width: thin; }
+  .dockactions { display: flex; align-items: center; gap: 4px; flex: none; padding-left: 4px; }
+  .dtabwrap { display: inline-flex; align-items: stretch; flex: none; border-bottom: 2px solid transparent; }
+  .dtabwrap.active { border-color: var(--primary); }
+  .dtab { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0 8px 0 10px; font-size: 12.5px; color: var(--muted-foreground); white-space: nowrap; }
   .dtab .k { font-family: var(--mono); }
-  .dtab[aria-selected="true"] { color: var(--foreground); border-color: var(--primary); font-weight: 600; }
-  .dtab .st-run { color: var(--running); } .dtab .st-warn { color: var(--warning); } .dtab .st-ok { color: var(--success); }
+  .dtab[aria-selected="true"] { color: var(--foreground); font-weight: 600; }
+  .dtab.plain { border-bottom: 2px solid transparent; padding: 0 10px; }
+  .dtab.plain[aria-selected="true"] { border-color: var(--primary); }
+  .dtab .st-run { color: var(--running); } .dtab .st-warn { color: var(--warning); } .dtab .st-ok { color: var(--success); } .dtab .st-bad { color: var(--danger); }
+  .tabx { width: 20px; height: 20px; align-self: center; margin-right: 4px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); display: grid; place-items: center; }
+  .tabx:hover { background: var(--muted); color: var(--foreground); }
+  .tabx svg.i { width: 12px; height: 12px; }
   .dockbody { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px; font-size: 13px; }
+  .termwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+  .termsearch { display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 12px; }
+  .termsearch input { height: 24px; width: 220px; border: 1px solid var(--input); border-radius: 999px; background: var(--card); padding: 0 10px; font-size: 12px; }
+  .infostrip { height: 28px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-top: 1px solid var(--border); background: var(--surface); font-size: 12px; color: var(--muted-foreground); white-space: nowrap; position: relative; }
+  .infostrip .sep { width: 1px; height: 14px; background: var(--border); flex: none; }
+  .infostrip .sbtn { border: 0; background: none; padding: 2px 6px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--foreground); }
+  .infostrip .sbtn:hover { background: var(--muted); }
+  .infostrip .sbtn.muted { color: var(--muted-foreground); }
+  .infostrip .sbtn.primary { background: var(--primary); color: var(--primary-foreground); height: 22px; padding: 0 9px; font-weight: 500; }
+  .infostrip .sbtn.secondary { border: 1px solid var(--border); background: var(--card); height: 22px; padding: 0 8px; }
+  .infostrip .segs { display: inline-flex; gap: 2px; align-items: center; }
+  .infostrip .segs i { display: inline-block; width: 6px; height: 8px; border-radius: 2px; background: var(--border); }
+  .infostrip .segs i.on { background: var(--primary); }
+  .infostrip .segs i.hot { background: var(--warning); }
+  .infostrip .quota { font-family: var(--mono); font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px; }
+  .infostrip .quota .hot { color: var(--warning); font-weight: 600; }
+  .infostrip .quota .crit { color: var(--danger); font-weight: 600; }
+  .infostrip .right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+  .endedbar { height: 32px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-top: 1px solid var(--border); background: var(--surface); font-size: 12px; }
+  .bcast-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 999px; background: color-mix(in oklab, var(--primary) 15%, transparent); color: var(--primary); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .popover { position: absolute; right: 8px; bottom: 34px; z-index: 30; min-width: 240px; max-width: 340px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgb(28 27 24 / 0.14); padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .popover.top { bottom: auto; top: 42px; }
+  .pitem { border: 0; background: none; border-radius: 8px; padding: 6px 8px; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--foreground); }
+  .pitem:hover { background: var(--muted); }
+  .pitem:disabled { opacity: .5; cursor: not-allowed; }
+  .narrow-only { display: none; }
+  @media (max-width: 1100px) {
+    .infostrip .secondary-meta { display: none; }
+    .narrow-only { display: inline-flex; }
+  }
   .line { display: flex; gap: 10px; padding: 2px 0; }
   .line .t { font: 12px var(--mono); color: var(--subtle-foreground); width: 58px; flex: none; }
   .line.tool { font: 12.5px/1.6 var(--mono); color: var(--muted-foreground); }
@@ -141,12 +180,6 @@
   .bubble { background: var(--muted); border-radius: 12px; padding: 8px 12px; max-width: 70%; margin-left: auto; margin-bottom: 6px; }
   .approval { border: 1px solid color-mix(in oklab, var(--warning) 45%, var(--border)); background: color-mix(in oklab, var(--warning) 8%, var(--card)); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; margin: 6px 0; }
   .approval code { font: 12.5px var(--mono); background: var(--muted); padding: 1px 6px; border-radius: 6px; }
-  .statusline { display: flex; gap: 12px; align-items: center; font: 12px var(--mono); color: var(--muted-foreground); padding: 4px 16px; border-top: 1px solid var(--border); flex: none; }
-  .composer { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--border); background: var(--surface); flex: none; }
-  .targets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted-foreground); }
-  .target { font: 12px var(--mono); background: color-mix(in oklab, var(--primary) 12%, var(--muted)); color: var(--foreground); border-radius: 99px; padding: 1px 8px; }
-  .row { display: flex; gap: 8px; align-items: flex-end; }
-  .row textarea { flex: 1; resize: none; height: 40px; border: 1px solid var(--input); border-radius: 10px; background: var(--card); padding: 8px 10px; font-size: 13px; }
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 99px; padding: 2px; background: var(--card); }
   .seg button { border: 0; background: none; border-radius: 99px; padding: 2px 10px; font-size: 12.5px; color: var(--muted-foreground); }
   .seg button[aria-pressed="true"] { background: var(--muted); color: var(--foreground); font-weight: 600; }
@@ -248,6 +281,7 @@
     <nav class="rail" aria-label="Views">
       <button data-view="board" aria-current="page"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/></svg>Board<span class="count">2</span></button>
       <button data-view="jira"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4z"/></svg>Jira</button>
+      <button data-view="memory"><svg class="i" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Memory<span class="count">3</span></button>
       <button data-view="usage"><svg class="i" viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Usage</button>
       <span class="spacer"></span>
       <button data-view="settings"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Settings</button>
@@ -280,6 +314,13 @@ const I = {
   task: '<svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>',
   up: '<svg class="i" viewBox="0 0 24 24" style="color:var(--danger)"><path d="M6 15l6-6 6 6"/></svg>',
   plus: '<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  hand: '<svg class="i" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2a8 8 0 0 1-6.9-4L4 12.5a2 2 0 0 1 3.3-2.2L9 13"/></svg>',
+  rotate: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+  msg: '<svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  copy: '<svg class="i" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  max: '<svg class="i" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+  close: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  radio: '<svg class="i" viewBox="0 0 24 24"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg>',
 }
 
 const COLS = [
@@ -306,7 +347,7 @@ const T = [
 ]
 
 const TERM = {
-  t3: { agent: 'Claude Code', launch: 'claude --model opus --effort high --permission-mode acceptEdits', prompt: '>', mode: '⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt', ctx: 23, lines: [
+  t3: { agent: 'Claude Code', model: 'Opus 5.5', effort: 'High', perm: 'Accept edits', elapsed: '47m', quota5h: 20, quota7d: 8, tabState: 'working', primaryAction: 'Hand back to workflow', launch: 'claude --model opus --effort high --permission-mode acceptEdits', prompt: '>', ctx: 53, lines: [
     '<span class="acc">&gt;</span> Explain DSDR-2468: validate user input in command-proxy.',
     '<span class="ok">●</span> Read(<b>src/CommandProxy/Datasources/UserService.cs</b>)',
     '  <span class="dim">⎿  Read 212 lines</span>',
@@ -314,7 +355,7 @@ const TERM = {
     '  <span class="dim">⎿  Found 7 files</span>',
     '<span class="run">✻</span> Reading the request DTOs… <span class="dim">(48s · ↓ 2.4k tokens)</span>',
   ] },
-  t4: { agent: 'Codex', launch: 'codex --model gpt-6.2-sol -c model_reasoning_effort=medium --dangerously-bypass-approvals-and-sandbox', prompt: '›', mode: 'Full access · gpt-6.2-sol medium', ctx: 41, lines: [
+  t4: { agent: 'Codex', model: 'gpt-6.2-sol', effort: 'Medium', perm: 'Full access', elapsed: '19m', quota5h: 74, quota7d: 31, tabState: 'needs_you', primaryAction: 'Hand back to workflow', launch: 'codex --model gpt-6.2-sol -c model_reasoning_effort=medium --dangerously-bypass-approvals-and-sandbox', prompt: '›', ctx: 41, lines: [
     '<span class="acc">›</span> Explain DSDR-2470: retry policy for flaky vendor calls.',
     '<span class="ok">•</span> Explored',
     '  <span class="dim">└ Read DatasourceClient.cs</span>',
@@ -323,7 +364,7 @@ const TERM = {
     '  datasources add their own loop. Before planning I need one decision:',
     '<div class="tbox ask">Which layer should own the retry?\n  1. DatasourceClient, for every call\n  2. Each datasource decides</div>',
   ] },
-  t5: { agent: 'Claude Code', launch: 'claude --model sonnet --effort medium --permission-mode bypassPermissions', prompt: '>', mode: '⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ctx: 61, lines: [
+  t5: { agent: 'Claude Code', model: 'Sonnet 5.5', effort: 'Medium', perm: 'Accept edits', elapsed: '12m', quota5h: 20, quota7d: 8, tabState: 'working', primaryAction: 'Hand back to workflow', launch: 'claude --model sonnet --effort medium --permission-mode acceptEdits', prompt: '>', ctx: 61, lines: [
     '<span class="acc">&gt;</span> Implement the approved plan for DSDR-2471.',
     '<span class="ok">●</span> Read(<b>src/CommandProxy/Mapping/MatchStatusMapper.cs</b>)',
     '  <span class="dim">⎿  Read 64 lines</span>',
@@ -333,19 +374,20 @@ const TERM = {
     '  <span class="dim">⎿  Build succeeded. 0 Warning(s)</span>',
     '<span class="run">✻</span> Running dotnet test… <span class="dim">(1m 12s · ↓ 3.1k tokens)</span>',
   ] },
-  t6: { agent: 'Claude Code', launch: 'claude --model opus --effort max', prompt: '>', mode: '? for shortcuts · esc to interrupt', ctx: 78, lines: [
+  t6: { agent: 'Claude Code', model: 'Opus 5.5', effort: 'Max', perm: 'Default', elapsed: '31m', quota5h: 20, quota7d: 8, tabState: 'needs_you', primaryAction: 'Hand back to workflow', launch: 'claude --model opus --effort max', prompt: '>', ctx: 78, lines: [
     '<span class="acc">&gt;</span> Fix: timeout not honored for the sandbox route.',
     '<span class="ok">●</span> Update(<b>src/CommandProxy/Sandbox/SandboxRoute.cs</b>)',
     '  <span class="dim">⎿  Updated with 6 additions and 2 removals</span>',
     '<div class="tbox ask"><b>Bash command</b>\n  git stash push -m "kanbanshift"\n\nDo you want to proceed?\n<span class="acc">❯</span> 1. Yes\n  2. Yes, and don\'t ask again for git stash commands\n  3. No, and tell Claude what to do differently</div>',
   ] },
-  t8: { agent: 'Codex', launch: 'codex --model gpt-6.2-sol -c model_reasoning_effort=high', prompt: '›', mode: 'Read only · gpt-6.2-sol high', ctx: 35, lines: [
+  t8: { agent: 'Codex review', model: 'gpt-6.2-sol', effort: 'High', perm: 'Read-only', elapsed: '8m', quota5h: 74, quota7d: 31, tabState: 'resumable', ended: true, primaryAction: 'Resume session', launch: 'codex --model gpt-6.2-sol -c model_reasoning_effort=high --sandbox read-only', prompt: '›', ctx: 35, lines: [
     '<span class="acc">›</span> Review DSDR-2450 against its acceptance criteria.',
     '<span class="ok">•</span> Approved. 0 blockers, 2 minor findings, both answered.',
+    '<span class="dim">Process exited with code 0. Scrollback remains readable.</span>',
   ] },
 }
 
-const state = { view: 'board', mainTab: 'board', selected: 't4', dockTab: 't4', dockCollapsed: false, panelOpen: true, setupTicketId: null, broadcast: false, group: new Set(), input: {} }
+const state = { view: 'board', mainTab: 'board', selected: 't3', dockTab: 't3', dockCollapsed: false, dockMaximized: false, panelOpen: true, setupTicketId: null, broadcast: false, group: new Set(), input: {}, sessionsMenuOpen: false, overflowOpen: false, searchOpen: false }
 
 const statusChip = (t) => ({
   ask: `<span class="chip warn">${I.alert}<span>Needs your answer</span></span>`,
@@ -416,29 +458,71 @@ function changesHtml() {
   </div>`
 }
 
+function dockTabIcon(term) {
+  if (term.tabState === 'working') {
+    return { html: `<span class="st-run">${I.spin}</span>`, label: 'Working' }
+  }
+
+  if (term.tabState === 'needs_you') {
+    return { html: `<span class="st-warn">${I.hand}</span>`, label: 'Needs you' }
+  }
+
+  if (term.tabState === 'your_turn') {
+    return { html: `<span class="st-ok">${I.msg}</span>`, label: 'Your turn' }
+  }
+
+  if (term.tabState === 'resumable') {
+    return { html: `<span class="st-warn">${I.rotate}</span>`, label: 'Resumable' }
+  }
+
+  return { html: `<span class="st-bad">${I.x}</span>`, label: 'Failed' }
+}
+
 function dockHtml() {
   const agents = T.filter((t) => TERM[t.id])
   const selectedTicket = T.find((x) => x.id === state.selected) ?? T[0]
   const tabs = [
-    `<button class="dtab" role="tab" aria-selected="${state.dockTab === 'activity'}" data-dock="activity">Activity</button>`,
-    `<button class="dtab" role="tab" aria-selected="${state.dockTab === 'logs'}" data-dock="logs" title="Logs for ${selectedTicket.key}">Logs</button>`,
+    `<button class="dtab plain" role="tab" aria-selected="${state.dockTab === 'activity'}" data-dock="activity">Activity</button>`,
+    `<button class="dtab plain" role="tab" aria-selected="${state.dockTab === 'logs'}" data-dock="logs" title="Logs for ${selectedTicket.key}">Logs</button>`,
   ]
     .concat(agents.map((t) => {
-      const icon = t.status === 'run' ? `<span class="st-run">${I.spin}</span>` : t.status === 'ok' ? `<span class="st-ok">${I.check}</span>` : `<span class="st-warn">${I.alert}</span>`
-      return `<button class="dtab ${state.group.has(t.id) ? 'grouped' : ''}" role="tab" aria-selected="${state.dockTab === t.id}" data-dock="${t.id}" title="Ctrl+click to add to the broadcast group">${icon}<span class="k">${t.key}</span><span class="who">${TERM[t.id].agent}</span></button>`
-    })).join('')
+      const info = dockTabIcon(TERM[t.id])
+      const active = state.dockTab === t.id
+      return `<div class="dtabwrap ${active ? 'active' : ''}">`
+        + `<button class="dtab ${state.group.has(t.id) ? 'grouped' : ''}" role="tab" aria-selected="${active}" aria-label="${t.key} · ${TERM[t.id].agent}, ${info.label}" data-dock="${t.id}" title="${t.key} · ${TERM[t.id].agent} (${info.label}) — Ctrl+click to toggle broadcast group">${info.html}<span class="k">${t.key}</span><span class="who">${TERM[t.id].agent}</span></button>`
+        + `<button class="tabx" title="Close terminal" aria-label="Close ${t.key} terminal">${I.close}</button>`
+        + `</div>`
+    }))
+    .concat([`<button class="iconbtn" title="Open terminal for ${selectedTicket.key}" aria-label="Open terminal for ${selectedTicket.key}">${I.plus}</button>`])
+    .join('')
   const body = state.dockTab === 'activity'
     ? `<div class="dockbody">${activityHtml()}</div>`
     : state.dockTab === 'logs'
       ? `<div class="dockbody">${logsHtml(selectedTicket)}</div>`
       : termHtml(state.dockTab)
-  return `<section class="dock ${state.dockCollapsed ? 'collapsed' : ''}" id="dock" aria-label="Agent terminals">
-      <div class="grip" id="grip" title="Drag to resize"></div>
-      <div class="docktabs" role="tablist" aria-label="Agents">${tabs}
-        <span class="grow"></span>
-        <button class="iconbtn" data-broadcast aria-pressed="${state.broadcast}" title="Broadcast input: what you type goes to every underlined tab (Ctrl+click tabs to choose)"><svg class="i" viewBox="0 0 24 24"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg></button>
-        <button class="iconbtn" data-collapse title="${state.dockCollapsed ? 'Open' : 'Collapse'} the terminals">${I.chev}</button>
+  const sessionsMenu = state.sessionsMenuOpen
+    ? `<div class="popover top" role="menu" aria-label="Resumable sessions">
+        <div style="padding:4px 8px;font-size:11.5px;font-weight:600;color:var(--muted-foreground)">Resumable sessions · ${selectedTicket.key}</div>
+        <button class="pitem" role="menuitem"><span><b>Claude Code</b> · Code · 5m ago<div class="muted" style="font-size:11.5px">Reading request DTOs…</div></span><span class="btn small primary">Resume</span></button>
+        <button class="pitem" role="menuitem"><span><b>Codex</b> · Review · 1h ago<div class="muted" style="font-size:11.5px">Approved · 0 blockers</div></span><span class="btn small">Resume</span></button>
+        <button class="pitem" role="menuitem" disabled><span><b>Claude Code</b> · Plan · 2d ago<div class="muted" style="font-size:11.5px">The CLI no longer has this conversation</div></span></button>
+      </div>`
+    : ''
+  const bcastPill = state.broadcast
+    ? `<span class="bcast-pill">${I.radio}Broadcast · ${Math.max(1, state.group.size)} ${state.group.size === 1 ? 'tab' : 'tabs'}</span>`
+    : ''
+  return `<section class="dock ${state.dockCollapsed ? 'collapsed' : ''}" id="dock" style="${state.dockMaximized && !state.dockCollapsed ? 'height:68vh' : ''}" aria-label="Agent terminals">
+      <div class="grip" id="grip" title="Drag to resize · double-click to maximize"></div>
+      <div class="dockbar">
+        <div class="docktabs" role="tablist" aria-label="Terminal tabs">${tabs}</div>
+        <div class="dockactions">
+          ${bcastPill}
+          <button class="btn small" data-sessions aria-expanded="${state.sessionsMenuOpen}">Sessions ${I.chev}</button>
+          <button class="iconbtn" data-maximize title="${state.dockMaximized ? 'Restore dock height' : 'Maximize dock height'}">${I.max}</button>
+          <button class="iconbtn" data-collapse title="${state.dockCollapsed ? 'Expand' : 'Collapse'} terminal dock (Alt+\`)">${I.chev}</button>
+        </div>
       </div>
+      ${sessionsMenu}
       ${body}
     </section>`
 }
@@ -468,16 +552,70 @@ function activityHtml() {
 
 function termHtml(id) {
   const term = TERM[id]
-  if (!term) {
+  const ticket = T.find((t) => t.id === id)
+  if (!term || !ticket) {
     return ''
   }
 
   const input = (state.input[id] ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  return `<div class="term" id="term" tabindex="0" data-term="${id}" aria-label="Terminal for ${T.find((t) => t.id === id).key}">`
-    + `<div class="dim">PS ${'C:\\Code\\command-proxy.worktrees\\' + T.find((t) => t.id === id).key}&gt; ${term.launch}</div>`
+  const filledSegs = Math.round((term.ctx / 100) * 4)
+  const segsHtml = [0, 1, 2, 3]
+    .map((i) => `<i class="${i < filledSegs ? (term.ctx > 70 ? 'hot' : 'on') : ''}"></i>`)
+    .join('')
+  const q5Class = term.quota5h >= 90 ? 'crit' : term.quota5h >= 70 ? 'hot' : ''
+  const q7Class = term.quota7d >= 90 ? 'crit' : term.quota7d >= 70 ? 'hot' : ''
+  const searchBar = state.searchOpen
+    ? `<div class="termsearch" role="search" aria-label="Search terminal">
+        ${I.search}<input placeholder="Find in terminal…" autofocus />
+        <button class="btn small">Prev</button><button class="btn small">Next</button>
+        <button class="iconbtn" data-search title="Close search (Esc)" style="margin-left:auto">${I.close}</button>
+      </div>`
+    : ''
+  const overflowMenu = state.overflowOpen
+    ? `<div class="popover" role="menu" aria-label="More terminal actions">
+        <button class="pitem" role="menuitem" data-search><span>Search</span><span class="kbd">Ctrl+Shift+F</span></button>
+        <button class="pitem" role="menuitem"><span>Clear</span></button>
+        <button class="pitem" role="menuitem"><span>Copy workspace path</span></button>
+        <button class="pitem" role="menuitem" data-broadcast><span>Broadcast input</span><span class="muted">${state.broadcast ? 'On' : 'Off'}</span></button>
+        <button class="pitem" role="menuitem"><span>New session</span></button>
+        <button class="pitem" role="menuitem"><span style="color:var(--danger)">Stop agent</span></button>
+      </div>`
+    : ''
+  const bottomBar = term.ended
+    ? `<div class="endedbar" role="status">
+        <span class="muted">Session ended</span>
+        <button class="btn small primary">Resume session</button>
+        <button class="btn small">New session</button>
+        <button class="btn small" style="margin-left:auto">Close</button>
+      </div>`
+    : `<div class="infostrip" role="toolbar" aria-label="Terminal status and actions">
+        <span style="color:var(--foreground);font-weight:500">${term.agent}</span>
+        <span>·</span>
+        <button class="sbtn" title="Switch model (restarts and resumes same session)">${term.model} ${I.chev}</button>
+        <span>·</span>
+        <button class="sbtn" title="Switch reasoning effort">${term.effort} ${I.chev}</button>
+        <span class="sep secondary-meta"></span>
+        <span class="secondary-meta">${term.perm}</span>
+        <span class="sep secondary-meta"></span>
+        <button class="sbtn muted mono secondary-meta" title="Copy workspace path">${I.branch}${ticket.key} ${I.copy}</button>
+        <span class="sep secondary-meta"></span>
+        <span class="secondary-meta" title="Context window usage">Context <span class="segs">${segsHtml}</span> <span class="mono ${term.ctx > 70 ? 'warn' : ''}">${term.ctx}%</span></span>
+        <span class="sep secondary-meta"></span>
+        <span class="quota secondary-meta" title="Subscription quota · resets 13:00"><span class="${q5Class}">5h ${term.quota5h}%</span><span>·</span><span class="${q7Class}">7d ${term.quota7d}%</span></span>
+        <span class="sep secondary-meta"></span>
+        <span class="mono secondary-meta">${term.elapsed}</span>
+        <button class="sbtn secondary narrow-only" title="Show session details">+5</button>
+        <span class="right">
+          <button class="sbtn secondary">${term.primaryAction}</button>
+          <button class="sbtn muted" data-overflow aria-expanded="${state.overflowOpen}" title="More terminal actions">${I.more}</button>
+        </span>
+        ${overflowMenu}
+      </div>`
+  return `<div class="termwrap">${searchBar}<div class="term" id="term" tabindex="0" data-term="${id}" aria-label="Terminal for ${ticket.key}">`
+    + `<div class="dim">PS ${'C:\\Code\\command-proxy.worktrees\\' + ticket.key}&gt; ${term.launch}</div>`
     + term.lines.map((l) => `<div>${l}</div>`).join('')
-    + `<div style="border-top:1px solid var(--border);margin-top:8px;padding-top:4px"><span class="acc">${term.prompt === '>' ? '&gt;' : term.prompt}</span> ${input}<span class="cursor"></span></div>`
-    + `<div class="mode"><span>${term.mode}</span><span>${term.ctx}% context</span></div></div>`
+    + (term.ended ? '' : `<div style="border-top:1px solid var(--border);margin-top:8px;padding-top:4px"><span class="acc">${term.prompt === '>' ? '&gt;' : term.prompt}</span> ${input}<span class="cursor"></span></div>`)
+    + `</div>${bottomBar}</div>`
 }
 
 function panelHtml() {
@@ -576,7 +714,8 @@ function render(focusTerm = false) {
   }
 
   if (state.view !== 'board') {
-    main.innerHTML = `<div class="placeholder">${state.view === 'jira' ? 'Jira view stays as it is today.' : 'Settings stay as they are today.'}</div>`
+    const label = state.view === 'jira' ? 'Jira view' : state.view === 'memory' ? 'Memory view (Knowledge + Conversations)' : 'Settings view'
+    main.innerHTML = `<div class="placeholder">${label}</div>`
     panel.classList.add('hidden')
     return
   }
@@ -637,8 +776,42 @@ function wireGrip() {
   })
 }
 
-// Typing goes straight into the focused terminal, as in a real one. With broadcast on, it also goes to every underlined tab.
+// Dock shortcuts (Ctrl+Shift+F, Alt+1..9, Alt+`) and direct terminal typing.
 document.addEventListener('keydown', (e) => {
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === '`') {
+    e.preventDefault()
+    state.dockCollapsed = !state.dockCollapsed
+    render()
+    return
+  }
+
+  if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key)) {
+    const idx = Number(e.key) - 1
+    const allTabs = ['activity', 'logs', ...T.filter((t) => TERM[t.id]).map((t) => t.id)]
+    if (allTabs[idx]) {
+      e.preventDefault()
+      state.dockTab = allTabs[idx]
+      state.dockCollapsed = false
+      render(idx >= 2)
+    }
+    return
+  }
+
+  if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    state.searchOpen = !state.searchOpen
+    render()
+    return
+  }
+
+  if (e.key === 'Escape' && (state.searchOpen || state.sessionsMenuOpen || state.overflowOpen)) {
+    state.searchOpen = false
+    state.sessionsMenuOpen = false
+    state.overflowOpen = false
+    render(true)
+    return
+  }
+
   const term = document.activeElement?.closest?.('.term')
   if (!term || e.ctrlKey || e.metaKey || e.altKey) {
     return
@@ -676,7 +849,7 @@ document.addEventListener('keydown', (e) => {
 })
 
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-view],[data-mtab],[data-dock],[data-setup],[data-close-setup],[data-confirm-setup],[data-collapse],[data-broadcast],.card,.term')
+  const el = e.target.closest('[data-view],[data-mtab],[data-dock],[data-setup],[data-close-setup],[data-confirm-setup],[data-collapse],[data-maximize],[data-sessions],[data-overflow],[data-search],[data-broadcast],.card,.term')
   if (!el) {
     if (e.target.id === 'setupModal') {
       state.setupTicketId = null
@@ -720,11 +893,28 @@ document.addEventListener('click', (e) => {
     } else {
       state.dockTab = id
       state.dockCollapsed = false
+      state.sessionsMenuOpen = false
+      state.overflowOpen = false
     }
   } else if (el.hasAttribute('data-collapse')) {
     state.dockCollapsed = !state.dockCollapsed
+  } else if (el.hasAttribute('data-maximize')) {
+    state.dockMaximized = !state.dockMaximized
+    if (state.dockMaximized) {
+      state.dockCollapsed = false
+    }
+  } else if (el.hasAttribute('data-sessions')) {
+    state.sessionsMenuOpen = !state.sessionsMenuOpen
+    state.overflowOpen = false
+  } else if (el.hasAttribute('data-overflow')) {
+    state.overflowOpen = !state.overflowOpen
+    state.sessionsMenuOpen = false
+  } else if (el.hasAttribute('data-search')) {
+    state.searchOpen = !state.searchOpen
+    state.overflowOpen = false
   } else if (el.hasAttribute('data-broadcast')) {
     state.broadcast = !state.broadcast
+    state.overflowOpen = false
   } else if (el.classList.contains('card')) {
     const id = el.dataset.id
     state.selected = id
