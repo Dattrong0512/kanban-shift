@@ -91,9 +91,35 @@ public partial class ArchitectureTests
         Assert.Equal(["Sessions"], owners.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void Terminal_sessions_table_is_owned_by_a_single_module()
+    {
+        var modulesRoot = Path.Combine(Src, "Modules");
+        var owners = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (file, text) in Sources("Modules"))
+        {
+            var relative = Path.GetRelativePath(modulesRoot, file);
+            var parts = relative.Split(Path.DirectorySeparatorChar);
+            if (parts.Length >= 2 && string.Equals(parts[1], "Contracts", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (TerminalSessionsSqlRef().IsMatch(text))
+            {
+                owners.Add(parts[0]);
+            }
+        }
+
+        Assert.Equal(["Terminals"], owners.Order(StringComparer.Ordinal));
+    }
+
     [GeneratedRegex(@"KanbanShift\.Modules\.([A-Za-z]+)((?:\.[A-Za-z]+)*)")]
     private static partial Regex ModuleRef();
 
     [GeneratedRegex(@"\b(?:FROM|INTO|UPDATE|DELETE\s+FROM|JOIN)\s+app_settings\b", RegexOptions.IgnoreCase)]
     private static partial Regex AppSettingsSqlRef();
+
+    [GeneratedRegex(@"\b(?:FROM|INTO|UPDATE|DELETE\s+FROM|JOIN)\s+terminal_sessions\b", RegexOptions.IgnoreCase)]
+    private static partial Regex TerminalSessionsSqlRef();
 }

@@ -27,6 +27,9 @@ public sealed class WorkflowOptions
 
     /// <summary>How often a waiting verification run checks the workspace lease again.</summary>
     public TimeSpan LeasePollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Optional override for <c>%USERPROFILE%\.claude\projects</c> when verifying transcripts on resume (used in tests).</summary>
+    public string? ClaudeProjectsRoot { get; set; }
 }
 
 /// <summary>

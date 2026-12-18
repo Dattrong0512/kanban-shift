@@ -14,6 +14,7 @@ using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Sessions.SessionLogs;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
@@ -172,7 +173,7 @@ internal sealed partial class SessionManager(
             var n = await c.ExecuteAsync(new CommandDefinition(
                 """
                 UPDATE agent_sessions SET status = 'interrupted', status_code = 'app_restarted',
-                    status_detail = 'KanbanShift stopped while this session was active. Send a message to continue.', ended_at = @now
+                    status_detail = 'KanbanShift stopped while this session was active. Click Retry to continue.', ended_at = @now
                 WHERE status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle')
                 """, new
                 {
@@ -199,7 +200,7 @@ internal sealed partial class SessionManager(
         {
             live.StopStatus ??= SessionStatus.Interrupted;
             live.StopCode ??= "app_stopped";
-            live.StopDetail ??= "KanbanShift was closed while the agent was working. Send a message to continue.";
+            live.StopDetail ??= "KanbanShift was closed while the agent was working. Click Retry to continue.";
             await DisposeAgentAsync(live).ConfigureAwait(false);
             await WaitFinishedAsync(live, cancellationToken).ConfigureAwait(false);
         });
@@ -375,6 +376,77 @@ internal sealed partial class SessionManager(
             row.Workspace_Path,
             cliSessionId,
             status);
+    }
+
+    public async Task<IReadOnlyList<ResumableWorkflowSessionInfo>> ListResumableForTicketAsync(string ticketId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var rows = (await c.QueryAsync<SessionRow>(new CommandDefinition(
+            $"""
+             SELECT {SessionColumns} FROM agent_sessions
+             WHERE ticket_id = @ticketId
+             ORDER BY COALESCE(ended_at, started_at, created_at) DESC, created_at DESC, id DESC
+             """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
+
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var sessionIds = rows.Select(r => r.Id).ToArray();
+        var latestMessages = (await c.QueryAsync<(string SessionId, string Content)>(new CommandDefinition(
+            """
+            SELECT m.session_id, m.content
+            FROM session_messages m
+            WHERE m.session_id IN @ids AND m.role = 'assistant'
+            ORDER BY m.seq_last DESC, m.created_at DESC
+            """, new
+            {
+                ids = sessionIds,
+            }, cancellationToken: ct)).ConfigureAwait(false))
+            .GroupBy(m => m.SessionId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Content, StringComparer.Ordinal);
+
+        var result = new List<ResumableWorkflowSessionInfo>(rows.Count);
+        foreach (var row in rows)
+        {
+            var isLive = _live.TryGetValue(row.Id, out var live);
+            var status = isLive ? live!.Status : StatusOf(row.Status);
+            var cliSessionId = isLive ? live!.Agent?.CliSessionId ?? row.Cli_Session_Id : row.Cli_Session_Id;
+            string? lastLine = null;
+            if (latestMessages.TryGetValue(row.Id, out var content))
+            {
+                lastLine = AgentLineFormatter.ExtractLastMeaningfulLine(content, redactor);
+            }
+
+            if (lastLine is null && !string.IsNullOrWhiteSpace(row.Status_Detail))
+            {
+                lastLine = AgentLineFormatter.Format(row.Status_Detail, redactor);
+            }
+
+            result.Add(new ResumableWorkflowSessionInfo(
+                row.Id,
+                row.Project_Id,
+                row.Ticket_Id,
+                KindOf(row.Provider_Kind),
+                row.Profile_Id,
+                row.Model,
+                row.Effort,
+                ModeOf(row.Mode),
+                row.Workflow_Step,
+                row.Workspace_Path,
+                cliSessionId,
+                status,
+                row.Created_At,
+                row.Started_At,
+                row.Ended_At,
+                lastLine));
+        }
+
+        return result;
     }
 
     public async Task<IReadOnlyList<SessionDto>> ListForTicketAsync(string ticketId, CancellationToken ct = default)
@@ -778,8 +850,12 @@ internal sealed partial class SessionManager(
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false) ?? throw new SessionException("not_found", "Session not found.");
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
-                live.StopStatus = status;
-                live.StopCode = code;
+                if (live.StopStatus != SessionStatus.Failed)
+                {
+                    live.StopStatus = status;
+                    live.StopCode = code;
+                }
+
                 stopping = live;
             }
             else if (row.Status == "queued")

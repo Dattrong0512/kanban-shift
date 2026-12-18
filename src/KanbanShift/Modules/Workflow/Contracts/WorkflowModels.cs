@@ -36,6 +36,9 @@ public static class WorkflowReasons
     public const string StepFailed = "stepFailed";
     public const string ProviderUnavailable = "providerUnavailable";
 
+    /// <summary>D5: the provider sign-in expired; sign in again and retry.</summary>
+    public const string AuthExpired = "authExpired";
+
     /// <summary>D5: the subscription's usage limit was reached; the user retries after the reset.</summary>
     public const string RateLimited = "rateLimited";
 
