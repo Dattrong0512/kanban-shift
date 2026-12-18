@@ -3,7 +3,7 @@ import { AlertTriangle, GitMerge, Loader2 } from 'lucide-react'
 import { Button, FIELD_INPUT_CLASS, Field } from '../../components'
 import { ApiError } from '../../lib/api'
 import { gitBranches, gitMerge, type BranchList, type MergeResult } from '../../lib/git'
-import { CalmError } from '../chat/CalmError'
+import { CalmError } from '../../components/CalmError'
 
 interface MergeBranchDialogProps {
   open: boolean
