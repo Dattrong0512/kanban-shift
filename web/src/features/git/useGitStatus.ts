@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { apiErrorMessage } from '../../lib/api'
 import { gitStatus, type WorkingTreeStatus } from '../../lib/git'
 import { useGitChanged, type Realtime } from '../../lib/realtime'
+import { createProjectStoreRegistry, preserveItem, useStore } from '../../lib/store'
 
 export interface GitStatusState {
   status: WorkingTreeStatus | null
@@ -12,79 +13,158 @@ export interface GitStatusState {
   setStatus: (s: WorkingTreeStatus) => void
 }
 
-interface GitStatusSnapshot {
-  projectId: string | null
-  ticketId: string | undefined
+export interface GitStatusStoreState {
   status: WorkingTreeStatus | null
   error: string | null
+  version: number
 }
 
-/** Working-tree status of the current project, refreshed on demand and whenever the watcher reports a change. */
-export function useGitStatus(projectId: string | null, rt: Realtime | null, ticketId?: string): GitStatusState {
-  const [snapshot, setSnapshot] = useState<GitStatusSnapshot>({
-    projectId: null,
-    ticketId: undefined,
-    status: null,
-    error: null,
-  })
-  const [version, setVersion] = useState(0)
-  const latest = useRef(0)
+const gitStatusRegistry = createProjectStoreRegistry<GitStatusStoreState>(() => ({
+  status: null,
+  error: null,
+  version: 0,
+}))
 
-  const refresh = useCallback(() => {
-    const request = ++latest.current
+function gitStatusKey(projectId: string | null, ticketId?: string): string | null {
+  if (!projectId) {
+    return null
+  }
 
-    if (!projectId) {
-      return
-    }
+  return ticketId ? `${projectId}:${ticketId}` : projectId
+}
 
-    gitStatus(projectId, ticketId)
-      .then((s) => {
-        if (request !== latest.current) {
-          return
-        }
+/** Triggers a REST refresh of the project or ticket working-tree status with structural sharing on `status`. */
+export function refreshGitStatus(projectId: string | null, ticketId?: string): void {
+  const key = gitStatusKey(projectId, ticketId)
 
-        setSnapshot({ projectId, ticketId, status: s, error: null })
-        setVersion((v) => v + 1)
-      })
-      .catch((e: unknown) => {
-        if (request !== latest.current) {
-          return
-        }
+  if (!projectId || !key) {
+    return
+  }
 
-        const message = apiErrorMessage(e, 'Could not read the Git status.')
-        setSnapshot((prev) => ({
-          projectId,
-          ticketId,
-          status: prev.projectId === projectId && prev.ticketId === ticketId ? prev.status : null,
-          error: message,
-        }))
-      })
-  }, [projectId, ticketId])
+  const entry = gitStatusRegistry.getEntry(key)
+  const request = ++entry.requestId
 
-  useEffect(() => {
-    refresh()
-  }, [refresh])
-
-  useGitChanged(rt, projectId, refresh)
-
-  const setStatus = useCallback(
-    (s: WorkingTreeStatus) => {
-      if (!projectId) {
+  gitStatus(projectId, ticketId)
+    .then((incoming) => {
+      if (request !== entry.requestId) {
         return
       }
 
-      setSnapshot({ projectId, ticketId, status: s, error: null })
-      setVersion((v) => v + 1)
+      entry.store.setState((prev) => ({
+        status: preserveItem(prev.status, incoming),
+        error: null,
+        version: prev.version + 1,
+      }))
+    })
+    .catch((e: unknown) => {
+      if (request !== entry.requestId) {
+        return
+      }
+
+      const message = apiErrorMessage(e, 'Could not read the Git status.')
+      entry.store.setState((prev) => {
+        if (prev.error === message) {
+          return prev
+        }
+
+        return {
+          status: prev.status,
+          error: message,
+          version: prev.version,
+        }
+      })
+    })
+}
+
+export function setGitStatusValue(projectId: string | null, status: WorkingTreeStatus, ticketId?: string): void {
+  const key = gitStatusKey(projectId, ticketId)
+
+  if (!key) {
+    return
+  }
+
+  const entry = gitStatusRegistry.getEntry(key)
+  entry.store.setState((prev) => ({
+    status: preserveItem(prev.status, status),
+    error: null,
+    version: prev.version + 1,
+  }))
+}
+
+/** Keeps the project/ticket Git status store synced with REST + SignalR without re-rendering the caller. */
+export function useSyncGitStatus(projectId: string | null, rt: Realtime | null, ticketId?: string): void {
+  const key = gitStatusKey(projectId, ticketId)
+
+  useEffect(() => {
+    if (!projectId || !key) {
+      return undefined
+    }
+
+    const { isFirst, release } = gitStatusRegistry.acquire(key)
+
+    if (isFirst) {
+      refreshGitStatus(projectId, ticketId)
+    }
+
+    return release
+  }, [projectId, ticketId, key])
+
+  const handleChanged = useCallback(() => {
+    refreshGitStatus(projectId, ticketId)
+  }, [projectId, ticketId])
+
+  useGitChanged(rt, projectId, handleChanged)
+}
+
+export function useGitStatusValue(projectId: string | null, ticketId?: string): WorkingTreeStatus | null {
+  const store = gitStatusRegistry.getStore(gitStatusKey(projectId, ticketId))
+  return useStore(store, (s) => s.status)
+}
+
+/** Granular selector returning the unique changed file path count; only re-renders when the integer changes. */
+export function useGitChangedFileCount(projectId: string | null): number {
+  const store = gitStatusRegistry.getStore(gitStatusKey(projectId))
+  return useStore(store, (s) => {
+    if (!s.status || s.status.files.length === 0) {
+      return 0
+    }
+
+    return new Set(s.status.files.map((f) => f.path)).size
+  })
+}
+
+/** Reads the already-synced project/ticket Git status store without adding another SignalR subscription. */
+export function useGitStatusState(projectId: string | null, ticketId?: string): GitStatusState {
+  const store = gitStatusRegistry.getStore(gitStatusKey(projectId, ticketId))
+  const status = useStore(store, (s) => s.status)
+  const error = useStore(store, (s) => s.error)
+  const version = useStore(store, (s) => s.version)
+
+  const refresh = useCallback(() => {
+    refreshGitStatus(projectId, ticketId)
+  }, [projectId, ticketId])
+
+  const setStatus = useCallback(
+    (s: WorkingTreeStatus) => {
+      setGitStatusValue(projectId, s, ticketId)
     },
     [projectId, ticketId],
   )
 
-  const matches = projectId !== null && snapshot.projectId === projectId && snapshot.ticketId === ticketId
-  return {
-    status: matches ? snapshot.status : null,
-    error: matches ? snapshot.error : null,
-    version,
-    refresh,
-    setStatus,
-  }
+  return useMemo(
+    () => ({
+      status,
+      error,
+      version,
+      refresh,
+      setStatus,
+    }),
+    [status, error, version, refresh, setStatus],
+  )
+}
+
+/** Working-tree status of the current project, refreshed on demand and whenever the watcher reports a change. */
+export function useGitStatus(projectId: string | null, rt: Realtime | null, ticketId?: string): GitStatusState {
+  useSyncGitStatus(projectId, rt, ticketId)
+  return useGitStatusState(projectId, ticketId)
 }

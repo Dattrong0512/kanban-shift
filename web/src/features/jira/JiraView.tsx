@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,7 +13,6 @@ import { Disclosure } from '../../components'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
 import {
   defaultJql,
-  getJiraConnection,
   getProjectJiraSettings,
   importTickets,
   searchJira,
@@ -22,40 +21,19 @@ import {
   type JiraIssueSummary,
   type ProjectJiraSettings,
 } from '../../lib/jira'
-import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import type { Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { BoardSourceCard } from './BoardSourceCard'
 import { ImportSummary } from './ImportSummary'
 import { ProjectJiraSettingsCard } from './ProjectJiraSettingsCard'
+import { useJiraConnection } from './useJiraConnection'
 
-const JIRA_EVENTS = ['JiraConnectionChanged'] as const
+export { useJiraConnection }
 
 const input = 'h-8 rounded-card border border-border bg-background px-2'
 const primaryButton =
   'inline-flex h-8 items-center justify-center gap-1.5 rounded-card bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50'
 const secondaryButton = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-card border border-border px-3 font-semibold disabled:opacity-50'
-
-export function useJiraConnection(rt: Realtime | null) {
-  const [connection, setConnection] = useState<JiraConnection | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  const reload = useCallback(() => {
-    getJiraConnection()
-      .then((c) => {
-        setConnection(c)
-        setError(null)
-      })
-      .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not read the Jira connection.')))
-  }, [])
-
-  useEffect(() => {
-    reload()
-  }, [reload])
-
-  useRealtimeEvents(rt, JIRA_EVENTS, null, reload)
-
-  return { connection, setConnection, error, reload }
-}
 
 interface Props {
   project: Project | null

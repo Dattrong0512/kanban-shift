@@ -15,7 +15,7 @@ export type SettingsSection = 'general' | 'providers' | 'jira' | 'global' | Proj
 interface Props {
   realtime?: Realtime | null
   connection: ConnectionStatus
-  system: SystemStatus | null
+  system?: SystemStatus | null
   theme: Theme
   onThemeChange: (theme: Theme) => void
   projects?: Project[]
@@ -36,7 +36,7 @@ interface Props {
 export function SettingsView({
   realtime = null,
   connection,
-  system,
+  system = null,
   theme,
   onThemeChange,
   projects = [],
@@ -190,7 +190,7 @@ export function SettingsView({
               />
             )}
 
-            {section === 'diagnostics' && <DiagnosticsSettings connection={connection} system={system} />}
+            {section === 'diagnostics' && <DiagnosticsSettings connection={connection} realtime={realtime} system={system} />}
           </div>
         </div>
       </div>

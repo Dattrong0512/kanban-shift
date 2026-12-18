@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -25,11 +25,14 @@ import {
   type TerminalDescriptor,
 } from '../../lib/terminals'
 import type { WorkflowCard } from '../../lib/workflow'
-import { TicketLogs } from '../tickets/TicketLogs'
+import { useAgentSummary } from '../board/useAgentSummaries'
+import { useWorkflowCard } from '../board/useWorkflowCards'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
 import { useBroadcastGroup } from './broadcastGroup'
 import { BroadcastToggleButton } from './BroadcastToggleButton'
-import { TerminalView } from './TerminalView'
+
+const LazyTicketLogs = lazy(() => import('../tickets/TicketLogs').then((m) => ({ default: m.TicketLogs })))
+const LazyTerminalView = lazy(() => import('./TerminalView').then((m) => ({ default: m.TerminalView })))
 
 export const DOCK = { min: 120, max: 760, initial: 300, collapsedHeight: 40 } as const
 export const ACTIVITY_TAB_ID = 'activity'
@@ -131,6 +134,13 @@ export function AgentDock({
 
   const [maximized, setMaximized] = useState(false)
   const restoreHeightRef = useRef<number>(height)
+  const sectionRef = useRef<HTMLElement | null>(null)
+
+  const handleHeightDrag = useCallback((nextHeight: number) => {
+    if (sectionRef.current) {
+      sectionRef.current.style.height = `${nextHeight}px`
+    }
+  }, [])
 
   const handleManualHeightChange = useCallback(
     (nextHeight: number) => {
@@ -222,6 +232,8 @@ export function AgentDock({
     <section
       aria-label="Agent terminals"
       ref={(el) => {
+        sectionRef.current = el
+
         // Height via CSSOM (CSP style-src 'self' compatible; no inline style attribute).
         if (el) {
           el.style.height = `${collapsed ? DOCK.collapsedHeight : height}px`
@@ -236,6 +248,7 @@ export function AgentDock({
           value={height}
           min={DOCK.min}
           max={DOCK.max}
+          onDrag={handleHeightDrag}
           onChange={handleManualHeightChange}
           onDoubleClick={handleToggleMaximize}
         />
@@ -443,16 +456,18 @@ export function AgentDock({
         >
           {effectiveTab === LOGS_TAB_ID &&
             (selectedTicketId ? (
-              <TicketLogs
-                key={selectedTicketId}
-                ticketId={selectedTicketId}
-                ticketKey={selectedTicketKey}
-                projectId={projectId}
-                realtime={realtime}
-                onOpenInTerminal={
-                  onResumeSessionInTerminal ? (req) => onResumeSessionInTerminal(selectedTicketId, req) : undefined
-                }
-              />
+              <Suspense fallback={<p className="px-4 py-3 text-[13px] text-muted-foreground">Loading logs…</p>}>
+                <LazyTicketLogs
+                  key={selectedTicketId}
+                  ticketId={selectedTicketId}
+                  ticketKey={selectedTicketKey}
+                  projectId={projectId}
+                  realtime={realtime}
+                  onOpenInTerminal={
+                    onResumeSessionInTerminal ? (req) => onResumeSessionInTerminal(selectedTicketId, req) : undefined
+                  }
+                />
+              </Suspense>
             ) : (
               <p className="px-4 py-3 text-[13px] text-muted-foreground">Select a ticket on the board to view its logs.</p>
             ))}
@@ -460,37 +475,101 @@ export function AgentDock({
 
         {terminals.map((t) => {
           const isSelected = effectiveTab === t.terminalId
-          const ticketWorkflow = workflows?.get(t.ticketId)
-          const ticketSummary = agentSummaries?.get(t.ticketId)
 
           return (
-            <div
+            <TerminalTabPanel
               key={t.terminalId}
-              id={`dock-panel-${t.terminalId}`}
-              role="tabpanel"
-              aria-labelledby={`dock-tab-${t.terminalId}`}
-              className={isSelected ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
-            >
-              <TerminalView
-                terminal={t}
-                realtime={realtime}
-                active={isSelected && !collapsed}
-                focusRequest={isSelected ? focusRequest : 0}
-                branch={ticketWorkflow?.branch ?? null}
-                contextPercent={ticketSummary?.contextPercent ?? null}
-                maximized={maximized}
-                onToggleMaximize={handleToggleMaximize}
-                onInput={handleTerminalInput}
-                onResize={onTerminalResize}
-                onRestart={onRestartTerminal}
-                onHandBack={onHandBack}
-                onStop={onStopTerminal}
-                onClose={onDismissTerminal || onStopTerminal ? handleCloseTerminal : undefined}
-              />
-            </div>
+              projectId={projectId}
+              terminal={t}
+              realtime={realtime}
+              isSelected={isSelected}
+              collapsed={collapsed}
+              focusRequest={isSelected ? focusRequest : 0}
+              workflowProp={workflows !== undefined ? (workflows.get(t.ticketId) ?? null) : undefined}
+              summaryProp={agentSummaries !== undefined ? (agentSummaries.get(t.ticketId) ?? null) : undefined}
+              maximized={maximized}
+              onToggleMaximize={handleToggleMaximize}
+              onInput={handleTerminalInput}
+              onResize={onTerminalResize}
+              onRestart={onRestartTerminal}
+              onHandBack={onHandBack}
+              onStop={onStopTerminal}
+              onClose={onDismissTerminal || onStopTerminal ? handleCloseTerminal : undefined}
+            />
           )
         })}
       </div>
     </section>
   )
 }
+
+interface TerminalTabPanelProps {
+  projectId: string | null
+  terminal: TerminalDescriptor
+  realtime: Realtime | null
+  isSelected: boolean
+  collapsed: boolean
+  focusRequest: number
+  workflowProp?: WorkflowCard | null
+  summaryProp?: AgentSummary | null
+  maximized: boolean
+  onToggleMaximize: () => void
+  onInput: (terminalId: string, data: string) => void
+  onResize: (terminalId: string, cols: number, rows: number) => void
+  onRestart?: (terminal: TerminalDescriptor) => void
+  onHandBack?: (terminalId: string) => void
+  onStop?: (terminalId: string) => void
+  onClose?: (terminalId: string) => void
+}
+
+const TerminalTabPanel = memo(function TerminalTabPanel({
+  projectId,
+  terminal,
+  realtime,
+  isSelected,
+  collapsed,
+  focusRequest,
+  workflowProp,
+  summaryProp,
+  maximized,
+  onToggleMaximize,
+  onInput,
+  onResize,
+  onRestart,
+  onHandBack,
+  onStop,
+  onClose,
+}: TerminalTabPanelProps) {
+  const storeWorkflow = useWorkflowCard(workflowProp === undefined ? projectId : null, terminal.ticketId)
+  const storeSummary = useAgentSummary(summaryProp === undefined ? projectId : null, terminal.ticketId)
+  const ticketWorkflow = workflowProp !== undefined ? workflowProp : storeWorkflow
+  const ticketSummary = summaryProp !== undefined ? summaryProp : storeSummary
+
+  return (
+    <div
+      id={`dock-panel-${terminal.terminalId}`}
+      role="tabpanel"
+      aria-labelledby={`dock-tab-${terminal.terminalId}`}
+      className={isSelected ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+    >
+      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading terminal…</div>}>
+        <LazyTerminalView
+          terminal={terminal}
+          realtime={realtime}
+          active={isSelected && !collapsed}
+          focusRequest={focusRequest}
+          branch={ticketWorkflow?.branch ?? null}
+          contextPercent={ticketSummary?.contextPercent ?? null}
+          maximized={maximized}
+          onToggleMaximize={onToggleMaximize}
+          onInput={onInput}
+          onResize={onResize}
+          onRestart={onRestart}
+          onHandBack={onHandBack}
+          onStop={onStop}
+          onClose={onClose}
+        />
+      </Suspense>
+    </div>
+  )
+})

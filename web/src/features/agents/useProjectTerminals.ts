@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { TicketCard } from '../../lib/jira'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
+import { createProjectStoreRegistry, preserveArrayItems, useStore } from '../../lib/store'
 import {
   dismissTerminal,
   handBackTerminal,
@@ -15,6 +16,7 @@ import {
   type TerminalChangedPayload,
   type TerminalDescriptor,
 } from '../../lib/terminals'
+import { getTicketsSnapshot } from '../tickets/useTickets'
 import { eventToActivity, mergeActivityEntries, type ActivityEntry } from './activityFeed'
 import { ACTIVITY_TAB_ID } from './AgentDock'
 
@@ -26,21 +28,28 @@ const ACTIVITY_EVENTS = new Set([
   'SessionChanged',
 ])
 
-interface ProjectState {
-  projectId: string | null
+export interface ProjectTerminalsStoreState {
   terminals: TerminalDescriptor[]
   dismissedIds: Set<string>
   activities: ActivityEntry[]
   activeTab: string
+  focusRequest: number
 }
 
-const EMPTY_STATE: ProjectState = {
-  projectId: null,
-  terminals: [],
-  dismissedIds: new Set<string>(),
-  activities: [],
-  activeTab: ACTIVITY_TAB_ID,
+const EMPTY_TERMINALS: TerminalDescriptor[] = []
+const EMPTY_ACTIVITIES: ActivityEntry[] = []
+
+function createInitialTerminalsState(): ProjectTerminalsStoreState {
+  return {
+    terminals: EMPTY_TERMINALS,
+    dismissedIds: new Set<string>(),
+    activities: EMPTY_ACTIVITIES,
+    activeTab: ACTIVITY_TAB_ID,
+    focusRequest: 0,
+  }
 }
+
+const terminalsRegistry = createProjectStoreRegistry<ProjectTerminalsStoreState>(createInitialTerminalsState)
 
 function isTerminalChangedPayload(payload: unknown): payload is TerminalChangedPayload {
   if (!payload || typeof payload !== 'object') {
@@ -98,103 +107,278 @@ function nextActiveTabAfterRemoval(
   return remaining[0]?.terminalId ?? ACTIVITY_TAB_ID
 }
 
-export interface ProjectTerminalsState {
-  terminals: TerminalDescriptor[]
-  activities: ActivityEntry[]
-  activeTab: string
-  setActiveTab: (tabId: string) => void
-  focusRequest: number
-  focusTab: (tabId: string) => void
-  findTicketTerminal: (ticketId: string) => TerminalDescriptor | undefined
-  openNewTerminal: (ticketId: string, body: StartTerminalRequest) => Promise<TerminalDescriptor>
-  restartTerminal: (terminal: TerminalDescriptor) => Promise<TerminalDescriptor>
-  sendInput: (terminalId: string, data: string) => void
-  resize: (terminalId: string, cols: number, rows: number) => void
-  handBack: (terminalId: string) => Promise<TerminalDescriptor>
-  stop: (terminalId: string) => Promise<TerminalDescriptor>
-  dismiss: (terminalId: string) => void
+function selectTicketTerminalFromList(
+  terminals: readonly TerminalDescriptor[],
+  ticketId: string,
+): TerminalDescriptor | undefined {
+  const active = terminals.find((t) => t.ticketId === ticketId && isTerminalActive(t.status))
+
+  if (active) {
+    return active
+  }
+
+  return terminals.find((t) => t.ticketId === ticketId)
 }
 
-/**
- * Manages the project's ConPTY terminal tabs and live Activity feed over REST + SignalR.
- * Uses a project-scoped snapshot so switching projects clears previous data immediately without effects.
- */
-export function useProjectTerminals(
-  projectId: string | null,
-  tickets: readonly TicketCard[],
-  realtime: Realtime | null,
-): ProjectTerminalsState {
-  const [state, setState] = useState<ProjectState>(EMPTY_STATE)
-  const [focusRequest, setFocusRequest] = useState<number>(0)
-  const latestLoad = useRef(0)
+function resolveTicketKeys(projectId: string, fallbackMap?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const storeTickets = getTicketsSnapshot(projectId).tickets
 
-  const current = projectId !== null && state.projectId === projectId ? state : EMPTY_STATE
-
-  const ticketKeyById = useMemo(() => {
+  if (storeTickets.length > 0) {
     const map = new Map<string, string>()
 
-    for (const ticket of tickets) {
+    for (const ticket of storeTickets) {
       map.set(ticket.id, ticket.issueKey)
     }
 
     return map
-  }, [tickets])
+  }
 
-  const ticketKeyRef = useRef(ticketKeyById)
-  useEffect(() => {
-    ticketKeyRef.current = ticketKeyById
-  }, [ticketKeyById])
+  return fallbackMap ?? new Map<string, string>()
+}
 
-  const updateProjectState = useCallback(
-    (pid: string, updater: (prev: ProjectState) => ProjectState) => {
-      setState((prev) => {
-        const base: ProjectState =
-          prev.projectId === pid
-            ? prev
-            : {
-                projectId: pid,
-                terminals: [],
-                dismissedIds: new Set<string>(),
-                activities: [],
-                activeTab: ACTIVITY_TAB_ID,
-              }
-        return updater(base)
+export function loadProjectTerminals(projectId: string): void {
+  const entry = terminalsRegistry.getEntry(projectId)
+  const request = ++entry.requestId
+
+  listProjectTerminals(projectId, true)
+    .then((list) => {
+      if (request !== entry.requestId || !Array.isArray(list)) {
+        return
+      }
+
+      entry.store.setState((prev) => {
+        const sorted = list
+          .map(normalizeTerminalDescriptor)
+          .filter((t) => !prev.dismissedIds.has(t.terminalId))
+          .sort((a, b) => a.createdAt - b.createdAt)
+        const nextTerminals = preserveArrayItems(prev.terminals, sorted, (t) => t.terminalId)
+
+        if (Object.is(nextTerminals, prev.terminals)) {
+          return prev
+        }
+
+        return {
+          ...prev,
+          terminals: nextTerminals,
+        }
       })
-    },
-    [],
-  )
+    })
+    .catch(() => undefined)
+}
 
-  const loadTerminals = useCallback(
-    (pid: string) => {
-      const request = ++latestLoad.current
+export function setProjectActiveTab(projectId: string | null, tabId: string): void {
+  if (!projectId) {
+    return
+  }
 
-      listProjectTerminals(pid, true)
-        .then((list) => {
-          if (request !== latestLoad.current || !Array.isArray(list)) {
-            return
-          }
+  const entry = terminalsRegistry.getEntry(projectId)
+  entry.store.setState((prev) => {
+    if (prev.activeTab === tabId) {
+      return prev
+    }
 
-          updateProjectState(pid, (prev) => ({
-            ...prev,
-            terminals: list
-              .map(normalizeTerminalDescriptor)
-              .filter((t) => !prev.dismissedIds.has(t.terminalId))
-              .sort((a, b) => a.createdAt - b.createdAt),
-          }))
-        })
-        .catch(() => undefined)
-    },
-    [updateProjectState],
-  )
+    return {
+      ...prev,
+      activeTab: tabId,
+    }
+  })
+}
+
+export function focusProjectTab(projectId: string | null, tabId: string): void {
+  if (!projectId) {
+    return
+  }
+
+  const entry = terminalsRegistry.getEntry(projectId)
+  entry.store.setState((prev) => ({
+    ...prev,
+    activeTab: tabId,
+    focusRequest: prev.focusRequest + 1,
+  }))
+}
+
+export function findProjectTicketTerminal(projectId: string | null, ticketId: string): TerminalDescriptor | undefined {
+  if (!projectId) {
+    return undefined
+  }
+
+  return selectTicketTerminalFromList(terminalsRegistry.getState(projectId).terminals, ticketId)
+}
+
+function upsertProjectTerminal(projectId: string | null, next: TerminalDescriptor): void {
+  const normalized = normalizeTerminalDescriptor(next)
+  const pid = projectId ?? normalized.projectId
+  const entry = terminalsRegistry.getEntry(pid)
+
+  entry.store.setState((prev) => {
+    const dismissedIds = new Set(prev.dismissedIds)
+    dismissedIds.delete(normalized.terminalId)
+
+    const idx = prev.terminals.findIndex((t) => t.terminalId === normalized.terminalId)
+    const rawNext =
+      idx === -1
+        ? [...prev.terminals, normalized]
+        : prev.terminals.map((item, i) => (i === idx ? normalized : item))
+    const nextTerminals = preserveArrayItems(prev.terminals, rawNext, (t) => t.terminalId)
+
+    return {
+      ...prev,
+      dismissedIds,
+      terminals: nextTerminals,
+    }
+  })
+}
+
+export async function openNewProjectTerminal(
+  projectId: string | null,
+  ticketId: string,
+  body: StartTerminalRequest,
+): Promise<TerminalDescriptor> {
+  const created = await startTerminal(ticketId, body)
+  const pid = projectId ?? created.projectId
+  upsertProjectTerminal(pid, created)
+  focusProjectTab(pid, created.terminalId)
+  return created
+}
+
+export function dismissProjectTerminal(projectId: string | null, terminalId: string): void {
+  if (projectId) {
+    const entry = terminalsRegistry.getEntry(projectId)
+    entry.store.setState((prev) => {
+      const nextTab = nextActiveTabAfterRemoval(prev.terminals, prev.dismissedIds, terminalId, prev.activeTab)
+      const dismissedIds = new Set(prev.dismissedIds)
+      dismissedIds.add(terminalId)
+
+      return {
+        ...prev,
+        dismissedIds,
+        terminals: prev.terminals.filter((t) => t.terminalId !== terminalId),
+        activeTab: nextTab,
+      }
+    })
+  }
+
+  void dismissTerminal(terminalId)
+}
+
+export async function restartProjectTerminal(
+  projectId: string | null,
+  terminal: TerminalDescriptor,
+): Promise<TerminalDescriptor> {
+  await dismissTerminal(terminal.terminalId)
+
+  if (projectId) {
+    const entry = terminalsRegistry.getEntry(projectId)
+    entry.store.setState((prev) => {
+      const dismissedIds = new Set(prev.dismissedIds)
+      dismissedIds.add(terminal.terminalId)
+      return {
+        ...prev,
+        dismissedIds,
+        terminals: prev.terminals.filter((t) => t.terminalId !== terminal.terminalId),
+      }
+    })
+  }
+
+  const created = await startTerminal(terminal.ticketId, {
+    provider: terminal.provider,
+    profileId: terminal.profileId ?? undefined,
+    model: terminal.model ?? undefined,
+    effort: terminal.effort ?? undefined,
+    permissionMode: terminal.permissionMode,
+    role: terminal.role,
+  })
+  const pid = projectId ?? created.projectId
+  upsertProjectTerminal(pid, created)
+  focusProjectTab(pid, created.terminalId)
+  return created
+}
+
+export function sendProjectTerminalInput(realtime: Realtime | null, terminalId: string, data: string): void {
+  if (realtime) {
+    void realtime.sendTerminalInput(terminalId, data).then((sent) => {
+      if (!sent) {
+        void sendTerminalInput(terminalId, data).catch(() => undefined)
+      }
+    })
+    return
+  }
+
+  void sendTerminalInput(terminalId, data).catch(() => undefined)
+}
+
+export function resizeProjectTerminal(
+  realtime: Realtime | null,
+  terminalId: string,
+  cols: number,
+  rows: number,
+): void {
+  if (realtime) {
+    void realtime.resizeTerminal(terminalId, cols, rows).then((sent) => {
+      if (!sent) {
+        void resizeTerminal(terminalId, cols, rows).catch(() => undefined)
+      }
+    })
+    return
+  }
+
+  void resizeTerminal(terminalId, cols, rows).catch(() => undefined)
+}
+
+export async function handBackProjectTerminal(
+  projectId: string | null,
+  terminalId: string,
+): Promise<TerminalDescriptor> {
+  const updated = await handBackTerminal(terminalId)
+  upsertProjectTerminal(projectId, updated)
+  return updated
+}
+
+export async function stopProjectTerminal(
+  projectId: string | null,
+  terminalId: string,
+): Promise<TerminalDescriptor> {
+  const updated = await stopTerminal(terminalId)
+  upsertProjectTerminal(projectId, updated)
+  return updated
+}
+
+/** Keeps the project-scoped terminals store synced with REST + SignalR without re-rendering the caller. */
+export function useSyncProjectTerminals(
+  projectId: string | null,
+  realtime: Realtime | null,
+  fallbackTickets?: readonly TicketCard[],
+): void {
+  const fallbackKeyMapRef = useRef<ReadonlyMap<string, string>>(new Map())
+
+  useEffect(() => {
+    if (!fallbackTickets || fallbackTickets.length === 0) {
+      fallbackKeyMapRef.current = new Map()
+      return
+    }
+
+    const map = new Map<string, string>()
+
+    for (const ticket of fallbackTickets) {
+      map.set(ticket.id, ticket.issueKey)
+    }
+
+    fallbackKeyMapRef.current = map
+  }, [fallbackTickets])
 
   useEffect(() => {
     if (!projectId) {
       return undefined
     }
 
-    loadTerminals(projectId)
-    return undefined
-  }, [projectId, loadTerminals])
+    const { isFirst, release } = terminalsRegistry.acquire(projectId)
+
+    if (isFirst) {
+      loadProjectTerminals(projectId)
+    }
+
+    return release
+  }, [projectId])
 
   useEffect(() => {
     if (!realtime || !projectId) {
@@ -206,6 +390,7 @@ export function useProjectTerminals(
       const nextActivities: ActivityEntry[] = []
       const updatedTerminals: TerminalDescriptor[] = []
       const dismissedFromServer: string[] = []
+      let ticketKeys: ReadonlyMap<string, string> | null = null
 
       for (const envelope of batch) {
         if (envelope.projectId && envelope.projectId !== projectId) {
@@ -213,7 +398,11 @@ export function useProjectTerminals(
         }
 
         if (ACTIVITY_EVENTS.has(envelope.type)) {
-          const entry = eventToActivity(envelope, ticketKeyRef.current)
+          if (!ticketKeys) {
+            ticketKeys = resolveTicketKeys(projectId, fallbackKeyMapRef.current)
+          }
+
+          const entry = eventToActivity(envelope, ticketKeys)
 
           if (entry) {
             nextActivities.push(entry)
@@ -241,7 +430,8 @@ export function useProjectTerminals(
         return
       }
 
-      updateProjectState(projectId, (prev) => {
+      const storeEntry = terminalsRegistry.getEntry(projectId)
+      storeEntry.store.setState((prev) => {
         const dismissedIds = new Set(prev.dismissedIds)
         let activeTab = prev.activeTab
 
@@ -267,7 +457,8 @@ export function useProjectTerminals(
             }
           }
 
-          nextTerminals = Array.from(map.values()).sort((a, b) => a.createdAt - b.createdAt)
+          const sorted = Array.from(map.values()).sort((a, b) => a.createdAt - b.createdAt)
+          nextTerminals = preserveArrayItems(prev.terminals, sorted, (t) => t.terminalId)
         }
 
         return {
@@ -281,7 +472,7 @@ export function useProjectTerminals(
     })
 
     const offReconnected = realtime.onReconnected(() => {
-      loadTerminals(projectId)
+      loadProjectTerminals(projectId)
     })
 
     return () => {
@@ -289,197 +480,163 @@ export function useProjectTerminals(
       offReconnected()
       leave()
     }
-  }, [realtime, projectId, loadTerminals, updateProjectState])
+  }, [realtime, projectId])
+}
 
-  const visibleTerminals = useMemo(
-    () => current.terminals.filter((t) => !current.dismissedIds.has(t.terminalId)),
-    [current.terminals, current.dismissedIds],
+export function useVisibleTerminals(projectId: string | null): TerminalDescriptor[] {
+  const store = terminalsRegistry.getStore(projectId)
+  return useStore(store, (s) => s.terminals)
+}
+
+export function useProjectActivities(projectId: string | null): ActivityEntry[] {
+  const store = terminalsRegistry.getStore(projectId)
+  return useStore(store, (s) => s.activities)
+}
+
+export function useActiveTerminalTab(projectId: string | null): string {
+  const store = terminalsRegistry.getStore(projectId)
+  return useStore(store, (s) => s.activeTab)
+}
+
+export function useTerminalFocusRequest(projectId: string | null): number {
+  const store = terminalsRegistry.getStore(projectId)
+  return useStore(store, (s) => s.focusRequest)
+}
+
+export function useTicketTerminal(projectId: string | null, ticketId: string | null): TerminalDescriptor | null {
+  const store = terminalsRegistry.getStore(projectId)
+  const select = useCallback(
+    (s: ProjectTerminalsStoreState) => (ticketId ? (selectTicketTerminalFromList(s.terminals, ticketId) ?? null) : null),
+    [ticketId],
   )
+  return useStore(store, select)
+}
+
+export interface ProjectTerminalsState {
+  terminals: TerminalDescriptor[]
+  activities: ActivityEntry[]
+  activeTab: string
+  setActiveTab: (tabId: string) => void
+  focusRequest: number
+  focusTab: (tabId: string) => void
+  findTicketTerminal: (ticketId: string) => TerminalDescriptor | undefined
+  openNewTerminal: (ticketId: string, body: StartTerminalRequest) => Promise<TerminalDescriptor>
+  restartTerminal: (terminal: TerminalDescriptor) => Promise<TerminalDescriptor>
+  sendInput: (terminalId: string, data: string) => void
+  resize: (terminalId: string, cols: number, rows: number) => void
+  handBack: (terminalId: string) => Promise<TerminalDescriptor>
+  stop: (terminalId: string) => Promise<TerminalDescriptor>
+  dismiss: (terminalId: string) => void
+}
+
+/**
+ * Manages the project's ConPTY terminal tabs and live Activity feed over REST + SignalR.
+ * Backed by a project-scoped external store with referentially stable action callbacks.
+ */
+export function useProjectTerminals(
+  projectId: string | null,
+  tickets: readonly TicketCard[],
+  realtime: Realtime | null,
+): ProjectTerminalsState {
+  useSyncProjectTerminals(projectId, realtime, tickets)
+
+  const terminals = useVisibleTerminals(projectId)
+  const activities = useProjectActivities(projectId)
+  const activeTab = useActiveTerminalTab(projectId)
+  const focusRequest = useTerminalFocusRequest(projectId)
 
   const setActiveTab = useCallback(
     (tabId: string) => {
-      if (!projectId) {
-        return
-      }
-
-      updateProjectState(projectId, (prev) => ({ ...prev, activeTab: tabId }))
+      setProjectActiveTab(projectId, tabId)
     },
-    [projectId, updateProjectState],
+    [projectId],
   )
 
   const focusTab = useCallback(
     (tabId: string) => {
-      setActiveTab(tabId)
-      setFocusRequest((n) => n + 1)
+      focusProjectTab(projectId, tabId)
     },
-    [setActiveTab],
+    [projectId],
   )
 
   const findTicketTerminal = useCallback(
-    (ticketId: string) => {
-      const active = visibleTerminals.find((t) => t.ticketId === ticketId && isTerminalActive(t.status))
-
-      if (active) {
-        return active
-      }
-
-      return visibleTerminals.find((t) => t.ticketId === ticketId)
-    },
-    [visibleTerminals],
-  )
-
-  const upsertTerminal = useCallback(
-    (next: TerminalDescriptor) => {
-      const normalized = normalizeTerminalDescriptor(next)
-      const pid = projectId ?? normalized.projectId
-
-      updateProjectState(pid, (prev) => {
-        const dismissedIds = new Set(prev.dismissedIds)
-        dismissedIds.delete(normalized.terminalId)
-
-        const idx = prev.terminals.findIndex((t) => t.terminalId === normalized.terminalId)
-        const nextTerminals =
-          idx === -1
-            ? [...prev.terminals, normalized]
-            : prev.terminals.map((item, i) => (i === idx ? normalized : item))
-
-        return {
-          ...prev,
-          dismissedIds,
-          terminals: nextTerminals,
-        }
-      })
-    },
-    [projectId, updateProjectState],
+    (ticketId: string) => findProjectTicketTerminal(projectId, ticketId),
+    [projectId],
   )
 
   const openNewTerminal = useCallback(
-    async (ticketId: string, body: StartTerminalRequest) => {
-      const created = await startTerminal(ticketId, body)
-      upsertTerminal(created)
-      focusTab(created.terminalId)
-      return created
-    },
-    [upsertTerminal, focusTab],
+    (ticketId: string, body: StartTerminalRequest) => openNewProjectTerminal(projectId, ticketId, body),
+    [projectId],
   )
 
   const dismiss = useCallback(
     (terminalId: string) => {
-      if (projectId) {
-        updateProjectState(projectId, (prev) => {
-          const nextTab = nextActiveTabAfterRemoval(prev.terminals, prev.dismissedIds, terminalId, prev.activeTab)
-          const dismissedIds = new Set(prev.dismissedIds)
-          dismissedIds.add(terminalId)
-
-          return {
-            ...prev,
-            dismissedIds,
-            terminals: prev.terminals.filter((t) => t.terminalId !== terminalId),
-            activeTab: nextTab,
-          }
-        })
-      }
-
-      void dismissTerminal(terminalId)
+      dismissProjectTerminal(projectId, terminalId)
     },
-    [projectId, updateProjectState],
+    [projectId],
   )
 
   const restartTerminal = useCallback(
-    async (terminal: TerminalDescriptor) => {
-      await dismissTerminal(terminal.terminalId)
-
-      if (projectId) {
-        updateProjectState(projectId, (prev) => {
-          const dismissedIds = new Set(prev.dismissedIds)
-          dismissedIds.add(terminal.terminalId)
-          return {
-            ...prev,
-            dismissedIds,
-            terminals: prev.terminals.filter((t) => t.terminalId !== terminal.terminalId),
-          }
-        })
-      }
-
-      const created = await startTerminal(terminal.ticketId, {
-        provider: terminal.provider,
-        profileId: terminal.profileId ?? undefined,
-        model: terminal.model ?? undefined,
-        effort: terminal.effort ?? undefined,
-        permissionMode: terminal.permissionMode,
-        role: terminal.role,
-      })
-      upsertTerminal(created)
-      focusTab(created.terminalId)
-      return created
-    },
-    [projectId, updateProjectState, upsertTerminal, focusTab],
+    (terminal: TerminalDescriptor) => restartProjectTerminal(projectId, terminal),
+    [projectId],
   )
 
   const sendInput = useCallback(
     (terminalId: string, data: string) => {
-      if (realtime) {
-        void realtime.sendTerminalInput(terminalId, data).then((sent) => {
-          if (!sent) {
-            void sendTerminalInput(terminalId, data).catch(() => undefined)
-          }
-        })
-        return
-      }
-
-      void sendTerminalInput(terminalId, data).catch(() => undefined)
+      sendProjectTerminalInput(realtime, terminalId, data)
     },
     [realtime],
   )
 
   const resize = useCallback(
     (terminalId: string, cols: number, rows: number) => {
-      if (realtime) {
-        void realtime.resizeTerminal(terminalId, cols, rows).then((sent) => {
-          if (!sent) {
-            void resizeTerminal(terminalId, cols, rows).catch(() => undefined)
-          }
-        })
-        return
-      }
-
-      void resizeTerminal(terminalId, cols, rows).catch(() => undefined)
+      resizeProjectTerminal(realtime, terminalId, cols, rows)
     },
     [realtime],
   )
 
   const handBack = useCallback(
-    async (terminalId: string) => {
-      const updated = await handBackTerminal(terminalId)
-      upsertTerminal(updated)
-      return updated
-    },
-    [upsertTerminal],
+    (terminalId: string) => handBackProjectTerminal(projectId, terminalId),
+    [projectId],
   )
 
   const stop = useCallback(
-    async (terminalId: string) => {
-      const updated = await stopTerminal(terminalId)
-      upsertTerminal(updated)
-      return updated
-    },
-    [upsertTerminal],
+    (terminalId: string) => stopProjectTerminal(projectId, terminalId),
+    [projectId],
   )
 
-  return {
-    terminals: visibleTerminals,
-    activities: current.activities,
-    activeTab: current.activeTab,
-    setActiveTab,
-    focusRequest,
-    focusTab,
-    findTicketTerminal,
-    openNewTerminal,
-    restartTerminal,
-    sendInput,
-    resize,
-    handBack,
-    stop,
-    dismiss,
-  }
+  return useMemo(
+    () => ({
+      terminals,
+      activities,
+      activeTab,
+      setActiveTab,
+      focusRequest,
+      focusTab,
+      findTicketTerminal,
+      openNewTerminal,
+      restartTerminal,
+      sendInput,
+      resize,
+      handBack,
+      stop,
+      dismiss,
+    }),
+    [
+      terminals,
+      activities,
+      activeTab,
+      setActiveTab,
+      focusRequest,
+      focusTab,
+      findTicketTerminal,
+      openNewTerminal,
+      restartTerminal,
+      sendInput,
+      resize,
+      handBack,
+      stop,
+      dismiss,
+    ],
+  )
 }
