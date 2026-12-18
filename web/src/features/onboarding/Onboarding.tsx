@@ -30,6 +30,7 @@ import {
   type ProviderStatus,
 } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 import type { CheckState, EnvironmentCheck, OnboardingState, Project } from '../../lib/types'
 import { JiraConnectPanel } from '../jira/JiraConnectPanel'
 import { ProvidersSettings } from '../providers/ProvidersSettings'
@@ -365,6 +366,13 @@ export function Onboarding({
 
   useRealtimeEvents(realtime, PROVIDER_EVENTS, null, reloadProviders)
   useRealtimeEvents(realtime, JIRA_EVENTS, null, reloadJira)
+
+  const refreshToolsOnReturn = useCallback(() => {
+    reloadProviders()
+    reloadJira()
+  }, [reloadProviders, reloadJira])
+
+  useTabReturnRefresh(refreshToolsOnReturn, step === 'tools')
 
   useLayoutEffect(() => {
     if (step === 'tools') {

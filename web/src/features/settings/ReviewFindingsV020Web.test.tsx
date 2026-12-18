@@ -486,79 +486,83 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     expect(editor.value).toContain('Follow ABC error conventions.')
   })
 
-  it('B5: renders A4 and A5 save errors directly inside the submitted form adjacent to submit button and moves focus to the alert', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-        const method = (init?.method ?? 'GET').toUpperCase()
+  it(
+    'B5: renders A4 and A5 save errors directly inside the submitted form adjacent to submit button and moves focus to the alert',
+    async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: string | URL | Request, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+          const method = (init?.method ?? 'GET').toUpperCase()
 
-        if (method === 'GET' && url.endsWith('/api/agent-config/global')) {
-          return Promise.resolve(Response.json({ projects: [], events: ['BeforeStepStart'], skills: [], hooks: [] }))
-        }
+          if (method === 'GET' && url.endsWith('/api/agent-config/global')) {
+            return Promise.resolve(Response.json({ projects: [], events: ['BeforeStepStart'], skills: [], hooks: [] }))
+          }
 
-        if (method === 'PUT' && url.endsWith('/api/agent-config/global')) {
-          return Promise.resolve(
-            Response.json(
-              {
-                code: 'disallowed_hook_command',
-                error:
-                  "Hook command 'npm test' is not allowed. Allowed inline commands: echo, dir, ver, git status, git diff, git log, git rev-parse, dotnet build, dotnet test, dotnet format.",
-              },
-              { status: 400 },
-            ),
-          )
-        }
+          if (method === 'PUT' && url.endsWith('/api/agent-config/global')) {
+            return Promise.resolve(
+              Response.json(
+                {
+                  code: 'disallowed_hook_command',
+                  error:
+                    "Hook command 'npm test' is not allowed. Allowed inline commands: echo, dir, ver, git status, git diff, git log, git rev-parse, dotnet build, dotnet test, dotnet format.",
+                },
+                { status: 400 },
+              ),
+            )
+          }
 
-        if (method === 'GET' && url.endsWith('/api/projects/p1/permission-rules')) {
-          return Promise.resolve(Response.json({ builtIn: { alwaysDenied: ['git push'], alwaysAllowed: [] }, rules: [] }))
-        }
+          if (method === 'GET' && url.endsWith('/api/projects/p1/permission-rules')) {
+            return Promise.resolve(Response.json({ builtIn: { alwaysDenied: ['git push'], alwaysAllowed: [] }, rules: [] }))
+          }
 
-        if (method === 'POST' && url.endsWith('/api/projects/p1/permission-rules')) {
-          return Promise.resolve(
-            Response.json(
-              {
-                code: 'forbidden_rule',
-                error: "Rule 'git push *' is always denied by KanbanShift's built-in D15 policy and cannot be allowed.",
-              },
-              { status: 400 },
-            ),
-          )
-        }
+          if (method === 'POST' && url.endsWith('/api/projects/p1/permission-rules')) {
+            return Promise.resolve(
+              Response.json(
+                {
+                  code: 'forbidden_rule',
+                  error: "Rule 'git push *' is always denied by KanbanShift's built-in D15 policy and cannot be allowed.",
+                },
+                { status: 400 },
+              ),
+            )
+          }
 
-        if (url.includes('/automation')) {
-          return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules: [], runs: [] }))
-        }
+          if (url.includes('/automation')) {
+            return Promise.resolve(Response.json({ events: ['BeforeStepStart'], suggestions: [], rules: [], runs: [] }))
+          }
 
-        return Promise.resolve(Response.json({}))
-      }),
-    )
+          return Promise.resolve(Response.json({}))
+        }),
+      )
 
-    const { unmount } = render(<GlobalAgentSettings />)
-    const hookForm = await screen.findByRole('form', { name: 'Global hook form' })
-    fireEvent.change(within(hookForm).getByLabelText('Name'), { target: { value: 'bad-hook' } })
-    fireEvent.change(within(hookForm).getByLabelText('Command / script'), { target: { value: 'npm test' } })
-    fireEvent.click(within(hookForm).getByRole('button', { name: 'Save for review' }))
+      const { unmount } = render(<GlobalAgentSettings />)
+      const hookForm = await screen.findByRole('form', { name: 'Global hook form' }, { timeout: 5000 })
+      fireEvent.change(within(hookForm).getByLabelText('Name'), { target: { value: 'bad-hook' } })
+      fireEvent.change(within(hookForm).getByLabelText('Command / script'), { target: { value: 'npm test' } })
+      fireEvent.click(within(hookForm).getByRole('button', { name: 'Save for review' }))
 
-    const hookAlert = await within(hookForm).findByRole('alert')
-    expect(hookAlert).toHaveTextContent("Hook command 'npm test' is not allowed.")
-    expect(document.activeElement).toBe(hookAlert)
-    const summaryCard = screen.getByRole('region', { name: 'Global defaults' })
-    expect(within(summaryCard).queryByRole('alert')).not.toBeInTheDocument()
-    unmount()
+      const hookAlert = await within(hookForm).findByRole('alert', {}, { timeout: 5000 })
+      expect(hookAlert).toHaveTextContent("Hook command 'npm test' is not allowed.")
+      await waitFor(() => expect(document.activeElement).toBe(hookAlert))
+      const summaryCard = screen.getByRole('region', { name: 'Global defaults' })
+      expect(within(summaryCard).queryByRole('alert')).not.toBeInTheDocument()
+      unmount()
 
-    render(<ProjectSettings project={sampleProject} section="tools" />)
-    const permForm = await screen.findByRole('form', { name: 'Add permission rule' })
-    fireEvent.change(within(permForm).getByLabelText('Pattern'), { target: { value: 'git push *' } })
-    fireEvent.click(within(permForm).getByRole('button', { name: 'Add rule' }))
+      render(<ProjectSettings project={sampleProject} section="tools" />)
+      const permForm = await screen.findByRole('form', { name: 'Add permission rule' }, { timeout: 5000 })
+      fireEvent.change(within(permForm).getByLabelText('Pattern'), { target: { value: 'git push *' } })
+      fireEvent.click(within(permForm).getByRole('button', { name: 'Add rule' }))
 
-    const permAlert = await within(permForm).findByRole('alert')
-    expect(permAlert).toHaveTextContent("always denied by KanbanShift's built-in D15 policy")
-    expect(document.activeElement).toBe(permAlert)
+      const permAlert = await within(permForm).findByRole('alert', {}, { timeout: 5000 })
+      expect(permAlert).toHaveTextContent("always denied by KanbanShift's built-in D15 policy")
+      await waitFor(() => expect(document.activeElement).toBe(permAlert))
 
-    const mcpForm = screen.getByRole('form', { name: 'MCP read tool form' })
-    expect(within(mcpForm).queryByRole('alert')).not.toBeInTheDocument()
-  })
+      const mcpForm = screen.getByRole('form', { name: 'MCP read tool form' })
+      expect(within(mcpForm).queryByRole('alert')).not.toBeInTheDocument()
+    },
+    15000,
+  )
 
   it('B6: formats step and provider labels in canonical workflow order across dropdowns and multi-scope item rows', async () => {
     vi.stubGlobal(

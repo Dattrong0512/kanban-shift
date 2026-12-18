@@ -172,14 +172,16 @@ function SessionLog({
   )
 }
 
-/** Ticket Logs tab: workflow step results and every Code & Review agent session's events, with `Open in terminal` resume. */
+/** Ticket Logs view: workflow step results and every Code & Review agent session's events, with `Open in terminal` resume. */
 export function TicketLogs({
   ticketId,
+  ticketKey = null,
   projectId,
   realtime,
   onOpenInTerminal,
 }: {
   ticketId: string
+  ticketKey?: string | null
   projectId: string | null
   realtime: Realtime | null
   onOpenInTerminal?: (req: StartTerminalRequest) => void | Promise<void>
@@ -252,9 +254,12 @@ export function TicketLogs({
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-muted-foreground">Logs</h3>
+        <h3 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground">
+          <span>Logs</span>
+          {ticketKey && <span className="font-mono text-[12px] font-normal text-foreground">{ticketKey}</span>}
+        </h3>
         <Button variant="secondary" onClick={refresh} disabled={loading} className="h-8 px-3 text-[13px]">
           {loading ? (
             <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />

@@ -290,4 +290,32 @@ describe('JiraConnectPanel', () => {
     expect(alert).toHaveTextContent('Reconnect required')
     expect(alert).toHaveTextContent('Session expired.')
   })
+
+  it('auto-refreshes Jira status when the user returns to the browser tab after OAuth', async () => {
+    let current: JiraConnection = {
+      ...disconnected,
+      status: 'connecting',
+      authorizeUrl: 'https://auth.atlassian.com/authorize?state=9',
+    }
+    const connectionUrls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/jira/connection') {
+          connectionUrls.push(url)
+        }
+
+        return Promise.resolve(json(current))
+      }),
+    )
+
+    render(<JiraConnectPanel />)
+    expect(await screen.findByText(/Waiting for you to sign in to Atlassian/)).toBeInTheDocument()
+
+    current = connected
+    fireEvent(window, new Event('focus'))
+
+    expect(await screen.findByLabelText('Site')).toHaveValue('c1')
+    expect(connectionUrls).toHaveLength(2)
+  })
 })

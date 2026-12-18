@@ -158,38 +158,41 @@ function fakeRealtime() {
 }
 
 describe('TicketPanel', () => {
-  it('has a sticky header with key, serif title, one status chip and Overview · Logs tabs only', async () => {
+  it('has a sticky header with key, serif title, one status chip and Overview-only body with no tab bar', async () => {
     stub()
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     const title = await screen.findByRole('heading', { name: 'Sign in with email' })
     expect(title).toHaveClass('font-serif', 'text-[18px]')
     expect(screen.getByText('PROJ-1')).toHaveClass('font-mono')
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Logs'])
-    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
     expect(screen.getByRole('navigation', { name: 'Workflow progress' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Start' })).toHaveLength(1)
   })
 
-  it('opens the Start form from the header Start button, which then hides itself', async () => {
+  it('opens the centered Setup Modal Dialog from the header Start button and closes on Escape or Cancel', async () => {
     stub()
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
-    expect(screen.queryByRole('form', { name: 'Start ticket' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    const form = await screen.findByRole('form', { name: 'Start ticket' })
+    const dialog = await screen.findByRole('dialog', { name: /Set up PROJ-1/ })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    const form = within(dialog).getByRole('form', { name: 'Start ticket' })
     expect(within(form).getByRole('button', { name: 'Start' })).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Start' })).toHaveLength(1)
-    expect(screen.queryByRole('region', { name: 'Needs your input' })).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('opens the Start form when the board asks to start a Backlog ticket', async () => {
+  it('opens the Setup Modal Dialog when the board asks to start a Backlog ticket', async () => {
     stub()
     const { rerender } = render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} startRequestKey={0} />)
     await screen.findByRole('heading', { name: 'Sign in with email' })
-    expect(screen.queryByRole('form', { name: 'Start ticket' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     rerender(<TicketPanel ticketId="t1" projectId="p1" realtime={null} startRequestKey={1} />)
-    expect(await screen.findByRole('form', { name: 'Start ticket' })).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: /Set up PROJ-1/ })
+    expect(within(dialog).getByRole('form', { name: 'Start ticket' })).toBeInTheDocument()
   })
 
   it('renders "Needs your input" only when the user must act', async () => {
@@ -328,7 +331,7 @@ describe('TicketPanel', () => {
     expect(trigger).toHaveFocus()
   })
 
-  it('shows Open terminal, Hand back to workflow for editing terminal leases, and read-only Open in terminal on review logs', async () => {
+  it('shows Open terminal and Hand back to workflow for editing terminal leases without a right-panel Logs tab', async () => {
     const onOpenTerminal = vi.fn()
     const onResume = vi.fn(async () => undefined)
     const onHandBack = vi.fn(async () => undefined)
@@ -370,50 +373,6 @@ describe('TicketPanel', () => {
           reviewProvider: 'codex',
           allowedActions: ['cancel'],
         }),
-      sessions: () => [
-        {
-          id: 'sess-review',
-          projectId: 'p1',
-          ticketId: 't1',
-          provider: 'codex',
-          profileId: null,
-          model: 'gpt-6.2-sol',
-          mode: 'review',
-          status: 'completed',
-          statusCode: null,
-          statusDetail: null,
-          lastSeq: 1,
-          steering: 'none',
-          usage: null,
-          createdAt: 2000,
-          startedAt: 2000,
-          endedAt: 2500,
-          queuePosition: null,
-          cliSessionId: 'codex-cli-9',
-          workflowStep: 'codeReview',
-        },
-        {
-          id: 'sess-code',
-          projectId: 'p1',
-          ticketId: 't1',
-          provider: 'claudeCode',
-          profileId: null,
-          model: 'sonnet',
-          mode: 'write',
-          status: 'completed',
-          statusCode: null,
-          statusDetail: null,
-          lastSeq: 1,
-          steering: 'none',
-          usage: null,
-          createdAt: 1000,
-          startedAt: 1000,
-          endedAt: 1500,
-          queuePosition: null,
-          cliSessionId: 'claude-cli-4',
-          workflowStep: 'implement',
-        },
-      ],
     })
 
     render(
@@ -430,25 +389,8 @@ describe('TicketPanel', () => {
 
     const pausedCard = await screen.findByRole('region', { name: 'Workspace paused by terminal' })
     expect(pausedCard).toHaveTextContent('Terminal open · workflow paused')
+    expect(screen.queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
     fireEvent.click(within(pausedCard).getByRole('button', { name: 'Hand back to workflow' }))
     await waitFor(() => expect(onHandBack).toHaveBeenCalledWith('term-edit'))
-
-    // Switch to Logs tab: both Review agent and Code agent sessions appear with Open in terminal.
-    fireEvent.click(screen.getByRole('tab', { name: 'Logs' }))
-    const reviewToggle = await screen.findByRole('button', { name: /Codex · Review agent/ })
-    expect(screen.getByRole('button', { name: /Claude Code · Code agent/ })).toBeInTheDocument()
-
-    fireEvent.click(reviewToggle)
-    expect(screen.getByText('Read-only · does not change the verdict')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Open in terminal' }))
-    await waitFor(() =>
-      expect(onResume).toHaveBeenCalledWith({
-        provider: 'codex',
-        role: 'review',
-        permissionMode: 'readOnly',
-        resumeSessionId: 'sess-review',
-        cliSessionId: 'codex-cli-9',
-      }),
-    )
   })
 })

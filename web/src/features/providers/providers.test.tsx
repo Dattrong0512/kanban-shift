@@ -407,4 +407,55 @@ describe('ProvidersSettings', () => {
     emit({ id: 'evt-1', type: 'ProviderChanged', at: 2, payload: { kind: 'codex' } })
     await waitFor(() => expect(onProvidersChange).toHaveBeenLastCalledWith([claudeCustomPath, codexInstalled]))
   })
+
+  it('auto-refreshes provider sign-in status on tab focus return after starting Sign in', async () => {
+    const codexSignedOut: ProviderStatus = {
+      ...codex,
+      installed: true,
+      executablePath: 'C:\\tools\\codex.exe',
+      version: '0.175.0',
+      versionVerified: true,
+      auth: { state: 'loggedOut', method: null, plan: null, account: null, detail: null, checkedAt: 1 },
+    }
+    const codexSignedIn: ProviderStatus = {
+      ...codexSignedOut,
+      auth: { state: 'loggedIn', method: 'subscription', plan: 'plus', account: 'dev@example.com', detail: null, checkedAt: 2 },
+    }
+
+    let signedIn = false
+    const calls: string[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = (init?.method ?? 'GET').toUpperCase()
+        calls.push(`${method} ${url}`)
+
+        if (method === 'POST' && url === '/api/providers/codex/login') {
+          return Promise.resolve(json({ opened: true }))
+        }
+
+        if (method === 'POST' && url === '/api/providers/codex/refresh') {
+          signedIn = true
+          return Promise.resolve(json(codexSignedIn))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([signedIn ? codexSignedIn : codexSignedOut]))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    render(<ProvidersSettings />)
+
+    const codexCard = await screen.findByRole('region', { name: 'Codex' })
+    fireEvent.click(within(codexCard).getByRole('button', { name: 'Sign in' }))
+    expect(await within(codexCard).findByRole('status')).toHaveTextContent('refreshes automatically')
+
+    fireEvent(window, new Event('focus'))
+    expect(await within(codexCard).findByText('Signed in')).toBeInTheDocument()
+    expect(calls).toContain('POST /api/providers/codex/refresh')
+  })
 })

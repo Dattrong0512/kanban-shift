@@ -12,7 +12,7 @@ interface WorkflowCardsSnapshot {
 const EMPTY_CARDS = new Map<string, WorkflowCard>()
 
 /** Workflow summaries of every card in the project, keyed by ticket id; reloaded on WorkflowChanged, WorkflowDeliveryChanged and WorkflowWaitingChanged. */
-export function useWorkflowCards(projectId: string | null, rt: Realtime | null): Map<string, WorkflowCard> {
+export function useWorkflowCards(projectId: string | null, rt: Realtime | null, refreshKey = 0): Map<string, WorkflowCard> {
   const [snapshot, setSnapshot] = useState<WorkflowCardsSnapshot>({
     projectId: null,
     cards: EMPTY_CARDS,
@@ -42,7 +42,7 @@ export function useWorkflowCards(projectId: string | null, rt: Realtime | null):
 
   useEffect(() => {
     refresh()
-  }, [refresh])
+  }, [refresh, refreshKey])
 
   useRealtimeEvents(rt, EVENTS, projectId, refresh)
 

@@ -21,6 +21,7 @@ import {
   type ProviderStatus,
 } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 
 const input = 'h-8 rounded-card border border-border bg-background px-2'
 const primaryButton =
@@ -81,6 +82,7 @@ export function ProvidersSettings({
   }, [load])
 
   useRealtimeEvents(realtime, EVENTS, null, load)
+  useTabReturnRefresh(load, true)
 
   const replace = (next: ProviderStatus) => {
     setProviders((list) => (list ?? []).map((p) => (p.kind === next.kind ? next : p)))
@@ -133,6 +135,7 @@ function ProviderCard({
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  const [awaitingLogin, setAwaitingLogin] = useState(false)
   const [path, setPath] = useState(p.pathOverridden ? (p.executablePath ?? '') : '')
   const auth = AUTH[p.auth.state]
   const AuthIcon = auth.icon
@@ -162,8 +165,18 @@ function ProviderCard({
   const login = () =>
     run('login', async () => {
       await openProviderLogin(p.kind)
-      setNote('A console window opened with the official login command. Finish there, then select Refresh.')
+      setAwaitingLogin(true)
+      setNote('A console window opened with the official login command. Sign-in status refreshes automatically when you return here.')
     })
+
+  useTabReturnRefresh(
+    () => {
+      if (busy === null) {
+        void refresh()
+      }
+    },
+    awaitingLogin && p.installed && p.auth.state !== 'loggedIn',
+  )
 
   return (
     <section aria-label={p.displayName} className={`min-w-0 rounded-card border border-border ${compact ? 'bg-card' : 'bg-surface'}`}>
@@ -427,7 +440,7 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
   const [checking, setChecking] = useState(false)
   const [failed, setFailed] = useState(false)
 
-  useEffect(() => {
+  const loadAdditional = useCallback(() => {
     listAdditionalProviders()
       .then((list) => {
         if (Array.isArray(list)) {
@@ -441,6 +454,12 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
         setLoaded(true)
       })
   }, [])
+
+  useEffect(() => {
+    loadAdditional()
+  }, [loadAdditional])
+
+  useTabReturnRefresh(loadAdditional, true)
 
   const check = async () => {
     setChecking(true)
