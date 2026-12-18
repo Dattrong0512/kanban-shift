@@ -14,6 +14,10 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | @microsoft/signalr | MIT |
 | @xterm/xterm 6.0.0 | MIT |
 | @xterm/addon-fit 0.11.0 | MIT |
+| @xterm/addon-webgl 0.19.0 | MIT |
+| @xterm/addon-unicode11 0.9.0 | MIT |
+| @xterm/addon-search 0.16.0 | MIT |
+| @xterm/addon-web-links 0.12.0 | MIT |
 | lucide-react | ISC |
 | @dnd-kit/core, @dnd-kit/accessibility, @dnd-kit/utilities | MIT |
 | tslib (dependency of @dnd-kit) | 0BSD |

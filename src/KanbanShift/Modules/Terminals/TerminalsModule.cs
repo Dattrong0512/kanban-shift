@@ -41,8 +41,8 @@ public sealed class TerminalsModule : IAppModule
             }));
 
         var terminal = api.MapGroup("/terminals/{terminalId}");
-        terminal.MapGet("", (string terminalId, long? afterOffset, ITerminalsModule terminals) =>
-            terminals.GetSnapshot(terminalId, afterOffset) is { } snapshot ? Results.Ok(snapshot) : NotFound());
+        terminal.MapGet("", (string terminalId, long? afterOffset, int? tailBytes, ITerminalsModule terminals) =>
+            terminals.GetSnapshot(terminalId, afterOffset, tailBytes) is { } snapshot ? Results.Ok(snapshot) : NotFound());
         terminal.MapPost("/input", async (string terminalId, TerminalInputRequest body, ITerminalsModule terminals, CancellationToken ct) =>
         {
             try
