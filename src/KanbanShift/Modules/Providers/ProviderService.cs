@@ -38,7 +38,8 @@ internal sealed partial class ProviderService(
     private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status, quota_json";
     private const string ProfileColumns = "id, provider_kind, name, auth_mode, credential_ref, default_model, is_default";
 
-    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    // One gate per provider: probes of different CLIs run side by side, while a refresh and a path change for the same CLI never overlap.
+    private readonly Dictionary<ProviderKind, SemaphoreSlim> _gates = Enum.GetValues<ProviderKind>().ToDictionary(k => k, _ => new SemaphoreSlim(1, 1));
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _probeSync = new();
     private readonly Dictionary<ProviderKind, InFlightProbe> _inFlight = [];
@@ -81,18 +82,18 @@ internal sealed partial class ProviderService(
     {
         await EnsureProfilesAsync(ct).ConfigureAwait(false);
         var rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
-        var probedAny = false;
+        var pending = new List<Task>();
         foreach (var kind in ProviderCatalog.All)
         {
             if (!rows.TryGetValue(ProviderCatalog.Db(kind), out var existing) || existing.Detected_At is null)
             {
-                await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct).ConfigureAwait(false);
-                probedAny = true;
+                pending.Add(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct));
             }
         }
 
-        if (probedAny)
+        if (pending.Count > 0)
         {
+            await AwaitImplicitProbesAsync(Task.WhenAll(pending), ct).ConfigureAwait(false);
             rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
         }
 
@@ -106,12 +107,32 @@ internal sealed partial class ProviderService(
         var row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
         if (row?.Detected_At is null)
         {
-            await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct).ConfigureAwait(false);
+            await AwaitImplicitProbesAsync(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct), ct).ConfigureAwait(false);
             row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
         }
 
         var profiles = await ReadAllProfilesAsync(ct).ConfigureAwait(false);
         return ToDto(kind, row, profiles);
+    }
+
+    /// <summary>
+    /// A read never fails because a first-time probe did: the caller gets what is stored, and the next read or Refresh retries
+    /// while detectedAt is still null. Detection errors themselves are saved as data by DetectAndSaveCoreAsync.
+    /// </summary>
+    private async Task AwaitImplicitProbesAsync(Task probes, CancellationToken ct)
+    {
+        try
+        {
+            await probes.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning("Provider detection did not complete: {Type}", ex.GetType().Name);
+        }
     }
 
     // ---------------------------------------------------------------- detection
@@ -120,14 +141,17 @@ internal sealed partial class ProviderService(
     {
         await EnsureProfilesAsync(ct).ConfigureAwait(false);
         var rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
+        var pending = new List<Task>();
         foreach (var kind in ProviderCatalog.All)
         {
             ct.ThrowIfCancellationRequested();
             if (!rows.TryGetValue(ProviderCatalog.Db(kind), out var existing) || existing.Detected_At is null)
             {
-                await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: true, ct).ConfigureAwait(false);
+                pending.Add(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: true, ct));
             }
         }
+
+        await Task.WhenAll(pending).ConfigureAwait(false);
     }
 
     internal async Task StopPendingProbesAsync()
@@ -152,11 +176,13 @@ internal sealed partial class ProviderService(
             {
                 await task.ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
             }
-            catch (ObjectDisposedException)
+            catch (Exception ex)
             {
+                // Shutdown must not fail because a probe did; its waiters already saw the error.
+                log.LogDebug("A provider probe failed while shutting down: {Type}", ex.GetType().Name);
             }
         }
     }
@@ -172,7 +198,7 @@ internal sealed partial class ProviderService(
         InFlightProbe probe;
         lock (_probeSync)
         {
-            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded)
+            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded && !existing.Task.IsCompleted)
             {
                 if (force)
                 {
@@ -187,8 +213,12 @@ internal sealed partial class ProviderService(
                 {
                     Force = force,
                 };
-                probe.Task = RunProbeExclusiveAsync(kind, probe);
+
+                // Register first, then run on the thread pool. SQLite calls complete inline, so a probe that finds nothing to run
+                // (CLI not installed, or already detected) can finish before this method returns. Started inline, it would unregister
+                // itself before being registered, leave a finished probe behind, and every later Refresh would join it and never probe.
                 _inFlight[kind] = probe;
+                probe.Task = Task.Run(() => RunProbeExclusiveAsync(kind, probe), CancellationToken.None);
             }
 
             if (!isBackgroundStartup)
@@ -216,9 +246,10 @@ internal sealed partial class ProviderService(
     private async Task RunProbeExclusiveAsync(ProviderKind kind, InFlightProbe probe)
     {
         var token = probe.Cts.Token;
+        var gate = _gates[kind];
         try
         {
-            await _refreshGate.WaitAsync(token).ConfigureAwait(false);
+            await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 var current = await ReadRowAsync(kind, token).ConfigureAwait(false);
@@ -241,7 +272,7 @@ internal sealed partial class ProviderService(
             }
             finally
             {
-                _refreshGate.Release();
+                gate.Release();
             }
         }
         catch (OperationCanceledException) when (probe.Superseded && !_shutdown.IsCancellationRequested)
@@ -265,12 +296,33 @@ internal sealed partial class ProviderService(
     private async Task DetectAndSaveCoreAsync(ProviderKind kind, string? pathOverride, CancellationToken ct)
     {
         var path = ProviderLocator.Find(kind, pathOverride, options);
-        var detection = path is null
-            ? new Detection(null, null, AuthState.Unknown, null, null, null,
-                pathOverride is null ? "Not installed." : "The configured executable does not exist.", [], null)
-            : kind == ProviderKind.ClaudeCode
-                ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
-                : await DetectCodexAsync(path, ct).ConfigureAwait(false);
+        Detection detection;
+        if (path is null)
+        {
+            detection = new Detection(null, null, AuthState.Unknown, null, null, null,
+                pathOverride is null ? "Not installed." : "The configured executable does not exist.", [], null);
+        }
+        else
+        {
+            try
+            {
+                detection = kind == ProviderKind.ClaudeCode
+                    ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
+                    : await DetectCodexAsync(path, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Save the failure as the result so the card shows why, instead of the providers list failing with a 500.
+                var reason = redactor.Redact(ex.Message);
+                log.LogWarning("{Kind} detection failed: {Reason}", ProviderCatalog.Db(kind), reason);
+                detection = new Detection(path, null, AuthState.Unknown, null, null, null, "Detection failed: " + reason, [], null);
+            }
+        }
+
         await SaveDetectionAsync(kind, detection, ct).ConfigureAwait(false);
     }
 
@@ -554,7 +606,7 @@ internal sealed partial class ProviderService(
             }
         }
 
-        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        await _gates[kind].WaitAsync(ct).ConfigureAwait(false);
         try
         {
             await db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition(
@@ -570,7 +622,7 @@ internal sealed partial class ProviderService(
         }
         finally
         {
-            _refreshGate.Release();
+            _gates[kind].Release();
         }
 
         return await GetAsync(kind, ct).ConfigureAwait(false);
@@ -758,7 +810,10 @@ internal sealed partial class ProviderService(
         }
 
         _shutdown.Dispose();
-        _refreshGate.Dispose();
+        foreach (var gate in _gates.Values)
+        {
+            gate.Dispose();
+        }
     }
 
     // ---------------------------------------------------------------- internals
