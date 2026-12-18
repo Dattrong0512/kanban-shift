@@ -220,6 +220,64 @@ function download(url, dest, onProgress, options = {}) {
   })
 }
 
+const BAR_WIDTH = 30
+
+function formatMegabytes(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** One progress line: `[██████░░░░]  42%  45.1 / 108.0 MB`, or just the size when the server sends no length. */
+function renderProgressBar(received, total, width = BAR_WIDTH) {
+  if (!total) {
+    return `  ${formatMegabytes(received)} downloaded`
+  }
+  const ratio = Math.min(1, received / total)
+  const filled = Math.round(ratio * width)
+  const pct = String(Math.floor(ratio * 100)).padStart(3)
+  return `  [${'█'.repeat(filled)}${'░'.repeat(width - filled)}] ${pct}%  ${formatMegabytes(received)} / ${formatMegabytes(total)}`
+}
+
+/**
+ * Download progress. In a terminal it redraws one bar in place; in a log (CI, pipes) it prints a line every 10%
+ * so the output stays readable.
+ */
+function createProgressReporter(log, interactive, now = Date.now) {
+  let lastPct = -1
+  let lastDrawAt = 0
+  let lastLength = 0
+  let drawn = false
+  let lastStep = 0
+
+  return {
+    update(received, total) {
+      const pct = total ? Math.floor((Math.min(received, total) / total) * 100) : -1
+      if (!interactive) {
+        if (pct >= lastStep + 10) {
+          lastStep = pct - (pct % 10)
+          log(`  ${lastStep}%\n`)
+        }
+        return
+      }
+      const at = now()
+      if (pct === lastPct && (pct !== -1 || at - lastDrawAt < 200)) {
+        return
+      }
+      lastPct = pct
+      lastDrawAt = at
+      const line = renderProgressBar(received, total)
+      log(`\r${line.padEnd(lastLength)}`)
+      lastLength = line.length
+      drawn = true
+    },
+    finish() {
+      if (interactive && drawn) {
+        log('\n')
+        drawn = false
+      }
+    },
+  }
+}
+
 function replaceFileSync(src, dest) {
   try {
     fs.renameSync(src, dest)
@@ -238,6 +296,7 @@ async function ensureBinary({
   manifest,
   env = process.env,
   log = (message) => process.stderr.write(message),
+  interactive = Boolean(process.stderr.isTTY),
   platform = process.platform,
   arch = process.arch,
   releaseBaseUrl = null,
@@ -265,30 +324,49 @@ async function ensureBinary({
   fs.mkdirSync(dir, { recursive: true })
   const tmp = `${exe}.${process.pid}.${Date.now()}.download`
   const url = releaseUrl(manifest.version, manifest.file, baseUrl)
-  log(`Downloading KanbanShift ${manifest.version} (one time)...\n`)
-  let last = 0
+  log(`Downloading KanbanShift ${manifest.version} (one time) to ${dir}\n`)
+  const progress = createProgressReporter(log, interactive)
   try {
-    await download(
-      url,
-      tmp,
-      (got, total) => {
-        const pct = total ? Math.floor((got / total) * 100) : 0
-        if (pct >= last + 10) {
-          last = pct
-          log(`  ${pct}%\n`)
-        }
-      },
-      { allowLoopbackHttp },
-    )
+    try {
+      await download(
+        url,
+        tmp,
+        (got, total) => {
+          progress.update(got, total)
+        },
+        { allowLoopbackHttp },
+      )
+    } finally {
+      progress.finish()
+    }
+    log('Verifying the download...\n')
     const actual = (await sha256File(tmp)).toLowerCase()
     if (actual !== expected) {
       throw new Error(`Checksum mismatch for ${manifest.file}: expected ${expected}, got ${actual}`)
     }
     replaceFileSync(tmp, exe)
+    log('Starting KanbanShift. The first start can take a few seconds while Windows scans the new file...\n')
   } finally {
     fs.rmSync(tmp, { force: true })
   }
   return exe
+}
+
+/**
+ * `npx kanban-shift @latest` (with a space) passes '@latest' to the program instead of to npx.
+ * Drop such tags with a hint, unless a folder of that name really exists.
+ */
+function dropMisplacedVersionTags(argv, cwd, log) {
+  const kept = []
+  for (const arg of argv) {
+    const looksLikeTag = /^@[\w.-]+$/.test(arg)
+    if (looksLikeTag && !fs.existsSync(path.resolve(cwd, arg))) {
+      log(`Ignoring '${arg}': write the version right after the package name, without a space (npx kanban-shift${arg}).\n`)
+      continue
+    }
+    kept.push(arg)
+  }
+  return kept
 }
 
 function isServerCommand(argv) {
@@ -456,20 +534,25 @@ function launchBinary(exe, argv = [], options = {}) {
 }
 
 async function run(options) {
-  const exe = await ensureBinary(options)
-  return launchBinary(exe, options.argv || [], options)
+  const log = options.log || ((message) => process.stderr.write(message))
+  const argv = dropMisplacedVersionTags(options.argv || [], options.cwd || process.cwd(), log)
+  const exe = await ensureBinary({ ...options, log })
+  return launchBinary(exe, argv, options)
 }
 
 module.exports = {
   ALLOWED_HOSTS,
   assertSupportedPlatform,
   cacheDir,
+  createProgressReporter,
   download,
+  dropMisplacedVersionTags,
   ensureBinary,
   isServerCommand,
   killProcessTree,
   launchBinary,
   releaseUrl,
+  renderProgressBar,
   run,
   sha256File,
 }
