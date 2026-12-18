@@ -48,11 +48,11 @@ commits or pushes; you do that from the Changes panel.
 
 ## Features
 
-- **Verified pipeline**: seven steps with review and test gates, clear waiting reasons and session resume.
-- **Chat and approvals**: Ask, Change code or Change scope, with three approval levels. Agents can't commit, push or reset.
+- **Verified pipeline**: seven steps with review and test gates, clear waiting reasons (`authExpired`, workspace/slot queues), inline host approval cards (`Approve` / `Deny`), and context-preserving session resume.
+- **Interactive Terminal Dock**: native Windows ConPTY tabs for Claude Code and Codex with WebGL rendering under strict nonce CSP, durable metadata and `Sessions ▾` resume, 1 writable + up to 3 read-only terminals per ticket, a compact `28px` info strip (model/effort pickers, context meter, quota windows), `Activity` and `Logs`, and keyboard shortcuts (`Ctrl+Shift+F`, `Alt+1..9`, ``Alt+` ``). Structured runs enforce three approval levels and two-layer D15 Git/credential guardrails.
 - **Read-only Jira**: OAuth or API token, load tickets from a project/board view (Active sprint, Backlog, Open issues), pasted link or JQL, with acceptance criteria tracking and a Ticket Watcher ([docs](docs/jira.md)).
-- **Git you control**: worktree per ticket, live diffs, pick files to commit, push, delivery badges on Done cards.
-- **Project knowledge and AI agent settings**: verified memory with English and Vietnamese search, unified AI agent tabs with effective-config preview, review-first `.kanbanshift/` repository manifests and export, plus global defaults for skills and hooks ([docs](docs/automation.md)).
+- **Changes diff tree & Git delivery**: worktree per ticket, fast cached Git status with live worktree watching, virtualized unified/split diffs, expandable untracked folder tree, nested-repository protection, pick files to commit, merge, push, and delivery badges on Done cards.
+- **Memory & Usage views**: dedicated left-rail **Memory** view with paginated **Knowledge** review, recall counters, and redacted full-text **Conversations** search (English and Vietnamese via `VietFold` FTS5, plus read-only MCP search tools), alongside a **Usage** dashboard for daily tokens, Claude-reported cost, live agent counts, and subscription quota meters, plus unified AI agent settings and `.kanbanshift/` repository manifests ([docs](docs/automation.md)).
 - **One small exe**: self-contained `kanban-shift.exe`, SQLite on disk, about 77 MB of RAM when idle.
 
 Full list by release: [FEATURES.md](FEATURES.md).
@@ -73,11 +73,11 @@ Why each choice was made: [docs/decisions.md](docs/decisions.md).
 
 ## Supported agents
 
-| Agent | Chat | Workflow steps | Approval levels |
+| Agent | Workflow steps | Interactive terminal | Approval levels |
 | --- | --- | --- | --- |
 | Claude Code 2.1.346 | ✅ | ✅ | Ask every time · Auto-approve edits · Full access |
 | Codex 0.175.0 | ✅ | ✅ | Ask every time · Auto-approve edits · Full access |
-| Gemini CLI 0.74.0 (ACP) | ✅ | ✅ | Ask every time · Auto-approve edits · Full access |
+| Gemini CLI 0.74.0 (ACP) | ✅ | — (structured ACP) | Ask every time · Auto-approve edits · Full access |
 
 Install a second agent if you want a different one to review the code. Details: [docs/cli-compatibility.md](docs/cli-compatibility.md).
 
@@ -99,7 +99,7 @@ Install a second agent if you want a different one to review the code. Details: 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/approval-menu-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/media/approval-menu-light.png" />
-  <img alt="KanbanShift chat composer showing Ask every time, Auto-approve edits and Full access approval levels" src="docs/media/approval-menu-light.png" />
+  <img alt="KanbanShift approval levels menu showing Ask every time, Auto-approve edits and Full access" src="docs/media/approval-menu-light.png" />
 </picture>
 
 Separate files: board ([light](docs/media/board-light.png) · [dark](docs/media/board-dark.png)), ticket
