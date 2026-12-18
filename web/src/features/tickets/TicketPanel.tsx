@@ -67,10 +67,12 @@ export interface TicketPanelProps {
   ticketId: string
   projectId: string
   realtime: Realtime | null
+  jiraConnected?: boolean
   initialStartOpen?: boolean
   startRequestKey?: number
   workflowRefreshKey?: number
   onRemoved?: () => void
+  onTicketRefreshed?: () => void
   /** Opens the board-level Ticket Setup Modal for a Backlog ticket. Falls back to an internal modal when omitted. */
   onRequestStart?: () => void
   /** Active or recent terminal open for this ticket in the dock. */
@@ -88,10 +90,12 @@ export function TicketPanel({
   ticketId,
   projectId,
   realtime,
+  jiraConnected = false,
   initialStartOpen = false,
   startRequestKey = 0,
   workflowRefreshKey = 0,
   onRemoved,
+  onTicketRefreshed,
   onRequestStart,
   activeTerminal = null,
   onOpenTerminal,
@@ -170,6 +174,50 @@ export function TicketPanel({
       loadWorkflow()
     }
   }, [workflowRefreshKey, loadWorkflow])
+
+  const autoHealedRef = useRef<Set<string>>(new Set())
+  const onTicketRefreshedRef = useRef(onTicketRefreshed)
+  useEffect(() => {
+    onTicketRefreshedRef.current = onTicketRefreshed
+  }, [onTicketRefreshed])
+
+  // Auto-heal Backlog tickets imported before v0.4.1 whose stored title is still just the issueKey.
+  useEffect(() => {
+    if (!jiraConnected || !ticket) {
+      return undefined
+    }
+
+    const currentColumn = (workflow?.column ?? ticket.column ?? 'backlog') as Column
+
+    if (currentColumn !== 'backlog' || ticket.title.trim() !== ticket.issueKey.trim()) {
+      return undefined
+    }
+
+    if (autoHealedRef.current.has(ticket.id)) {
+      return undefined
+    }
+
+    autoHealedRef.current.add(ticket.id)
+    let cancelled = false
+
+    refreshTicket(ticket.id)
+      .then(() => {
+        if (cancelled) {
+          return
+        }
+
+        loadTicket()
+        loadWorkflow()
+        onTicketRefreshedRef.current?.()
+      })
+      .catch(() => {
+        // Silent best-effort auto-heal; never interrupt viewing the ticket.
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [jiraConnected, ticket, workflow?.column, loadTicket, loadWorkflow])
 
   useRealtimeEvents(realtime, TICKET_EVENTS, projectId, loadTicket)
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
@@ -521,7 +569,13 @@ export function TicketPanel({
           ticketId={ticketId}
           ticketKey={ticket.issueKey}
           ticketTitle={ticket.title}
+          jiraConnected={jiraConnected}
           onClose={() => setStartModalOpen(false)}
+          onTicketRefreshed={() => {
+            loadTicket()
+            loadWorkflow()
+            onTicketRefreshed?.()
+          }}
           onStarted={(next) => {
             setWorkflow(next)
             setStartModalOpen(false)

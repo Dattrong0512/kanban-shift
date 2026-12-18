@@ -5,7 +5,7 @@ export type TerminalPermissionMode = 'default' | 'acceptEdits' | 'bypassPermissi
 export type TerminalRole = 'code' | 'review'
 export type TerminalStatus = 'queued' | 'starting' | 'running' | 'exited' | 'stopped' | 'failed'
 export type TerminalWaitingCode = 'waiting_slot' | 'waiting_subscription' | 'waiting_workspace'
-export type TerminalChangedAction = 'queued' | 'started' | 'exited' | 'stopped' | 'handed_back' | 'failed'
+export type TerminalChangedAction = 'queued' | 'started' | 'exited' | 'stopped' | 'handed_back' | 'failed' | 'dismissed'
 
 export interface TerminalDescriptor {
   terminalId: string
@@ -72,62 +72,255 @@ export interface TerminalChangedPayload {
 
 const ACTIVE_TERMINAL_STATUSES: readonly TerminalStatus[] = ['queued', 'starting', 'running']
 
-export function isTerminalActive(status: TerminalStatus): boolean {
-  return ACTIVE_TERMINAL_STATUSES.includes(status)
+const PROVIDER_BY_ENUM_INDEX: readonly ProviderKind[] = ['claudeCode', 'codex', 'geminiCli']
+const STATUS_BY_ENUM_INDEX: readonly TerminalStatus[] = ['queued', 'starting', 'running', 'exited', 'stopped', 'failed']
+const ROLE_BY_ENUM_INDEX: readonly TerminalRole[] = ['code', 'review']
+const PERMISSION_BY_ENUM_INDEX: readonly TerminalPermissionMode[] = ['default', 'acceptEdits', 'bypassPermissions', 'fullAccess', 'readOnly']
+
+/** Defensively normalizes ProviderKind from camelCase, PascalCase, or legacy numeric enum values. */
+export function normalizeProviderKind(value: unknown): ProviderKind {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < PROVIDER_BY_ENUM_INDEX.length) {
+    return PROVIDER_BY_ENUM_INDEX[value]!
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    if (trimmed === '0') {
+      return 'claudeCode'
+    }
+
+    if (trimmed === '1') {
+      return 'codex'
+    }
+
+    if (trimmed === '2') {
+      return 'geminiCli'
+    }
+
+    const lower = trimmed.toLowerCase()
+
+    if (lower === 'claudecode' || lower === 'claude_code' || lower === 'claude') {
+      return 'claudeCode'
+    }
+
+    if (lower === 'codex') {
+      return 'codex'
+    }
+
+    if (lower === 'geminicli' || lower === 'gemini_cli' || lower === 'gemini') {
+      return 'geminiCli'
+    }
+  }
+
+  return 'claudeCode'
 }
 
-export function terminalProviderLabel(provider: ProviderKind | string): string {
-  if (provider === 'claudeCode') {
+/** Defensively normalizes TerminalStatus from camelCase, PascalCase, or legacy numeric enum values (0..5). */
+export function normalizeTerminalStatus(value: unknown): TerminalStatus {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < STATUS_BY_ENUM_INDEX.length) {
+    return STATUS_BY_ENUM_INDEX[value]!
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    if (/^[0-5]$/.test(trimmed)) {
+      return STATUS_BY_ENUM_INDEX[Number(trimmed)]!
+    }
+
+    const lower = trimmed.toLowerCase()
+
+    if (lower === 'queued') {
+      return 'queued'
+    }
+
+    if (lower === 'starting') {
+      return 'starting'
+    }
+
+    if (lower === 'running') {
+      return 'running'
+    }
+
+    if (lower === 'exited') {
+      return 'exited'
+    }
+
+    if (lower === 'stopped') {
+      return 'stopped'
+    }
+
+    if (lower === 'failed') {
+      return 'failed'
+    }
+  }
+
+  return 'stopped'
+}
+
+/** Defensively normalizes TerminalRole from string or legacy numeric enum values. */
+export function normalizeTerminalRole(value: unknown): TerminalRole {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < ROLE_BY_ENUM_INDEX.length) {
+    return ROLE_BY_ENUM_INDEX[value]!
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    if (trimmed === '0') {
+      return 'code'
+    }
+
+    if (trimmed === '1') {
+      return 'review'
+    }
+
+    if (trimmed.toLowerCase() === 'review') {
+      return 'review'
+    }
+  }
+
+  return 'code'
+}
+
+/** Defensively normalizes TerminalPermissionMode from string or legacy numeric enum values. */
+export function normalizeTerminalPermissionMode(value: unknown): TerminalPermissionMode {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < PERMISSION_BY_ENUM_INDEX.length) {
+    return PERMISSION_BY_ENUM_INDEX[value]!
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    if (/^[0-4]$/.test(trimmed)) {
+      return PERMISSION_BY_ENUM_INDEX[Number(trimmed)]!
+    }
+
+    const lower = trimmed.toLowerCase()
+
+    if (lower === 'acceptedits' || lower === 'accept_edits') {
+      return 'acceptEdits'
+    }
+
+    if (lower === 'bypasspermissions' || lower === 'bypass_permissions') {
+      return 'bypassPermissions'
+    }
+
+    if (lower === 'fullaccess' || lower === 'full_access') {
+      return 'fullAccess'
+    }
+
+    if (lower === 'readonly' || lower === 'read_only') {
+      return 'readOnly'
+    }
+  }
+
+  return 'default'
+}
+
+/** Normalizes all enum fields on a TerminalDescriptor so numeric legacy events never corrupt UI labels or status checks. */
+export function normalizeTerminalDescriptor(raw: TerminalDescriptor): TerminalDescriptor {
+  return {
+    ...raw,
+    provider: normalizeProviderKind(raw.provider),
+    status: normalizeTerminalStatus(raw.status),
+    role: normalizeTerminalRole(raw.role),
+    permissionMode: normalizeTerminalPermissionMode(raw.permissionMode),
+  }
+}
+
+export function isTerminalActive(status: TerminalStatus | number | string): boolean {
+  return ACTIVE_TERMINAL_STATUSES.includes(normalizeTerminalStatus(status))
+}
+
+export function terminalProviderLabel(provider: ProviderKind | number | string): string {
+  const normalized =
+    typeof provider === 'number' || /^[0-2]$/.test(String(provider).trim())
+      ? normalizeProviderKind(provider)
+      : provider
+
+  if (normalized === 'claudeCode' || String(normalized).toLowerCase() === 'claudecode') {
     return 'Claude Code'
   }
 
-  if (provider === 'codex') {
+  if (normalized === 'codex' || String(normalized).toLowerCase() === 'codex') {
     return 'Codex'
   }
 
-  if (provider === 'geminiCli') {
+  if (normalized === 'geminiCli' || String(normalized).toLowerCase() === 'geminicli') {
     return 'Gemini CLI'
   }
 
-  return provider
+  return String(normalized)
 }
 
 export function terminalRoleLabel(terminal: Pick<TerminalDescriptor, 'provider' | 'role' | 'isReadOnly'>): string {
   const provider = terminalProviderLabel(terminal.provider)
+  const role = normalizeTerminalRole(terminal.role)
 
-  if (terminal.isReadOnly || terminal.role === 'review') {
+  if (terminal.isReadOnly || role === 'review') {
     return `${provider} review`
   }
 
   return provider
 }
 
+export function terminalPermissionLabel(mode: TerminalPermissionMode | number | string, isReadOnly: boolean): string {
+  const normalized = normalizeTerminalPermissionMode(mode)
+
+  if (isReadOnly || normalized === 'readOnly') {
+    return 'Read-only review'
+  }
+
+  if (normalized === 'acceptEdits') {
+    return 'Accept edits'
+  }
+
+  if (normalized === 'bypassPermissions') {
+    return 'Bypass permissions'
+  }
+
+  if (normalized === 'fullAccess') {
+    return 'Full access'
+  }
+
+  return 'Default'
+}
+
 export function terminalTabTitle(terminal: Pick<TerminalDescriptor, 'ticketKey' | 'provider' | 'role' | 'isReadOnly'>): string {
   return `${terminal.ticketKey} · ${terminalRoleLabel(terminal)}`
 }
 
-export function listProjectTerminals(projectId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
-  return api<TerminalDescriptor[]>(
+export async function listProjectTerminals(projectId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
+  const list = await api<TerminalDescriptor[]>(
     `/api/projects/${encodeURIComponent(projectId)}/terminals?includeEnded=${includeEnded ? 'true' : 'false'}`,
   )
+  return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
 }
 
-export function listTicketTerminals(ticketId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
-  return api<TerminalDescriptor[]>(
+export async function listTicketTerminals(ticketId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
+  const list = await api<TerminalDescriptor[]>(
     `/api/tickets/${encodeURIComponent(ticketId)}/terminals?includeEnded=${includeEnded ? 'true' : 'false'}`,
   )
+  return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
 }
 
-export function startTerminal(ticketId: string, body: StartTerminalRequest): Promise<TerminalDescriptor> {
-  return api<TerminalDescriptor>(`/api/tickets/${encodeURIComponent(ticketId)}/terminals`, {
+export async function startTerminal(ticketId: string, body: StartTerminalRequest): Promise<TerminalDescriptor> {
+  const descriptor = await api<TerminalDescriptor>(`/api/tickets/${encodeURIComponent(ticketId)}/terminals`, {
     method: 'POST',
     body,
   })
+  return normalizeTerminalDescriptor(descriptor)
 }
 
-export function getTerminalSnapshot(terminalId: string, afterOffset?: number): Promise<TerminalSnapshot> {
+export async function getTerminalSnapshot(terminalId: string, afterOffset?: number): Promise<TerminalSnapshot> {
   const query = afterOffset !== undefined ? `?afterOffset=${encodeURIComponent(String(afterOffset))}` : ''
-  return api<TerminalSnapshot>(`/api/terminals/${encodeURIComponent(terminalId)}${query}`)
+  const snapshot = await api<TerminalSnapshot>(`/api/terminals/${encodeURIComponent(terminalId)}${query}`)
+  return {
+    ...snapshot,
+    terminal: normalizeTerminalDescriptor(snapshot.terminal),
+  }
 }
 
 export function sendTerminalInput(terminalId: string, data: string): Promise<void> {
@@ -144,16 +337,29 @@ export function resizeTerminal(terminalId: string, cols: number, rows: number): 
   })
 }
 
-export function stopTerminal(terminalId: string, reason?: string): Promise<TerminalDescriptor> {
-  return api<TerminalDescriptor>(`/api/terminals/${encodeURIComponent(terminalId)}/stop`, {
+export async function stopTerminal(terminalId: string, reason?: string): Promise<TerminalDescriptor> {
+  const descriptor = await api<TerminalDescriptor>(`/api/terminals/${encodeURIComponent(terminalId)}/stop`, {
     method: 'POST',
     body: reason ? { reason } : {},
   })
+  return normalizeTerminalDescriptor(descriptor)
 }
 
-export function handBackTerminal(terminalId: string): Promise<TerminalDescriptor> {
-  return api<TerminalDescriptor>(`/api/terminals/${encodeURIComponent(terminalId)}/hand-back`, {
+/** Stops the PTY if active and removes the terminal from the backend list, falling back to POST /stop if needed. */
+export async function dismissTerminal(terminalId: string): Promise<void> {
+  try {
+    await api<void>(`/api/terminals/${encodeURIComponent(terminalId)}`, {
+      method: 'DELETE',
+    })
+  } catch {
+    await stopTerminal(terminalId, 'dismissed').catch(() => undefined)
+  }
+}
+
+export async function handBackTerminal(terminalId: string): Promise<TerminalDescriptor> {
+  const descriptor = await api<TerminalDescriptor>(`/api/terminals/${encodeURIComponent(terminalId)}/hand-back`, {
     method: 'POST',
     body: {},
   })
+  return normalizeTerminalDescriptor(descriptor)
 }

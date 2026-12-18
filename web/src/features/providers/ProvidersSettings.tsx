@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { InlineCodeText } from '../../components/InlineCodeText'
 import { QuotaMeter } from '../../components/QuotaMeter'
 import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
+import { filterVisibleModels, formatModelOptionLabel } from './ModelEffortPicker'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import {
@@ -302,6 +303,7 @@ function Profiles({
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState('')
   const canUseKey = p.kind === 'claudeCode'
+  const visibleModels = filterVisibleModels(p.models)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -354,9 +356,9 @@ function Profiles({
                 })}
               >
                 <option value="">Provider default</option>
-                {p.models.map((m) => (
+                {visibleModels.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.displayName}
+                    {formatModelOptionLabel(m)}
                   </option>
                 ))}
               </select>
@@ -413,9 +415,9 @@ function Profiles({
             Model
             <select className={input} value={model} onChange={(e) => setModel(e.target.value)}>
               <option value="">Provider default</option>
-              {p.models.map((m) => (
+              {visibleModels.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.displayName}
+                  {formatModelOptionLabel(m)}
                 </option>
               ))}
             </select>

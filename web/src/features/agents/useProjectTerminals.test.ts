@@ -112,7 +112,7 @@ describe('useProjectTerminals', () => {
           return Promise.resolve(json([]))
         }
 
-        if (url.endsWith('/input') || url.endsWith('/resize')) {
+        if (url.endsWith('/input') || url.endsWith('/resize') || (init?.method === 'DELETE' && url.includes('/api/terminals/'))) {
           return Promise.resolve(new Response(null, { status: 204 }))
         }
 
@@ -159,11 +159,12 @@ describe('useProjectTerminals', () => {
     expect(sendTerminalInput).toHaveBeenCalledWith('term-1', 'ls\r')
     expect(resizeTerminal).toHaveBeenCalledWith('term-1', 120, 40)
 
-    // Dismissing an exited tab removes it from visible tabs.
+    // Dismissing a tab immediately removes it and calls DELETE /api/terminals/term-1.
     act(() => {
       result.current.dismiss('term-1')
     })
     expect(result.current.terminals).toHaveLength(0)
+    await waitFor(() => expect(calls).toContainEqual({ url: '/api/terminals/term-1', method: 'DELETE' }))
 
     // Switching projects immediately clears state.
     rerender({ projectId: 'p2' })
@@ -172,5 +173,82 @@ describe('useProjectTerminals', () => {
     await waitFor(() =>
       expect(calls).toContainEqual({ url: '/api/projects/p2/terminals?includeEnded=true', method: 'GET' }),
     )
+  })
+
+  it('normalizes legacy numeric provider/status enums defensively and dismisses running terminals cleanly to next tab', async () => {
+    const calls: Array<{ url: string; method: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? 'GET' })
+
+        if (url === '/api/projects/p1/terminals?includeEnded=true') {
+          return Promise.resolve(
+            json([
+              makeTerminal({
+                terminalId: 'term-num',
+                ticketKey: 'SHOP-1051',
+                provider: 0 as unknown as TerminalDescriptor['provider'],
+                status: 2 as unknown as TerminalDescriptor['status'],
+                role: 0 as unknown as TerminalDescriptor['role'],
+                permissionMode: 1 as unknown as TerminalDescriptor['permissionMode'],
+                createdAt: 1000,
+              }),
+              makeTerminal({
+                terminalId: 'term-codex',
+                ticketId: 't2',
+                ticketKey: 'SHOP-1052',
+                provider: 1 as unknown as TerminalDescriptor['provider'],
+                status: 2 as unknown as TerminalDescriptor['status'],
+                createdAt: 2000,
+              }),
+            ]),
+          )
+        }
+
+        if (init?.method === 'DELETE' && url.includes('/api/terminals/')) {
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime, emit } = fakeRealtime()
+    const { result } = renderHook(() => useProjectTerminals('p1', sampleTickets, realtime))
+
+    await waitFor(() => expect(result.current.terminals).toHaveLength(2))
+    expect(result.current.terminals[0]?.provider).toBe('claudeCode')
+    expect(result.current.terminals[0]?.status).toBe('running')
+    expect(result.current.terminals[0]?.role).toBe('code')
+    expect(result.current.terminals[0]?.permissionMode).toBe('acceptEdits')
+    expect(result.current.terminals[1]?.provider).toBe('codex')
+
+    // Focus first active tab, then dismiss it -> immediately removed and active tab switches cleanly to second terminal.
+    act(() => {
+      result.current.focusTab('term-num')
+    })
+    expect(result.current.activeTab).toBe('term-num')
+
+    act(() => {
+      result.current.dismiss('term-num')
+    })
+    expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-codex'])
+    expect(result.current.activeTab).toBe('term-codex')
+    await waitFor(() => expect(calls).toContainEqual({ url: '/api/terminals/term-num', method: 'DELETE' }))
+
+    // Server TerminalDismissed event also removes remaining tab and switches cleanly to Activity.
+    emit([
+      {
+        id: 'ev-dismiss',
+        type: 'TerminalDismissed',
+        at: 3000,
+        projectId: 'p1',
+        ticketId: 't2',
+        payload: { terminalId: 'term-codex' },
+      },
+    ])
+    expect(result.current.terminals).toHaveLength(0)
+    expect(result.current.activeTab).toBe(ACTIVITY_TAB_ID)
   })
 })

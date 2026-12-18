@@ -328,7 +328,8 @@ describe('AppShell', () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
-    expect(document.documentElement).not.toHaveClass('dark')
+    expect(document.documentElement).toHaveClass('dark')
+    expect(document.documentElement.dataset.theme).toBe('dark')
 
     fireEvent.click(screen.getByRole('button', { name: /Open command palette/ }))
     const dialog = screen.getByRole('dialog', { name: 'Command palette' })
@@ -362,13 +363,21 @@ describe('AppShell', () => {
     fireEvent.keyDown(automationInput, { key: 'Enter' })
     expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
 
-    // Switch themes via Ctrl+K.
+    // Switch themes via Ctrl+K (dark default -> light -> dark -> system).
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const lightInput = screen.getByRole('combobox', { name: /command or ticket key/ })
+    fireEvent.change(lightInput, { target: { value: 'light theme' } })
+    fireEvent.keyDown(lightInput, { key: 'Enter' })
+
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+    expect(document.documentElement).not.toHaveClass('dark')
+    expect(document.documentElement.dataset.theme).toBe('light')
+
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const input = screen.getByRole('combobox', { name: /command or ticket key/ })
     fireEvent.change(input, { target: { value: 'dark theme' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
     expect(document.documentElement).toHaveClass('dark')
     expect(document.documentElement.dataset.theme).toBe('dark')
 
@@ -500,8 +509,9 @@ describe('AppShell', () => {
     expect(await screen.findByRole('heading', { name: 'Board source' })).toBeInTheDocument()
   })
 
-  it('gates Backlog tickets behind the centered Setup Modal on Move to…, Open terminal, Start, and Enter, then unlocks on Start', async () => {
+  it('gates Backlog tickets behind the centered Setup Modal on Move to…, Open terminal, Start, and Enter, then unlocks on Start and auto-opens live terminal', async () => {
     const calls: string[] = []
+    const bodies: Record<string, unknown> = {}
     let started = false
 
     vi.stubGlobal(
@@ -510,6 +520,10 @@ describe('AppShell', () => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const method = (init?.method ?? 'GET').toUpperCase()
         calls.push(`${method} ${url}`)
+
+        if (init?.body) {
+          bodies[`${method} ${url}`] = JSON.parse(String(init.body))
+        }
 
         if (url.includes('/jira/connection')) {
           return Promise.resolve(
@@ -583,6 +597,39 @@ describe('AppShell', () => {
               canReuse: false,
               commands: ['git worktree add ...'],
               problems: [],
+            }),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/tickets/t1/terminals')) {
+          return Promise.resolve(
+            Response.json({
+              terminalId: 'term-live-1',
+              projectId: 'p1',
+              ticketId: 't1',
+              ticketKey: 'PROJ-42',
+              provider: 'claudeCode',
+              profileId: null,
+              model: 'sonnet',
+              effort: 'medium',
+              role: 'code',
+              isReadOnly: false,
+              permissionMode: 'acceptEdits',
+              cliSessionId: 'cli-live-1',
+              resumedFromSessionId: null,
+              workspacePath: 'C:\\src\\shop-api.worktrees\\PROJ-42',
+              codexHomePath: null,
+              status: 'running',
+              waitingCode: null,
+              waitingDetail: null,
+              holdsWorkspaceLease: true,
+              exitCode: null,
+              errorDetail: null,
+              cols: 80,
+              rows: 24,
+              createdAt: 1000,
+              startedAt: 1001,
+              endedAt: null,
             }),
           )
         }
@@ -736,14 +783,28 @@ describe('AppShell', () => {
     const setupDialog = await screen.findByRole('dialog', { name: /Set up PROJ-42/ })
     expect(calls.some((c) => c.includes('/drag'))).toBe(false)
 
-    // Live Branch preview renders inside the modal, and submitting Start unlocks the ticket and expands the dock.
-    expect(await within(setupDialog).findByText('PROJ-42-Add-audit-trail')).toBeInTheDocument()
+    // Live editable Branch name renders inside the modal, and submitting Start unlocks the ticket, expands the dock, and opens the live terminal tab.
+    const branchInput = within(setupDialog).getByLabelText('Branch name') as HTMLInputElement
+    await waitFor(() => expect(branchInput.value).toBe('PROJ-42-Add-audit-trail'))
     const startBtn = within(setupDialog).getByRole('button', { name: 'Start' })
     await waitFor(() => expect(startBtn).not.toBeDisabled())
     fireEvent.click(startBtn)
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument())
     expect(calls).toContain('POST /api/tickets/t1/workflow/start')
+    expect(bodies['POST /api/tickets/t1/workflow/start']).toMatchObject({
+      openTerminal: true,
+      targetColumn: 'explain',
+      codeProvider: 'claudeCode',
+    })
+    await waitFor(() => expect(calls).toContain('POST /api/tickets/t1/terminals'))
+    expect(bodies['POST /api/tickets/t1/terminals']).toMatchObject({
+      provider: 'claudeCode',
+      permissionMode: 'acceptEdits',
+      role: 'code',
+    })
+    const liveTab = await screen.findByRole('tab', { name: 'PROJ-42 · Claude Code' })
+    expect(liveTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('300px')
   })
 

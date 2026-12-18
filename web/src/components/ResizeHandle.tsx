@@ -5,6 +5,7 @@ interface Props {
   min: number
   max: number
   onChange: (value: number) => void
+  onDoubleClick?: () => void
   label: string
   orientation?: 'vertical' | 'horizontal'
 }
@@ -12,9 +13,9 @@ interface Props {
 /**
  * Accessible splitter handle:
  * - `vertical` (default): left edge of the right panel — drag left/right or ArrowLeft/ArrowRight (16px, Shift = 64px), Home/End.
- * - `horizontal`: top edge of the bottom terminal dock — drag up/down or ArrowUp/ArrowDown (16px, Shift = 64px), Home/End.
+ * - `horizontal`: top edge of the bottom terminal dock — drag up/down or ArrowUp/ArrowDown (16px, Shift = 64px), Home/End, double-click maximizes/restores.
  */
-export function ResizeHandle({ value, min, max, onChange, label, orientation = 'vertical' }: Props) {
+export function ResizeHandle({ value, min, max, onChange, onDoubleClick, label, orientation = 'vertical' }: Props) {
   const start = useRef<{ coord: number; value: number } | null>(null)
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)))
   const isHorizontal = orientation === 'horizontal'
@@ -70,12 +71,20 @@ export function ResizeHandle({ value, min, max, onChange, label, orientation = '
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onDoubleClick={onDoubleClick}
       onKeyDown={onKeyDown}
       className={
         isHorizontal
-          ? 'h-1.5 w-full shrink-0 cursor-row-resize bg-transparent transition-colors duration-150 hover:bg-primary/35 focus-visible:bg-primary/60'
+          ? 'group flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center bg-transparent transition-colors duration-150 hover:bg-primary/20 focus-visible:bg-primary/40'
           : 'w-1 shrink-0 cursor-col-resize bg-transparent transition-colors duration-150 hover:bg-primary/40 focus-visible:bg-primary/60'
       }
-    />
+    >
+      {isHorizontal && (
+        <span
+          aria-hidden="true"
+          className="h-1 w-10 rounded-pill bg-border transition-colors duration-150 group-hover:bg-primary/70"
+        />
+      )}
+    </div>
   )
 }

@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Design tokens — D3, UI guidelines. Warm paper light is the default (:root); `.dark` on <html> switches to warm charcoal. */
+/* Design tokens — D3, UI guidelines. Warm charcoal dark (`.dark` on <html>) is the primary default; `:root` provides warm paper light. */
 
 :root {
   --background: #F7F5EF;

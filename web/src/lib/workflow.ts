@@ -198,6 +198,7 @@ type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit
 export interface StartTicketBody {
   workspaceMode: WorkspaceMode
   baseBranch?: string
+  branchName?: string
   reuseExisting: boolean
   codeProvider: ProviderKind
   codeProfileId?: string
@@ -208,6 +209,8 @@ export interface StartTicketBody {
   codeEffort?: string
   reviewModel?: string
   reviewEffort?: string
+  openTerminal?: boolean
+  targetColumn?: Column
 }
 
 /** BeforeTicketStart preview: what Start would create and every reason it would be refused. Nothing is created. */
@@ -227,8 +230,11 @@ export interface StartPreview {
 
 const base = (ticketId: string) => `/api/tickets/${encodeURIComponent(ticketId)}/workflow`
 
-export const previewStart = (ticketId: string, body: Pick<StartTicketBody, 'workspaceMode' | 'baseBranch' | 'reuseExisting'>, signal?: AbortSignal) =>
-  api<StartPreview>(`${base(ticketId)}/start/preview`, { method: 'POST', body, signal })
+export const previewStart = (
+  ticketId: string,
+  body: Pick<StartTicketBody, 'workspaceMode' | 'baseBranch' | 'branchName' | 'reuseExisting'>,
+  signal?: AbortSignal,
+) => api<StartPreview>(`${base(ticketId)}/start/preview`, { method: 'POST', body, signal })
 
 export const getWorkflow = (ticketId: string) => api<Workflow>(base(ticketId))
 

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -7,6 +7,8 @@ import {
   ChevronUp,
   Hourglass,
   Loader2,
+  Plus,
+  Radio,
   ScrollText,
   X,
   XCircle,
@@ -14,20 +16,22 @@ import {
 } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { ResizeHandle } from '../../components/ResizeHandle'
+import type { AgentSummary } from '../../lib/agents'
 import type { Realtime } from '../../lib/realtime'
 import {
-  isTerminalActive,
+  normalizeTerminalDescriptor,
   terminalRoleLabel,
   type StartTerminalRequest,
   type TerminalDescriptor,
 } from '../../lib/terminals'
+import type { WorkflowCard } from '../../lib/workflow'
 import { TicketLogs } from '../tickets/TicketLogs'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
 import { useBroadcastGroup } from './broadcastGroup'
 import { BroadcastToggleButton } from './BroadcastToggleButton'
 import { TerminalView } from './TerminalView'
 
-export const DOCK = { min: 120, max: 600, initial: 300, collapsedHeight: 40 } as const
+export const DOCK = { min: 120, max: 760, initial: 300, collapsedHeight: 40 } as const
 export const ACTIVITY_TAB_ID = 'activity'
 export const LOGS_TAB_ID = 'logs'
 
@@ -44,9 +48,13 @@ export interface AgentDockProps {
   projectId?: string | null
   selectedTicketId?: string | null
   selectedTicketKey?: string | null
+  workflows?: ReadonlyMap<string, WorkflowCard>
+  agentSummaries?: ReadonlyMap<string, AgentSummary>
   focusRequest?: number
   onSelectTicket?: (ticketId: string) => void
+  onOpenTerminalForSelected?: () => void
   onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<void>
+  onRestartTerminal?: (terminal: TerminalDescriptor) => void
   onTerminalInput: (terminalId: string, data: string) => void
   onTerminalResize: (terminalId: string, cols: number, rows: number) => void
   onHandBack?: (terminalId: string) => void
@@ -85,7 +93,7 @@ function terminalTabStatus(t: TerminalDescriptor): { icon: LucideIcon; tone: str
  * Contains the project-wide Activity feed, selected-ticket Logs, plus one interactive xterm.js tab per ticket terminal.
  */
 export function AgentDock({
-  terminals,
+  terminals: rawTerminals,
   activeTab,
   onSelectTab,
   collapsed,
@@ -97,9 +105,13 @@ export function AgentDock({
   projectId = null,
   selectedTicketId = null,
   selectedTicketKey = null,
+  workflows,
+  agentSummaries,
   focusRequest = 0,
   onSelectTicket,
+  onOpenTerminalForSelected,
   onResumeSessionInTerminal,
+  onRestartTerminal,
   onTerminalInput,
   onTerminalResize,
   onHandBack,
@@ -109,11 +121,43 @@ export function AgentDock({
   onToggleTerminalGroup,
   tabBarActions,
 }: AgentDockProps) {
+  const terminals = useMemo(() => rawTerminals.map(normalizeTerminalDescriptor), [rawTerminals])
   const openTerminalIds = useMemo(() => terminals.map((t) => t.terminalId), [terminals])
   const broadcast = useBroadcastGroup(openTerminalIds)
   const externallyControlledBroadcast = groupedTerminalIds !== undefined || onToggleTerminalGroup !== undefined
   const effectiveGroupedIds = groupedTerminalIds ?? broadcast.groupedIds
   const effectiveToggleGroup = onToggleTerminalGroup ?? broadcast.toggleTab
+  const isBroadcastActive = externallyControlledBroadcast ? effectiveGroupedIds.size > 1 : broadcast.broadcastEnabled && effectiveGroupedIds.size > 0
+
+  const [maximized, setMaximized] = useState(false)
+  const restoreHeightRef = useRef<number>(height)
+
+  const handleManualHeightChange = useCallback(
+    (nextHeight: number) => {
+      setMaximized(false)
+      onHeightChange(nextHeight)
+    },
+    [onHeightChange],
+  )
+
+  const handleToggleMaximize = useCallback(() => {
+    if (maximized) {
+      setMaximized(false)
+      onHeightChange(restoreHeightRef.current)
+      return
+    }
+
+    restoreHeightRef.current = height
+    const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900
+    const targetHeight = Math.max(DOCK.initial, Math.min(DOCK.max, Math.round(viewportHeight * 0.75)))
+
+    if (collapsed) {
+      onCollapsedChange(false)
+    }
+
+    setMaximized(true)
+    onHeightChange(targetHeight)
+  }, [maximized, height, collapsed, onCollapsedChange, onHeightChange])
 
   const handleTerminalInput = useCallback(
     (terminalId: string, data: string) => {
@@ -125,6 +169,18 @@ export function AgentDock({
       void broadcast.dispatchInput(terminalId, data, onTerminalInput)
     },
     [externallyControlledBroadcast, broadcast, onTerminalInput],
+  )
+
+  const handleCloseTerminal = useCallback(
+    (terminalId: string) => {
+      if (onDismissTerminal) {
+        onDismissTerminal(terminalId)
+        return
+      }
+
+      onStopTerminal?.(terminalId)
+    },
+    [onDismissTerminal, onStopTerminal],
   )
 
   const effectiveTab =
@@ -148,6 +204,20 @@ export function AgentDock({
     }
   }
 
+  const handleActivityTicketClick = (ticketId: string) => {
+    onSelectTicket?.(ticketId)
+
+    const ticketTerm = terminals.find((t) => t.ticketId === ticketId)
+
+    if (ticketTerm) {
+      onSelectTab(ticketTerm.terminalId)
+
+      if (collapsed) {
+        onCollapsedChange(false)
+      }
+    }
+  }
+
   return (
     <section
       aria-label="Agent terminals"
@@ -166,7 +236,8 @@ export function AgentDock({
           value={height}
           min={DOCK.min}
           max={DOCK.max}
-          onChange={onHeightChange}
+          onChange={handleManualHeightChange}
+          onDoubleClick={handleToggleMaximize}
         />
       )}
 
@@ -215,43 +286,84 @@ export function AgentDock({
             const isGrouped = effectiveGroupedIds.has(t.terminalId)
 
             return (
-              <button
+              <div
                 key={t.terminalId}
-                type="button"
-                role="tab"
-                id={`dock-tab-${t.terminalId}`}
-                aria-selected={selected}
-                aria-controls={`dock-panel-${t.terminalId}`}
-                data-terminal-tab={t.terminalId}
-                data-grouped={isGrouped ? 'true' : undefined}
-                title={`${t.ticketKey} · ${roleLabel} (${status.label}) — Ctrl+click to toggle broadcast group`}
-                onClick={(e) => handleTabClick(e, t.terminalId, true)}
-                className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[12.5px] transition-colors duration-150 ease-out ${
-                  selected
-                    ? 'border-primary font-semibold text-foreground'
-                    : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
+                className={`inline-flex shrink-0 items-center border-b-2 transition-colors duration-150 ease-out ${
+                  selected ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <StatusIcon
-                  aria-hidden="true"
-                  className={`size-3.5 shrink-0 ${status.tone} ${status.spin ? 'animate-spin motion-reduce:animate-none' : ''}`}
-                />
-                <span className={`font-mono ${isGrouped ? 'underline decoration-primary decoration-2 underline-offset-[3px]' : ''}`}>
-                  {t.ticketKey}
-                </span>
-                {' · '}
-                <span className="text-[12px] font-normal text-muted-foreground">{roleLabel}</span>
-              </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id={`dock-tab-${t.terminalId}`}
+                  aria-selected={selected}
+                  aria-controls={`dock-panel-${t.terminalId}`}
+                  data-terminal-tab={t.terminalId}
+                  data-grouped={isGrouped ? 'true' : undefined}
+                  title={`${t.ticketKey} · ${roleLabel} (${status.label}) — Ctrl+click to toggle broadcast group`}
+                  onClick={(e) => handleTabClick(e, t.terminalId, true)}
+                  className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap pl-2.5 pr-1 text-[12.5px] ${
+                    selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <StatusIcon
+                    aria-hidden="true"
+                    className={`size-3.5 shrink-0 ${status.tone} ${status.spin ? 'animate-spin motion-reduce:animate-none' : ''}`}
+                  />
+                  <span className={`font-mono ${isGrouped ? 'underline decoration-primary decoration-2 underline-offset-[3px]' : ''}`}>
+                    {t.ticketKey}
+                  </span>
+                  {' · '}
+                  <span className="text-[12px] font-normal text-muted-foreground">{roleLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Close ${t.ticketKey} · ${roleLabel} terminal`}
+                  title="Close terminal"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleCloseTerminal(t.terminalId)
+                  }}
+                  className="mr-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+                >
+                  <X aria-hidden="true" className="size-3" />
+                </button>
+              </div>
             )
           })}
+
+          {onOpenTerminalForSelected && (
+            <button
+              type="button"
+              disabled={!selectedTicketId}
+              aria-label={selectedTicketKey ? `Open terminal for ${selectedTicketKey}` : 'Open terminal'}
+              title={selectedTicketKey ? `Open terminal for ${selectedTicketKey}` : 'Select a ticket to open a terminal'}
+              onClick={onOpenTerminalForSelected}
+              className="ml-1 inline-flex size-7 shrink-0 self-center cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Plus aria-hidden="true" className="size-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1 pl-1">
-          {activeTerminal && !isTerminalActive(activeTerminal.status) && onDismissTerminal && (
+          {isBroadcastActive && (
+            <span
+              data-testid="broadcast-active-indicator"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-pill bg-primary/15 px-2 text-[12px] font-medium text-primary"
+            >
+              <Radio aria-hidden="true" className="size-3 shrink-0" />
+              <span>
+                Broadcast · {effectiveGroupedIds.size} {effectiveGroupedIds.size === 1 ? 'tab' : 'tabs'}
+              </span>
+            </span>
+          )}
+          {activeTerminal && (onDismissTerminal || onStopTerminal) && (
             <Button
               variant="icon"
               aria-label={`Close ${activeTerminal.ticketKey} terminal tab`}
-              onClick={() => onDismissTerminal(activeTerminal.terminalId)}
+              title="Close active terminal tab"
+              onClick={() => handleCloseTerminal(activeTerminal.terminalId)}
               className="size-7"
             >
               <X aria-hidden="true" className="size-3.5" />
@@ -288,25 +400,37 @@ export function AgentDock({
             <p className="text-[13px] text-muted-foreground">No recent activity yet.</p>
           ) : (
             <ol aria-label="Project activity" className="flex flex-col gap-0.5">
-              {activities.map((entry) => (
-                <li key={entry.id} className="flex items-baseline gap-2.5 py-0.5">
-                  <span className="w-[62px] shrink-0 font-mono text-[12px] text-subtle-foreground">
-                    {formatActivityTime(entry.at)}
-                  </span>
-                  {entry.ticketId && onSelectTicket ? (
-                    <button
-                      type="button"
-                      onClick={() => onSelectTicket(entry.ticketId!)}
-                      className="w-[92px] shrink-0 cursor-pointer truncate text-left font-mono text-[12.5px] font-medium text-foreground hover:text-primary"
-                    >
-                      {entry.ticketKey}
-                    </button>
-                  ) : (
-                    <span className="w-[92px] shrink-0 truncate font-mono text-[12.5px] text-foreground">{entry.ticketKey}</span>
-                  )}
-                  <span className="min-w-0 flex-1 text-foreground">{entry.message}</span>
-                </li>
-              ))}
+              {activities.map((entry) => {
+                const interactive = Boolean(entry.ticketId && onSelectTicket)
+                return (
+                  <li
+                    key={entry.id}
+                    onClick={interactive ? () => handleActivityTicketClick(entry.ticketId!) : undefined}
+                    className={`flex items-baseline gap-2.5 rounded-input px-1.5 py-0.5 ${
+                      interactive ? 'cursor-pointer transition-colors duration-150 hover:bg-muted/60' : ''
+                    }`}
+                  >
+                    <span className="w-[62px] shrink-0 font-mono text-[12px] text-subtle-foreground">
+                      {formatActivityTime(entry.at)}
+                    </span>
+                    {interactive ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          handleActivityTicketClick(entry.ticketId!)
+                        }}
+                        className="w-[92px] shrink-0 cursor-pointer truncate text-left font-mono text-[12.5px] font-medium text-foreground hover:text-primary"
+                      >
+                        {entry.ticketKey}
+                      </button>
+                    ) : (
+                      <span className="w-[92px] shrink-0 truncate font-mono text-[12.5px] text-foreground">{entry.ticketKey}</span>
+                    )}
+                    <span className="min-w-0 flex-1 text-foreground">{entry.message}</span>
+                  </li>
+                )
+              })}
             </ol>
           )}
         </div>
@@ -336,6 +460,9 @@ export function AgentDock({
 
         {terminals.map((t) => {
           const isSelected = effectiveTab === t.terminalId
+          const ticketWorkflow = workflows?.get(t.ticketId)
+          const ticketSummary = agentSummaries?.get(t.ticketId)
+
           return (
             <div
               key={t.terminalId}
@@ -349,10 +476,16 @@ export function AgentDock({
                 realtime={realtime}
                 active={isSelected && !collapsed}
                 focusRequest={isSelected ? focusRequest : 0}
+                branch={ticketWorkflow?.branch ?? null}
+                contextPercent={ticketSummary?.contextPercent ?? null}
+                maximized={maximized}
+                onToggleMaximize={handleToggleMaximize}
                 onInput={handleTerminalInput}
                 onResize={onTerminalResize}
+                onRestart={onRestartTerminal}
                 onHandBack={onHandBack}
                 onStop={onStopTerminal}
+                onClose={onDismissTerminal || onStopTerminal ? handleCloseTerminal : undefined}
               />
             </div>
           )

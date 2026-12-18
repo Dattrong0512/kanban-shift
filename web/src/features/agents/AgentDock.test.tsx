@@ -346,11 +346,70 @@ describe('AgentDock', () => {
     expect(onTerminalInput).toHaveBeenCalledWith('term-b', 'run tests\r')
 
     // Turning Broadcast off routes input only to the active terminal while keeping tabs underlined.
+    expect(screen.getByTestId('broadcast-active-indicator')).toHaveTextContent('Broadcast · 2 tabs')
     onTerminalInput.mockClear()
     fireEvent.click(broadcastBtn)
     expect(broadcastBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByTestId('broadcast-active-indicator')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
     expect(onTerminalInput).toHaveBeenCalledTimes(1)
     expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
+  })
+
+  it('closes any running or exited terminal tab via per-tab × or header × button, launches via +, and maximizes on handle double-click', () => {
+    const runningTerm = makeTerminal({ terminalId: 'term-run', ticketId: 't1', ticketKey: 'SHOP-1051', status: 'running' })
+    const exitedTerm = makeTerminal({
+      terminalId: 'term-done',
+      ticketId: 't2',
+      ticketKey: 'SHOP-1052',
+      provider: 'codex',
+      status: 'exited',
+      exitCode: 0,
+    })
+    const onDismissTerminal = vi.fn()
+    const onOpenTerminalForSelected = vi.fn()
+    const onHeightChange = vi.fn()
+    const onSelectTab = vi.fn()
+
+    render(
+      <AgentDock
+        terminals={[runningTerm, exitedTerm]}
+        activeTab="term-run"
+        onSelectTab={onSelectTab}
+        collapsed={false}
+        onCollapsedChange={vi.fn()}
+        height={300}
+        onHeightChange={onHeightChange}
+        activities={sampleActivities}
+        realtime={null}
+        selectedTicketId="t1"
+        selectedTicketKey="SHOP-1051"
+        onOpenTerminalForSelected={onOpenTerminalForSelected}
+        onTerminalInput={vi.fn()}
+        onTerminalResize={vi.fn()}
+        onDismissTerminal={onDismissTerminal}
+      />,
+    )
+
+    // Per-tab × works on running terminal tab without selecting another tab.
+    fireEvent.click(screen.getByRole('button', { name: 'Close SHOP-1051 · Claude Code terminal' }))
+    expect(onDismissTerminal).toHaveBeenCalledWith('term-run')
+
+    // Per-tab × works on exited terminal tab.
+    fireEvent.click(screen.getByRole('button', { name: 'Close SHOP-1052 · Codex terminal' }))
+    expect(onDismissTerminal).toHaveBeenCalledWith('term-done')
+
+    // Dock header × button also closes the active running terminal tab.
+    fireEvent.click(screen.getByRole('button', { name: 'Close SHOP-1051 terminal tab' }))
+    expect(onDismissTerminal).toHaveBeenCalledTimes(3)
+
+    // + Open terminal button triggers quick launch for selected ticket.
+    fireEvent.click(screen.getByRole('button', { name: 'Open terminal for SHOP-1051' }))
+    expect(onOpenTerminalForSelected).toHaveBeenCalledTimes(1)
+
+    // Double-clicking the resize handle toggles maximize height.
+    fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize terminal dock' }))
+    expect(onHeightChange).toHaveBeenCalled()
+    expect(onHeightChange.mock.calls[0]?.[0]).toBeGreaterThan(300)
   })
 })

@@ -4,7 +4,8 @@ import { Rocket, X, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { InlineCodeText } from '../../components/InlineCodeText'
 import { apiErrorMessage } from '../../lib/api'
-import { startTicket, type StartTicketBody, type Workflow } from '../../lib/workflow'
+import { getTicket, refreshTicket } from '../../lib/jira'
+import { startTicket, type Column, type StartTicketBody, type Workflow } from '../../lib/workflow'
 import { StartTicketForm } from './StartTicketForm'
 
 const FOCUSABLE_SELECTOR =
@@ -16,13 +17,17 @@ export interface StartTicketModalProps {
   ticketId: string
   ticketKey: string
   ticketTitle?: string
+  jiraConnected?: boolean
+  targetColumn?: Column
+  defaultOpenTerminal?: boolean
   onClose: () => void
-  onStarted?: (workflow: Workflow) => void
+  onTicketRefreshed?: () => void
+  onStarted?: (workflow: Workflow, startedWith: StartTicketBody) => void
 }
 
 /**
  * Centered Setup Gate modal for unconfigured Backlog tickets.
- * Blocks moving, running, or opening a terminal until the user picks agents and workspace options.
+ * Blocks moving, running, or opening a terminal until the user picks agents, workspace, and branch options.
  */
 export function StartTicketModal({
   open,
@@ -30,20 +35,69 @@ export function StartTicketModal({
   ticketId,
   ticketKey,
   ticketTitle,
+  jiraConnected = false,
+  targetColumn,
+  defaultOpenTerminal = true,
   onClose,
+  onTicketRefreshed,
   onStarted,
 }: StartTicketModalProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [healedTitle, setHealedTitle] = useState<{ ticketId: string; title: string } | null>(null)
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0)
   const titleId = useId()
   const dialogRef = useRef<HTMLElement>(null)
   const onCloseRef = useRef(onClose)
+  const onTicketRefreshedRef = useRef(onTicketRefreshed)
   const busyRef = useRef(busy)
+  const autoHealedRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     onCloseRef.current = onClose
+    onTicketRefreshedRef.current = onTicketRefreshed
     busyRef.current = busy
-  }, [onClose, busy])
+  }, [onClose, onTicketRefreshed, busy])
+
+  // Auto-heal Backlog tickets imported before v0.4.1 whose stored title is still just the issueKey.
+  useEffect(() => {
+    if (!open || !jiraConnected || !ticketTitle) {
+      return undefined
+    }
+
+    if (ticketTitle.trim() !== ticketKey.trim()) {
+      return undefined
+    }
+
+    if (autoHealedRef.current.has(ticketId)) {
+      return undefined
+    }
+
+    autoHealedRef.current.add(ticketId)
+    let cancelled = false
+
+    refreshTicket(ticketId)
+      .then(() => getTicket(ticketId).catch(() => null))
+      .then((detail) => {
+        if (cancelled) {
+          return
+        }
+
+        if (detail?.title && detail.title.trim() !== ticketKey.trim()) {
+          setHealedTitle({ ticketId, title: detail.title })
+        }
+
+        setPreviewRefreshKey((n) => n + 1)
+        onTicketRefreshedRef.current?.()
+      })
+      .catch(() => {
+        // Silent best-effort auto-heal; never block setup if Jira is unreachable.
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [open, jiraConnected, ticketId, ticketKey, ticketTitle])
 
   useEffect(() => {
     if (!open) {
@@ -121,7 +175,7 @@ export function StartTicketModal({
 
     try {
       const next = await startTicket(ticketId, body)
-      onStarted?.(next)
+      onStarted?.(next, body)
       onClose()
       return true
     } catch (e) {
@@ -131,6 +185,8 @@ export function StartTicketModal({
       setBusy(false)
     }
   }
+
+  const displayTitle = healedTitle?.ticketId === ticketId ? healedTitle.title : ticketTitle
 
   return createPortal(
     <div
@@ -147,7 +203,7 @@ export function StartTicketModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[90vh] w-full max-w-lg flex-col gap-4 overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none"
+        className="flex max-h-[90vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none"
       >
         <div className="flex items-start gap-2.5">
           <Rocket aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
@@ -155,9 +211,9 @@ export function StartTicketModal({
             <h2 id={titleId} className="font-serif text-[18px] font-medium leading-snug text-foreground">
               Set up <span className="font-mono text-[16px]">{ticketKey}</span>
             </h2>
-            {ticketTitle && (
-              <p className="line-clamp-2 text-[13px] text-muted-foreground" title={ticketTitle}>
-                {ticketTitle}
+            {displayTitle && (
+              <p className="line-clamp-2 text-[13px] text-muted-foreground" title={displayTitle}>
+                {displayTitle}
               </p>
             )}
           </div>
@@ -184,8 +240,12 @@ export function StartTicketModal({
         <StartTicketForm
           projectId={projectId}
           ticketId={ticketId}
+          ticketKey={ticketKey}
           busy={busy}
           embedded
+          previewRefreshKey={previewRefreshKey}
+          defaultOpenTerminal={defaultOpenTerminal}
+          targetColumn={targetColumn}
           onStart={handleStart}
           onCancel={onClose}
         />

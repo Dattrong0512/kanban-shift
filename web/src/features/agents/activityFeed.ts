@@ -1,5 +1,5 @@
 import type { EventEnvelope } from '../../lib/realtime'
-import { terminalProviderLabel, type TerminalChangedPayload } from '../../lib/terminals'
+import { normalizeTerminalDescriptor, terminalProviderLabel, type TerminalChangedPayload } from '../../lib/terminals'
 import { columnLabel, type Column } from '../../lib/workflow'
 
 export interface ActivityEntry {
@@ -46,7 +46,8 @@ export function eventToActivity(
   ticketKeyById: ReadonlyMap<string, string>,
 ): ActivityEntry | null {
   if (envelope.type === 'TerminalChanged' && isTerminalChangedPayload(envelope.payload)) {
-    const { terminal, action, summary } = envelope.payload
+    const { action, summary } = envelope.payload
+    const terminal = normalizeTerminalDescriptor(envelope.payload.terminal)
     const fallbackMessage = (() => {
       const provider = terminalProviderLabel(terminal.provider)
 
@@ -64,6 +65,10 @@ export function eventToActivity(
 
       if (action === 'stopped') {
         return `${provider} terminal stopped`
+      }
+
+      if (action === 'dismissed') {
+        return `${provider} terminal closed`
       }
 
       if (action === 'failed') {

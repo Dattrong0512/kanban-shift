@@ -7,14 +7,20 @@ import { createCspDocumentOverride, readTerminalTheme } from './terminalTheme'
 import { TerminalView } from './TerminalView'
 
 interface FakeTerminalInstance {
-  options: { theme?: ITheme; fontFamily?: string; fontSize?: number }
+  options: { theme?: ITheme; fontFamily?: string; fontSize?: number; lineHeight?: number; scrollback?: number; cursorBlink?: boolean }
   cols: number
   rows: number
   writes: string[]
   resets: number
+  clears: number
+  scrolledToBottom: number
   focused: number
   disposed: boolean
+  selection: string
+  buffer: { active: { viewportY: number; baseY: number } }
+  customKeyHandler: ((e: KeyboardEvent) => boolean) | null
   emitData: (data: string) => void
+  emitScroll: () => void
 }
 
 const instances: FakeTerminalInstance[] = []
@@ -23,16 +29,22 @@ let nextFitSize: { cols: number; rows: number } = { cols: 100, rows: 30 }
 
 vi.mock('@xterm/xterm', () => {
   class FakeTerminal {
-    options: { theme?: ITheme; fontFamily?: string; fontSize?: number }
+    options: { theme?: ITheme; fontFamily?: string; fontSize?: number; lineHeight?: number; scrollback?: number; cursorBlink?: boolean }
     cols = 80
     rows = 24
     writes: string[] = []
     resets = 0
+    clears = 0
+    scrolledToBottom = 0
     focused = 0
     disposed = false
+    selection = ''
+    buffer = { active: { viewportY: 0, baseY: 0 } }
+    customKeyHandler: ((e: KeyboardEvent) => boolean) | null = null
     private dataListeners: Array<(data: string) => void> = []
+    private scrollListeners: Array<() => void> = []
 
-    constructor(opts: { theme?: ITheme; fontFamily?: string; fontSize?: number } = {}) {
+    constructor(opts: { theme?: ITheme; fontFamily?: string; fontSize?: number; lineHeight?: number; scrollback?: number; cursorBlink?: boolean } = {}) {
       this.options = { ...opts }
       instances.push(this)
     }
@@ -53,6 +65,31 @@ vi.mock('@xterm/xterm', () => {
       this.resets += 1
     }
 
+    clear() {
+      this.clears += 1
+    }
+
+    scrollToBottom() {
+      this.scrolledToBottom += 1
+      this.buffer.active.viewportY = this.buffer.active.baseY
+    }
+
+    hasSelection() {
+      return this.selection.length > 0
+    }
+
+    getSelection() {
+      return this.selection
+    }
+
+    clearSelection() {
+      this.selection = ''
+    }
+
+    attachCustomKeyEventHandler(handler: (e: KeyboardEvent) => boolean) {
+      this.customKeyHandler = handler
+    }
+
     focus() {
       this.focused += 1
     }
@@ -66,9 +103,24 @@ vi.mock('@xterm/xterm', () => {
       }
     }
 
+    onScroll(listener: () => void) {
+      this.scrollListeners.push(listener)
+      return {
+        dispose: () => {
+          this.scrollListeners = this.scrollListeners.filter((l) => l !== listener)
+        },
+      }
+    }
+
     emitData(data: string) {
       for (const l of this.dataListeners) {
         l(data)
+      }
+    }
+
+    emitScroll() {
+      for (const l of this.scrollListeners) {
+        l()
       }
     }
 
@@ -417,5 +469,94 @@ describe('TerminalView', () => {
 
     expect(screen.getByText(/Read-only review session/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Hand back to workflow' })).not.toBeInTheDocument()
+  })
+
+  it('renders rich context header bar controls and supports Windows Terminal clipboard shortcuts', async () => {
+    const writeText = vi.fn(async () => undefined)
+    const readText = vi.fn(async () => 'git status\r')
+    vi.stubGlobal('navigator', { clipboard: { writeText, readText } })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          json({
+            terminal: makeTerminal({ model: 'claude-opus-4-6', effort: 'high' }),
+            scrollback: '',
+            startOffset: 0,
+            endOffset: 0,
+            truncated: false,
+          }),
+        ),
+      ),
+    )
+
+    const onInput = vi.fn()
+    const onRestart = vi.fn()
+    const onToggleMaximize = vi.fn()
+    const onClose = vi.fn()
+
+    render(
+      <TerminalView
+        terminal={makeTerminal({ model: 'claude-opus-4-6', effort: 'high' })}
+        realtime={null}
+        active
+        branch="SHOP-1054-Fix-Terminal"
+        contextPercent={42}
+        maximized={false}
+        onToggleMaximize={onToggleMaximize}
+        onInput={onInput}
+        onResize={vi.fn()}
+        onRestart={onRestart}
+        onClose={onClose}
+      />,
+    )
+
+    await waitFor(() => expect(instances).toHaveLength(1))
+    expect(instances[0]?.options.fontSize).toBe(13)
+    expect(instances[0]?.options.lineHeight).toBe(1.35)
+    expect(instances[0]?.options.scrollback).toBe(10000)
+
+    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(screen.getByText('Claude Code · claude-opus-4-6 · High')).toBeInTheDocument()
+    expect(screen.getByText('Accept edits')).toBeInTheDocument()
+    expect(screen.getByText('SHOP-1054-Fix-Terminal')).toBeInTheDocument()
+    expect(screen.getByLabelText('Context 42%')).toBeInTheDocument()
+
+    // Click workspace badge copies workspace path.
+    fireEvent.click(screen.getByRole('button', { name: /Copy workspace path/ }))
+    expect(writeText).toHaveBeenCalledWith('C:\\Code\\repo.worktrees\\SHOP-1054')
+
+    // Clear viewport, Restart, Maximize, Close buttons work.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear terminal viewport' }))
+    expect(instances[0]?.clears).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restart terminal' }))
+    expect(onRestart).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize terminal dock height' }))
+    expect(onToggleMaximize).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close SHOP-1054 terminal' }))
+    expect(onClose).toHaveBeenCalledWith('term-1')
+
+    // Scrolling up surfaces Jump to bottom button.
+    act(() => {
+      instances[0]!.buffer.active = { viewportY: 10, baseY: 50 }
+      instances[0]!.emitScroll()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to bottom' }))
+    expect(instances[0]?.scrolledToBottom).toBe(1)
+
+    // Ctrl+C sends SIGINT when nothing selected; copies selection when text is selected.
+    const handler = instances[0]!.customKeyHandler!
+    expect(handler(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true }))).toBe(true)
+
+    instances[0]!.selection = 'selected output'
+    expect(handler(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true }))).toBe(false)
+    expect(writeText).toHaveBeenCalledWith('selected output')
+
+    // Ctrl+Shift+V pastes clipboard text into PTY.
+    expect(handler(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true }))).toBe(false)
+    await waitFor(() => expect(onInput).toHaveBeenCalledWith('term-1', 'git status\r'))
   })
 })
