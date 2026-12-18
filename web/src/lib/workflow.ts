@@ -275,6 +275,11 @@ export interface WorkflowCard {
   revision: number
   branch: string | null
   codeProvider: ProviderKind | null
+  codeModel?: string | null
+  codeEffort?: string | null
+  reviewProvider?: ProviderKind | null
+  reviewModel?: string | null
+  reviewEffort?: string | null
   lastTest: TestResult['status'] | null
   lastCodeReview: ReviewResult['effective'] | null
   updatedAt: number

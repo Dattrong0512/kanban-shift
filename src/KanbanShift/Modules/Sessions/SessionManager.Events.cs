@@ -18,6 +18,11 @@ internal sealed partial class SessionManager
         switch (e.Kind)
         {
             case AgentEventKind.Started:
+                if (!string.IsNullOrWhiteSpace(e.Model))
+                {
+                    live.Model = e.Model;
+                }
+
                 await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                     "UPDATE agent_sessions SET cli_session_id = COALESCE(@cli, cli_session_id), model = COALESCE(@model, model) WHERE id = @id", new
                     {
@@ -29,6 +34,7 @@ internal sealed partial class SessionManager
                 {
                     model = e.Model,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnStarted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep);
                 break;
             case AgentEventKind.MessageDelta:
                 await OnDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
@@ -69,23 +75,30 @@ internal sealed partial class SessionManager
                     name = e.ToolName,
                     input = redactedInput,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnToolStarted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+                    e.ToolName, redactedInput);
                 break;
             case AgentEventKind.ToolCompleted:
+                var toolOutput = Truncate(redactor.Redact(e.Text), ToolOutputLimit);
                 await EmitAsync(live, "toolCompleted", new
                 {
                     callId = e.CallId,
-                    output = Truncate(redactor.Redact(e.Text), ToolOutputLimit),
+                    output = toolOutput,
                     isError = e.IsError == true,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnToolCompleted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+                    toolOutput, e.IsError == true);
                 break;
             case AgentEventKind.ApprovalRequested:
                 await OnApprovalRequestedAsync(live, e).ConfigureAwait(false);
                 break;
             case AgentEventKind.Usage:
+                var usageNode = RedactJson(e.Usage);
                 await EmitAsync(live, "usage", new
                 {
-                    usage = RedactJson(e.Usage),
+                    usage = usageNode,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnUsage(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, usageNode);
                 break;
             case AgentEventKind.Quota when e.Quota is { } quota:
                 await providers.ReportQuotaAsync(live.Kind, quota).ConfigureAwait(false);
@@ -143,6 +156,8 @@ internal sealed partial class SessionManager
                 messageId = live.PartialId,
                 text = safeDelta,
             }, persist: false, default).ConfigureAwait(false);
+            summaryTracker.OnMessageText(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+                live.Partial.ToString());
         }
 
         if (live.Partial.Length - Math.Max(live.FlushedLength, 0) >= FlushBytes)
@@ -184,6 +199,7 @@ internal sealed partial class SessionManager
             messageId = id,
             text,
         }, persist: false, default).ConfigureAwait(false);
+        summaryTracker.OnMessageText(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, text);
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
     }
 
@@ -262,6 +278,8 @@ internal sealed partial class SessionManager
             reason = redactor.Redact(policy.Reason),
             canRemember,
         }, persist: true, default).ConfigureAwait(false);
+        summaryTracker.OnApprovalRequested(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+            e.ToolName, input, e.Description);
         await SetLiveStatusAsync(live, SessionStatus.AwaitingApproval, null, null, default).ConfigureAwait(false);
     }
 
@@ -331,6 +349,7 @@ internal sealed partial class SessionManager
                 id = live.Id,
                 usage = usage.ToJsonString(),
             }, tx))).ConfigureAwait(false);
+            summaryTracker.OnUsage(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, usage);
         }
 
         if (e.Code == "auth_expired")
@@ -627,6 +646,8 @@ internal sealed partial class SessionManager
             }
         }).ConfigureAwait(false);
         outbox.Notify();
+        summaryTracker.OnStatusChanged(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), row.Model, row.Effort, ModeOf(row.Mode),
+            row.Workflow_Step, SessionStatus.Queued, code, null);
     }
 
     /// <summary>A finished session continues: its CLI session is resumed with the new message queued.</summary>
@@ -663,5 +684,7 @@ internal sealed partial class SessionManager
             await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, "queued", null, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
+        summaryTracker.OnStatusChanged(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), row.Model, row.Effort, ModeOf(row.Mode),
+            row.Workflow_Step, SessionStatus.Queued, null, null);
     }
 }

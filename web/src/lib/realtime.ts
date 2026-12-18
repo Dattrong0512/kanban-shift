@@ -374,8 +374,14 @@ export function useGitChanged(rt: Realtime | null, projectId: string | null, onC
 /**
  * Calls `onEvent` when a batch contains one of `types`. With a project id, joins that project's group and only
  * reacts to its events; without one, listens to global events (e.g. JiraConnectionChanged).
+ * Passes the matching events for live updates, or `undefined` after a SignalR reconnect so callers can resync.
  */
-export function useRealtimeEvents(rt: Realtime | null, types: readonly string[], projectId: string | null, onEvent: () => void) {
+export function useRealtimeEvents(
+  rt: Realtime | null,
+  types: readonly string[],
+  projectId: string | null,
+  onEvent: (events?: EventEnvelope[]) => void,
+) {
   const key = types.join('|')
 
   useEffect(() => {
@@ -386,12 +392,14 @@ export function useRealtimeEvents(rt: Realtime | null, types: readonly string[],
     const wanted = new Set(key.split('|'))
     const leave = projectId ? rt.subscribeProject(projectId) : undefined
     const unsubscribe = rt.subscribe((batch) => {
-      if (batch.some((e) => wanted.has(e.type) && (!projectId || e.projectId === projectId))) {
-        onEvent()
+      const matched = batch.filter((e) => wanted.has(e.type) && (!projectId || e.projectId === projectId))
+
+      if (matched.length > 0) {
+        onEvent(matched)
       }
     })
     const offReconnected = rt.onReconnected?.(() => {
-      onEvent()
+      onEvent(undefined)
     })
 
     return () => {
