@@ -38,6 +38,7 @@ import { isProviderSignedInNow, useDockProviderChangedTick } from './useDockProv
 
 const PROVIDER_CHANGED_EVENTS = ['ProviderChanged'] as const
 const NARROW_STRIP_BREAKPOINT_PX = 1100
+const COMPACT_STRIP_BREAKPOINT_PX = 640
 
 export interface TerminalInfoStripProps {
   terminal: TerminalDescriptor
@@ -273,7 +274,7 @@ export function TerminalInfoStrip({
   const [copiedWorkspace, setCopiedWorkspace] = useState(false)
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null)
   const [switching, setSwitching] = useState(false)
-  const [measuredNarrow, setMeasuredNarrow] = useState(false)
+  const [measuredWidth, setMeasuredWidth] = useState(0)
 
   const stripRef = useRef<HTMLDivElement>(null)
   const effectiveResumeState = useEffectiveResumeState(terminal, providerStatus, realtime)
@@ -291,7 +292,7 @@ export function TerminalInfoStrip({
 
     const updateWidth = (width: number) => {
       if (width > 0) {
-        setMeasuredNarrow(width < NARROW_STRIP_BREAKPOINT_PX)
+        setMeasuredWidth(Math.round(width))
       }
     }
 
@@ -338,7 +339,8 @@ export function TerminalInfoStrip({
     }
   }, [openMenu])
 
-  const isNarrow = forceNarrow !== undefined ? forceNarrow : measuredNarrow
+  const isNarrow = forceNarrow !== undefined ? forceNarrow : measuredWidth > 0 && measuredWidth < NARROW_STRIP_BREAKPOINT_PX
+  const isCompact = forceNarrow !== undefined ? false : measuredWidth > 0 && measuredWidth < COMPACT_STRIP_BREAKPOINT_PX
   const isActiveProcess = isTerminalActive(terminal.status)
   const visibleModels = useMemo(() => filterVisibleModels(providerStatus?.models ?? []), [providerStatus?.models])
   const currentModelObj = useMemo(() => matchModel(visibleModels, terminal.model), [visibleModels, terminal.model])
@@ -366,15 +368,16 @@ export function TerminalInfoStrip({
   const quota = providerStatus?.quota ?? null
   const hasQuota = Boolean(quota && (quota.limited || quota.windows.length > 0))
 
+  const canSwitchModel = Boolean(onSwitchModelEffort && visibleModels.length > 0)
+  const canSwitchEffort = Boolean(onSwitchModelEffort && availableEfforts.length > 0)
+
   const secondaryItemCount =
     1 + // permission mode
     (workspaceBadgeLabel ? 1 : 0) +
     (roundedContext !== null ? 1 : 0) +
     (hasQuota ? 1 : 0) +
-    1 // elapsed clock
-
-  const canSwitchModel = Boolean(onSwitchModelEffort && visibleModels.length > 0)
-  const canSwitchEffort = Boolean(onSwitchModelEffort && availableEfforts.length > 0)
+    1 + // elapsed clock
+    (isCompact && (effortText || canSwitchEffort) ? 1 : 0)
 
   const performSwitch = useCallback(
     async (next: { model: string; effort: string }) => {
@@ -570,10 +573,13 @@ export function TerminalInfoStrip({
       className="dock-info-strip relative flex h-[28px] shrink-0 items-center gap-1.5 whitespace-nowrap border-t border-border bg-surface px-2.5 text-[12px] text-muted-foreground"
     >
       {/* Provider · Model ▾ · Effort ▾ */}
-      <div className="flex min-w-0 items-center gap-1">
-        <span className="font-medium text-foreground">{providerLabel}</span>
-
-        <span aria-hidden="true">·</span>
+      <div className="flex shrink-0 items-center gap-1">
+        {!isCompact && (
+          <>
+            <span className="font-medium text-foreground">{providerLabel}</span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
 
         <div className="relative">
           <button
@@ -582,11 +588,11 @@ export function TerminalInfoStrip({
             aria-haspopup="menu"
             aria-expanded={openMenu === 'model'}
             aria-label={`Model: ${modelLabel}`}
-            title={canSwitchModel ? 'Switch model (resumes same session)' : modelLabel}
+            title={canSwitchModel ? `${providerLabel} · Switch model (resumes same session)` : `${providerLabel} · ${modelLabel}`}
             onClick={() => setOpenMenu((prev) => (prev === 'model' ? null : 'model'))}
             className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-pill px-1.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
           >
-            <span className="max-w-[140px] truncate">{modelLabel}</span>
+            <span className={`${isCompact ? 'max-w-[104px]' : 'max-w-[140px]'} truncate`}>{modelLabel}</span>
             {canSwitchModel && <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
           </button>
 
@@ -622,7 +628,7 @@ export function TerminalInfoStrip({
           )}
         </div>
 
-        {(effortText || canSwitchEffort) && (
+        {!isCompact && (effortText || canSwitchEffort) && (
           <>
             <span aria-hidden="true">·</span>
             <div className="relative">
@@ -728,6 +734,18 @@ export function TerminalInfoStrip({
               aria-label="Session details"
               className="absolute bottom-full left-0 z-40 mb-1.5 flex min-w-[240px] flex-col gap-2 rounded-card border border-border bg-card p-3 text-[12px] shadow-card-drag"
             >
+              {isCompact && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Provider</span>
+                  <span className="font-medium text-foreground">{providerLabel}</span>
+                </div>
+              )}
+              {isCompact && (effortText || canSwitchEffort) && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Reasoning</span>
+                  <span className="text-foreground">{effortText ?? 'Default'}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted-foreground">Permission</span>
                 {renderPermission()}
@@ -770,11 +788,13 @@ export function TerminalInfoStrip({
         {showHandBack && onHandBack && (
           <button
             type="button"
+            aria-label="Hand back to workflow"
+            title="Hand back to workflow"
             onClick={() => onHandBack(terminal.terminalId)}
             className="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-pill border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
           >
             <RotateCcw aria-hidden="true" className="size-3 shrink-0" />
-            <span>Hand back to workflow</span>
+            <span>{isCompact ? 'Hand back' : 'Hand back to workflow'}</span>
           </button>
         )}
 

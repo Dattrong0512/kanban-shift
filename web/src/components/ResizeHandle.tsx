@@ -9,6 +9,9 @@ interface Props {
   onDrag?: (value: number) => void
   /** Alias for `onDrag` supported for direct-DOM drag frames. */
   onDragChange?: (value: number) => void
+  /** Optional lifecycle hooks invoked when a pointer drag begins moving and when it finishes. */
+  onDragStart?: () => void
+  onDragEnd?: () => void
   onDoubleClick?: () => void
   label: string
   orientation?: 'vertical' | 'horizontal'
@@ -19,7 +22,19 @@ interface Props {
  * - `vertical` (default): left edge of the right panel — drag left/right or ArrowLeft/ArrowRight (16px, Shift = 64px), Home/End.
  * - `horizontal`: top edge of the bottom terminal dock — drag up/down or ArrowUp/ArrowDown (16px, Shift = 64px), Home/End, double-click maximizes/restores.
  */
-export function ResizeHandle({ value, min, max, onChange, onDrag, onDragChange, onDoubleClick, label, orientation = 'vertical' }: Props) {
+export function ResizeHandle({
+  value,
+  min,
+  max,
+  onChange,
+  onDrag,
+  onDragChange,
+  onDragStart,
+  onDragEnd,
+  onDoubleClick,
+  label,
+  orientation = 'vertical',
+}: Props) {
   const start = useRef<{ coord: number; value: number; latest: number; moved: boolean } | null>(null)
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)))
   const isHorizontal = orientation === 'horizontal'
@@ -45,8 +60,13 @@ export function ResizeHandle({ value, min, max, onChange, onDrag, onDragChange, 
     // Right panel grows when dragging left; bottom dock grows when dragging up.
     const coord = isHorizontal ? e.clientY : e.clientX
     const next = clamp(start.current.value + (start.current.coord - coord))
+    const firstMove = !start.current.moved
     start.current.latest = next
     start.current.moved = true
+
+    if (firstMove) {
+      onDragStart?.()
+    }
 
     if (dragCallback) {
       e.currentTarget.setAttribute('aria-valuenow', String(next))
@@ -61,8 +81,12 @@ export function ResizeHandle({ value, min, max, onChange, onDrag, onDragChange, 
     const active = start.current
     start.current = null
 
-    if (active && dragCallback && active.moved) {
-      onChange(active.latest)
+    if (active && active.moved) {
+      if (dragCallback) {
+        onChange(active.latest)
+      }
+
+      onDragEnd?.()
     }
   }
 

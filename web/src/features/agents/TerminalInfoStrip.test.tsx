@@ -361,4 +361,50 @@ describe('TerminalInfoStrip', () => {
     expect(within(popover).getByTestId('terminal-context-meter')).toHaveTextContent('53%')
     expect(within(popover).getByTestId('terminal-quota-meter')).toHaveTextContent('5h 20%·7d 8%')
   })
+
+  it('compacts provider, reasoning effort, and hand-back label below 640px without dropping details', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class MockResizeObserver {
+        constructor(cb: ResizeObserverCallback) {
+          callbacks.push(cb)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+
+    render(
+      <TerminalInfoStrip
+        terminal={makeTerminal()}
+        active
+        branch="SHOP-1051"
+        agentSummary={makeSummary({ contextPercent: 53 })}
+        providerStatus={makeProviderStatus()}
+        onHandBack={vi.fn()}
+      />,
+    )
+
+    act(() => {
+      callbacks[0]?.(
+        [{ contentRect: { width: 420 } } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      )
+    })
+
+    const handBackBtn = screen.getByRole('button', { name: 'Hand back to workflow' })
+    expect(handBackBtn).toHaveTextContent('Hand back')
+
+    const foldBtn = screen.getByTestId('info-strip-folded-trigger')
+    expect(foldBtn).toHaveTextContent('+6')
+
+    fireEvent.click(foldBtn)
+    const popover = screen.getByRole('dialog', { name: 'Session details' })
+    expect(within(popover).getByText('Claude Code')).toBeInTheDocument()
+    expect(within(popover).getByText('High')).toBeInTheDocument()
+
+    vi.unstubAllGlobals()
+  })
 })
