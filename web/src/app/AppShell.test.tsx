@@ -291,7 +291,7 @@ describe('AppShell', () => {
     stubEmptyApiFetch({ terminals: [openTerm] })
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
-    const termTab = await screen.findByRole('tab', { name: 'PROJ-42 · Claude Code' })
+    const termTab = await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })
     expect(termTab).toHaveAttribute('aria-selected', 'false')
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
@@ -814,7 +814,7 @@ describe('AppShell', () => {
       permissionMode: 'acceptEdits',
       role: 'code',
     })
-    const liveTab = await screen.findByRole('tab', { name: 'PROJ-42 · Claude Code' })
+    const liveTab = await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })
     expect(liveTab).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('300px')
   })
@@ -868,7 +868,7 @@ describe('AppShell', () => {
     })
 
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
-    const termTab = await screen.findByRole('tab', { name: 'PROJ-42 · Claude Code' })
+    const termTab = await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })
     fireEvent.click(screen.getByRole('button', { name: 'Collapse terminal dock' }))
     expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('40px')
 

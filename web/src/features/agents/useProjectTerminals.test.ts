@@ -1,9 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TicketCard } from '../../lib/jira'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { TerminalDescriptor } from '../../lib/terminals'
 import { ACTIVITY_TAB_ID } from './AgentDock'
+import { loadPersistedDockState, savePersistedDockState } from './dockPersistence'
 import { useProjectTerminals } from './useProjectTerminals'
 
 const json = (body: unknown, status = 200) =>
@@ -93,6 +94,10 @@ function fakeRealtime() {
 }
 
 describe('useProjectTerminals', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
   afterEach(() => {
     vi.unstubAllGlobals()
   })
@@ -352,5 +357,85 @@ describe('useProjectTerminals', () => {
       },
     ])
     expect(result.current.terminals[0]?.status).toBe('running')
+  })
+
+  it('persists and restores activeTab per project in localStorage, applies model/effort overrides on atomic restart, and refreshes terminals on ProviderChanged (B26)', async () => {
+    savePersistedDockState('p-persist', { height: 420, collapsed: true, activeTab: 'term-saved' })
+    const bodies: Array<Record<string, unknown>> = []
+    let terminalFetches = 0
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/projects/p-persist/terminals?includeEnded=true') {
+          terminalFetches += 1
+          return Promise.resolve(
+            json([
+              makeTerminal({
+                terminalId: 'term-saved',
+                projectId: 'p-persist',
+                cliSessionId: 'cli-persist-1',
+                model: 'claude-opus-5-5',
+                effort: 'high',
+                status: 'running',
+              }),
+            ]),
+          )
+        }
+
+        if (url === '/api/tickets/t1/terminals' && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>
+          bodies.push(body)
+          return Promise.resolve(
+            json(
+              makeTerminal({
+                terminalId: 'term-replaced',
+                projectId: 'p-persist',
+                cliSessionId: 'cli-persist-1',
+                model: String(body.model ?? ''),
+                effort: String(body.effort ?? ''),
+                status: 'running',
+              }),
+            ),
+          )
+        }
+
+        if (init?.method === 'DELETE') {
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime, emit } = fakeRealtime()
+    const { result } = renderHook(() => useProjectTerminals('p-persist', sampleTickets, realtime))
+
+    await waitFor(() => expect(result.current.terminals).toHaveLength(1))
+    expect(result.current.activeTab).toBe('term-saved')
+
+    // ProviderChanged triggers a reload of project terminals so server-assessed resume state updates live.
+    emit([{ id: 'evt-prov', type: 'ProviderChanged', at: Date.now(), payload: { provider: 'claudeCode' } }])
+    await waitFor(() => expect(terminalFetches).toBe(2))
+
+    // Switching model/effort uses PR4 atomic replaceTerminalId + cliSessionId resume and persists the new active tab.
+    await act(async () => {
+      await result.current.restartTerminal(result.current.terminals[0]!, {
+        model: 'claude-sonnet-5-5',
+        effort: 'medium',
+      })
+    })
+
+    expect(bodies[0]).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+      cliSessionId: 'cli-persist-1',
+      replaceTerminalId: 'term-saved',
+    })
+    expect(loadPersistedDockState('p-persist')).toMatchObject({
+      height: 420,
+      collapsed: true,
+      activeTab: 'term-replaced',
+    })
   })
 })

@@ -1051,6 +1051,21 @@ export class TerminalSession {
     this.term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
       const key = event.key.toLowerCase()
 
+      // Let dock-level shortcuts pass through xterm without sending raw control/ESC sequences to the PTY (B26).
+      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && key === 'f') {
+        return false
+      }
+
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (/^[1-9]$/.test(event.key) || /^Digit[1-9]$/.test(event.code)) {
+          return false
+        }
+
+        if (event.key === '`' || event.code === 'Backquote') {
+          return false
+        }
+      }
+
       if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && key === 'c') {
         event.preventDefault()
 

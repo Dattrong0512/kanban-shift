@@ -30,6 +30,10 @@ const instances: FakeTerminalInstance[] = []
 let fitCalls = 0
 let nextFitSize: { cols: number; rows: number } = { cols: 100, rows: 30 }
 let webglShouldFail = false
+let searchFindNextCalls: Array<{ query: string; options?: unknown }> = []
+let searchFindPreviousCalls: Array<{ query: string; options?: unknown }> = []
+let searchClearCalls = 0
+let searchShouldMatch = true
 
 vi.mock('@xterm/xterm', () => {
   class FakeTerminal {
@@ -191,13 +195,17 @@ vi.mock('@xterm/addon-unicode11', () => {
 vi.mock('@xterm/addon-search', () => {
   class FakeSearchAddon {
     activate() {}
-    findNext() {
-      return false
+    findNext(query: string, options?: unknown) {
+      searchFindNextCalls.push({ query, options })
+      return searchShouldMatch
     }
-    findPrevious() {
-      return false
+    findPrevious(query: string, options?: unknown) {
+      searchFindPreviousCalls.push({ query, options })
+      return searchShouldMatch
     }
-    clearDecorations() {}
+    clearDecorations() {
+      searchClearCalls += 1
+    }
     dispose() {}
   }
 
@@ -347,6 +355,10 @@ describe('TerminalView', () => {
     fitCalls = 0
     nextFitSize = { cols: 100, rows: 30 }
     webglShouldFail = false
+    searchFindNextCalls = []
+    searchFindPreviousCalls = []
+    searchClearCalls = 0
+    searchShouldMatch = true
     document.documentElement.classList.remove('dark')
   })
 
@@ -493,7 +505,7 @@ describe('TerminalView', () => {
     await waitFor(() => expect(onResize).toHaveBeenCalledWith('term-1', 112, 32))
   })
 
-  it('shows read-only review notice for review terminals and Hand back to workflow for editing terminals', async () => {
+  it('shows read-only review notice for review terminals and hides it for writable terminals', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(() =>
@@ -501,7 +513,6 @@ describe('TerminalView', () => {
       ),
     )
 
-    const onHandBack = vi.fn()
     const { rerender } = render(
       <TerminalView
         terminal={makeTerminal({ holdsWorkspaceLease: true, isReadOnly: false })}
@@ -509,13 +520,10 @@ describe('TerminalView', () => {
         active
         onInput={vi.fn()}
         onResize={vi.fn()}
-        onHandBack={onHandBack}
       />,
     )
 
-    expect(screen.getByText('Terminal open · workflow paused')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Hand back to workflow' }))
-    expect(onHandBack).toHaveBeenCalledWith('term-1')
+    expect(screen.queryByText(/Read-only review session/)).not.toBeInTheDocument()
 
     rerender(
       <TerminalView
@@ -531,15 +539,13 @@ describe('TerminalView', () => {
         active
         onInput={vi.fn()}
         onResize={vi.fn()}
-        onHandBack={onHandBack}
       />,
     )
 
     expect(screen.getByText(/Read-only review session/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Hand back to workflow' })).not.toBeInTheDocument()
   })
 
-  it('renders rich context header bar controls and supports Windows Terminal clipboard shortcuts', async () => {
+  it('supports Ctrl+Shift+F SearchAddon bar (findNext, findPrevious, Esc returns focus), Jump to bottom, dock shortcut passthrough, and clipboard shortcuts', async () => {
     const writeText = vi.fn(async () => undefined)
     const readText = vi.fn(async () => 'git status\r')
     vi.stubGlobal('navigator', { clipboard: { writeText, readText } })
@@ -559,23 +565,16 @@ describe('TerminalView', () => {
     )
 
     const onInput = vi.fn()
-    const onRestart = vi.fn()
-    const onToggleMaximize = vi.fn()
-    const onClose = vi.fn()
+    const actionsRef: { current: import('./TerminalSurface').TerminalSurfaceActions | null } = { current: null }
 
     render(
       <TerminalView
         terminal={makeTerminal({ model: 'claude-opus-4-6', effort: 'high' })}
         realtime={null}
         active
-        branch="DSDR-2471-Fix-Terminal"
-        contextPercent={42}
-        maximized={false}
-        onToggleMaximize={onToggleMaximize}
+        actionsRef={actionsRef}
         onInput={onInput}
         onResize={vi.fn()}
-        onRestart={onRestart}
-        onClose={onClose}
       />,
     )
 
@@ -584,30 +583,26 @@ describe('TerminalView', () => {
     expect(instances[0]?.options.lineHeight).toBe(1.35)
     expect(instances[0]?.options.scrollback).toBe(10000)
 
-    expect(screen.getByText('Running')).toBeInTheDocument()
-    expect(screen.getByText('Claude Code · claude-opus-4-6 · High')).toBeInTheDocument()
-    expect(screen.getByText('Accept edits')).toBeInTheDocument()
-    expect(screen.getByText('DSDR-2471-Fix-Terminal')).toBeInTheDocument()
-    expect(screen.getByLabelText('Context 42%')).toBeInTheDocument()
-
-    // Click workspace badge copies workspace path.
-    fireEvent.click(screen.getByRole('button', { name: /Copy workspace path/ }))
-    expect(writeText).toHaveBeenCalledWith('C:\\Code\\repo.worktrees\\DSDR-2471')
-
-    // Clear viewport, Restart, Maximize, Close buttons work.
-    fireEvent.click(screen.getByRole('button', { name: 'Clear terminal viewport' }))
+    // Imperative clear via surface actionsRef works.
+    actionsRef.current?.clear()
     expect(instances[0]?.clears).toBe(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Restart terminal' }))
-    expect(onRestart).toHaveBeenCalledTimes(1)
+    // Ctrl+Shift+F opens search bar, typing queries SearchAddon.findNext, Shift+Enter calls findPrevious, Esc closes & returns focus to xterm.
+    fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true })
+    const searchInput = await screen.findByRole('textbox', { name: 'Find in terminal' })
+    fireEvent.change(searchInput, { target: { value: 'error' } })
+    expect(searchFindNextCalls.at(-1)?.query).toBe('error')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Maximize terminal dock height' }))
-    expect(onToggleMaximize).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(searchInput, { key: 'Enter', shiftKey: true })
+    expect(searchFindPreviousCalls.at(-1)?.query).toBe('error')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close DSDR-2471 terminal' }))
-    expect(onClose).toHaveBeenCalledWith('term-1')
+    const focusBeforeEsc = instances[0]!.focused
+    fireEvent.keyDown(searchInput, { key: 'Escape' })
+    expect(screen.queryByRole('search', { name: 'Search terminal' })).not.toBeInTheDocument()
+    expect(searchClearCalls).toBeGreaterThanOrEqual(1)
+    expect(instances[0]!.focused).toBe(focusBeforeEsc + 1)
 
-    // Scrolling up surfaces Jump to bottom button.
+    // Scrolling up surfaces floating Jump to bottom button.
     act(() => {
       instances[0]!.buffer.active = { viewportY: 10, baseY: 50 }
       instances[0]!.emitScroll()
@@ -615,8 +610,13 @@ describe('TerminalView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Jump to bottom' }))
     expect(instances[0]?.scrolledToBottom).toBe(1)
 
-    // Ctrl+C sends SIGINT when nothing selected; copies selection when text is selected.
+    // Dock shortcuts (Ctrl+Shift+F, Alt+1..9, Alt+`) pass through xterm's custom key handler without sending to PTY.
     const handler = instances[0]!.customKeyHandler!
+    expect(handler(new KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true }))).toBe(false)
+    expect(handler(new KeyboardEvent('keydown', { key: '3', altKey: true }))).toBe(false)
+    expect(handler(new KeyboardEvent('keydown', { key: '`', altKey: true }))).toBe(false)
+
+    // Ctrl+C sends SIGINT when nothing selected; copies selection when text is selected.
     expect(handler(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true }))).toBe(true)
 
     instances[0]!.selection = 'selected output'
@@ -709,8 +709,9 @@ describe('TerminalView', () => {
       />,
     )
 
-    expect(await screen.findByText('Running')).toBeInTheDocument()
-    expect(onTerminalSync).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 'term-1', status: 'running' }))
+    await waitFor(() =>
+      expect(onTerminalSync).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 'term-1', status: 'running' })),
+    )
 
     // When the terminal actually stops, xterm mouse/key emissions must not spam onInput.
     const trulyStopped = makeTerminal({ provider: 'codex', status: 'stopped', endedAt: 5000 })
@@ -724,18 +725,18 @@ describe('TerminalView', () => {
         onTerminalSync={onTerminalSync}
       />,
     )
-    expect(screen.getByText('Stopped')).toBeInTheDocument()
     act(() => {
       instances[0]?.emitData('\x1b[<35;10;10M')
     })
     expect(onInput).not.toHaveBeenCalled()
   })
 
-  it('subscribes ONLY while active and surfaces Colors are limited when WebGL falls back to DOM', async () => {
+  it('subscribes ONLY while active and reports colorsLimited when WebGL falls back to DOM', async () => {
     webglShouldFail = true
     const descriptor = makeTerminal({ terminalId: 'term-fallback' })
     const subscribeCalls: string[] = []
     const unsubscribeCalls: string[] = []
+    const onSessionStateChange = vi.fn()
     const realtime = {
       subscribeTerminal(id: string) {
         subscribeCalls.push(id)
@@ -756,21 +757,46 @@ describe('TerminalView', () => {
     )
 
     const { rerender } = render(
-      <TerminalView terminal={descriptor} realtime={realtime} active={false} onInput={vi.fn()} onResize={vi.fn()} />,
+      <TerminalView
+        terminal={descriptor}
+        realtime={realtime}
+        active={false}
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+        onSessionStateChange={onSessionStateChange}
+      />,
     )
 
     // Inactive tab must neither create xterm nor subscribe to SignalR terminalOutput.
     expect(instances).toHaveLength(0)
     expect(subscribeCalls).toEqual([])
 
-    rerender(<TerminalView terminal={descriptor} realtime={realtime} active onInput={vi.fn()} onResize={vi.fn()} />)
+    rerender(
+      <TerminalView
+        terminal={descriptor}
+        realtime={realtime}
+        active
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+        onSessionStateChange={onSessionStateChange}
+      />,
+    )
 
     await waitFor(() => expect(subscribeCalls).toEqual(['term-fallback']))
-    expect(screen.getByTestId('terminal-colors-limited')).toHaveTextContent('Colors are limited')
+    await waitFor(() =>
+      expect(onSessionStateChange).toHaveBeenCalledWith(expect.objectContaining({ colorsLimited: true })),
+    )
 
     // Switching away immediately calls UnsubscribeTerminal.
     rerender(
-      <TerminalView terminal={descriptor} realtime={realtime} active={false} onInput={vi.fn()} onResize={vi.fn()} />,
+      <TerminalView
+        terminal={descriptor}
+        realtime={realtime}
+        active={false}
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+        onSessionStateChange={onSessionStateChange}
+      />,
     )
     expect(unsubscribeCalls).toEqual(['term-fallback'])
   })
