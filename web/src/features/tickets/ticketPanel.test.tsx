@@ -424,4 +424,96 @@ describe('TicketPanel', () => {
     expect(await screen.findByRole('heading', { name: 'Real Jira summary title' })).toBeInTheDocument()
     expect(calls.filter((c) => c === 'POST /api/tickets/t1/refresh')).toHaveLength(1)
   })
+
+  it('renders ApprovalCard inside Needs your input when an Ask-mode session awaits approval and resolves via resolveApproval (B14)', async () => {
+    const resolvedRequests: Array<{ url: string; body: unknown }> = []
+    let pending = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.endsWith('/workflow/watch')) {
+          return Promise.resolve(json({ mode: 'disabled', minutes: 5, dailyLimit: 3, outcome: null, lastCheck: null, nextCheck: null }))
+        }
+
+        if (url.endsWith('/workflow')) {
+          return Promise.resolve(
+            json(
+              workflow({
+                column: 'implement',
+                substate: 'running',
+                allowedActions: ['cancel'],
+              }),
+            ),
+          )
+        }
+
+        if (url.endsWith('/sessions')) {
+          return Promise.resolve(
+            json([
+              {
+                id: 'sess-ask-1',
+                projectId: 'p1',
+                ticketId: 't1',
+                provider: 'claudeCode',
+                profileId: null,
+                model: 'sonnet',
+                mode: 'write',
+                status: pending ? 'awaitingApproval' : 'running',
+                statusCode: null,
+                statusDetail: null,
+                lastSeq: 4,
+                steering: 'none',
+                usage: null,
+                createdAt: 1000,
+                startedAt: 1001,
+                endedAt: null,
+                queuePosition: null,
+                pendingApproval: pending
+                  ? {
+                      requestId: 'req-approve-1',
+                      toolName: 'Bash',
+                      description: 'Run project build',
+                      input: { command: 'npm run build' },
+                      reason: 'Ask mode requires confirmation before running shell commands.',
+                      canRemember: true,
+                      createdAt: 1005,
+                    }
+                  : null,
+              },
+            ]),
+          )
+        }
+
+        if (url === '/api/sessions/sess-ask-1/approvals/req-approve-1' && init?.method === 'POST') {
+          pending = false
+          resolvedRequests.push({ url, body: JSON.parse(String(init.body)) })
+          return Promise.resolve(json({ id: 'sess-ask-1', status: 'running' }))
+        }
+
+        return Promise.resolve(json(detail))
+      }),
+    )
+
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const needsInput = await screen.findByRole('region', { name: 'Needs your input' })
+    expect(within(needsInput).getByText(/The agent asks to use Bash/)).toBeInTheDocument()
+    expect(within(needsInput).getByText('npm run build')).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Allow once' })).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Allow for this ticket' })).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Allow for project' })).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Deny' })).toBeInTheDocument()
+
+    fireEvent.click(within(needsInput).getByRole('button', { name: 'Allow for project' }))
+
+    await waitFor(() =>
+      expect(resolvedRequests).toEqual([
+        {
+          url: '/api/sessions/sess-ask-1/approvals/req-approve-1',
+          body: { decision: 'allow', scope: 'project' },
+        },
+      ]),
+    )
+    await waitFor(() => expect(screen.queryByText(/The agent asks to use Bash/)).not.toBeInTheDocument())
+  })
 })

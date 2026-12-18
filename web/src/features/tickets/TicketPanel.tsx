@@ -7,6 +7,15 @@ import { Disclosure } from '../../components/Disclosure'
 import { api, apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../../lib/jira'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import {
+  extractPendingApproval,
+  getSession,
+  listTicketSessions,
+  resolveApproval,
+  type ApprovalChoice,
+  type PendingApproval,
+  type Session,
+} from '../../lib/sessions'
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
 import {
   answerReview,
@@ -43,6 +52,7 @@ import { TicketWatch, type TicketWatchSettings } from './TicketWatch'
 import { TICKET_EVENTS } from './useTickets'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
+const SESSION_EVENTS = ['SessionChanged'] as const
 const JIRA_CONNECTION_EVENTS = ['JiraConnectionChanged'] as const
 
 function isWorkflowPayload(value: unknown): value is Workflow {
@@ -113,6 +123,9 @@ export function TicketPanel({
   const [seenStartKey, setSeenStartKey] = useState(startRequestKey)
   const [exportRequested, setExportRequested] = useState(0)
   const [watchNeedsReconnect, setWatchNeedsReconnect] = useState(false)
+  const [pendingApprovals, setPendingApprovals] = useState<Array<{ sessionId: string; approval: PendingApproval }>>([])
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null)
+  const [approvalError, setApprovalError] = useState<string | null>(null)
 
   const acFormId = useId()
   const answerFormId = useId()
@@ -161,11 +174,50 @@ export function TicketPanel({
       .catch(() => undefined)
   }, [ticketId])
 
+  const loadPendingApprovals = useCallback(() => {
+    listTicketSessions(ticketId)
+      .then(async (list: Session[]) => {
+        if (!Array.isArray(list)) {
+          setPendingApprovals([])
+          return
+        }
+
+        const awaiting = list.filter((s) => s.status === 'awaitingApproval')
+
+        if (awaiting.length === 0) {
+          setPendingApprovals([])
+          return
+        }
+
+        const resolved = await Promise.all(
+          awaiting.map(async (session) => {
+            const direct = extractPendingApproval(session)
+
+            if (direct) {
+              return { sessionId: session.id, approval: direct }
+            }
+
+            try {
+              const detail = await getSession(session.id)
+              const derived = extractPendingApproval(detail.session, detail.events)
+              return derived ? { sessionId: session.id, approval: derived } : null
+            } catch {
+              return null
+            }
+          }),
+        )
+
+        setPendingApprovals(resolved.filter((item): item is { sessionId: string; approval: PendingApproval } => item !== null))
+      })
+      .catch(() => undefined)
+  }, [ticketId])
+
   useEffect(() => {
     loadTicket()
     loadWorkflow()
     loadWatchStatus()
-  }, [loadTicket, loadWorkflow, loadWatchStatus])
+    loadPendingApprovals()
+  }, [loadTicket, loadWorkflow, loadWatchStatus, loadPendingApprovals])
 
   const lastWorkflowRefreshKey = useRef(workflowRefreshKey)
   useEffect(() => {
@@ -221,6 +273,7 @@ export function TicketPanel({
 
   useRealtimeEvents(realtime, TICKET_EVENTS, projectId, loadTicket)
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
+  useRealtimeEvents(realtime, SESSION_EVENTS, projectId, loadPendingApprovals)
   useRealtimeEvents(realtime, JIRA_CONNECTION_EVENTS, null, loadWatchStatus)
 
   // Clear stale Refresh-from-Jira Reconnect required alerts when Jira reconnects.
@@ -266,6 +319,24 @@ export function TicketPanel({
       setBusy(false)
     }
   }, [])
+
+  const handleResolveApproval = useCallback(
+    async (sessionId: string, requestId: string, choice: ApprovalChoice) => {
+      setApprovalBusyId(requestId)
+      setApprovalError(null)
+
+      try {
+        await resolveApproval(sessionId, requestId, choice)
+        loadPendingApprovals()
+        loadWorkflow()
+      } catch (e) {
+        setApprovalError(apiErrorMessage(e, 'Could not submit the approval decision.'))
+      } finally {
+        setApprovalBusyId(null)
+      }
+    },
+    [loadPendingApprovals, loadWorkflow],
+  )
 
   const handleResumeSession = useCallback(
     async (request: StartTerminalRequest) => {
@@ -708,6 +779,9 @@ export function TicketPanel({
           busy={busy}
           startFormOpen={false}
           reconnectBanner={reconnectBanner}
+          pendingApprovals={pendingApprovals}
+          approvalBusyId={approvalBusyId}
+          approvalError={approvalError}
           acFormId={acFormId}
           answerFormId={answerFormId}
           onStart={async () => false}
@@ -715,6 +789,7 @@ export function TicketPanel({
           onConfirmAc={(items) => runWorkflow(() => confirmAc(ticketId, items))}
           onAnswerReview={(answers) => runWorkflow(() => answerReview(ticketId, answers))}
           onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
+          onResolveApproval={handleResolveApproval}
           onOpenTerminal={canOpenTerminal ? onOpenTerminal : undefined}
         />
 

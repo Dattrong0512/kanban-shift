@@ -30,6 +30,16 @@ public enum MessageDelivery
     Interrupt,
 }
 
+/// <summary>Pending host approval prompt for an Ask-mode tool call awaiting user decision (D15).</summary>
+public sealed record PendingApprovalDto(
+    string RequestId,
+    string? ToolName,
+    string? Description,
+    JsonElement? Input,
+    string? Reason,
+    bool CanRemember,
+    long CreatedAt);
+
 public sealed record SessionDto(
     string Id,
     string ProjectId,
@@ -52,7 +62,8 @@ public sealed record SessionDto(
     ApprovalMode? PendingApprovalMode = null,
     string? Effort = null,
     string? CliSessionId = null,
-    string? WorkflowStep = null);
+    string? WorkflowStep = null,
+    PendingApprovalDto? PendingApproval = null);
 
 /// <summary>Structured session metadata needed by the Terminals module to resume a session interactively (D33).</summary>
 public sealed record SessionResumeInfo(

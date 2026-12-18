@@ -22,7 +22,11 @@ internal sealed partial class GitService(SecretRedactor redactor)
 
         var lastFetch = await GetLastFetchTimeAsync(repo, ct).ConfigureAwait(false);
         var hasRemote = await HasRemoteAsync(repo, ct).ConfigureAwait(false);
-        return GitStatusParser.Parse(output, lastFetch, hasRemote);
+        var parsed = GitStatusParser.Parse(output, lastFetch, hasRemote);
+        var files = parsed.Files
+            .Select(f => GitRefs.IsNestedRepository(repo, f.Path) ? f with { IsNestedRepository = true } : f)
+            .ToList();
+        return parsed with { Files = files };
     }
 
     public async Task<BranchList> GetBranchesAsync(string repo, CancellationToken ct = default)
@@ -350,6 +354,17 @@ internal sealed partial class GitService(SecretRedactor redactor)
         }
 
         var relative = paths.Select(p => GitRefs.NormalizeRelativePath(repo, p)).Distinct(StringComparer.Ordinal).ToList();
+
+        foreach (var path in relative)
+        {
+            if (GitRefs.IsInsideNestedRepository(repo, path))
+            {
+                throw new GitOperationException(
+                    "nested_repository",
+                    $"'{path}' is a separate Git repository inside this workspace and cannot be staged.");
+            }
+        }
+
         var (stagePaths, _) = await ExpandRenamePathsAsync(repo, relative, ct).ConfigureAwait(false);
 
         if (stagePaths.Count > 0)

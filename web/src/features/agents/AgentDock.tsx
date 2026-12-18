@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -19,6 +19,7 @@ import { ResizeHandle } from '../../components/ResizeHandle'
 import type { AgentSummary } from '../../lib/agents'
 import type { Realtime } from '../../lib/realtime'
 import {
+  isTerminalActive,
   normalizeTerminalDescriptor,
   terminalRoleLabel,
   type StartTerminalRequest,
@@ -60,6 +61,7 @@ export interface AgentDockProps {
   onHandBack?: (terminalId: string) => void
   onStopTerminal?: (terminalId: string) => void
   onDismissTerminal?: (terminalId: string) => void
+  onHideTerminal?: (terminalId: string) => void
   /** Phase 3 (@limits-broadcast): grouped terminal tab IDs shown underlined in `--primary`. */
   groupedTerminalIds?: ReadonlySet<string>
   /** Phase 3 (@limits-broadcast): invoked on Ctrl+click / Meta+click of a terminal tab (never Activity or Logs). */
@@ -117,11 +119,44 @@ export function AgentDock({
   onHandBack,
   onStopTerminal,
   onDismissTerminal,
+  onHideTerminal,
   groupedTerminalIds,
   onToggleTerminalGroup,
   tabBarActions,
 }: AgentDockProps) {
-  const terminals = useMemo(() => rawTerminals.map(normalizeTerminalDescriptor), [rawTerminals])
+  const [hiddenTerminalIds, setHiddenTerminalIds] = useState<Set<string>>(() => new Set())
+  const [seenFocusRequest, setSeenFocusRequest] = useState(focusRequest)
+  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null)
+  const [syncedById, setSyncedById] = useState<Map<string, { source: TerminalDescriptor; synced: TerminalDescriptor }>>(() => new Map())
+
+  // If the user focuses a previously hidden running terminal (e.g. clicking its ticket card or "Go to open terminal"), restore the tab.
+  if (focusRequest !== seenFocusRequest) {
+    setSeenFocusRequest(focusRequest)
+
+    if (hiddenTerminalIds.has(activeTab)) {
+      const restored = new Set(hiddenTerminalIds)
+      restored.delete(activeTab)
+      setHiddenTerminalIds(restored)
+    }
+  }
+
+  const allTerminals = useMemo(
+    () =>
+      rawTerminals.map((raw) => {
+        const syncedEntry = syncedById.get(raw.terminalId)
+
+        if (syncedEntry && syncedEntry.source === raw) {
+          return syncedEntry.synced
+        }
+
+        return normalizeTerminalDescriptor(raw)
+      }),
+    [rawTerminals, syncedById],
+  )
+  const terminals = useMemo(
+    () => allTerminals.filter((t) => !hiddenTerminalIds.has(t.terminalId)),
+    [allTerminals, hiddenTerminalIds],
+  )
   const openTerminalIds = useMemo(() => terminals.map((t) => t.terminalId), [terminals])
   const broadcast = useBroadcastGroup(openTerminalIds)
   const externallyControlledBroadcast = groupedTerminalIds !== undefined || onToggleTerminalGroup !== undefined
@@ -171,8 +206,18 @@ export function AgentDock({
     [externallyControlledBroadcast, broadcast, onTerminalInput],
   )
 
-  const handleCloseTerminal = useCallback(
+  const performCloseTerminal = useCallback(
     (terminalId: string) => {
+      setHiddenTerminalIds((prev) => {
+        if (!prev.has(terminalId)) {
+          return prev
+        }
+
+        const next = new Set(prev)
+        next.delete(terminalId)
+        return next
+      })
+
       if (onDismissTerminal) {
         onDismissTerminal(terminalId)
         return
@@ -182,6 +227,90 @@ export function AgentDock({
     },
     [onDismissTerminal, onStopTerminal],
   )
+
+  const handleCloseTerminal = useCallback(
+    (terminalId: string) => {
+      const target = allTerminals.find((t) => t.terminalId === terminalId)
+
+      if (target && isTerminalActive(target.status)) {
+        setConfirmCloseId(terminalId)
+        return
+      }
+
+      performCloseTerminal(terminalId)
+    },
+    [allTerminals, performCloseTerminal],
+  )
+
+  const handleKeepRunning = useCallback(
+    (terminalId: string) => {
+      setConfirmCloseId(null)
+      setHiddenTerminalIds((prev) => {
+        const next = new Set(prev)
+        next.add(terminalId)
+        return next
+      })
+      onHideTerminal?.(terminalId)
+
+      if (activeTab === terminalId) {
+        const remaining = terminals.filter((t) => t.terminalId !== terminalId)
+        const removedIndex = terminals.findIndex((t) => t.terminalId === terminalId)
+        const nextTab =
+          remaining.length === 0
+            ? ACTIVITY_TAB_ID
+            : (remaining[Math.min(Math.max(removedIndex, 0), remaining.length - 1)]?.terminalId ?? ACTIVITY_TAB_ID)
+        onSelectTab(nextTab)
+      }
+    },
+    [activeTab, terminals, onHideTerminal, onSelectTab],
+  )
+
+  const handleStopAndClose = useCallback(
+    (terminalId: string) => {
+      setConfirmCloseId(null)
+      performCloseTerminal(terminalId)
+    },
+    [performCloseTerminal],
+  )
+
+  const handleFocusTerminalFromLogs = useCallback(
+    (terminalId: string) => {
+      setHiddenTerminalIds((prev) => {
+        if (!prev.has(terminalId)) {
+          return prev
+        }
+
+        const next = new Set(prev)
+        next.delete(terminalId)
+        return next
+      })
+      onSelectTab(terminalId)
+
+      if (collapsed) {
+        onCollapsedChange(false)
+      }
+    },
+    [onSelectTab, collapsed, onCollapsedChange],
+  )
+
+  const handleTerminalSync = useCallback(
+    (updated: TerminalDescriptor) => {
+      const source = rawTerminals.find((t) => t.terminalId === updated.terminalId)
+
+      if (!source) {
+        return
+      }
+
+      setSyncedById((prev) => {
+        const next = new Map(prev)
+        next.set(updated.terminalId, { source, synced: updated })
+        return next
+      })
+    },
+    [rawTerminals],
+  )
+
+  const confirmCloseTerminal = confirmCloseId ? (allTerminals.find((t) => t.terminalId === confirmCloseId) ?? null) : null
 
   const effectiveTab =
     activeTab === ACTIVITY_TAB_ID || activeTab === LOGS_TAB_ID || terminals.some((t) => t.terminalId === activeTab)
@@ -452,6 +581,7 @@ export function AgentDock({
                 onOpenInTerminal={
                   onResumeSessionInTerminal ? (req) => onResumeSessionInTerminal(selectedTicketId, req) : undefined
                 }
+                onFocusTerminal={handleFocusTerminalFromLogs}
               />
             ) : (
               <p className="px-4 py-3 text-[13px] text-muted-foreground">Select a ticket on the board to view its logs.</p>
@@ -486,11 +616,114 @@ export function AgentDock({
                 onHandBack={onHandBack}
                 onStop={onStopTerminal}
                 onClose={onDismissTerminal || onStopTerminal ? handleCloseTerminal : undefined}
+                onTerminalSync={handleTerminalSync}
               />
             </div>
           )
         })}
       </div>
+
+      <ActiveTabCloseDialog
+        terminal={confirmCloseTerminal}
+        onKeepRunning={handleKeepRunning}
+        onStopAgent={handleStopAndClose}
+        onCancel={() => setConfirmCloseId(null)}
+      />
     </section>
+  )
+}
+
+function ActiveTabCloseDialog({
+  terminal,
+  onKeepRunning,
+  onStopAgent,
+  onCancel,
+}: {
+  terminal: TerminalDescriptor | null
+  onKeepRunning: (terminalId: string) => void
+  onStopAgent: (terminalId: string) => void
+  onCancel: () => void
+}) {
+  const keepRef = useRef<HTMLButtonElement>(null)
+  const onCancelRef = useRef(onCancel)
+
+  useEffect(() => {
+    onCancelRef.current = onCancel
+  }, [onCancel])
+
+  useEffect(() => {
+    if (!terminal) {
+      return undefined
+    }
+
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    keepRef.current?.focus()
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onCancelRef.current()
+      }
+    }
+
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+
+      if (previous && previous.isConnected) {
+        previous.focus()
+      }
+    }
+  }, [terminal])
+
+  if (!terminal) {
+    return null
+  }
+
+  const label = `${terminal.ticketKey} · ${terminalRoleLabel(terminal)}`
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-4 backdrop-blur-[1px]">
+      <section
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="close-terminal-dialog-title"
+        aria-describedby="close-terminal-dialog-body"
+        className="flex w-full max-w-md flex-col gap-3 rounded-dialog border border-border bg-card p-5 shadow-card-drag"
+      >
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
+          <div className="flex flex-col gap-1">
+            <h2 id="close-terminal-dialog-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+              Close {label}?
+            </h2>
+            <p id="close-terminal-dialog-body" className="text-[13px] leading-relaxed text-muted-foreground">
+              This terminal is still running. Keep it running in the background or stop the agent now.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onCancel} className="h-8 px-3 text-[12.5px]">
+            Cancel
+          </Button>
+          <Button
+            ref={keepRef}
+            variant="secondary"
+            onClick={() => onKeepRunning(terminal.terminalId)}
+            className="h-8 px-3 text-[12.5px]"
+          >
+            Keep running
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => onStopAgent(terminal.terminalId)}
+            className="h-8 px-3 text-[12.5px]"
+          >
+            Stop agent
+          </Button>
+        </div>
+      </section>
+    </div>
   )
 }

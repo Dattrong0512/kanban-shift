@@ -268,14 +268,24 @@ internal sealed partial class SessionManager
         var rememberKind = PermissionPolicy.IsShellTool(e.ToolName) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
         var rememberPatterns = live.TicketId is not null ? PermissionPolicy.RulePatterns(e.ToolName, input, context) : [];
         var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p, context.DisabledBuiltInRules));
+        var redactedDescription = e.Description is null ? null : redactor.Redact(e.Description);
+        var redactedReason = redactor.Redact(policy.Reason);
+        live.PendingApproval = new PendingApprovalDto(
+            requestId,
+            e.ToolName,
+            redactedDescription,
+            input is null ? null : JsonSerializer.SerializeToElement(input, EventEnvelope.Json),
+            redactedReason,
+            canRemember,
+            Now());
         await EmitAsync(live, "approvalRequested", new
         {
             requestId,
             toolName = e.ToolName,
             callId = e.CallId,
             input,
-            description = e.Description is null ? null : redactor.Redact(e.Description),
-            reason = redactor.Redact(policy.Reason),
+            description = redactedDescription,
+            reason = redactedReason,
             canRemember,
         }, persist: true, default).ConfigureAwait(false);
         summaryTracker.OnApprovalRequested(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,

@@ -11,6 +11,8 @@ interface FakeTerminalInstance {
   cols: number
   rows: number
   writes: string[]
+  pastes: string[]
+  bracketedPasteMode: boolean
   resets: number
   clears: number
   scrolledToBottom: number
@@ -33,6 +35,8 @@ vi.mock('@xterm/xterm', () => {
     cols = 80
     rows = 24
     writes: string[] = []
+    pastes: string[] = []
+    bracketedPasteMode = false
     resets = 0
     clears = 0
     scrolledToBottom = 0
@@ -59,6 +63,11 @@ vi.mock('@xterm/xterm', () => {
 
     write(data: string) {
       this.writes.push(data)
+    }
+
+    paste(data: string) {
+      this.pastes.push(data)
+      this.emitData(this.bracketedPasteMode ? `\x1b[200~${data}\x1b[201~` : data)
     }
 
     reset() {
@@ -555,8 +564,111 @@ describe('TerminalView', () => {
     expect(handler(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true }))).toBe(false)
     expect(writeText).toHaveBeenCalledWith('selected output')
 
-    // Ctrl+Shift+V pastes clipboard text into PTY.
-    expect(handler(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true }))).toBe(false)
+    // Ctrl+Shift+V calls preventDefault() and pastes via term.paste(text) exactly once.
+    const pasteEvent = new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, cancelable: true })
+    expect(handler(pasteEvent)).toBe(false)
+    expect(pasteEvent.defaultPrevented).toBe(true)
     await waitFor(() => expect(onInput).toHaveBeenCalledWith('term-1', 'git status\r'))
+    expect(instances[0]?.pastes).toEqual(['git status\r'])
+  })
+
+  it('routes Ctrl+Shift+V, Ctrl+V, and right-click through term.paste once with bracketed paste and passes Ctrl+V image fallback (B15)', async () => {
+    let clipboardText = 'line one\nline two'
+    const readText = vi.fn(async () => clipboardText)
+    vi.stubGlobal('navigator', { clipboard: { readText, writeText: vi.fn(async () => undefined) } })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(json({ terminal: makeTerminal(), scrollback: '', startOffset: 0, endOffset: 0, truncated: false }))),
+    )
+
+    const onInput = vi.fn()
+    render(<TerminalView terminal={makeTerminal()} realtime={null} active onInput={onInput} onResize={vi.fn()} />)
+
+    await waitFor(() => expect(instances).toHaveLength(1))
+    const term = instances[0]!
+    term.bracketedPasteMode = true
+    const handler = term.customKeyHandler!
+
+    // 1. Ctrl+Shift+V prevents default and sends bracketed paste once via term.paste.
+    const ctrlShiftV = new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, cancelable: true })
+    expect(handler(ctrlShiftV)).toBe(false)
+    expect(ctrlShiftV.defaultPrevented).toBe(true)
+    await waitFor(() => expect(onInput).toHaveBeenCalledTimes(1))
+    expect(onInput).toHaveBeenLastCalledWith('term-1', '\x1b[200~line one\nline two\x1b[201~')
+
+    // Ctrl+Shift+C also calls preventDefault().
+    const ctrlShiftC = new KeyboardEvent('keydown', { key: 'C', ctrlKey: true, shiftKey: true, cancelable: true })
+    expect(handler(ctrlShiftC)).toBe(false)
+    expect(ctrlShiftC.defaultPrevented).toBe(true)
+
+    // 2. Ctrl+V with text prevents default and sends bracketed paste once via term.paste.
+    const ctrlVText = new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, cancelable: true })
+    expect(handler(ctrlVText)).toBe(false)
+    expect(ctrlVText.defaultPrevented).toBe(true)
+    await waitFor(() => expect(onInput).toHaveBeenCalledTimes(2))
+    expect(onInput).toHaveBeenLastCalledWith('term-1', '\x1b[200~line one\nline two\x1b[201~')
+
+    // 3. Right-click context menu with no selection pastes via term.paste once.
+    const region = screen.getByRole('region', { name: 'Terminal for SHOP-1054' })
+    fireEvent.contextMenu(region)
+    await waitFor(() => expect(onInput).toHaveBeenCalledTimes(3))
+    expect(onInput).toHaveBeenLastCalledWith('term-1', '\x1b[200~line one\nline two\x1b[201~')
+    expect(term.pastes).toEqual(['line one\nline two', 'line one\nline two', 'line one\nline two'])
+
+    // 4. Ctrl+V when clipboard has an image (empty text) forwards \x16 to PTY.
+    clipboardText = ''
+    const ctrlVImage = new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, cancelable: true })
+    expect(handler(ctrlVImage)).toBe(false)
+    await waitFor(() => expect(onInput).toHaveBeenCalledTimes(4))
+    expect(onInput).toHaveBeenLastCalledWith('term-1', '\x16')
+
+    // 5. Shift+Insert remains unhandled so xterm handles native paste.
+    expect(handler(new KeyboardEvent('keydown', { key: 'Insert', shiftKey: true }))).toBe(true)
+  })
+
+  it('reconciles a stale Stopped descriptor against a running snapshot and suppresses onData on stopped terminals', async () => {
+    const staleStopped = makeTerminal({ provider: 'codex', status: 'stopped', endedAt: null })
+    const liveRunning = makeTerminal({ provider: 'codex', status: 'running', endedAt: null })
+    const onTerminalSync = vi.fn()
+    const onInput = vi.fn()
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(json({ terminal: liveRunning, scrollback: 'OpenAI Codex (v0.175.0)\r\n', startOffset: 0, endOffset: 25, truncated: false })),
+      ),
+    )
+
+    const { rerender } = render(
+      <TerminalView
+        terminal={staleStopped}
+        realtime={null}
+        active
+        onInput={onInput}
+        onResize={vi.fn()}
+        onTerminalSync={onTerminalSync}
+      />,
+    )
+
+    expect(await screen.findByText('Running')).toBeInTheDocument()
+    expect(onTerminalSync).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 'term-1', status: 'running' }))
+
+    // When the terminal actually stops, xterm mouse/key emissions must not spam onInput.
+    const trulyStopped = makeTerminal({ provider: 'codex', status: 'stopped', endedAt: 5000 })
+    rerender(
+      <TerminalView
+        terminal={trulyStopped}
+        realtime={null}
+        active
+        onInput={onInput}
+        onResize={vi.fn()}
+        onTerminalSync={onTerminalSync}
+      />,
+    )
+    expect(screen.getByText('Stopped')).toBeInTheDocument()
+    act(() => {
+      instances[0]?.emitData('\x1b[<35;10;10M')
+    })
+    expect(onInput).not.toHaveBeenCalled()
   })
 })

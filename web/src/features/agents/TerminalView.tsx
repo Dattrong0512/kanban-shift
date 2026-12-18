@@ -61,6 +61,7 @@ export interface TerminalViewProps {
   onHandBack?: (terminalId: string) => void
   onStop?: (terminalId: string) => void
   onClose?: (terminalId: string) => void
+  onTerminalSync?: (terminal: TerminalDescriptor) => void
 }
 
 function terminalStatusChip(terminal: TerminalDescriptor): { tone: ChipTone; icon: LucideIcon; spin?: boolean; label: string } {
@@ -140,8 +141,19 @@ export function TerminalView({
   onHandBack,
   onStop,
   onClose,
+  onTerminalSync,
 }: TerminalViewProps) {
-  const terminal = normalizeTerminalDescriptor(rawTerminal)
+  const propTerminal = normalizeTerminalDescriptor(rawTerminal)
+  const [snapshotSync, setSnapshotSync] = useState<{
+    terminalId: string
+    sourceProp: TerminalDescriptor
+    synced: TerminalDescriptor
+  } | null>(null)
+  const terminal =
+    snapshotSync && snapshotSync.terminalId === propTerminal.terminalId && snapshotSync.sourceProp === rawTerminal
+      ? snapshotSync.synced
+      : propTerminal
+
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -149,17 +161,25 @@ export function TerminalView({
   const lastSizeRef = useRef<{ cols: number; rows: number }>({ cols: terminal.cols, rows: terminal.rows })
   const onInputRef = useRef(onInput)
   const onResizeRef = useRef(onResize)
+  const onTerminalSyncRef = useRef(onTerminalSync)
+  const rawTerminalRef = useRef(rawTerminal)
+  const statusRef = useRef(terminal.status)
   const [snapshotError, setSnapshotError] = useState<string | null>(null)
   const [isScrolledUp, setIsScrolledUp] = useState(false)
   const [copiedWorkspace, setCopiedWorkspace] = useState(false)
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
   const isActiveProcess = isTerminalActive(terminal.status)
+  const isActiveProcessRef = useRef(isActiveProcess)
 
   useEffect(() => {
     onInputRef.current = onInput
     onResizeRef.current = onResize
-  }, [onInput, onResize])
+    onTerminalSyncRef.current = onTerminalSync
+    rawTerminalRef.current = rawTerminal
+    statusRef.current = terminal.status
+    isActiveProcessRef.current = isActiveProcess
+  }, [onInput, onResize, onTerminalSync, rawTerminal, terminal.status, isActiveProcess])
 
   useEffect(() => {
     if (!isActiveProcess) {
@@ -243,26 +263,58 @@ export function TerminalView({
       return true
     }
 
-    const pasteClipboard = () => {
+    const pasteText = (text: string) => {
+      if (disposed || !text || !isActiveProcessRef.current) {
+        return
+      }
+
+      if (typeof term.paste === 'function') {
+        term.paste(text)
+      } else {
+        onInputRef.current(terminal.terminalId, text)
+      }
+    }
+
+    const pasteClipboard = (fallbackCtrlVOnImage: boolean) => {
       if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+        if (fallbackCtrlVOnImage && !disposed && isActiveProcessRef.current) {
+          onInputRef.current(terminal.terminalId, '\x16')
+        }
+
         return
       }
 
       void navigator.clipboard
         .readText()
         .then((text) => {
-          if (!disposed && text && text.length > 0) {
-            onInputRef.current(terminal.terminalId, text)
+          if (disposed) {
+            return
+          }
+
+          if (text && text.length > 0) {
+            pasteText(text)
+            return
+          }
+
+          if (fallbackCtrlVOnImage && isActiveProcessRef.current) {
+            // Empty text (e.g. image on clipboard): pass Ctrl+V (\x16) to the PTY so the CLI handles image paste.
+            onInputRef.current(terminal.terminalId, '\x16')
           }
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (fallbackCtrlVOnImage && !disposed && isActiveProcessRef.current) {
+            onInputRef.current(terminal.terminalId, '\x16')
+          }
+        })
     }
 
     if (typeof term.attachCustomKeyEventHandler === 'function') {
       term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
         const key = event.key.toLowerCase()
 
-        if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'c') {
+        if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && key === 'c') {
+          event.preventDefault()
+
           if (event.type === 'keydown') {
             copySelection()
           }
@@ -270,16 +322,30 @@ export function TerminalView({
           return false
         }
 
-        if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'v') {
+        if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && key === 'v') {
+          event.preventDefault()
+
           if (event.type === 'keydown') {
-            pasteClipboard()
+            pasteClipboard(false)
           }
 
           return false
         }
 
-        if (event.ctrlKey && !event.shiftKey && !event.altKey && key === 'c') {
+        if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && key === 'v') {
+          event.preventDefault()
+
+          if (event.type === 'keydown') {
+            pasteClipboard(true)
+          }
+
+          return false
+        }
+
+        if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && key === 'c') {
           if (typeof term.hasSelection === 'function' && term.hasSelection()) {
+            event.preventDefault()
+
             if (event.type === 'keydown') {
               copySelection()
             }
@@ -295,9 +361,42 @@ export function TerminalView({
       })
     }
 
+    let resyncInFlight = false
+
+    const applySnapshotDescriptor = (snapshotTerminal: TerminalDescriptor | undefined) => {
+      if (!snapshotTerminal || disposed) {
+        return
+      }
+
+      const normalized = normalizeTerminalDescriptor(snapshotTerminal)
+
+      if (normalized.status !== statusRef.current || normalized.holdsWorkspaceLease !== rawTerminalRef.current.holdsWorkspaceLease) {
+        statusRef.current = normalized.status
+        isActiveProcessRef.current = isTerminalActive(normalized.status)
+        setSnapshotSync({
+          terminalId: terminal.terminalId,
+          sourceProp: rawTerminalRef.current,
+          synced: normalized,
+        })
+        onTerminalSyncRef.current?.(normalized)
+      }
+    }
+
     const writeChunk = (chunk: TerminalOutputChunk) => {
       if (disposed || chunk.endOffset <= lastOffsetRef.current) {
         return
+      }
+
+      if (statusRef.current !== 'running' && !resyncInFlight) {
+        resyncInFlight = true
+        void getTerminalSnapshot(terminal.terminalId, chunk.endOffset)
+          .then((snap) => {
+            applySnapshotDescriptor(snap.terminal)
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            resyncInFlight = false
+          })
       }
 
       let payload = chunk.data
@@ -342,6 +441,10 @@ export function TerminalView({
     }
 
     const dataDisposable = term.onData((data) => {
+      if (!isActiveProcessRef.current) {
+        return
+      }
+
       onInputRef.current(terminal.terminalId, data)
     })
 
@@ -362,6 +465,7 @@ export function TerminalView({
         }
 
         setSnapshotError(null)
+        applySnapshotDescriptor(snapshot.terminal)
 
         if (afterOffset !== undefined && snapshot.truncated) {
           term.reset()
@@ -493,12 +597,22 @@ export function TerminalView({
       return
     }
 
+    if (!isActiveProcessRef.current) {
+      return
+    }
+
     if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
       void navigator.clipboard
         .readText()
         .then((text) => {
-          if (text && text.length > 0) {
-            onInputRef.current(terminal.terminalId, text)
+          const currentTerm = termRef.current
+
+          if (text && text.length > 0 && currentTerm && isActiveProcessRef.current) {
+            if (typeof currentTerm.paste === 'function') {
+              currentTerm.paste(text)
+            } else {
+              onInputRef.current(terminal.terminalId, text)
+            }
           }
         })
         .catch(() => undefined)

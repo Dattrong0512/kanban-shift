@@ -100,6 +100,30 @@ public class GitDiffTests
 
         Assert.Equal('A', Assert.Single(summary.Files).Status);
     }
+
+    [Fact]
+    public async Task Nested_git_repository_returns_nested_repository_kind_even_with_trailing_slash()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        var nested = Path.Combine(repo.Path, "gstack");
+        Directory.CreateDirectory(nested);
+        await GitTestRepo.RunAsync(nested, "init", "-q", "-b", "main");
+        await GitTestRepo.ConfigureIdentityAsync(nested);
+        File.WriteAllText(Path.Combine(nested, "README.md"), "nested\n");
+        await GitTestRepo.RunAsync(nested, "add", "README.md");
+        await GitTestRepo.RunAsync(nested, "commit", "-q", "-m", "nested init");
+
+        var diff = new GitDiffService();
+        var withSlash = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "gstack/");
+        Assert.Equal(FileDiffKind.NestedRepository, withSlash.Kind);
+        Assert.Equal("gstack", withSlash.Path);
+        Assert.True(withSlash.Untracked);
+        Assert.Equal("", withSlash.Patch);
+
+        var withoutSlash = await diff.GetFileDiffAsync(repo.Path, DiffMode.Current, null, "gstack");
+        Assert.Equal(FileDiffKind.NestedRepository, withoutSlash.Kind);
+        Assert.Equal("gstack", withoutSlash.Path);
+    }
 }
 
 public class FingerprintTests

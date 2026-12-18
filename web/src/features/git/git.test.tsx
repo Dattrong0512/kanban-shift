@@ -427,6 +427,137 @@ describe('ChangesPanel', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Pushed feature/login to origin'))
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ remote: null, acknowledgeSecrets: true })
   })
+
+  it('renders nested repository message without sticking on Loading diff and disables its stage checkbox (B01, B20)', async () => {
+    const nestedStatus: WorkingTreeStatus = {
+      ...status,
+      files: [
+        {
+          path: 'gstack/',
+          originalPath: null,
+          indexStatus: '?',
+          worktreeStatus: '?',
+          kind: 'untracked',
+          isNestedRepository: true,
+        },
+        { path: 'src/b.ts', originalPath: null, indexStatus: '.', worktreeStatus: 'M', kind: 'unstaged' },
+      ],
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+
+        if (url.includes('/git/diff/file')) {
+          // Server strips trailing slash ("gstack") while status listed "gstack/".
+          return json({
+            path: 'gstack',
+            oldPath: null,
+            binary: false,
+            tooLarge: false,
+            untracked: true,
+            patch: '',
+            lines: 0,
+            kind: 'nestedRepository',
+          })
+        }
+
+        return json({})
+      }),
+    )
+
+    render(<ChangesPanel projectId="p1" git={gitState({ status: nestedStatus })} />)
+
+    const checkbox = screen.getByLabelText('Stage gstack/')
+    expect(checkbox).toBeDisabled()
+    expect(checkbox).toHaveAttribute('title', expect.stringMatching(/nested Git repository/i))
+
+    fireEvent.click(screen.getByRole('button', { name: /gstack/ }))
+
+    expect(
+      await screen.findByText(/is a separate Git repository inside this workspace, so its files are not shown here\./),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Loading diff…')).not.toBeInTheDocument()
+  })
+
+  it('shows inline error with Retry in the right diff pane on 500 and recovers on Retry (B02)', async () => {
+    let attempts = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+
+        if (url.includes('/git/diff/file')) {
+          attempts += 1
+
+          if (attempts === 1) {
+            return json({ error: 'Git diff crashed on server.', code: 'diff_failed' }, 500)
+          }
+
+          return json({
+            path: 'src/b.ts',
+            oldPath: null,
+            binary: false,
+            tooLarge: false,
+            untracked: false,
+            patch: 'diff --git a/src/b.ts b/src/b.ts\n--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-before\n+after\n',
+            lines: 5,
+            kind: 'file',
+          })
+        }
+
+        return json({})
+      }),
+    )
+
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /src\/b\.ts/ }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Git diff crashed on server.')
+    expect(screen.queryByText('Loading diff…')).not.toBeInTheDocument()
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('after')).toBeInTheDocument()
+  })
+
+  it('shows Still reading the diff with Cancel after 10 seconds and aborts on Cancel (B02)', async () => {
+    vi.useFakeTimers()
+    let aborted = false
+
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              aborted = true
+              reject(new DOMException('Aborted', 'AbortError'))
+            })
+          })
+        }),
+      )
+
+      render(<ChangesPanel projectId="p1" git={gitState()} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /src\/b\.ts/ }))
+      expect(screen.getByText('Loading diff…')).toBeInTheDocument()
+
+      act(() => {
+        vi.advanceTimersByTime(10_000)
+      })
+
+      expect(screen.getByText('Still reading the diff…')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      expect(aborted).toBe(true)
+      expect(screen.getByText('Select a file to see its diff.')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('useGitStatus', () => {

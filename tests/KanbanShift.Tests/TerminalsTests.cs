@@ -779,6 +779,87 @@ public sealed partial class TerminalsTests
         Assert.Equal(7, proc.ExitCode);
     }
 
+    [Fact]
+    public async Task Starting_second_terminal_for_same_ticket_returns_409_with_activeTerminalId()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var first = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "codex",
+            model = "gpt-6.2-sol",
+            permissionMode = "default",
+        });
+        var firstId = first.GetProperty("terminalId").GetString()!;
+        await WaitScrollbackContainsAsync(env, firstId, "FAKE_TERM_READY");
+
+        var conflict = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            model = "sonnet",
+            permissionMode = "acceptEdits",
+        }, HttpStatusCode.Conflict);
+
+        Assert.Equal("terminal_already_open", conflict.GetProperty("code").GetString());
+        Assert.Equal(firstId, conflict.GetProperty("activeTerminalId").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{firstId}/stop", new { reason = "test_cleanup" });
+    }
+
+    [Fact]
+    public async Task Conpty_batch_shim_that_exits_after_spawning_child_stays_running_and_accepts_input()
+    {
+        using var tmp = new TempDir();
+        using var fakeCodex = FakeAgent.Create(ProviderKind.Codex);
+        var shimPath = Path.Combine(tmp.Path, "codex-async-shim.cmd");
+        await File.WriteAllTextAsync(
+            shimPath,
+            $"@echo off\r\nstart \"\" /b \"{fakeCodex.Exe}\" %*\r\nexit /b 0\r\n",
+            TestContext.Current.CancellationToken);
+
+        await using var env = await SessionsTests.SetupAsync();
+        var conPtyLauncher = env.Ctx.F.App.Services.GetRequiredService<ConPtyLauncher>();
+        var output = new StringBuilder();
+        var outputLock = new Lock();
+        var exitCodeTcs = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var proc = await conPtyLauncher.StartAsync(
+            new ConPtySpec(shimPath, ["--model", "gpt-6.2-sol"], tmp.Path, "terminal", 100, 30),
+            bytes =>
+            {
+                var text = Encoding.UTF8.GetString(bytes.Span);
+                lock (outputLock)
+                {
+                    output.Append(text);
+                }
+            },
+            code => exitCodeTcs.TrySetResult(code),
+            TestContext.Current.CancellationToken);
+
+        await WaitConditionAsync(() =>
+        {
+            lock (outputLock)
+            {
+                return output.ToString().Contains("FAKE_TERM_READY", StringComparison.Ordinal);
+            }
+        }, "async shim FAKE_TERM_READY");
+
+        Assert.False(proc.HasExited);
+        Assert.False(exitCodeTcs.Task.IsCompleted);
+
+        await proc.WriteInputAsync("ECHO shim-child-alive\r", TestContext.Current.CancellationToken);
+        await WaitConditionAsync(() =>
+        {
+            lock (outputLock)
+            {
+                return output.ToString().Contains("ECHOED:shim-child-alive", StringComparison.Ordinal);
+            }
+        }, "async shim child echo");
+
+        await proc.WriteInputAsync("EXIT:5\r", TestContext.Current.CancellationToken);
+        var captured = await exitCodeTcs.Task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
+        Assert.Equal(5, captured);
+    }
+
     private sealed class MapWorkspaceLookup(ConcurrentDictionary<string, string> map) : ITicketWorkspaceLookup
     {
         public Task<string?> FindWorkspacePathAsync(string ticketId, CancellationToken ct = default) =>
