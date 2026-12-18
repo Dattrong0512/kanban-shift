@@ -39,6 +39,13 @@ public sealed class IssueTrackingModule : IAppModule
     {
         var jira = api.MapGroup("/jira");
         jira.MapGet("/connection", (JiraConnectionService s, CancellationToken ct) => Run(() => s.GetConnectionAsync(ct)));
+
+        // The OAuth scopes KanbanShift asks Atlassian for, so Settings can show them before and after connecting (read-only).
+        jira.MapGet("/permissions", (JiraOptions options) => Results.Ok(new
+        {
+            scopes = options.Scopes,
+            readOnly = options.Scopes.All(s => !s.StartsWith("write:", StringComparison.Ordinal) && !s.StartsWith("delete:", StringComparison.Ordinal)),
+        }));
         jira.MapPost("/connection/oauth", (JiraConnectionService s, CancellationToken ct) => Run(() => s.StartOAuthAsync(ct)));
         jira.MapPost("/connection/cancel", (JiraConnectionService s, CancellationToken ct) => Run(() => s.CancelConnectAsync(ct)));
         jira.MapPost("/connection/api-token", (ApiTokenRequest body, JiraConnectionService s, CancellationToken ct) =>

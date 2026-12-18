@@ -518,8 +518,8 @@ export function Onboarding({
 
   if (step === 'tools') {
     return (
-      <main className="flex min-h-full items-start justify-center overflow-y-auto p-6 sm:items-center">
-        <Card as="section" aria-labelledby="onboarding-title" padding="none" className="w-full max-w-[640px] bg-surface p-6 sm:p-8">
+      <main className="flex h-full items-start justify-center overflow-y-auto p-6">
+        <Card as="section" aria-labelledby="onboarding-title" padding="none" className="w-full max-w-[640px] bg-surface p-6 sm:my-auto sm:p-8">
           <div className="flex flex-col gap-6">
             <header className="flex items-start gap-3.5">
               <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
@@ -648,8 +648,8 @@ export function Onboarding({
   }
 
   return (
-    <main className="flex min-h-full items-start justify-center overflow-y-auto p-6 sm:items-center">
-      <Card as="section" aria-labelledby="onboarding-title" padding="none" className="w-full max-w-[640px] bg-surface p-6 sm:p-8">
+    <main className="flex h-full items-start justify-center overflow-y-auto p-6">
+      <Card as="section" aria-labelledby="onboarding-title" padding="none" className="w-full max-w-[640px] bg-surface p-6 sm:my-auto sm:p-8">
         <div className="flex flex-col gap-6">
           <header className="flex items-start gap-3.5">
             <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />

@@ -152,14 +152,14 @@ function fakeRealtime() {
 }
 
 describe('TicketPanel', () => {
-  it('has a sticky header with key, serif title, one status chip and three tabs', async () => {
+  it('has a sticky header with key, serif title, one status chip and four tabs', async () => {
     stub()
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     const title = await screen.findByRole('heading', { name: 'Sign in with email' })
     expect(title).toHaveClass('font-serif', 'text-[18px]')
     expect(screen.getByText('PROJ-1')).toHaveClass('font-mono')
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Chat', 'Changes'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Chat', 'Changes', 'Logs'])
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('navigation', { name: 'Workflow progress' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Start' })).toHaveLength(1)
@@ -235,7 +235,7 @@ describe('TicketPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     expect(await screen.findByText('Jira watcher · disabled')).toBeInTheDocument()
     expect(screen.getByText('Agent permissions')).toBeInTheDocument()
-    expect(screen.getByText('Verification commands')).toBeInTheDocument()
+    expect(screen.queryByText('Verification commands')).not.toBeInTheDocument()
     expect(screen.getByText('C:/wt/PROJ-1')).toBeInTheDocument()
     expect(screen.getByText('rev 3')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Versions' })).toHaveTextContent('Imported from Jira.')

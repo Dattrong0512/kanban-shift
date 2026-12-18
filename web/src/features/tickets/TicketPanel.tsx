@@ -32,16 +32,16 @@ import { PermissionSettings } from '../workflow/PermissionSettings'
 import { focusGitDelivery, resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from '../workflow/primaryAction'
 import { StepProgressBar } from '../workflow/StepProgressBar'
 import { SummaryRows } from '../workflow/SummaryRows'
-import { VerificationSettings } from '../workflow/VerificationSettings'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
 import { StepHistoryList } from '../workflow/WorkflowResults'
+import { TicketLogs } from './TicketLogs'
 import { CompareVersions } from './CompareVersions'
 import { isJiraConnectedEvent, RequirementsSection, TicketAlert, type PanelAlert } from './RequirementsSection'
 import { TicketOverflowMenu } from './TicketOverflowMenu'
 import { TicketWatch, type TicketWatchSettings } from './TicketWatch'
 import { TICKET_EVENTS } from './useTickets'
 
-export type TicketPanelTab = 'overview' | 'chat' | 'changes'
+export type TicketPanelTab = 'overview' | 'chat' | 'changes' | 'logs'
 
 const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged', 'WorkflowDeliveryChanged'] as const
 const JIRA_CONNECTION_EVENTS = ['JiraConnectionChanged'] as const
@@ -76,9 +76,11 @@ export interface TicketPanelProps {
   onRemoved?: () => void
   renderChat?: () => ReactNode
   renderChanges?: () => ReactNode
+  /** The app shell shows Chat and Changes in the wide main area: the panel keeps Overview and Logs and forwards the other tab requests. */
+  sideTabsOnly?: boolean
 }
 
-/** Unified right-side Ticket Panel: sticky header, 1 contextual primary action, 3 tabs (Overview · Chat · Changes), calm Overview + Advanced disclosure. */
+/** Ticket Panel: sticky header, 1 contextual primary action, Overview (and, standalone, Chat · Changes · Logs tabs). */
 export function TicketPanel({
   ticketId,
   projectId,
@@ -91,18 +93,30 @@ export function TicketPanel({
   onRemoved,
   renderChat,
   renderChanges,
+  sideTabsOnly = false,
 }: TicketPanelProps) {
   const [uncontrolledTab, setUncontrolledTab] = useState<TicketPanelTab>('overview')
-  const tab = activeTab ?? uncontrolledTab
+  const [sideTab, setSideTab] = useState<'overview' | 'logs'>('overview')
+  const tab: TicketPanelTab = sideTabsOnly ? sideTab : (activeTab ?? uncontrolledTab)
   const setTab = useCallback(
     (next: TicketPanelTab) => {
+      if (sideTabsOnly) {
+        if (next === 'overview' || next === 'logs') {
+          setSideTab(next)
+        } else {
+          onTabChange?.(next)
+        }
+
+        return
+      }
+
       if (activeTab === undefined) {
         setUncontrolledTab(next)
       }
 
       onTabChange?.(next)
     },
-    [activeTab, onTabChange],
+    [activeTab, onTabChange, sideTabsOnly],
   )
 
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
@@ -379,13 +393,22 @@ export function TicketPanel({
     }
   }
 
-  const tabItems = useMemo<readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]>(
+  const tabItems = useMemo<readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]>(
     () => [
       { id: 'overview', label: 'Overview' },
       { id: 'chat', label: 'Chat' },
       { id: 'changes', label: 'Changes', badge: changesBadge },
+      { id: 'logs', label: 'Logs' },
     ],
     [changesBadge],
+  )
+
+  const sideTabItems = useMemo<readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]>(
+    () => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'logs', label: 'Logs' },
+    ],
+    [],
   )
 
   if (!ticket) {
@@ -464,7 +487,9 @@ export function TicketPanel({
   const reconnectBanner = actionAlert?.reauthRequired
     ? { message: `Reconnect required — ${actionAlert.message}` }
     : watchNeedsReconnect
-      ? { message: 'Reconnect required — Jira watcher sign-in expired. Reconnect Jira in Settings.' }
+      ? {
+          message: 'Reconnect required — Jira watcher sign-in expired. Reconnect Jira in Settings.',
+        }
       : null
 
   const canRunTestsInOverflow = can('runTests') && primaryAction?.id !== 'runTests'
@@ -519,7 +544,7 @@ export function TicketPanel({
 
         {actionAlert && (!actionAlert.reauthRequired || tab !== 'overview') && <TicketAlert alert={actionAlert} />}
 
-        <Tabs label="Panel" idPrefix="ticket-panel" items={tabItems} value={tab} onChange={setTab} className="border-b-0" />
+        <Tabs label="Panel" idPrefix="ticket-panel" items={sideTabsOnly ? sideTabItems : tabItems} value={tab} onChange={setTab} className="border-b-0" />
       </header>
 
       {/* Active Tab Content */}
@@ -630,12 +655,6 @@ export function TicketPanel({
 
               <TicketWatch ticketId={ticket.id} realtime={realtime} onReconnectChange={setWatchNeedsReconnect} />
 
-              {workflow && workflow.reason !== 'noVerificationCommands' && (
-                <div className="rounded-card border border-border bg-card">
-                  <VerificationSettings projectId={projectId} open={false} />
-                </div>
-              )}
-
               <div className="rounded-card border border-border bg-card">
                 <PermissionSettings projectId={projectId} />
               </div>
@@ -677,6 +696,8 @@ export function TicketPanel({
             </div>
           )}
         </div>
+      ) : tab === 'logs' ? (
+        <TicketLogs ticketId={ticket.id} projectId={projectId} realtime={realtime} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           {renderChanges ? (

@@ -1,16 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
-  ExternalLink,
-  KeyRound,
-  Link2,
   Loader2,
-  LogIn,
   Plug,
-  RefreshCw,
-  Save,
   Search,
   Unplug,
   XCircle,
@@ -18,23 +12,13 @@ import {
 import { Disclosure } from '../../components'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
 import {
-  cancelJiraConnect,
-  connectJiraApiToken,
   defaultJql,
-  disconnectJira,
   getJiraConnection,
   getProjectJiraSettings,
   importTickets,
-  listIssueFields,
-  saveProjectJiraSettings,
   searchJira,
-  selectJiraSite,
-  startJiraOAuth,
-  testJiraConnection,
-  type AcSource,
   type ImportResult,
   type JiraConnection,
-  type JiraField,
   type JiraIssueSummary,
   type ProjectJiraSettings,
 } from '../../lib/jira'
@@ -42,6 +26,7 @@ import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { BoardSourceCard } from './BoardSourceCard'
 import { ImportSummary } from './ImportSummary'
+import { ProjectJiraSettingsCard } from './ProjectJiraSettingsCard'
 
 const JIRA_EVENTS = ['JiraConnectionChanged'] as const
 
@@ -78,11 +63,61 @@ interface Props {
   importedKeys: ReadonlySet<string>
   onOpenTicket?: (ticketId: string) => void
   focusBoardSourceToken?: number
+  /** Opens Settings -> Jira, the one place where the Atlassian connection is managed. */
+  onOpenJiraSettings?: () => void
 }
 
-/** Jira page: connection, board source preview/import, advanced JQL search, and per-project settings. */
-export function JiraView({ project, realtime, importedKeys, onOpenTicket, focusBoardSourceToken = 0 }: Props) {
-  const { connection, setConnection, error, reload } = useJiraConnection(realtime)
+/** Jira page: connection status, board source preview/import, advanced JQL search, and the project's requirement rules. */
+/** The Atlassian connection is managed in Settings -> Jira only; this view shows its state and links there. */
+function ConnectionStatus({ connection, onOpenSettings }: { connection: JiraConnection | null; onOpenSettings?: () => void }) {
+  if (!connection) {
+    return (
+      <p className="flex items-center gap-2 text-muted-foreground">
+        <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> Checking the Jira connection…
+      </p>
+    )
+  }
+
+  const connected = connection.status === 'connected'
+  const needsReconnect = connection.status === 'reconnectRequired'
+  const account = connection.accountEmail ? ` as ${connection.accountEmail}` : ''
+  const text = connected
+    ? `Connected to ${connection.siteUrl ?? 'Jira'}${account}`
+    : needsReconnect
+      ? `Reconnect required. ${connection.error ?? 'The Jira sign-in expired.'}`
+      : connection.status === 'connecting'
+        ? 'Waiting for you to sign in to Atlassian…'
+        : 'Jira is not connected.'
+  const action = connected ? 'Manage in Settings' : needsReconnect ? 'Reconnect in Settings' : 'Connect in Settings'
+
+  return (
+    <section
+      aria-label="Atlassian connection"
+      className={`flex flex-wrap items-center gap-2 rounded-card border px-3 py-2 text-[13px] ${
+        needsReconnect ? 'border-warning/40 bg-warning/10' : 'border-border bg-surface'
+      }`}
+    >
+      <span role={needsReconnect ? 'alert' : undefined} className="flex min-w-0 items-center gap-2">
+        {connected ? (
+          <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
+        ) : needsReconnect ? (
+          <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
+        ) : (
+          <Unplug aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        )}
+        <span>{text}</span>
+      </span>
+      {onOpenSettings && (
+        <button type="button" onClick={onOpenSettings} className={`${secondaryButton} ml-auto`}>
+          <Plug aria-hidden="true" className="size-4" /> {action}
+        </button>
+      )}
+    </section>
+  )
+}
+
+export function JiraView({ project, realtime, importedKeys, onOpenTicket, focusBoardSourceToken = 0, onOpenJiraSettings }: Props) {
+  const { connection, error, reload } = useJiraConnection(realtime)
   const [settings, setSettings] = useState<ProjectJiraSettings | null>(null)
   const projectId = project?.id ?? null
 
@@ -117,7 +152,7 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket, focusB
             {error}
           </p>
         )}
-        <ConnectionCard connection={connection} onChange={setConnection} />
+        <ConnectionStatus connection={connection} onOpenSettings={onOpenJiraSettings} />
         {project && connection?.status === 'connected' && (
           <BoardSourceCard
             key={`board-source:${project.id}`}
@@ -143,382 +178,11 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket, focusB
           </Disclosure>
         )}
         {project && settings && connection?.status === 'connected' && (
-          <SettingsCard key={`settings:${project.id}`} projectId={project.id} settings={settings} onSaved={setSettings} onReauthRequired={reload} />
+          <ProjectJiraSettingsCard key={`settings:${project.id}`} projectId={project.id} settings={settings} onSaved={setSettings} onReauthRequired={reload} />
         )}
         {!project && <p className="text-muted-foreground">Add a project first: imported tickets belong to a project board.</p>}
       </div>
     </div>
-  )
-}
-
-function Card({ title, icon: Icon, children }: { title: string; icon: typeof Plug; children: React.ReactNode }) {
-  return (
-    <section aria-label={title} className="rounded-card border border-border bg-surface">
-      <h2 className="flex items-center gap-2 border-b border-border px-3 py-2 text-[14px] font-semibold">
-        <Icon aria-hidden="true" className="size-4" /> {title}
-      </h2>
-      <div className="flex flex-col gap-3 p-3">{children}</div>
-    </section>
-  )
-}
-
-function ConnectionCard({ connection, onChange }: { connection: JiraConnection | null; onChange: (c: JiraConnection) => void }) {
-  const [busy, setBusy] = useState<string | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-  const [tokenForm, setTokenForm] = useState(false)
-  const [email, setEmail] = useState('')
-  const [token, setToken] = useState('')
-  const [site, setSite] = useState('')
-
-  const run = async (name: string, action: () => Promise<JiraConnection | void>) => {
-    setBusy(name)
-    setFailure(null)
-
-    try {
-      const next = await action()
-
-      if (next) {
-        onChange(next)
-      }
-    } catch (e) {
-      setFailure(apiErrorMessage(e, 'The Jira request failed.'))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const toggleTokenForm = () => {
-    if (!tokenForm && connection) {
-      if (!email && connection.accountEmail) {
-        setEmail(connection.accountEmail)
-      }
-
-      if (!site && connection.siteUrl) {
-        setSite(connection.siteUrl)
-      }
-    }
-
-    setTokenForm(!tokenForm)
-  }
-
-  const submitToken = (e: FormEvent) => {
-    e.preventDefault()
-    void run('token', async () => {
-      const next = await connectJiraApiToken(email, token, site.trim() || null)
-      setToken('')
-      setTokenForm(false)
-      return next
-    })
-  }
-
-  if (!connection) {
-    return (
-      <Card title="Atlassian connection" icon={Plug}>
-        <p className="flex items-center gap-2 text-muted-foreground">
-          <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Checking the connection…
-        </p>
-      </Card>
-    )
-  }
-
-  const needsReconnect = connection.status === 'reconnectRequired'
-  const showConnectOptions = connection.status === 'disconnected' || connection.status === 'error' || needsReconnect
-  const preferApiToken = needsReconnect && connection.authKind === 'apiToken'
-  const authLabel = connection.authKind === 'apiToken' ? 'API token' : 'Atlassian sign-in'
-
-  return (
-    <Card title="Atlassian connection" icon={Plug}>
-      {failure && (
-        <p role="alert" className="flex items-center gap-1 text-danger">
-          <XCircle aria-hidden="true" className="size-4 shrink-0" /> {failure}
-        </p>
-      )}
-
-      {connection.status === 'connecting' && (
-        <div className="flex flex-col gap-2">
-          <p role="status" className="flex items-center gap-2">
-            <Loader2 aria-hidden="true" className="size-4 animate-spin" /> Waiting for you to sign in to Atlassian in the browser…
-          </p>
-          <div className="flex gap-2">
-            {connection.authorizeUrl && (
-              <a href={connection.authorizeUrl} target="_blank" rel="noreferrer noopener" className={secondaryButton}>
-                <ExternalLink aria-hidden="true" className="size-4" /> Open sign-in page
-              </a>
-            )}
-            <button type="button" className={secondaryButton} onClick={() => void run('cancel', cancelJiraConnect)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-
-      {showConnectOptions && (
-        <div className="flex flex-col gap-3">
-          {needsReconnect && (
-            <div role="alert" className="flex flex-col gap-1 rounded-card border border-warning/40 bg-warning/10 px-3 py-2">
-              <p className="flex flex-wrap items-center gap-1.5 font-semibold text-warning">
-                <AlertTriangle aria-hidden="true" className="size-4 shrink-0" /> Reconnect required
-                <span className="font-normal text-muted-foreground">
-                  {connection.accountEmail ? ` as ${connection.accountEmail}` : ''} · {authLabel}
-                </span>
-              </p>
-              {connection.error && <p className="text-foreground">{connection.error}</p>}
-            </div>
-          )}
-          {connection.status === 'error' && connection.error && (
-            <p role="alert" className="flex items-center gap-1 text-warning">
-              <AlertTriangle aria-hidden="true" className="size-4 shrink-0" /> {connection.error}
-            </p>
-          )}
-          <p className="text-muted-foreground">
-            KanbanShift reads Jira through the official Atlassian Remote MCP server with read-only scopes. Your password never reaches
-            KanbanShift; tokens stay in Windows Credential Manager.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {preferApiToken ? (
-              <>
-                <button type="button" className={primaryButton} aria-expanded={tokenForm} disabled={busy !== null} onClick={toggleTokenForm}>
-                  <KeyRound aria-hidden="true" className="size-4" /> Reconnect with API token
-                </button>
-                <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('oauth', startJiraOAuth)}>
-                  {busy === 'oauth' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <LogIn aria-hidden="true" className="size-4" />}
-                  Connect with Atlassian
-                </button>
-              </>
-            ) : (
-              <>
-                <button type="button" className={primaryButton} disabled={busy !== null} onClick={() => void run('oauth', startJiraOAuth)}>
-                  {busy === 'oauth' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <LogIn aria-hidden="true" className="size-4" />}
-                  {needsReconnect ? 'Reconnect with Atlassian' : 'Connect with Atlassian'}
-                </button>
-                <button type="button" className={secondaryButton} aria-expanded={tokenForm} onClick={toggleTokenForm}>
-                  <KeyRound aria-hidden="true" className="size-4" /> Use an API token
-                </button>
-              </>
-            )}
-            {needsReconnect && (
-              <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('test', testJiraConnection)}>
-                {busy === 'test' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-4" />}
-                Test connection
-              </button>
-            )}
-            {(connection.status === 'error' || needsReconnect) && (
-              <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('disconnect', disconnectJira)}>
-                <Unplug aria-hidden="true" className="size-4" /> Forget connection
-              </button>
-            )}
-          </div>
-          {tokenForm && (
-            <form onSubmit={submitToken} className="grid gap-2 sm:grid-cols-[repeat(3,minmax(0,1fr))_auto]" aria-label="API token sign-in">
-              <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-                Atlassian email
-                <input className={input} type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
-              </label>
-              <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-                API token
-                <input className={input} type="password" required autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
-              </label>
-              <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-                Site (optional)
-                <input className={input} placeholder="your-team.atlassian.net" value={site} onChange={(e) => setSite(e.target.value)} />
-              </label>
-              <button type="submit" className={`${primaryButton} self-end`} disabled={busy !== null}>
-                {busy === 'token' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Link2 aria-hidden="true" className="size-4" />}
-                Connect
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-
-      {connection.status === 'connected' && (
-        <div className="flex flex-col gap-3">
-          <p role="status" className="flex flex-wrap items-center gap-1 text-success">
-            <CheckCircle2 aria-hidden="true" className="size-4" /> Connected
-            <span className="text-muted-foreground">
-              {connection.accountEmail ? ` as ${connection.accountEmail}` : ''} · {connection.authKind === 'apiToken' ? 'API token' : 'Atlassian sign-in'}
-            </span>
-          </p>
-          <label className="flex max-w-[420px] flex-col gap-1 text-[12px] text-muted-foreground">
-            Site
-            <select
-              className={input}
-              value={connection.cloudId ?? ''}
-              onChange={(e) => void run('site', () => selectJiraSite(e.target.value))}
-            >
-              {!connection.cloudId && <option value="">Choose a site…</option>}
-              {connection.sites.map((s) => (
-                <option key={s.cloudId} value={s.cloudId}>
-                  {s.name} — {s.url}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!connection.cloudId && <p className="text-warning">Choose which Atlassian site this install reads from.</p>}
-          <div className="flex gap-2">
-            <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('test', testJiraConnection)}>
-              {busy === 'test' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <RefreshCw aria-hidden="true" className="size-4" />}
-              Test connection
-            </button>
-            <button type="button" className={secondaryButton} disabled={busy !== null} onClick={() => void run('disconnect', disconnectJira)}>
-              <Unplug aria-hidden="true" className="size-4" /> Disconnect
-            </button>
-          </div>
-        </div>
-      )}
-    </Card>
-  )
-}
-
-function SettingsCard({
-  projectId,
-  settings,
-  onSaved,
-  onReauthRequired,
-}: {
-  projectId: string
-  settings: ProjectJiraSettings
-  onSaved: (s: ProjectJiraSettings) => void
-  onReauthRequired: () => void
-}) {
-  const [key, setKey] = useState(settings.jiraProjectKey ?? '')
-  const [authors, setAuthors] = useState(settings.requirementAuthors?.join(', ') ?? '')
-  const [source, setSource] = useState<AcSource>(settings.acSource)
-  const [sample, setSample] = useState('')
-  const [fields, setFields] = useState<JiraField[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-
-  const save = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setFailure(null)
-    setNotice(null)
-
-    try {
-      const saved = await saveProjectJiraSettings(projectId, { jiraProjectKey: key.trim() || null, acSource: source, requirementAuthors: authors.split(',').map((id) => id.trim()).filter(Boolean) })
-      onSaved(saved)
-      setKey(saved.jiraProjectKey ?? '')
-      setSource(saved.acSource)
-      setNotice('Saved.')
-    } catch (err) {
-      setFailure(apiErrorMessage(err, 'Could not save the Jira settings.'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const loadFields = async () => {
-    setFailure(null)
-
-    try {
-      setFields(await listIssueFields(sample.trim().toUpperCase()))
-    } catch (err) {
-      if (isReauthError(err)) {
-        onReauthRequired()
-      }
-
-      setFailure(apiErrorMessage(err, 'Could not read that issue.'))
-    }
-  }
-
-  return (
-    <Card title="Project settings" icon={Save}>
-      <form onSubmit={(e) => void save(e)} className="flex flex-col gap-3" aria-label="Project Jira settings">
-        <div className="flex flex-wrap gap-3">
-          <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-            Jira project key
-            <input className={`${input} w-32 font-mono uppercase`} placeholder="PROJ" value={key} onChange={(e) => setKey(e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-            Acceptance criteria come from
-            <select
-              className={input}
-              value={source.kind}
-              onChange={(e) => setSource({ kind: e.target.value as AcSource['kind'], headings: null, fieldId: null, fieldName: null })}
-            >
-              <option value="heading">A heading in the description</option>
-              <option value="field">A Jira custom field</option>
-              <option value="none">Nowhere (propose AC later)</option>
-            </select>
-          </label>
-        </div>
-
-        <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-          Requirement authors (Jira account IDs, comma separated)
-          <input className={input} value={authors} onChange={(e) => setAuthors(e.target.value)} />
-          Comments from these accounts or starting with [REQ] update requirements on refresh. Acceptance criteria still come from the selected field or heading.
-        </label>
-        {source.kind === 'heading' && (
-          <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-            Heading names (comma separated)
-            <input
-              className={input}
-              value={(source.headings ?? []).join(', ')}
-              placeholder="Acceptance Criteria, AC"
-              onChange={(e) =>
-                setSource({
-                  ...source,
-                  headings: e.target.value
-                    .split(',')
-                    .map((h) => h.trim())
-                    .filter((h) => h.length > 0),
-                })
-              }
-            />
-          </label>
-        )}
-
-        {source.kind === 'field' && (
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-              Sample issue
-              <input className={`${input} w-32 font-mono uppercase`} placeholder="PROJ-1" value={sample} onChange={(e) => setSample(e.target.value)} />
-            </label>
-            <button type="button" className={secondaryButton} disabled={sample.trim().length === 0} onClick={() => void loadFields()}>
-              Load fields
-            </button>
-            <label className="flex min-w-[260px] flex-col gap-1 text-[12px] text-muted-foreground">
-              Field
-              <select
-                className={input}
-                value={source.fieldId ?? ''}
-                onChange={(e) => {
-                  const f = fields?.find((x) => x.id === e.target.value)
-                  setSource({ kind: 'field', fieldId: e.target.value || null, fieldName: f?.name ?? null })
-                }}
-              >
-                <option value="">{fields ? 'Choose a field…' : source.fieldName ? `${source.fieldName} (${source.fieldId})` : 'Load fields first'}</option>
-                {source.fieldId && !fields && <option value={source.fieldId}>{source.fieldName ?? source.fieldId}</option>}
-                {fields?.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name} ({f.id}){f.hasValue ? '' : ' — empty on sample'}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-
-        {failure && (
-          <p role="alert" className="flex items-center gap-1 text-danger">
-            <XCircle aria-hidden="true" className="size-4 shrink-0" /> {failure}
-          </p>
-        )}
-        <div className="flex items-center gap-2">
-          <button type="submit" className={primaryButton} disabled={busy}>
-            {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Save aria-hidden="true" className="size-4" />}
-            Save settings
-          </button>
-          {notice && (
-            <span role="status" className="flex items-center gap-1 text-success">
-              <CheckCircle2 aria-hidden="true" className="size-4" /> {notice}
-            </span>
-          )}
-        </div>
-      </form>
-    </Card>
   )
 }
 

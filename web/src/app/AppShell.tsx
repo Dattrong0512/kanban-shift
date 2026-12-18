@@ -103,6 +103,11 @@ function isTyping(target: EventTarget | null) {
   return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
 }
 
+/** Board view: the board, or the selected ticket's Chat and Changes in the wide main area (the right panel shows Overview and Logs). */
+type MainTab = 'board' | 'chat' | 'changes'
+
+const isMainTab = (tab: TicketPanelTab): tab is MainTab => tab === 'chat' || tab === 'changes'
+
 export function AppShell({
   connection,
   system,
@@ -124,7 +129,7 @@ export function AppShell({
   const [panelOpen, setPanelOpen] = useState<boolean>(loadPanelOpen)
   const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
   const [theme, setTheme] = useState<Theme>(loadTheme)
-  const [panelTab, setPanelTab] = useState<TicketPanelTab>('changes')
+  const [mainTab, setMainTab] = useState<MainTab>('board')
   const [startRequest, setStartRequest] = useState<{ ticketId: string; nonce: number } | null>(null)
   const git = useGitStatus(currentProject?.id ?? null, realtime)
   const board = useTickets(currentProject?.id ?? null, realtime)
@@ -159,6 +164,57 @@ export function AppShell({
   const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
 
   const projectId = currentProject?.id ?? null
+  const selectedTicket = selectedTicketId ? board.tickets.find((t) => t.id === selectedTicketId) : undefined
+  const projectChangesBadge = !ticketBranch && git.status && git.status.files.length > 0 ? new Set(git.status.files.map((f) => f.path)).size : undefined
+
+  const mainTabItems = useMemo<readonly [TabItem<MainTab>, TabItem<MainTab>, TabItem<MainTab>]>(
+    () => [
+      { id: 'board', label: 'Board' },
+      { id: 'chat', label: 'Chat' },
+      { id: 'changes', label: 'Changes', badge: projectChangesBadge },
+    ],
+    [projectChangesBadge],
+  )
+
+  const renderMainTab = () => {
+    if (mainTab === 'changes') {
+      if (!currentProject) {
+        return (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+            <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
+            <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
+            {onAddProject && (
+              <Button variant="primary" onClick={onAddProject} className="mt-1">
+                Add project
+              </Button>
+            )}
+          </div>
+        )
+      }
+
+      return selectedTicketId && ticketBranch ? (
+        <TicketChanges
+          key={selectedTicketId}
+          projectId={currentProject.id}
+          ticketId={selectedTicketId}
+          branch={ticketBranch}
+          running={selectedWorkflow?.substate === 'running'}
+        />
+      ) : (
+        <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
+      )
+    }
+
+    if (!currentProject || !selectedTicketId) {
+      return (
+        <div className="flex flex-1 items-center justify-center p-6 text-center text-[14px] text-muted-foreground">
+          Select a ticket on the Board to chat with its agent.
+        </div>
+      )
+    }
+
+    return <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
+  }
 
   const openSettingsSection = useCallback((section: SettingsSection, focusProjects = false) => {
     setView('settings')
@@ -167,6 +223,11 @@ export function AppShell({
     if (focusProjects) {
       setFocusProjectsToken((n) => n + 1)
     }
+  }, [])
+
+  const goHome = useCallback(() => {
+    setView('board')
+    setMainTab('board')
   }, [])
 
   const openProvidersSettings = useCallback(() => {
@@ -190,7 +251,11 @@ export function AppShell({
 
       setView('board')
       setSelection({ projectId, ticketId })
-      setPanelTab(tab)
+
+      if (isMainTab(tab)) {
+        setMainTab(tab)
+      }
+
       setRightPanelOpen(true)
     },
     [projectId, setRightPanelOpen],
@@ -291,8 +356,7 @@ export function AppShell({
       icon: GitCompare,
       run: () => {
         setView('board')
-        setPanelTab('changes')
-        setRightPanelOpen(true)
+        setMainTab('changes')
       },
     })
 
@@ -347,8 +411,15 @@ export function AppShell({
       <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)]">
         {/* Top bar (52px) */}
         <header aria-label="Top bar" className="flex items-center gap-3 border-b border-border bg-surface px-4">
-          <img src="/favicon.svg" alt="" className="size-5 shrink-0" />
-          <span className="font-serif text-[17px] font-medium text-foreground">KanbanShift</span>
+          <button
+            type="button"
+            onClick={goHome}
+            title="Back to the board"
+            className="flex shrink-0 cursor-pointer items-center gap-3 rounded-pill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <img src="/favicon.svg" alt="" className="size-5 shrink-0" />
+            <span className="font-serif text-[17px] font-medium text-foreground">KanbanShift</span>
+          </button>
           <span className="text-muted-foreground" aria-hidden="true">
             /
           </span>
@@ -463,29 +534,47 @@ export function AppShell({
             <div className="min-h-0 flex-1">
               {view === 'board' ? (
                 <div className="flex h-full min-h-0 flex-col">
-                  {boardError && (
-                    <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
-                      <span>
-                        <InlineCodeText text={boardError} />
+                  <div className="flex shrink-0 items-center gap-3 border-b border-border px-4">
+                    <Tabs label="Board view" idPrefix="main" items={mainTabItems} value={mainTab} onChange={setMainTab} className="border-b-0" />
+                    {selectedTicket && mainTab !== 'board' && (
+                      <span className="truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
+                        {selectedTicket.issueKey}
                       </span>
-                      <button type="button" onClick={() => setBoardError(null)} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
-                        Dismiss
-                      </button>
-                    </p>
-                  )}
-                  <div className="min-h-0 flex-1">
-                    <Board
-                      tickets={board.tickets}
-                      workflows={workflows}
-                      selectedId={selectedTicketId}
-                      onSelect={openTicket}
-                      onOpenChat={openChat}
-                      onMove={moveTicket}
-                      jiraConnected={jiraConnected}
-                      onLoadFromJira={openJiraBoardSource}
-                      onConnectJira={jiraDisconnected ? openJiraSettings : undefined}
-                    />
+                    )}
                   </div>
+                  {mainTab === 'board' ? (
+                    <>
+                      {boardError && (
+                        <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
+                          <span>
+                            <InlineCodeText text={boardError} />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setBoardError(null)}
+                            className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground"
+                          >
+                            Dismiss
+                          </button>
+                        </p>
+                      )}
+                      <div className="min-h-0 flex-1">
+                        <Board
+                          tickets={board.tickets}
+                          workflows={workflows}
+                          selectedId={selectedTicketId}
+                          onSelect={openTicket}
+                          onOpenChat={openChat}
+                          onMove={moveTicket}
+                          jiraConnected={jiraConnected}
+                          onLoadFromJira={openJiraBoardSource}
+                          onConnectJira={jiraDisconnected ? openJiraSettings : undefined}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex min-h-0 flex-1 flex-col">{renderMainTab()}</div>
+                  )}
                 </div>
               ) : view === 'jira' ? (
                 <JiraView
@@ -494,6 +583,7 @@ export function AppShell({
                   importedKeys={importedKeys}
                   onOpenTicket={openTicket}
                   focusBoardSourceToken={focusBoardSourceToken}
+                  onOpenJiraSettings={openJiraSettings}
                 />
               ) : (
                 <SettingsView
@@ -535,74 +625,20 @@ export function AppShell({
                     ticketId={selectedTicketId}
                     projectId={currentProject.id}
                     realtime={realtime}
-                    activeTab={panelTab}
-                    onTabChange={setPanelTab}
+                    sideTabsOnly
+                    onTabChange={(tab) => {
+                      if (isMainTab(tab)) {
+                        setMainTab(tab)
+                      }
+                    }}
                     initialStartOpen={startRequest?.ticketId === selectedTicketId}
                     startRequestKey={startRequest?.ticketId === selectedTicketId ? startRequest.nonce : 0}
-                    changesBadge={
-                      !ticketBranch && git.status && git.status.files.length > 0
-                        ? new Set(git.status.files.map((f) => f.path)).size
-                        : undefined
-                    }
                     onRemoved={() => setSelection(null)}
-                    renderChat={() => (
-                      <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
-                    )}
-                    renderChanges={() =>
-                      ticketBranch ? (
-                        <TicketChanges
-                          key={selectedTicketId}
-                          projectId={currentProject.id}
-                          ticketId={selectedTicketId}
-                          branch={ticketBranch}
-                          running={selectedWorkflow?.substate === 'running'}
-                        />
-                      ) : (
-                        <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
-                      )
-                    }
                   />
                 ) : (
-                  <>
-                    <Tabs
-                      label="Panel"
-                      idPrefix="ticket-panel"
-                      items={
-                        [
-                          { id: 'overview', label: 'Overview' },
-                          { id: 'chat', label: 'Chat' },
-                          {
-                            id: 'changes',
-                            label: 'Changes',
-                            badge:
-                              git.status && git.status.files.length > 0 ? new Set(git.status.files.map((f) => f.path)).size : undefined,
-                          },
-                        ] as readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]
-                      }
-                      value={panelTab}
-                      onChange={setPanelTab}
-                      className="px-4"
-                    />
-                    {panelTab === 'changes' && currentProject ? (
-                      <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
-                    ) : (
-                      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-                        {panelTab === 'changes' ? (
-                          <>
-                            <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
-                            <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
-                            {onAddProject && (
-                              <Button variant="primary" onClick={onAddProject} className="mt-1">
-                                Add project
-                              </Button>
-                            )}
-                          </>
-                        ) : (
-                          <p className="max-w-xs text-[14px]">Select a ticket to see its overview, chat, and changes.</p>
-                        )}
-                      </div>
-                    )}
-                  </>
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+                    <p className="max-w-xs text-[14px]">Select a ticket to see its overview.</p>
+                  </div>
                 )}
               </aside>
             </>

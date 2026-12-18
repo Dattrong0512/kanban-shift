@@ -102,6 +102,17 @@
     height: 100%;
   }
 
+  /* The app is a full-height shell: only inner regions scroll. Without this, visually hidden (sr-only) text inside a
+     scrolled panel stretches the page and the whole shell can scroll away, leaving a blank area below it. */
+  body {
+    overflow: hidden;
+  }
+
+  #root {
+    position: relative;
+    overflow: hidden;
+  }
+
   body {
     margin: 0;
     background: var(--background);

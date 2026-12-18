@@ -145,7 +145,12 @@ function SessionApprovalBadge({ session }: { session: Session }) {
   const pending =
     session.mode === 'write' && session.pendingApprovalMode && session.pendingApprovalMode !== effective ? session.pendingApprovalMode : null
   const pendingMeta = pending ? APPROVAL_MODES[pending] : null
-  const title = pendingMeta ? `${meta.help} Next turn: ${pendingMeta.label}.` : meta.help
+  const title =
+    session.mode !== 'write'
+      ? 'Explain, Plan, reviews and Ask only read files. The access level you pick applies when an agent changes code (Implement or Change code).'
+      : pendingMeta
+        ? `${meta.help} Next turn: ${pendingMeta.label}.`
+        : meta.help
 
   return (
     <Chip tone={meta.tone} icon={meta.icon} title={title} className="text-[12px]">
