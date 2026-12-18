@@ -11,6 +11,7 @@ public sealed class GitModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<GitFacade>();
+        services.AddSingleton<WorkspaceGitCache>();
         services.AddSingleton<GitService>();
         services.AddSingleton<GitDiffService>();
         services.AddSingleton<FingerprintService>();

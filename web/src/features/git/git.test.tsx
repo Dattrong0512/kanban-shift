@@ -1,10 +1,11 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ChangesPanel } from './ChangesPanel'
+import { BASE_REF_DEBOUNCE_MS, ChangesPanel } from './ChangesPanel'
 import { DiffView, parsePatch } from './DiffView'
 import { buildUntrackedTree } from './untrackedTree'
-import { useGitStatus, type GitStatusState } from './useGitStatus'
+import { statusSignature, useGitStatus, type GitStatusState } from './useGitStatus'
 import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from '../../lib/git'
+import { Realtime, type EventEnvelope } from '../../lib/realtime'
 
 const status: WorkingTreeStatus = {
   branch: 'feature/login',
@@ -36,7 +37,52 @@ function gitState(overrides: Partial<GitStatusState> = {}): GitStatusState {
 const json = (body: unknown, statusCode = 200) =>
   new Response(JSON.stringify(body), { status: statusCode, headers: { 'Content-Type': 'application/json' } })
 
+function defaultDiffJson(url: string) {
+  const parsed = new URL(url, 'http://localhost')
+  const filePath = parsed.searchParams.get('path') ?? 'src/a.ts'
+  return json({
+    path: filePath,
+    oldPath: null,
+    binary: false,
+    tooLarge: false,
+    untracked: false,
+    lines: 2,
+    patch: `@@ -1 +1 @@\n-old\n+${filePath}\n`,
+  })
+}
+
+function createFakeRealtime() {
+  let eventsHandler: ((batch: EventEnvelope[]) => void) | null = null
+  const invokes: { method: string; args: unknown[] }[] = []
+  const connection = {
+    state: 'Connected',
+    on: (name: string, fn: (batch: EventEnvelope[]) => void) => {
+      if (name === 'events') {
+        eventsHandler = fn
+      }
+    },
+    onreconnecting: () => undefined,
+    onreconnected: () => undefined,
+    onclose: () => undefined,
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+    invoke: (method: string, ...args: unknown[]) => {
+      invokes.push({ method, args })
+      return Promise.resolve()
+    },
+  }
+  const rt = new Realtime('/hubs/app', connection as never)
+  return {
+    rt,
+    invokes,
+    emit: (batch: EventEnvelope[]) => {
+      eventsHandler?.(batch)
+    },
+  }
+}
+
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -93,7 +139,7 @@ describe('DiffView', () => {
           tooLarge: false,
           untracked: false,
           lines: 5,
-          patch: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n',
+          patch: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ a/a.txt\n@@ -1 +1 @@\n-old\n+new\n',
         }}
       />,
     )
@@ -162,6 +208,10 @@ describe('ChangesPanel', () => {
         return json(status)
       }
 
+      if (url.includes('/git/diff/file')) {
+        return defaultDiffJson(url)
+      }
+
       return json({})
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -197,8 +247,10 @@ describe('ChangesPanel', () => {
       expect(state.setStatus).toHaveBeenCalledTimes(1)
       expect(stageFileBox).toBeEnabled()
     })
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/projects/p1/git/stage')
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ paths: ['gstack'] })
+
+    const stageCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/git/stage') || String(u).endsWith('/git/unstage'))
+    expect(stageCalls()[0]?.[0]).toBe('/api/projects/p1/git/stage')
+    expect(JSON.parse(String(stageCalls()[0]?.[1]?.body))).toEqual({ paths: ['gstack'] })
 
     // Stage an unstaged file.
     fireEvent.click(stageFileBox)
@@ -206,13 +258,188 @@ describe('ChangesPanel', () => {
       expect(state.setStatus).toHaveBeenCalledTimes(2)
       expect(unstageFileBox).toBeEnabled()
     })
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ paths: ['src/b.ts'] })
+    expect(JSON.parse(String(stageCalls()[1]?.[1]?.body))).toEqual({ paths: ['src/b.ts'] })
 
     // Unstage a staged file.
     fireEvent.click(unstageFileBox)
     await waitFor(() => expect(state.setStatus).toHaveBeenCalledTimes(3))
-    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/projects/p1/git/unstage')
-    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({ paths: ['src/a.ts'] })
+    expect(stageCalls()[2]?.[0]).toBe('/api/projects/p1/git/unstage')
+    expect(JSON.parse(String(stageCalls()[2]?.[1]?.body))).toEqual({ paths: ['src/a.ts'] })
+  })
+
+  it('auto-selects the first changed file on open and supports ArrowDown / ArrowUp keyboard navigation', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url.includes('/git/diff/file')) {
+        return defaultDiffJson(url)
+      }
+
+      return json({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+
+    // First changed file (src/a.ts) is auto-selected immediately and its diff loads.
+    await waitFor(() => expect(screen.getByLabelText('Diff of src/a.ts')).toBeInTheDocument())
+    const fileList = screen.getByLabelText('Changed files')
+    expect(within(fileList).getAllByRole('button', { name: /src\/a\.ts/ })[0]).toHaveAttribute('aria-current', 'true')
+
+    // ArrowDown moves to src/b.ts.
+    fireEvent.keyDown(fileList, { key: 'ArrowDown' })
+    await waitFor(() => expect(screen.getByLabelText('Diff of src/b.ts')).toBeInTheDocument())
+    expect(within(fileList).getByRole('button', { name: /src\/b\.ts/ })).toHaveAttribute('aria-current', 'true')
+
+    // ArrowDown moves to first visible untracked file (gstack/config.json).
+    fireEvent.keyDown(fileList, { key: 'ArrowDown' })
+    await waitFor(() => expect(screen.getByLabelText('Diff of gstack/config.json')).toBeInTheDocument())
+
+    // ArrowUp moves back to src/b.ts.
+    fireEvent.keyDown(fileList, { key: 'ArrowUp' })
+    await waitFor(() => expect(screen.getByLabelText('Diff of src/b.ts')).toBeInTheDocument())
+
+    // ArrowDown inside commit textarea must not change file selection.
+    const textarea = screen.getByLabelText('Commit message')
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' })
+    expect(within(fileList).getByRole('button', { name: /src\/b\.ts/ })).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('aborts prior file diff requests via AbortSignal when switching files rapidly', async () => {
+    const requests: { path: string; signal?: AbortSignal; resolve: (res: Response) => void }[] = []
+
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation((input, init) => {
+      const url = String(input)
+      const parsed = new URL(url, 'http://localhost')
+      const filePath = parsed.searchParams.get('path') ?? ''
+
+      return new Promise<Response>((resolve) => {
+        requests.push({ path: filePath, signal: init?.signal ?? undefined, resolve })
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]?.path).toBe('src/a.ts')
+    expect(requests[0]?.signal?.aborted).toBe(false)
+
+    // Rapidly switch to src/b.ts then new.txt before earlier responses resolve.
+    fireEvent.click(screen.getByRole('button', { name: /src\/b\.ts/ }))
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[0]?.signal?.aborted).toBe(true)
+    expect(requests[1]?.path).toBe('src/b.ts')
+    expect(requests[1]?.signal?.aborted).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /new\.txt/ }))
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(requests[1]?.signal?.aborted).toBe(true)
+    expect(requests[2]?.path).toBe('new.txt')
+    expect(requests[2]?.signal?.aborted).toBe(false)
+
+    await act(async () => {
+      requests[2]!.resolve(defaultDiffJson('/api/projects/p1/git/diff/file?path=new.txt'))
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(screen.getByLabelText('Diff of new.txt')).toBeInTheDocument())
+  })
+
+  it('loads oversized diffs on demand when clicking Load anyway (force=true)', async () => {
+    const urls: string[] = []
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+      urls.push(url)
+
+      if (url.includes('force=true')) {
+        return json({
+          path: 'src/a.ts',
+          oldPath: null,
+          binary: false,
+          tooLarge: false,
+          untracked: false,
+          lines: 5200,
+          patch: '@@ -1 +1 @@\n-old\n+forced-line\n',
+        })
+      }
+
+      return json({
+        path: 'src/a.ts',
+        oldPath: null,
+        binary: false,
+        tooLarge: true,
+        untracked: false,
+        lines: 5200,
+        patch: '',
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+
+    const loadAnyway = await screen.findByRole('button', { name: 'Load anyway' })
+    fireEvent.click(loadAnyway)
+
+    await waitFor(() => expect(screen.getByText('forced-line')).toBeInTheDocument())
+    expect(urls.some((u) => u.includes('force=true'))).toBe(true)
+  })
+
+  it('debounces the Base branch input so typing 14 characters does not fire 28 requests', async () => {
+    vi.useFakeTimers()
+    const baseUrls: string[] = []
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url.includes('mode=base')) {
+        baseUrls.push(url)
+      }
+
+      if (url.includes('/git/diff?')) {
+        return json({
+          mode: 'base',
+          baseRef: 'main',
+          mergeBase: '1234567',
+          files: [{ path: 'src/a.ts', oldPath: null, status: 'M', additions: 1, deletions: 1, binary: false }],
+          untracked: [],
+        })
+      }
+
+      return defaultDiffJson(url)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<ChangesPanel projectId="p1" git={gitState()} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Branch vs base' }))
+
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const initialCount = baseUrls.length
+    const input = screen.getByLabelText('Base')
+    const typed = 'origin/develop'
+
+    for (let i = 1; i <= typed.length; i += 1) {
+      fireEvent.change(input, { target: { value: typed.slice(0, i) } })
+      await act(async () => {
+        vi.advanceTimersByTime(50)
+      })
+    }
+
+    // Still 0 extra requests fired while typing rapidly.
+    expect(baseUrls.length).toBe(initialCount)
+
+    // After pausing 400 ms, exactly one summary + one file diff request fires for the committed base.
+    await act(async () => {
+      vi.advanceTimersByTime(BASE_REF_DEBOUNCE_MS)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const committedCalls = baseUrls.slice(initialCount)
+    expect(committedCalls.length).toBeLessThanOrEqual(2)
+    expect(committedCalls.some((u) => u.includes('base=origin%2Fdevelop'))).toBe(true)
   })
 
   it('shows the branch switcher pill and displays a clear error when switching on a dirty tree is refused', async () => {
@@ -234,6 +461,10 @@ describe('ChangesPanel', () => {
         return json({ error: 'Commit or discard your changes before switching branches.', code: 'dirty' }, 409)
       }
 
+      if (url.includes('/git/diff/file')) {
+        return defaultDiffJson(url)
+      }
+
       return json({})
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -243,7 +474,7 @@ describe('ChangesPanel', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Branches' })
     expect(within(dialog).getByText(/Tracked files have uncommitted changes/)).toBeInTheDocument()
 
-    fireEvent.click(within(dialog).getByRole('button', { name: /^main$/ }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: /^main$/ }))
     const alert = await within(dialog).findByRole('alert')
     expect(alert).toHaveTextContent('Commit or discard your changes before switching branches.')
   })
@@ -260,6 +491,10 @@ describe('ChangesPanel', () => {
         return json({ sha: 'deadbeef00', summary: 'feat(login): update a.ts', hookOutput: '' })
       }
 
+      if (url.includes('/git/diff/file')) {
+        return defaultDiffJson(url)
+      }
+
       return json({})
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -272,14 +507,15 @@ describe('ChangesPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate commit message' }))
     const textarea = screen.getByLabelText('Commit message') as HTMLTextAreaElement
     await waitFor(() => expect(textarea.value).toBe('feat(login): update a.ts'))
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/projects/p1/git/commit-message')
+    const actionCalls = () => fetchMock.mock.calls.filter(([u]) => !String(u).includes('/git/diff/file'))
+    expect(actionCalls()).toHaveLength(1)
+    expect(actionCalls()[0]?.[0]).toBe('/api/projects/p1/git/commit-message')
     expect(commitBtn).toBeEnabled()
 
     fireEvent.click(commitBtn)
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Committed deadbee'))
-    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/projects/p1/git/commit')
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    expect(actionCalls()[1]?.[0]).toBe('/api/projects/p1/git/commit')
+    expect(JSON.parse(String(actionCalls()[1]?.[1]?.body))).toEqual({
       message: 'feat(login): update a.ts',
       paths: null,
       stagedOnly: true,
@@ -288,9 +524,15 @@ describe('ChangesPanel', () => {
   })
 
   it('shows a calm 1-line error with Retry and hides hook output behind Details when the commit is rejected', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(json({ error: 'The commit did not go through', code: 'commit_failed', detail: 'eslint: 3 errors' }, 422))
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url.includes('/git/diff/file')) {
+        return defaultDiffJson(url)
+      }
+
+      return json({ error: 'The commit did not go through', code: 'commit_failed', detail: 'eslint: 3 errors' }, 422)
+    })
     vi.stubGlobal('fetch', fetchMock)
     render(<ChangesPanel projectId="p1" git={gitState()} />)
 
@@ -305,10 +547,14 @@ describe('ChangesPanel', () => {
     expect(screen.getByText('eslint: 3 errors')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/git/commit'))).toHaveLength(2))
   })
 
-  it('disables Commit when 0 files are staged and shows Push ↑n badge and disabled no-remote state', () => {
+  it('disables Commit when 0 files are staged and shows Push ↑n badge and disabled no-remote state', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockImplementation(async (input) => defaultDiffJson(String(input))),
+    )
     const unstagedOnly: WorkingTreeStatus = {
       ...status,
       upstream: 'origin/feature/login',
@@ -316,6 +562,7 @@ describe('ChangesPanel', () => {
       files: [{ path: 'src/b.ts', originalPath: null, indexStatus: '.', worktreeStatus: 'M', kind: 'unstaged' }],
     }
     const { rerender } = render(<ChangesPanel projectId="p1" git={gitState({ status: unstagedOnly })} />)
+    await screen.findByLabelText('Diff of src/b.ts')
 
     fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'has message' } })
     expect(screen.getByRole('button', { name: 'Commit 0 files' })).toBeDisabled()
@@ -401,19 +648,31 @@ describe('ChangesPanel', () => {
   })
 
   it('requires reviewing secret warnings before publishing', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValueOnce(
-      json({
-        branch: 'feature/login',
-        remote: 'origin',
-        hasUpstream: false,
-        remoteBranchExists: false,
-        commitsToPush: 2,
-        command: 'git push -u origin feature/login',
-        secretWarnings: ['config.txt: token = [REDACTED]'],
-      }),
-    )
-    fetchMock.mockResolvedValueOnce(json({ branch: 'feature/login', remote: 'origin', output: '' }))
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+
+      if (url.endsWith('/publish/preview')) {
+        return json({
+          branch: 'feature/login',
+          remote: 'origin',
+          hasUpstream: false,
+          remoteBranchExists: false,
+          commitsToPush: 2,
+          command: 'git push -u origin feature/login',
+          secretWarnings: ['config.txt: token = [REDACTED]'],
+        })
+      }
+
+      if (url.endsWith('/git/push')) {
+        return json({ branch: 'feature/login', remote: 'origin', output: '' })
+      }
+
+      if (url.includes('/git/diff/file')) {
+        return defaultDiffJson(url)
+      }
+
+      return json({})
+    })
     vi.stubGlobal('fetch', fetchMock)
     render(<ChangesPanel projectId="p1" git={gitState()} />)
 
@@ -425,7 +684,8 @@ describe('ChangesPanel', () => {
     fireEvent.click(screen.getByLabelText(/I reviewed these/))
     fireEvent.click(confirm)
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Pushed feature/login to origin'))
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ remote: null, acknowledgeSecrets: true })
+    const pushCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/git/push'))
+    expect(JSON.parse(String(pushCall?.[1]?.body))).toEqual({ remote: null, acknowledgeSecrets: true })
   })
 
   it('renders nested repository message without sticking on Loading diff and disables its stage checkbox (B01, B20)', async () => {
@@ -489,6 +749,10 @@ describe('ChangesPanel', () => {
         const url = String(input)
 
         if (url.includes('/git/diff/file')) {
+          if (!url.includes('path=src%2Fb.ts')) {
+            return defaultDiffJson(url)
+          }
+
           attempts += 1
 
           if (attempts === 1) {
@@ -611,5 +875,40 @@ describe('useGitStatus', () => {
 
     await waitFor(() => expect(result.current.status?.branch).toBe('branch-b'))
     expect(result.current.status?.files.map((f) => f.path)).toEqual(['src/b.ts'])
+  })
+
+  it('skips bumping version when GitChanged returns an identical status signature and filters by workspaceId', async () => {
+    let current = status
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => json(current))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const fake = createFakeRealtime()
+    const { result } = renderHook(() => useGitStatus('p1', fake.rt))
+
+    await waitFor(() => expect(result.current.status?.branch).toBe('feature/login'))
+    const initialVersion = result.current.version
+    expect(statusSignature(current)).toBe(statusSignature(status))
+
+    // Unrelated ticket worktree event is ignored completely.
+    act(() => {
+      fake.emit([{ id: 'e1', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't-other' } }])
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Matching workspace event with identical status refreshes status without bumping version.
+    await act(async () => {
+      fake.emit([{ id: 'e2', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 'p1' } }])
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(result.current.version).toBe(initialVersion)
+
+    // Matching workspace event with changed status bumps version so open diffs reload.
+    current = { ...status, headSha: 'def5678' }
+    await act(async () => {
+      fake.emit([{ id: 'e3', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 'p1' } }])
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(result.current.version).toBe(initialVersion + 1))
   })
 })

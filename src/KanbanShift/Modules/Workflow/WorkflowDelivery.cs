@@ -227,6 +227,7 @@ internal sealed partial class WorkflowEngine
             throw new WorkflowException("no_workspace", "The ticket has no workspace.");
         }
 
+        EnsureWorkspaceWatched(row.Project_Id, row.Ticket_Id, path);
         return (row, path);
     }
 
@@ -285,6 +286,16 @@ internal sealed partial class WorkflowEngine
             PreviewToken = state.Push?.PreviewToken,
             SecretScanFailed = state.Push?.SecretScanFailed ?? false,
         };
+    }
+
+    private async Task EnsureTicketBranchAsync(Row row, string path, CancellationToken ct)
+    {
+        var branch = await DeliveryGitAsync(() => workspaces.CurrentBranchAsync(path, ct)).ConfigureAwait(false);
+
+        if (!string.Equals(branch, row.Branch, StringComparison.Ordinal))
+        {
+            throw new WorkflowException("branch_changed", $"Check out the ticket branch {row.Branch} in this workspace and refresh Git delivery.");
+        }
     }
 
     private async Task<WorkingTreeStatus> TicketTreeAsync(Row row, string path, CancellationToken ct)

@@ -9,7 +9,7 @@ namespace KanbanShift.Modules.Git;
 /// <c>&lt;root&gt;\&lt;projectShortId&gt;\&lt;TICKET-ID&gt;</c> or as a local branch in the main checkout.
 /// Preview shows exactly what will run; nothing is created on preview or cancel. Removal is guarded (D26).
 /// </summary>
-internal sealed partial class WorktreeService(GitService git)
+internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache? cache = null, RepoWatcher? watcher = null)
 {
     public async Task<IReadOnlyList<WorktreeInfo>> ListAsync(string repo, CancellationToken ct = default)
     {
@@ -240,6 +240,7 @@ internal sealed partial class WorktreeService(GitService git)
             await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
         }
 
+        cache?.InvalidateRepository(repo);
         return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: false, preview.BaseBranch, preview.BaseSha);
     }
 
@@ -285,6 +286,9 @@ internal sealed partial class WorktreeService(GitService git)
 
         await GitRunner.RunCheckedAsync(repo, ["worktree", "remove", target.Path], "worktree_failed", ct: ct).ConfigureAwait(false);
         await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
+        watcher?.UnwatchPath(target.Path);
+        cache?.Invalidate(target.Path);
+        cache?.InvalidateRepository(repo);
     }
 
     private static bool SamePath(string a, string b) =>
