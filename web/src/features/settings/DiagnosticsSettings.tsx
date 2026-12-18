@@ -1,6 +1,6 @@
 import { Activity, Wifi, WifiOff } from 'lucide-react'
 import { Card, CardHeader, CardTitle, Chip, Disclosure } from '../../components'
-import type { ConnectionStatus, SystemStatus } from '../../lib/realtime'
+import { useSystemStatus, type ConnectionStatus, type Realtime, type SystemStatus } from '../../lib/realtime'
 
 const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
   connected: 'Connected',
@@ -12,11 +12,14 @@ const CONNECTION_LABELS: Record<ConnectionStatus, string> = {
 
 interface Props {
   connection: ConnectionStatus
-  system: SystemStatus | null
+  realtime?: Realtime | null
+  system?: SystemStatus | null
 }
 
-/** Settings -> Diagnostics: runtime telemetry moved out of the removed bottom status bar (D3, UI guidelines). */
-export function DiagnosticsSettings({ connection, system }: Props) {
+/** Settings -> Diagnostics: runtime telemetry lives strictly here so the main app never re-renders on 5s heartbeats (D3). */
+export function DiagnosticsSettings({ connection, realtime = null, system: systemProp = null }: Props) {
+  const liveSystem = useSystemStatus(realtime)
+  const system = liveSystem ?? systemProp
   const connected = connection === 'connected'
 
   return (

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalDescriptor } from '../lib/terminals'
 import type { Project } from '../lib/types'
 import { COLUMNS } from '../lib/workflow'
@@ -159,6 +159,16 @@ function stubEmptyApiFetch(opts: StubOptions = {}) {
 }
 
 describe('AppShell', () => {
+  beforeAll(async () => {
+    await Promise.all([
+      import('../features/jira/JiraView'),
+      import('../features/settings/SettingsView'),
+      import('../features/tickets/TicketPanel'),
+      import('../features/usage/UsageView'),
+      import('./ChangesWorkspace'),
+    ])
+  }, 15000)
+
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
@@ -238,7 +248,7 @@ describe('AppShell', () => {
 
     // Switching to Usage hides right panel and renders Usage view.
     fireEvent.click(screen.getByRole('button', { name: 'Usage' }))
-    expect(screen.getByRole('heading', { name: 'Usage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
 
     // Clicking KanbanShift brand logo always returns to Board view.
@@ -302,7 +312,7 @@ describe('AppShell', () => {
     expect(await screen.findByRole('button', { name: /main/ })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: '__manage' } })
 
-    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     const projectsCard = screen.getByRole('region', { name: 'Projects' })
     expect(within(projectsCard).getByRole('heading', { name: 'Projects' })).toBeInTheDocument()
     expect(within(projectsCard).getByText('shop-api')).toBeInTheDocument()
@@ -315,7 +325,7 @@ describe('AppShell', () => {
     expect(await screen.findByRole('region', { name: 'Setup notice' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    const settingsNav = screen.getByRole('navigation', { name: 'Settings sections' })
+    const settingsNav = await screen.findByRole('navigation', { name: 'Settings sections' })
     fireEvent.click(within(settingsNav).getByRole('button', { name: 'Diagnostics' }))
 
     expect(screen.getByText('RAM 61 MB')).toBeInTheDocument()
@@ -428,7 +438,7 @@ describe('AppShell', () => {
     expect(notice).toHaveTextContent('Finish setup:')
 
     fireEvent.click(within(notice).getByRole('button', { name: 'Provider settings' }))
-    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     const settingsNav = screen.getByRole('navigation', { name: 'Settings sections' })
     expect(within(settingsNav).getByRole('button', { name: 'Providers' })).toHaveAttribute('aria-current', 'location')
     expect(await screen.findByRole('heading', { name: 'Providers' })).toBeInTheDocument()

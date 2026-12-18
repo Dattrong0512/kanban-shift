@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '../../app/AppShell'
 import { Field } from '../../components'
 import type { WorkingTreeStatus } from '../../lib/git'
@@ -96,6 +96,13 @@ const connectedJira: JiraConnection = {
 }
 
 describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
+  beforeAll(async () => {
+    await Promise.all([
+      import('../jira/JiraView'),
+      import('../tickets/TicketPanel'),
+    ])
+  }, 15000)
+
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()

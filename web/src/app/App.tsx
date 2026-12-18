@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
-import { Onboarding } from '../features/onboarding/Onboarding'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
 import { getOnboarding, listProjects, markProjectOpened, removeProject } from '../lib/projects'
-import { Realtime, useConnectionStatus, useSystemStatus } from '../lib/realtime'
+import { Realtime, useConnectionStatus } from '../lib/realtime'
 import type { OnboardingState, Project } from '../lib/types'
+
+const LazyOnboarding = lazy(() => import('../features/onboarding/Onboarding').then((m) => ({ default: m.Onboarding })))
 
 const CURRENT_KEY = 'kanbanshift.currentProject'
 
@@ -104,7 +105,6 @@ export function App() {
   }, [rt])
 
   const connection = useConnectionStatus(rt)
-  const system = useSystemStatus(rt)
 
   const loadInitial = useCallback(() => (initial ? Promise.resolve(initial) : getOnboarding()), [initial])
 
@@ -129,35 +129,36 @@ export function App() {
 
   if (screen === 'onboarding') {
     return (
-      <Onboarding
-        projects={projects ?? []}
-        realtime={rt}
-        fromWorkspace={addingFromWorkspace}
-        load={loadInitial}
-        onProjectAdded={(p) => {
-          setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
-          setCurrentId(p.id)
-        }}
-        onLaunch={() => {
-          setAddingFromWorkspace(false)
-          setScreen('workspace')
-        }}
-        onCancel={
-          addingFromWorkspace
-            ? () => {
-                setAddingFromWorkspace(false)
-                setScreen('workspace')
-              }
-            : undefined
-        }
-      />
+      <Suspense fallback={<div className="flex h-full items-center justify-center text-muted-foreground">Loading…</div>}>
+        <LazyOnboarding
+          projects={projects ?? []}
+          realtime={rt}
+          fromWorkspace={addingFromWorkspace}
+          load={loadInitial}
+          onProjectAdded={(p) => {
+            setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
+            setCurrentId(p.id)
+          }}
+          onLaunch={() => {
+            setAddingFromWorkspace(false)
+            setScreen('workspace')
+          }}
+          onCancel={
+            addingFromWorkspace
+              ? () => {
+                  setAddingFromWorkspace(false)
+                  setScreen('workspace')
+                }
+              : undefined
+          }
+        />
+      </Suspense>
     )
   }
 
   return (
     <AppShell
       connection={connection}
-      system={system}
       projects={projects ?? []}
       currentProject={current}
       onSelectProject={selectProject}

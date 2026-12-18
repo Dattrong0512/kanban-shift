@@ -36,6 +36,7 @@ export class Realtime {
   private readonly statusListeners = new Set<(s: ConnectionStatus) => void>()
   private readonly reconnectedListeners = new Set<() => void>()
   status: ConnectionStatus = 'disconnected'
+  lastSystemStatus: SystemStatus | null = null
   private reconnectPending = false
 
   constructor(url = '/hubs/app', connection?: HubConnection) {
@@ -47,6 +48,15 @@ export class Realtime {
         .configureLogging(LogLevel.Warning)
         .build()
     this.connection.on('events', (batch: EventEnvelope[]) => {
+      for (let i = batch.length - 1; i >= 0; i--) {
+        const event = batch[i]
+
+        if (event?.type === 'SystemStatus') {
+          this.lastSystemStatus = event.payload as SystemStatus
+          break
+        }
+      }
+
       this.listeners.forEach((l) => {
         l(batch)
       })
@@ -326,7 +336,7 @@ export function useConnectionStatus(rt: Realtime | null): ConnectionStatus {
 }
 
 export function useSystemStatus(rt: Realtime | null): SystemStatus | null {
-  const [status, setStatus] = useState<SystemStatus | null>(null)
+  const [status, setStatus] = useState<SystemStatus | null>(() => rt?.lastSystemStatus ?? null)
   useEffect(() => {
     if (!rt) {
       return undefined
