@@ -8,6 +8,7 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 | Release | Date | Highlights |
 | --- | --- | --- |
+| `v0.4.1` | 2026-12-18 | Ticket Setup Gate Modal for Backlog cards, Overview-only right ticket panel with `Logs` moved to the bottom terminal dock, floating `zIndex={9999}` drag overlay, full Title-Case branch names up to 120 chars with redundant key-prefix stripping, Jira OAuth loopback auto-redirect home, hardened Jira MCP summary/description extraction, automatic provider and Jira refresh on login exit and browser tab return, and green release CI/E2E gates. |
 | `v0.4.0` | 2026-12-18 | Fixed `64px` icon rail, `Board · Changes` toolbar with search and filters, 8 accented workflow columns, resizable Windows ConPTY interactive terminal dock (`Open terminal`, `Open in terminal`, `Hand back to workflow`, `Ctrl+click` broadcast input), live agent board cards from JSONL log tailing, configurable parallel agent limits, `Usage` dashboard, two-column Changes view with real Git staging/merge and untracked tree, switchable built-in D15 rules, MCP tools catalog, model/effort pickers, sibling worktrees, and automatic auth-expiry retry. |
 | `v0.3.0` | 2026-12-18 | Automatic CLI detection on first load with reliable Refresh, trust-preserving `.kanbanshift/` export, clean skill bodies with step and provider arrays, specific validation errors and D15 allow-rule checks, a Board-only right panel, inline form feedback with live JSON sync, remote-aware Publish, and an npm download progress bar. |
 | `v0.2.0` | 2026-12-17 | Two-step onboarding wizard with inline provider and Jira setup, workspace setup notice, Jira board-source views and link resolver, unified AI agent settings with effective-config preview, `.kanbanshift/` repository manifests and export, Global defaults with usage tracking, live JSON settings editors with bundled font fixes, and unified `.artifacts/` build hygiene. |
@@ -23,6 +24,16 @@ Legend: `[x]` shipped · `[ ]` planned.
 ## Unreleased
 
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
+
+## v0.4.1
+
+- [x] **Ticket Setup Gate Modal for Backlog tickets**: dragging, clicking `Move to…`, clicking `Start`, or trying to open a terminal (`Open terminal` / `Enter`) on an unconfigured Backlog ticket opens a centered accessible modal dialog containing agent/model/effort pickers, live Title-Case branch preview, workspace options, and base branch selection before moving or starting work.
+- [x] **Overview-only right panel & docked Logs**: clicking a card shows only its uncluttered `Overview` on the right panel while moving workflow step and agent session `Logs` (with `Open in terminal` resume) into the bottom terminal dock alongside `Activity` and interactive CLI tabs; clicking a configured card auto-expands and focuses its terminal tab ([D3](docs/decisions.md#d3-uiux-and-visual-identity), [D33](docs/decisions.md#d33-interactive-terminal-sessions)).
+- [x] **Floating card drag overlay**: renders dragged cards in a `document.body` portal `DragOverlay` with `zIndex={9999}` and `pointer-events-none` so columns and scroll containers never clip cards dragged across the board.
+- [x] **Full Title-Case branch names**: preserves Title-Case ASCII casing up to 120 characters (folding Vietnamese diacritics while keeping case) and strips redundant leading ticket-key prefixes so tickets generate clean branches like `SHOP-1010-Online-Store-Add-Gift-Card-Option-1-Checkout-Page-Layout-Customer-Email-Notification` ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
+- [x] **Automatic OAuth and CLI sign-in refresh**: Jira OAuth loopback callbacks render a styled Warm Paper confirmation card that refreshes `window.opener` and redirects straight back to KanbanShift; provider login windows automatically re-probe and publish `ProviderChanged` on exit; and returning to the browser tab (`focus` / `visibilitychange`) automatically refreshes Jira and provider status in Onboarding and Settings.
+- [x] **Hardened Jira MCP issue extraction**: unwraps nested MCP issue envelopes (`issue`, `data`, `result`), reads `summary`/`title` (including ADF text) and description/acceptance criteria reliably, and strips trailing non-JSON warning text from Atlassian MCP responses.
+- [x] **Release CI and Playwright E2E greening**: fixes the synchronous `FormFeedback` focus effect race in Vitest (`ReviewFindingsV020Web.test.tsx > B5`) and aligns `web/e2e/workflow.mjs` (`BrowserWorkflowTest`) with the Setup Gate Modal, Overview-only panel, `Board · Changes` toolbar, and docked `Logs` tab.
 
 ## v0.4.0
 
