@@ -1,5 +1,12 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
+import type { TerminalOutputChunk } from './terminals'
+
+export const RealtimeContext = createContext<Realtime | null>(null)
+
+export function useRealtime(): Realtime | null {
+  return useContext(RealtimeContext)
+}
 
 /** Event envelope as serialized by the backend (camelCase, nulls omitted). */
 export interface EventEnvelope<T = unknown> {
@@ -25,14 +32,17 @@ export interface SystemStatus {
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'unauthorized'
 
 type Listener = (events: EventEnvelope[]) => void
+type TerminalOutputListener = (chunk: TerminalOutputChunk) => void
 
 /** One SignalR connection per tab; events arrive batched (50 ms, P-4). */
 export class Realtime {
   private readonly connection: HubConnection
   private readonly listeners = new Set<Listener>()
+  private readonly terminalListeners = new Map<string, Set<TerminalOutputListener>>()
   private readonly statusListeners = new Set<(s: ConnectionStatus) => void>()
   private readonly reconnectedListeners = new Set<() => void>()
   status: ConnectionStatus = 'disconnected'
+  lastSystemStatus: SystemStatus | null = null
   private reconnectPending = false
 
   constructor(url = '/hubs/app', connection?: HubConnection) {
@@ -44,8 +54,28 @@ export class Realtime {
         .configureLogging(LogLevel.Warning)
         .build()
     this.connection.on('events', (batch: EventEnvelope[]) => {
+      for (let i = batch.length - 1; i >= 0; i--) {
+        const event = batch[i]
+
+        if (event?.type === 'SystemStatus') {
+          this.lastSystemStatus = event.payload as SystemStatus
+          break
+        }
+      }
+
       this.listeners.forEach((l) => {
         l(batch)
+      })
+    })
+    this.connection.on('terminalOutput', (chunk: TerminalOutputChunk) => {
+      const listeners = this.terminalListeners.get(chunk.terminalId)
+
+      if (!listeners) {
+        return
+      }
+
+      listeners.forEach((listener) => {
+        listener(chunk)
       })
     })
     this.connection.onreconnecting(() => {
@@ -68,6 +98,7 @@ export class Realtime {
   private stopped = false
   private readonly projects = new Map<string, number>()
   private readonly tickets = new Map<string, number>()
+  private readonly terminals = new Map<string, number>()
   private retry: ReturnType<typeof setTimeout> | undefined
 
   private scheduleRetry() {
@@ -171,6 +202,86 @@ export class Realtime {
     }
   }
 
+  /** Join a terminal's raw output group (`terminal:{id}`). Reference-counted; survives reconnects. */
+  subscribeTerminal(terminalId: string, listener: TerminalOutputListener) {
+    let set = this.terminalListeners.get(terminalId)
+
+    if (!set) {
+      set = new Set<TerminalOutputListener>()
+      this.terminalListeners.set(terminalId, set)
+    }
+
+    set.add(listener)
+    const count = this.terminals.get(terminalId) ?? 0
+    this.terminals.set(terminalId, count + 1)
+
+    if (count === 0 && this.connection.state === HubConnectionState.Connected) {
+      void this.connection.invoke('SubscribeTerminal', terminalId).catch(() => undefined)
+    }
+
+    return () => {
+      const activeSet = this.terminalListeners.get(terminalId)
+
+      if (activeSet) {
+        activeSet.delete(listener)
+
+        if (activeSet.size === 0) {
+          this.terminalListeners.delete(terminalId)
+        }
+      }
+
+      const left = (this.terminals.get(terminalId) ?? 1) - 1
+
+      if (left > 0) {
+        this.terminals.set(terminalId, left)
+        return
+      }
+
+      this.terminals.delete(terminalId)
+
+      if (this.connection.state === HubConnectionState.Connected) {
+        void this.connection.invoke('UnsubscribeTerminal', terminalId).catch(() => undefined)
+      }
+    }
+  }
+
+  /** Returns true when the underlying SignalR HubConnection is currently connected. */
+  isHubConnected(): boolean {
+    return this.connection.state === HubConnectionState.Connected
+  }
+
+  /**
+   * Sends raw keystrokes over the active SignalR connection using fire-and-forget `connection.send`.
+   * Returns `false` ONLY when SignalR is currently disconnected so callers may fall back to REST.
+   * Never signals REST fallback after a connected send error to avoid duplicate keystrokes.
+   */
+  async sendTerminalInput(terminalId: string, data: string): Promise<boolean> {
+    if (this.connection.state !== HubConnectionState.Connected) {
+      return false
+    }
+
+    try {
+      await this.connection.send('SendTerminalInput', terminalId, data)
+      return true
+    } catch {
+      return true
+    }
+  }
+
+  /** Notify the backend ConPTY of a terminal size change over SignalR when connected. */
+  async resizeTerminal(terminalId: string, cols: number, rows: number): Promise<boolean> {
+    if (this.connection.state !== HubConnectionState.Connected) {
+      return false
+    }
+
+    try {
+      await this.connection.invoke('ResizeTerminal', terminalId, cols, rows)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   private async resubscribe() {
     for (const id of this.projects.keys()) {
       await this.connection.invoke('SubscribeProject', id).catch(() => undefined)
@@ -178,6 +289,10 @@ export class Realtime {
 
     for (const id of this.tickets.keys()) {
       await this.connection.invoke('SubscribeTicket', id).catch(() => undefined)
+    }
+
+    for (const id of this.terminals.keys()) {
+      await this.connection.invoke('SubscribeTerminal', id).catch(() => undefined)
     }
   }
 
@@ -236,7 +351,7 @@ export function useConnectionStatus(rt: Realtime | null): ConnectionStatus {
 }
 
 export function useSystemStatus(rt: Realtime | null): SystemStatus | null {
-  const [status, setStatus] = useState<SystemStatus | null>(null)
+  const [status, setStatus] = useState<SystemStatus | null>(() => rt?.lastSystemStatus ?? null)
   useEffect(() => {
     if (!rt) {
       return undefined
@@ -256,16 +371,30 @@ export function useSystemStatus(rt: Realtime | null): SystemStatus | null {
   return status
 }
 
-/** Calls `onChange` (debounced by the server, 500 ms) whenever the project's working tree changes on disk. */
-export function useGitChanged(rt: Realtime | null, projectId: string | null, onChange: () => void) {
+/**
+ * Calls `onChange` (debounced/throttled by the server) whenever the matching project or ticket workspace changes on disk.
+ * Filters on `payload.workspaceId` when present (`workspaceId` defaults to `projectId` for the main repository checkout).
+ */
+export function useGitChanged(rt: Realtime | null, projectId: string | null, onChange: () => void, workspaceId?: string) {
   useEffect(() => {
     if (!rt || !projectId) {
       return undefined
     }
 
+    const expectedWorkspaceId = workspaceId ?? projectId
     const leave = rt.subscribeProject(projectId)
     const unsubscribe = rt.subscribe((batch) => {
-      if (batch.some((e) => e.type === 'GitChanged' && e.projectId === projectId)) {
+      const matched = batch.some((e) => {
+        if (e.type !== 'GitChanged' || e.projectId !== projectId) {
+          return false
+        }
+
+        const payload = e.payload as { workspaceId?: string } | null | undefined
+        const eventWorkspaceId = payload?.workspaceId
+        return !eventWorkspaceId || eventWorkspaceId === expectedWorkspaceId
+      })
+
+      if (matched) {
         onChange()
       }
     })
@@ -278,14 +407,20 @@ export function useGitChanged(rt: Realtime | null, projectId: string | null, onC
       offReconnected?.()
       leave()
     }
-  }, [rt, projectId, onChange])
+  }, [rt, projectId, workspaceId, onChange])
 }
 
 /**
  * Calls `onEvent` when a batch contains one of `types`. With a project id, joins that project's group and only
  * reacts to its events; without one, listens to global events (e.g. JiraConnectionChanged).
+ * Passes the matching events for live updates, or `undefined` after a SignalR reconnect so callers can resync.
  */
-export function useRealtimeEvents(rt: Realtime | null, types: readonly string[], projectId: string | null, onEvent: () => void) {
+export function useRealtimeEvents(
+  rt: Realtime | null,
+  types: readonly string[],
+  projectId: string | null,
+  onEvent: (events?: EventEnvelope[]) => void,
+) {
   const key = types.join('|')
 
   useEffect(() => {
@@ -296,12 +431,14 @@ export function useRealtimeEvents(rt: Realtime | null, types: readonly string[],
     const wanted = new Set(key.split('|'))
     const leave = projectId ? rt.subscribeProject(projectId) : undefined
     const unsubscribe = rt.subscribe((batch) => {
-      if (batch.some((e) => wanted.has(e.type) && (!projectId || e.projectId === projectId))) {
-        onEvent()
+      const matched = batch.filter((e) => wanted.has(e.type) && (!projectId || e.projectId === projectId))
+
+      if (matched.length > 0) {
+        onEvent(matched)
       }
     })
     const offReconnected = rt.onReconnected?.(() => {
-      onEvent()
+      onEvent(undefined)
     })
 
     return () => {

@@ -1,58 +1,75 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Blocks,
   BookOpen,
   Bot,
   CheckCircle2,
-  ChevronsLeft,
-  ChevronsRight,
   FolderGit2,
   GitCompare,
   Globe,
-  KanbanSquare,
-  LogOut,
-  MessageSquare,
   Monitor,
   Moon,
   PanelRightClose,
   PanelRightOpen,
   Plug,
-  Search,
-  Settings,
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  Terminal,
   Ticket,
-  WifiOff,
   Workflow as WorkflowIcon,
-  type LucideIcon,
 } from 'lucide-react'
-import { Button } from '../components/Button'
 import { CommandPalette, type Command } from '../components/CommandPalette'
-import { InlineCodeText } from '../components/InlineCodeText'
-import { ResizeHandle } from '../components/ResizeHandle'
-import { Tabs, type TabItem } from '../components/Tabs'
+import { ACTIVITY_TAB_ID } from '../features/agents/AgentDock'
+import { TerminalLaunchDialog } from '../features/agents/TerminalLaunchDialog'
+import {
+  findProjectTicketTerminal,
+  focusProjectTab,
+  handBackProjectTerminal,
+  openNewProjectTerminal,
+  restartProjectTerminal,
+  stopProjectTerminal,
+  useSyncProjectTerminals,
+} from '../features/agents/useProjectTerminals'
 import { announcement } from '../features/board/announce'
-import { Board } from '../features/board/Board'
-import { useWorkflowCards } from '../features/board/useWorkflowCards'
-import { ChatPanel } from '../features/chat/ChatPanel'
-import { BranchMenu } from '../features/git/BranchMenu'
-import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
-import { useGitStatus } from '../features/git/useGitStatus'
-import { JiraView, useJiraConnection } from '../features/jira/JiraView'
+import { useSyncAgentSummaries } from '../features/board/useAgentSummaries'
+import { getWorkflowCardSnapshot, useSyncWorkflowCards, useWorkflowCard, useWorkflowCardsMap } from '../features/board/useWorkflowCards'
+import { useSyncGitStatus } from '../features/git/useGitStatus'
+import { useJiraConnection } from '../features/jira/useJiraConnection'
+import type { ResumeConversationRequest } from '../features/memory/ConversationsTab'
 import { SetupNotice } from '../features/onboarding/SetupNotice'
-import { SettingsView, type SettingsSection } from '../features/settings/SettingsView'
-import { TicketPanel, type TicketPanelTab } from '../features/tickets/TicketPanel'
-import { useTickets } from '../features/tickets/useTickets'
+import type { SettingsSection } from '../features/settings/SettingsView'
+import {
+  getTicketsSnapshot,
+  refreshTickets,
+  useImportedTicketKeys,
+  useSyncTickets,
+  useTicket,
+  useTicketsList,
+} from '../features/tickets/useTickets'
+import { StartTicketModal } from '../features/workflow/StartTicketModal'
 import { apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../lib/terminals'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
-import { dragTicket, type Column } from '../lib/workflow'
+import { dragTicket, type Column, type StartTicketBody, type Workflow } from '../lib/workflow'
+import { BoardWorkspace, type MainTab } from './BoardWorkspace'
+import { DockContainer } from './DockContainer'
+import { ALL_NAV, IconRail, TOP_NAV, type View } from './IconRail'
+import { PANEL, TicketPanelContainer } from './TicketPanelContainer'
+import { TopBar } from './TopBar'
 
-export const PANEL = { min: 360, max: 760, initial: 480 } as const
+export { PANEL }
+export type { View }
+
 export const RIGHT_PANEL_OPEN_KEY = 'kanbanshift.rightPanelOpen'
+
+const LazyJiraView = lazy(() => import('../features/jira/JiraView').then((m) => ({ default: m.JiraView })))
+const LazyMemoryView = lazy(() => import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView })))
+const LazyUsageView = lazy(() => import('../features/usage/UsageView').then((m) => ({ default: m.UsageView })))
+const LazySettingsView = lazy(() => import('../features/settings/SettingsView').then((m) => ({ default: m.SettingsView })))
 
 function loadPanelOpen(): boolean {
   try {
@@ -70,23 +87,259 @@ function savePanelOpen(open: boolean): void {
   }
 }
 
-export type View = 'board' | 'jira' | 'settings'
+const ViewLoadingFallback = (
+  <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">Loading…</div>
+)
 
-const NAV: { id: View; label: string; icon: LucideIcon }[] = [
-  { id: 'board', label: 'Board', icon: KanbanSquare },
-  { id: 'jira', label: 'Jira', icon: Ticket },
-  { id: 'settings', label: 'Settings', icon: Settings },
-]
+/** Isolated live-region leaf so workflow announcements never re-render AppShell or Board. */
+const BoardLiveAnnouncer = memo(function BoardLiveAnnouncer({ projectId }: { projectId: string | null }) {
+  const workflows = useWorkflowCardsMap(projectId)
+  const tickets = useTicketsList(projectId)
+  const [announced, setAnnounced] = useState('')
+  const previousCards = useRef(workflows)
 
-const NEXT_THEME: Record<Theme, { next: Theme; label: string; icon: LucideIcon }> = {
-  light: { next: 'dark', label: 'Switch to dark theme', icon: Sun },
-  dark: { next: 'system', label: 'Use system theme', icon: Moon },
-  system: { next: 'light', label: 'Switch to light theme', icon: Monitor },
+  useEffect(() => {
+    const text = announcement(previousCards.current, workflows, tickets)
+    previousCards.current = workflows
+
+    if (text) {
+      setAnnounced(text)
+    }
+  }, [workflows, tickets])
+
+  return (
+    <p role="status" aria-label="Ticket updates" className="sr-only">
+      {announced}
+    </p>
+  )
+})
+
+interface ShellCommandPaletteProps {
+  open: boolean
+  projectId: string | null
+  theme: Theme
+  isBoardView: boolean
+  panelOpen: boolean
+  selectedTicketId: string | null
+  onClose: () => void
+  onSelectView: (view: View) => void
+  onOpenSettingsSection: (section: SettingsSection, focusProjects?: boolean) => void
+  onThemeChange: (theme: Theme) => void
+  onTogglePanel: () => void
+  onShowChanges: () => void
+  onSelectTicket: (ticketId: string) => void
+  onOpenTicketTerminal: (ticketId: string) => void
 }
+
+/** Subscribes to the ticket list only while the Command Palette is open. */
+const ShellCommandPalette = memo(function ShellCommandPalette({
+  open,
+  projectId,
+  theme,
+  isBoardView,
+  panelOpen,
+  selectedTicketId,
+  onClose,
+  onSelectView,
+  onOpenSettingsSection,
+  onThemeChange,
+  onTogglePanel,
+  onShowChanges,
+  onSelectTicket,
+  onOpenTicketTerminal,
+}: ShellCommandPaletteProps) {
+  const tickets = useTicketsList(open ? projectId : null)
+
+  const commands = useMemo<Command[]>(() => {
+    if (!open) {
+      return []
+    }
+
+    const list: Command[] = ALL_NAV.map((n) => ({
+      id: `nav-${n.id}`,
+      label: `Go to ${n.label}`,
+      icon: n.icon,
+      run: () => onSelectView(n.id),
+    }))
+
+    list.push(
+      { id: 'settings-general', label: 'Settings: General', hint: 'Settings', icon: SlidersHorizontal, run: () => onOpenSettingsSection('general') },
+      { id: 'settings-projects', label: 'Manage projects', hint: 'Settings · General', icon: FolderGit2, run: () => onOpenSettingsSection('general', true) },
+      { id: 'settings-providers', label: 'Settings: Providers', hint: 'Settings', icon: Bot, run: () => onOpenSettingsSection('providers') },
+      { id: 'settings-jira', label: 'Settings: Jira', hint: 'Settings', icon: Plug, run: () => onOpenSettingsSection('jira') },
+      { id: 'settings-global', label: 'Settings: Global defaults', hint: 'Settings', icon: Globe, run: () => onOpenSettingsSection('global') },
+      { id: 'settings-verification', label: 'Settings: Verification', hint: 'Settings · Project', icon: CheckCircle2, run: () => onOpenSettingsSection('verification') },
+      { id: 'settings-permissions', label: 'Settings: Permissions', hint: 'Settings · Project', icon: ShieldCheck, run: () => onOpenSettingsSection('permissions') },
+      { id: 'settings-memory', label: 'Settings: Memory', hint: 'Settings · Project', icon: BookOpen, run: () => onOpenSettingsSection('memory') },
+      { id: 'settings-automation', label: 'Settings: Automation', hint: 'Settings · Project', icon: Blocks, run: () => onOpenSettingsSection('automation') },
+      { id: 'settings-diagnostics', label: 'Settings: Diagnostics', hint: 'Settings', icon: Activity, run: () => onOpenSettingsSection('diagnostics') },
+    )
+
+    if (theme !== 'light') {
+      list.push({ id: 'theme-light', label: 'Switch to light theme', icon: Sun, run: () => onThemeChange('light') })
+    }
+
+    if (theme !== 'dark') {
+      list.push({ id: 'theme-dark', label: 'Switch to dark theme', icon: Moon, run: () => onThemeChange('dark') })
+    }
+
+    if (theme !== 'system') {
+      list.push({ id: 'theme-system', label: 'Use system theme', icon: Monitor, run: () => onThemeChange('system') })
+    }
+
+    if (isBoardView) {
+      list.push({
+        id: 'panel',
+        label: panelOpen ? 'Hide side panel' : 'Show side panel',
+        icon: panelOpen ? PanelRightClose : PanelRightOpen,
+        run: onTogglePanel,
+      })
+    }
+
+    list.push({
+      id: 'changes',
+      label: 'Show changes',
+      icon: GitCompare,
+      run: onShowChanges,
+    })
+
+    if (selectedTicketId) {
+      list.push({ id: 'overview', label: 'Open overview of selected ticket', icon: WorkflowIcon, run: () => onSelectTicket(selectedTicketId) })
+      list.push({ id: 'terminal', label: 'Open terminal for selected ticket', icon: Terminal, run: () => onOpenTicketTerminal(selectedTicketId) })
+    }
+
+    for (const t of tickets) {
+      list.push({
+        id: `ticket-${t.id}`,
+        label: `${t.issueKey} ${t.title}`,
+        hint: 'Ticket',
+        icon: Ticket,
+        run: () => {
+          onSelectView('board')
+          onSelectTicket(t.id)
+        },
+      })
+    }
+
+    return list
+  }, [
+    open,
+    theme,
+    isBoardView,
+    panelOpen,
+    selectedTicketId,
+    tickets,
+    onSelectView,
+    onOpenSettingsSection,
+    onThemeChange,
+    onTogglePanel,
+    onShowChanges,
+    onSelectTicket,
+    onOpenTicketTerminal,
+  ])
+
+  return <CommandPalette open={open} commands={commands} onClose={onClose} />
+})
+
+const JiraWorkspace = memo(function JiraWorkspace({
+  project,
+  realtime,
+  focusBoardSourceToken,
+  onOpenTicket,
+  onOpenJiraSettings,
+}: {
+  project: Project | null
+  realtime: Realtime | null
+  focusBoardSourceToken: number
+  onOpenTicket: (ticketId: string) => void
+  onOpenJiraSettings: () => void
+}) {
+  const importedKeys = useImportedTicketKeys(project?.id ?? null)
+
+  return (
+    <Suspense fallback={ViewLoadingFallback}>
+      <LazyJiraView
+        project={project}
+        realtime={realtime}
+        importedKeys={importedKeys}
+        onOpenTicket={onOpenTicket}
+        focusBoardSourceToken={focusBoardSourceToken}
+        onOpenJiraSettings={onOpenJiraSettings}
+      />
+    </Suspense>
+  )
+})
+
+const StartModalHost = memo(function StartModalHost({
+  projectId,
+  request,
+  jiraConnected,
+  onClose,
+  onTicketRefreshed,
+  onStarted,
+}: {
+  projectId: string
+  request: { ticketId: string; targetColumn?: Column; defaultOpenTerminal: boolean }
+  jiraConnected: boolean
+  onClose: () => void
+  onTicketRefreshed: () => void
+  onStarted: (ticketId: string, workflow: Workflow, body: StartTicketBody) => void
+}) {
+  const ticket = useTicket(projectId, request.ticketId)
+
+  if (!ticket) {
+    return null
+  }
+
+  return (
+    <StartTicketModal
+      open
+      projectId={projectId}
+      ticketId={ticket.id}
+      ticketKey={ticket.issueKey}
+      ticketTitle={ticket.title}
+      jiraConnected={jiraConnected}
+      targetColumn={request.targetColumn}
+      defaultOpenTerminal={request.defaultOpenTerminal}
+      onClose={onClose}
+      onTicketRefreshed={onTicketRefreshed}
+      onStarted={(wf, body) => onStarted(ticket.id, wf, body)}
+    />
+  )
+})
+
+const LaunchTerminalDialogHost = memo(function LaunchTerminalDialogHost({
+  projectId,
+  ticketId,
+  onCancel,
+  onLaunch,
+}: {
+  projectId: string | null
+  ticketId: string
+  onCancel: () => void
+  onLaunch: (ticketId: string, request: StartTerminalRequest) => Promise<void>
+}) {
+  const ticket = useTicket(projectId, ticketId)
+  const workflow = useWorkflowCard(projectId, ticketId)
+
+  if (!ticket) {
+    return null
+  }
+
+  return (
+    <TerminalLaunchDialog
+      open
+      ticketKey={ticket.issueKey}
+      defaultProvider={workflow?.codeProvider ?? null}
+      onCancel={onCancel}
+      onLaunch={(req) => onLaunch(ticket.id, req)}
+    />
+  )
+})
 
 interface Props {
   connection: ConnectionStatus
-  system: SystemStatus | null
+  system?: SystemStatus | null
   initialView?: View
   initialSettingsSection?: SettingsSection
   projects?: Project[]
@@ -98,14 +351,9 @@ interface Props {
   realtime?: Realtime | null
 }
 
-function isTyping(target: EventTarget | null) {
-  const el = target as HTMLElement | null
-  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
-}
-
 export function AppShell({
   connection,
-  system,
+  system = null,
   initialView = 'board',
   initialSettingsSection = 'general',
   projects = [],
@@ -120,45 +368,57 @@ export function AppShell({
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialSettingsSection)
   const [focusProjectsToken, setFocusProjectsToken] = useState(0)
   const [focusBoardSourceToken, setFocusBoardSourceToken] = useState(0)
-  const [collapsed, setCollapsed] = useState(false)
   const [panelOpen, setPanelOpen] = useState<boolean>(loadPanelOpen)
-  const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
+  const [dockExpandRequest, setDockExpandRequest] = useState(0)
   const [theme, setTheme] = useState<Theme>(loadTheme)
-  const [panelTab, setPanelTab] = useState<TicketPanelTab>('changes')
-  const [startRequest, setStartRequest] = useState<{ ticketId: string; nonce: number } | null>(null)
-  const git = useGitStatus(currentProject?.id ?? null, realtime)
-  const board = useTickets(currentProject?.id ?? null, realtime)
-  const workflows = useWorkflowCards(currentProject?.id ?? null, realtime)
+  const [mainTab, setMainTab] = useState<MainTab>('board')
+  const [startModalRequest, setStartModalRequest] = useState<{
+    ticketId: string
+    targetColumn?: Column
+    defaultOpenTerminal: boolean
+  } | null>(null)
+  const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
+  const [launchDialogTicketId, setLaunchDialogTicketId] = useState<string | null>(null)
+  const [boardError, setBoardError] = useState<string | null>(null)
+  const [memoryPending, setMemoryPending] = useState<{ projectId: string | null; count: number }>({
+    projectId: null,
+    count: 0,
+  })
+  const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
+  const projectId = currentProject?.id ?? null
+
+  // Sync project-scoped external stores without subscribing AppShell itself to live data changes.
+  useSyncGitStatus(projectId, realtime)
+  useSyncTickets(projectId, realtime)
+  useSyncWorkflowCards(projectId, realtime, workflowRefreshKey)
+  useSyncAgentSummaries(projectId, realtime)
+  useSyncProjectTerminals(projectId, realtime)
+
   const jira = useJiraConnection(realtime)
   const jiraConnected = jira.connection?.status === 'connected' && Boolean(jira.connection.cloudId)
   const jiraLoaded = jira.connection !== null || jira.error !== null
   const jiraDisconnected = jiraLoaded && !jiraConnected
   const isBoardView = view === 'board'
+  const selectedTicketId = selection && selection.projectId === projectId ? selection.ticketId : null
 
   const setRightPanelOpen = useCallback((open: boolean) => {
     setPanelOpen(open)
     savePanelOpen(open)
   }, [])
-  const [boardError, setBoardError] = useState<string | null>(null)
-  const [announced, setAnnounced] = useState('')
-  const previousCards = useRef(workflows)
 
-  useEffect(() => {
-    const text = announcement(previousCards.current, workflows, board.tickets)
-    previousCards.current = workflows
+  const toggleRightPanel = useCallback(() => {
+    setPanelOpen((prev) => {
+      const next = !prev
+      savePanelOpen(next)
+      return next
+    })
+  }, [])
 
-    if (text) {
-      setAnnounced(text)
-    }
-  }, [workflows, board.tickets])
-
-  const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
-  const selectedTicketId = selection && selection.projectId === currentProject?.id ? selection.ticketId : null
-  const selectedWorkflow = selectedTicketId ? workflows.get(selectedTicketId) : undefined
-  const ticketBranch = selectedWorkflow?.column !== 'backlog' ? selectedWorkflow?.branch : null
-  const importedKeys = useMemo(() => new Set(board.tickets.map((t) => t.issueKey)), [board.tickets])
-
-  const projectId = currentProject?.id ?? null
+  const expandDock = useCallback(() => {
+    setDockExpandRequest((n) => n + 1)
+  }, [])
 
   const openSettingsSection = useCallback((section: SettingsSection, focusProjects = false) => {
     setView('settings')
@@ -168,6 +428,15 @@ export function AppShell({
       setFocusProjectsToken((n) => n + 1)
     }
   }, [])
+
+  const goHome = useCallback(() => {
+    setView('board')
+    setMainTab('board')
+  }, [])
+
+  const openManageProjects = useCallback(() => {
+    openSettingsSection('general', true)
+  }, [openSettingsSection])
 
   const openProvidersSettings = useCallback(() => {
     openSettingsSection('providers')
@@ -182,40 +451,240 @@ export function AppShell({
     setFocusBoardSourceToken((n) => n + 1)
   }, [])
 
-  const openTicketTab = useCallback(
-    (ticketId: string, tab: TicketPanelTab) => {
+  const showChanges = useCallback(() => {
+    setView('board')
+    setMainTab('changes')
+  }, [])
+
+  const openPalette = useCallback(() => {
+    setPaletteOpen(true)
+  }, [])
+
+  const closePalette = useCallback(() => {
+    setPaletteOpen(false)
+  }, [])
+
+  const dismissBoardError = useCallback(() => {
+    setBoardError(null)
+  }, [])
+
+  const clearSelection = useCallback(() => {
+    setSelection(null)
+  }, [])
+
+  const refreshCurrentTickets = useCallback(() => {
+    refreshTickets(projectId)
+  }, [projectId])
+
+  const isBacklogTicket = useCallback(
+    (ticketId: string): boolean => {
+      const column =
+        getWorkflowCardSnapshot(projectId, ticketId)?.column ??
+        getTicketsSnapshot(projectId).byId.get(ticketId)?.column ??
+        'backlog'
+      return column === 'backlog'
+    },
+    [projectId],
+  )
+
+  const openSetupModal = useCallback(
+    (ticketId: string, opts?: { targetColumn?: Column; defaultOpenTerminal?: boolean }) => {
       if (!projectId) {
         return
       }
 
       setView('board')
       setSelection({ projectId, ticketId })
-      setPanelTab(tab)
-      setRightPanelOpen(true)
+      setStartModalRequest({
+        ticketId,
+        targetColumn: opts?.targetColumn,
+        defaultOpenTerminal: opts?.defaultOpenTerminal ?? true,
+      })
     },
-    [projectId, setRightPanelOpen],
+    [projectId],
   )
 
-  const openTicket = useCallback((ticketId: string) => openTicketTab(ticketId, 'overview'), [openTicketTab])
-  const openChat = useCallback((ticketId: string) => openTicketTab(ticketId, 'chat'), [openTicketTab])
+  const requestStartFromPanel = useCallback(
+    (ticketId: string) => {
+      openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: true })
+    },
+    [openSetupModal],
+  )
 
-  // Drag-and-drop and "Move to…" both go through the workflow engine; it refuses forward moves (Testing/Code Review are never skipped).
+  const selectTicket = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
+        return
+      }
+
+      setView('board')
+      setSelection({ projectId, ticketId })
+      setRightPanelOpen(true)
+
+      const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
+
+      if (existingTerminal) {
+        expandDock()
+        focusProjectTab(projectId, existingTerminal.terminalId)
+      }
+    },
+    [projectId, setRightPanelOpen, expandDock],
+  )
+
+  const openTicketTerminal = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
+        return
+      }
+
+      if (isBacklogTicket(ticketId)) {
+        openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: true })
+        return
+      }
+
+      setView('board')
+      setSelection({ projectId, ticketId })
+      setRightPanelOpen(true)
+
+      const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
+
+      if (existingTerminal && isTerminalActive(existingTerminal.status)) {
+        expandDock()
+        focusProjectTab(projectId, existingTerminal.terminalId)
+        return
+      }
+
+      setLaunchDialogTicketId(ticketId)
+    },
+    [projectId, isBacklogTicket, openSetupModal, setRightPanelOpen, expandDock],
+  )
+
+  const handleTicketStarted = useCallback(
+    (ticketId: string, _workflow: Workflow, startedWith: StartTicketBody) => {
+      if (!projectId) {
+        return
+      }
+
+      setStartModalRequest(null)
+      setSelection({ projectId, ticketId })
+      setRightPanelOpen(true)
+      setWorkflowRefreshKey((n) => n + 1)
+      refreshTickets(projectId)
+      expandDock()
+
+      if (startedWith.openTerminal && (startedWith.codeProvider === 'claudeCode' || startedWith.codeProvider === 'codex')) {
+        const permissionMode = startedWith.permissionMode ?? (startedWith.codeProvider === 'claudeCode' ? 'acceptEdits' : 'default')
+        void openNewProjectTerminal(projectId, ticketId, {
+          provider: startedWith.codeProvider,
+          profileId: startedWith.codeProfileId,
+          model: startedWith.codeModel,
+          effort: startedWith.codeEffort,
+          permissionMode,
+          role: 'code',
+        }).catch((e: unknown) => {
+          setBoardError(apiErrorMessage(e, 'Could not launch the interactive terminal.'))
+          const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
+          focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : ACTIVITY_TAB_ID)
+        })
+        return
+      }
+
+      const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
+      focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : ACTIVITY_TAB_ID)
+    },
+    [projectId, setRightPanelOpen, expandDock],
+  )
+
+  const handleResumeSessionInTerminal = useCallback(
+    async (ticketId: string, request: StartTerminalRequest) => {
+      await openNewProjectTerminal(projectId, ticketId, request)
+      expandDock()
+    },
+    [projectId, expandDock],
+  )
+
+  const handleResumeConversationInTerminal = useCallback(
+    async (request: ResumeConversationRequest) => {
+      if (!projectId) {
+        return
+      }
+
+      setView('board')
+      setSelection({ projectId, ticketId: request.ticketId })
+      setRightPanelOpen(true)
+      await openNewProjectTerminal(projectId, request.ticketId, {
+        provider: request.provider,
+        cliSessionId: request.cliSessionId,
+        role: 'code',
+      })
+      expandDock()
+    },
+    [projectId, setRightPanelOpen, expandDock],
+  )
+
+  const handleMemoryPendingCountChange = useCallback(
+    (count: number) => {
+      setMemoryPending({ projectId, count })
+    },
+    [projectId],
+  )
+
+  const memoryPendingCount = memoryPending.projectId === projectId ? memoryPending.count : null
+
+  const handleLaunchTerminal = useCallback(
+    async (ticketId: string, request: StartTerminalRequest) => {
+      await openNewProjectTerminal(projectId, ticketId, request)
+      expandDock()
+    },
+    [projectId, expandDock],
+  )
+
+  const handleHandBackTerminal = useCallback(
+    async (terminalId: string) => {
+      await handBackProjectTerminal(projectId, terminalId)
+    },
+    [projectId],
+  )
+
+  const handleStopTerminal = useCallback(
+    (terminalId: string) => {
+      void stopProjectTerminal(projectId, terminalId).catch((e: unknown) => {
+        setBoardError(apiErrorMessage(e, 'Could not stop the terminal.'))
+      })
+    },
+    [projectId],
+  )
+
+  const handleRestartTerminal = useCallback(
+    (terminal: TerminalDescriptor) => {
+      void restartProjectTerminal(projectId, terminal).catch((e: unknown) => {
+        setBoardError(apiErrorMessage(e, 'Could not restart the terminal.'))
+      })
+    },
+    [projectId],
+  )
+
+  // Drag-and-drop and "Move to…" both go through the workflow engine; Backlog cards must complete setup in StartTicketModal first.
   const moveTicket = useCallback(
     (ticketId: string, target: Column) => {
-      const from = workflows.get(ticketId)?.column ?? 'backlog'
-
-      if (from === 'backlog') {
-        // Starting needs the workspace and agent choices (BeforeTicketStart).
-        openTicketTab(ticketId, 'overview')
-        setStartRequest((prev) => ({ ticketId, nonce: (prev?.nonce ?? 0) + 1 }))
+      if (isBacklogTicket(ticketId)) {
+        openSetupModal(ticketId, { targetColumn: target, defaultOpenTerminal: true })
         return
       }
 
       setBoardError(null)
       dragTicket(ticketId, target).catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
     },
-    [workflows, openTicketTab],
+    [isBacklogTicket, openSetupModal],
   )
+
+  const closeStartModal = useCallback(() => {
+    setStartModalRequest(null)
+  }, [])
+
+  const closeLaunchDialog = useCallback(() => {
+    setLaunchDialogTicketId(null)
+  }, [])
 
   useEffect(() => {
     applyTheme(theme)
@@ -229,8 +698,6 @@ export function AppShell({
     })
   }, [theme])
 
-  const [paletteOpen, setPaletteOpen] = useState(false)
-
   // UI guidelines: Ctrl+K opens the command palette from anywhere, including text fields.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -243,409 +710,169 @@ export function AppShell({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const commands = useMemo<Command[]>(() => {
-    const list: Command[] = NAV.map((n) => ({
-      id: `nav-${n.id}`,
-      label: `Go to ${n.label}`,
-      icon: n.icon,
-      run: () => setView(n.id),
-    }))
-
-    list.push(
-      { id: 'settings-general', label: 'Settings: General', hint: 'Settings', icon: SlidersHorizontal, run: () => openSettingsSection('general') },
-      { id: 'settings-projects', label: 'Manage projects', hint: 'Settings · General', icon: FolderGit2, run: () => openSettingsSection('general', true) },
-      { id: 'settings-providers', label: 'Settings: Providers', hint: 'Settings', icon: Bot, run: () => openSettingsSection('providers') },
-      { id: 'settings-jira', label: 'Settings: Jira', hint: 'Settings', icon: Plug, run: () => openSettingsSection('jira') },
-      { id: 'settings-global', label: 'Settings: Global defaults', hint: 'Settings', icon: Globe, run: () => openSettingsSection('global') },
-      { id: 'settings-verification', label: 'Settings: Verification', hint: 'Settings · Project', icon: CheckCircle2, run: () => openSettingsSection('verification') },
-      { id: 'settings-permissions', label: 'Settings: Permissions', hint: 'Settings · Project', icon: ShieldCheck, run: () => openSettingsSection('permissions') },
-      { id: 'settings-memory', label: 'Settings: Memory', hint: 'Settings · Project', icon: BookOpen, run: () => openSettingsSection('memory') },
-      { id: 'settings-automation', label: 'Settings: Automation', hint: 'Settings · Project', icon: Blocks, run: () => openSettingsSection('automation') },
-      { id: 'settings-diagnostics', label: 'Settings: Diagnostics', hint: 'Settings', icon: Activity, run: () => openSettingsSection('diagnostics') },
-    )
-
-    if (theme !== 'light') {
-      list.push({ id: 'theme-light', label: 'Switch to light theme', icon: Sun, run: () => setTheme('light') })
-    }
-
-    if (theme !== 'dark') {
-      list.push({ id: 'theme-dark', label: 'Switch to dark theme', icon: Moon, run: () => setTheme('dark') })
-    }
-
-    if (theme !== 'system') {
-      list.push({ id: 'theme-system', label: 'Use system theme', icon: Monitor, run: () => setTheme('system') })
-    }
-
-    if (isBoardView) {
-      list.push({
-        id: 'panel',
-        label: panelOpen ? 'Hide side panel' : 'Show side panel',
-        icon: panelOpen ? PanelRightClose : PanelRightOpen,
-        run: () => setRightPanelOpen(!panelOpen),
-      })
-    }
-
-    list.push({
-      id: 'changes',
-      label: 'Show changes',
-      icon: GitCompare,
-      run: () => {
-        setView('board')
-        setPanelTab('changes')
-        setRightPanelOpen(true)
-      },
-    })
-
-    if (selectedTicketId) {
-      list.push({ id: 'overview', label: 'Open overview of selected ticket', icon: WorkflowIcon, run: () => openTicketTab(selectedTicketId, 'overview') })
-      list.push({ id: 'chat', label: 'Open chat of selected ticket', icon: MessageSquare, run: () => openTicketTab(selectedTicketId, 'chat') })
-    }
-
-    for (const t of board.tickets) {
-      list.push({
-        id: `ticket-${t.id}`,
-        label: `${t.issueKey} ${t.title}`,
-        hint: 'Ticket',
-        icon: Ticket,
-        run: () => {
-          setView('board')
-          openTicket(t.id)
-        },
-      })
-    }
-
-    return list
-  }, [theme, isBoardView, panelOpen, selectedTicketId, board.tickets, openSettingsSection, openTicketTab, openTicket, setRightPanelOpen])
-
-  // UI guidelines: `[` collapses, `]` expands the sidebar.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) {
-        return
-      }
-
-      if (e.key === '[') {
-        setCollapsed(true)
-      } else if (e.key === ']') {
-        setCollapsed(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  const current = NAV.find((n) => n.id === view) ?? NAV[0]!
-  const themeAction = NEXT_THEME[theme]
-  const ThemeIcon = themeAction.icon
+  const current = ALL_NAV.find((n) => n.id === view) ?? TOP_NAV[0]!
 
   return (
     <>
-      <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
-      <p role="status" aria-label="Ticket updates" className="sr-only">
-        {announced}
-      </p>
+      <ShellCommandPalette
+        open={paletteOpen}
+        projectId={projectId}
+        theme={theme}
+        isBoardView={isBoardView}
+        panelOpen={panelOpen}
+        selectedTicketId={selectedTicketId}
+        onClose={closePalette}
+        onSelectView={setView}
+        onOpenSettingsSection={openSettingsSection}
+        onThemeChange={setTheme}
+        onTogglePanel={toggleRightPanel}
+        onShowChanges={showChanges}
+        onSelectTicket={selectTicket}
+        onOpenTicketTerminal={openTicketTerminal}
+      />
+      {currentProject && startModalRequest && (
+        <StartModalHost
+          projectId={currentProject.id}
+          request={startModalRequest}
+          jiraConnected={jiraConnected}
+          onClose={closeStartModal}
+          onTicketRefreshed={refreshCurrentTickets}
+          onStarted={handleTicketStarted}
+        />
+      )}
+      {launchDialogTicketId && (
+        <LaunchTerminalDialogHost
+          projectId={projectId}
+          ticketId={launchDialogTicketId}
+          onCancel={closeLaunchDialog}
+          onLaunch={handleLaunchTerminal}
+        />
+      )}
+      <BoardLiveAnnouncer projectId={projectId} />
       <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-topbar)_minmax(0,1fr)]">
-        {/* Top bar (52px) */}
-        <header aria-label="Top bar" className="flex items-center gap-3 border-b border-border bg-surface px-4">
-          <img src="/favicon.svg" alt="" className="size-5 shrink-0" />
-          <span className="font-serif text-[17px] font-medium text-foreground">KanbanShift</span>
-          <span className="text-muted-foreground" aria-hidden="true">
-            /
-          </span>
-
-          <label htmlFor="project-select" className="sr-only">
-            Project
-          </label>
-          <select
-            id="project-select"
-            value={currentProject?.id ?? ''}
-            onChange={(e) => {
-              if (e.target.value === '__manage') {
-                openSettingsSection('general', true)
-              } else if (e.target.value === '__add') {
-                onAddProject?.()
-              } else if (e.target.value) {
-                onSelectProject?.(e.target.value)
-              }
-            }}
-            className="h-9 max-w-[240px] cursor-pointer rounded-full border border-input bg-card px-3.5 text-[13px] text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
-          >
-            {projects.length === 0 && <option value="">No project selected</option>}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-            <option value="__manage">Manage projects…</option>
-            {onAddProject && <option value="__add">+ Add project…</option>}
-          </select>
-
-          {currentProject && <BranchMenu projectId={currentProject.id} git={git} />}
-
-          <div className="ml-auto flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Open command palette (Ctrl+K)"
-              title="Search or run command (Ctrl+K)"
-              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-input bg-card px-3 text-[13px] text-muted-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
-            >
-              <Search aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="hidden sm:inline">Search…</span>
-              <kbd className="rounded-pill border border-border bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">Ctrl+K</kbd>
-            </button>
-            <ConnectionIndicator status={connection} />
-            <Button variant="icon" aria-label={themeAction.label} onClick={() => setTheme(themeAction.next)}>
-              <ThemeIcon aria-hidden="true" className="size-4" />
-            </Button>
-            {isBoardView && (
-              <Button
-                variant="icon"
-                aria-label={panelOpen ? 'Close right panel' : 'Open right panel'}
-                onClick={() => setRightPanelOpen(!panelOpen)}
-              >
-                {panelOpen ? <PanelRightClose aria-hidden="true" className="size-4" /> : <PanelRightOpen aria-hidden="true" className="size-4" />}
-              </Button>
-            )}
-            {onLogout && (
-              <Button variant="icon" aria-label="Sign out" onClick={onLogout}>
-                <LogOut aria-hidden="true" className="size-4" />
-              </Button>
-            )}
-          </div>
-        </header>
+        <TopBar
+          connection={connection}
+          theme={theme}
+          onThemeChange={setTheme}
+          isBoardView={isBoardView}
+          panelOpen={panelOpen}
+          onTogglePanel={toggleRightPanel}
+          projects={projects}
+          currentProject={currentProject}
+          onGoHome={goHome}
+          onManageProjects={openManageProjects}
+          onSelectProject={onSelectProject}
+          onAddProject={onAddProject}
+          onOpenPalette={openPalette}
+          onLogout={onLogout}
+        />
 
         <div className="flex min-h-0">
-          {/* Left sidebar: 3 items (Board, Jira, Settings) */}
-          <nav
-            aria-label="Main"
-            className={`flex shrink-0 flex-col border-r border-border bg-surface py-3 transition-[width] duration-150 ease-out ${
-              collapsed ? 'w-[var(--layout-sidebar-collapsed)]' : 'w-[var(--layout-sidebar)]'
-            }`}
-          >
-            <ul className="flex flex-1 flex-col gap-1 px-2">
-              {NAV.map(({ id, label, icon: Icon }) => {
-                const active = view === id
+          <IconRail
+            view={view}
+            projectId={projectId}
+            realtime={realtime}
+            memoryPendingCount={memoryPendingCount}
+            onSelectView={setView}
+          />
 
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      onClick={() => setView(id)}
-                      aria-current={active ? 'page' : undefined}
-                      title={collapsed ? label : undefined}
-                      aria-label={collapsed ? label : undefined}
-                      className={`flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-pill px-3 text-left text-[14px] transition-colors duration-150 ease-out ${
-                        active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                      } ${collapsed ? 'justify-center px-0' : ''}`}
-                    >
-                      <Icon aria-hidden="true" className={`size-4 shrink-0 ${active ? 'text-primary' : ''}`} />
-                      {!collapsed && <span className="truncate">{label}</span>}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-            <div className="flex justify-center px-2">
-              <Button
-                variant="icon"
-                aria-label={collapsed ? 'Expand sidebar ( ] )' : 'Collapse sidebar ( [ )'}
-                onClick={() => setCollapsed(!collapsed)}
-              >
-                {collapsed ? <ChevronsRight aria-hidden="true" className="size-4" /> : <ChevronsLeft aria-hidden="true" className="size-4" />}
-              </Button>
-            </div>
-          </nav>
-
-          {/* Main */}
           <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={current.label}>
             <SetupNotice realtime={realtime} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
             <div className="min-h-0 flex-1">
               {view === 'board' ? (
                 <div className="flex h-full min-h-0 flex-col">
-                  {boardError && (
-                    <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
-                      <span>
-                        <InlineCodeText text={boardError} />
-                      </span>
-                      <button type="button" onClick={() => setBoardError(null)} className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground">
-                        Dismiss
-                      </button>
-                    </p>
-                  )}
-                  <div className="min-h-0 flex-1">
-                    <Board
-                      tickets={board.tickets}
-                      workflows={workflows}
-                      selectedId={selectedTicketId}
-                      onSelect={openTicket}
-                      onOpenChat={openChat}
-                      onMove={moveTicket}
-                      jiraConnected={jiraConnected}
-                      onLoadFromJira={openJiraBoardSource}
-                      onConnectJira={jiraDisconnected ? openJiraSettings : undefined}
-                    />
-                  </div>
+                  <BoardWorkspace
+                    projectId={projectId}
+                    currentProject={currentProject}
+                    mainTab={mainTab}
+                    onMainTabChange={setMainTab}
+                    selectedTicketId={selectedTicketId}
+                    boardError={boardError}
+                    onDismissBoardError={dismissBoardError}
+                    jiraConnected={jiraConnected}
+                    jiraDisconnected={jiraDisconnected}
+                    onSelectTicket={selectTicket}
+                    onOpenTerminal={openTicketTerminal}
+                    onMoveTicket={moveTicket}
+                    onLoadFromJira={openJiraBoardSource}
+                    onConnectJira={openJiraSettings}
+                    onAddProject={onAddProject}
+                  />
+                  <DockContainer
+                    projectId={projectId}
+                    realtime={realtime}
+                    selectedTicketId={selectedTicketId}
+                    expandRequest={dockExpandRequest}
+                    onSelectTicket={selectTicket}
+                    onOpenTerminal={openTicketTerminal}
+                    onResumeSessionInTerminal={handleResumeSessionInTerminal}
+                    onRestartTerminal={handleRestartTerminal}
+                    onHandBackTerminal={handleHandBackTerminal}
+                    onStopTerminal={handleStopTerminal}
+                  />
                 </div>
               ) : view === 'jira' ? (
-                <JiraView
+                <JiraWorkspace
                   project={currentProject}
                   realtime={realtime}
-                  importedKeys={importedKeys}
-                  onOpenTicket={openTicket}
                   focusBoardSourceToken={focusBoardSourceToken}
+                  onOpenTicket={selectTicket}
+                  onOpenJiraSettings={openJiraSettings}
                 />
+              ) : view === 'memory' ? (
+                <Suspense fallback={ViewLoadingFallback}>
+                  <LazyMemoryView
+                    project={currentProject}
+                    realtime={realtime}
+                    onOpenTicket={selectTicket}
+                    onResumeInTerminal={handleResumeConversationInTerminal}
+                    onPendingCountChange={handleMemoryPendingCountChange}
+                    onAddProject={onAddProject}
+                  />
+                </Suspense>
+              ) : view === 'usage' ? (
+                <Suspense fallback={ViewLoadingFallback}>
+                  <LazyUsageView realtime={realtime} onOpenTicket={selectTicket} />
+                </Suspense>
               ) : (
-                <SettingsView
-                  realtime={realtime}
-                  connection={connection}
-                  system={system}
-                  theme={theme}
-                  onThemeChange={setTheme}
-                  projects={projects}
-                  currentProject={currentProject}
-                  onSelectProject={onSelectProject}
-                  onAddProject={onAddProject}
-                  onRemoveProject={onRemoveProject}
-                  section={settingsSection}
-                  onSectionChange={setSettingsSection}
-                  focusProjectsToken={focusProjectsToken}
-                />
+                <Suspense fallback={ViewLoadingFallback}>
+                  <LazySettingsView
+                    realtime={realtime}
+                    connection={connection}
+                    system={system}
+                    theme={theme}
+                    onThemeChange={setTheme}
+                    projects={projects}
+                    currentProject={currentProject}
+                    onSelectProject={onSelectProject}
+                    onAddProject={onAddProject}
+                    onRemoveProject={onRemoveProject}
+                    section={settingsSection}
+                    onSectionChange={setSettingsSection}
+                    focusProjectsToken={focusProjectsToken}
+                  />
+                </Suspense>
               )}
             </div>
           </main>
 
-          {/* Right panel (Board view only) */}
           {isBoardView && panelOpen && (
-            <>
-              <ResizeHandle label="Resize right panel" value={panelWidth} min={PANEL.min} max={PANEL.max} onChange={setPanelWidth} />
-              <aside
-                aria-label="Ticket panel"
-                ref={(el) => {
-                  // Width via CSSOM (allowed by CSP style-src 'self'; inline style attributes are not needed).
-                  if (el) {
-                    el.style.width = `${panelWidth}px`
-                  }
-                }}
-                className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
-              >
-                {currentProject && selectedTicketId ? (
-                  <TicketPanel
-                    key={selectedTicketId}
-                    ticketId={selectedTicketId}
-                    projectId={currentProject.id}
-                    realtime={realtime}
-                    activeTab={panelTab}
-                    onTabChange={setPanelTab}
-                    initialStartOpen={startRequest?.ticketId === selectedTicketId}
-                    startRequestKey={startRequest?.ticketId === selectedTicketId ? startRequest.nonce : 0}
-                    changesBadge={
-                      !ticketBranch && git.status && git.status.files.length > 0
-                        ? new Set(git.status.files.map((f) => f.path)).size
-                        : undefined
-                    }
-                    onRemoved={() => setSelection(null)}
-                    renderChat={() => (
-                      <ChatPanel key={selectedTicketId} ticketId={selectedTicketId} projectId={currentProject.id} realtime={realtime ?? null} />
-                    )}
-                    renderChanges={() =>
-                      ticketBranch ? (
-                        <TicketChanges
-                          key={selectedTicketId}
-                          projectId={currentProject.id}
-                          ticketId={selectedTicketId}
-                          branch={ticketBranch}
-                          running={selectedWorkflow?.substate === 'running'}
-                        />
-                      ) : (
-                        <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
-                      )
-                    }
-                  />
-                ) : (
-                  <>
-                    <Tabs
-                      label="Panel"
-                      idPrefix="ticket-panel"
-                      items={
-                        [
-                          { id: 'overview', label: 'Overview' },
-                          { id: 'chat', label: 'Chat' },
-                          {
-                            id: 'changes',
-                            label: 'Changes',
-                            badge:
-                              git.status && git.status.files.length > 0 ? new Set(git.status.files.map((f) => f.path)).size : undefined,
-                          },
-                        ] as readonly [TabItem<TicketPanelTab>, TabItem<TicketPanelTab>, TabItem<TicketPanelTab>]
-                      }
-                      value={panelTab}
-                      onChange={setPanelTab}
-                      className="px-4"
-                    />
-                    {panelTab === 'changes' && currentProject ? (
-                      <ChangesPanel key={currentProject.id} projectId={currentProject.id} git={git} />
-                    ) : (
-                      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-                        {panelTab === 'changes' ? (
-                          <>
-                            <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
-                            <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
-                            {onAddProject && (
-                              <Button variant="primary" onClick={onAddProject} className="mt-1">
-                                Add project
-                              </Button>
-                            )}
-                          </>
-                        ) : (
-                          <p className="max-w-xs text-[14px]">Select a ticket to see its overview, chat, and changes.</p>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
-              </aside>
-            </>
+            <TicketPanelContainer
+              projectId={projectId}
+              selectedTicketId={selectedTicketId}
+              realtime={realtime}
+              jiraConnected={jiraConnected}
+              workflowRefreshKey={workflowRefreshKey}
+              onRemoved={clearSelection}
+              onTicketRefreshed={refreshCurrentTickets}
+              onRequestStart={requestStartFromPanel}
+              onOpenTerminal={openTicketTerminal}
+              onResumeSessionInTerminal={handleResumeSessionInTerminal}
+              onHandBackTerminal={handleHandBackTerminal}
+            />
           )}
         </div>
       </div>
     </>
-  )
-}
-
-function ConnectionIndicator({ status }: { status: ConnectionStatus }) {
-  const ok = status === 'connected'
-  const text = {
-    connected: 'Connected',
-    connecting: 'Connecting…',
-    reconnecting: 'Reconnecting…',
-    disconnected: 'Disconnected',
-    unauthorized: 'Signed out',
-  }[status]
-
-  if (ok) {
-    return (
-      <span
-        role="status"
-        aria-label="Connection"
-        title={text}
-        className="inline-flex h-8 items-center justify-center rounded-pill px-2 text-[13px] text-muted-foreground"
-      >
-        <span aria-hidden="true" className="size-2.5 rounded-full bg-success" />
-        <span className="sr-only">{text}</span>
-      </span>
-    )
-  }
-
-  return (
-    <span
-      role="status"
-      aria-label="Connection"
-      title={text}
-      className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-border bg-muted px-2.5 text-[13px] font-medium text-foreground"
-    >
-      <WifiOff aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-      <span>{text}</span>
-    </span>
   )
 }

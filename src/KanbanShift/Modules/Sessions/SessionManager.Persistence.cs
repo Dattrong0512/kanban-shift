@@ -91,6 +91,8 @@ internal sealed partial class SessionManager
             code,
             detail,
         }, persist: true, ct).ConfigureAwait(false);
+        summaryTracker.OnStatusChanged(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+            status, code, detail);
     }
 
     private async Task SetRowStatusAsync(SessionRow row, string status, string? code, string? detail, bool ended, CancellationToken ct)
@@ -114,15 +116,18 @@ internal sealed partial class SessionManager
             await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, status, code, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
+        summaryTracker.OnStatusChanged(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), row.Model, row.Effort, ModeOf(row.Mode),
+            row.Workflow_Step, StatusOf(status), code, detail);
     }
 
     private Task AppendChangedAsync(SqliteConnection c, SqliteTransaction tx, string id, string projectId, string? ticketId, string status, string? code,
-        CancellationToken ct) =>
+        CancellationToken ct, string? detail = null) =>
         EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.Changed, new
         {
             sessionId = id,
             status,
             code,
+            detail,
         }, projectId, ticketId, id, at: time.GetUtcNow()), ct);
 
     private Task<int> InsertApprovalRequestAsync(Live live, string requestId, string? toolName, JsonNode? redactedInput, string status, string? decidedBy,
@@ -200,10 +205,100 @@ internal sealed partial class SessionManager
                 ? live!.ApprovalMode
                 : ApprovalPreferences.ModeOf(row.Approval_Mode);
         var pendingApprovalMode = mode == AgentMode.Write && isLive ? live!.PendingApprovalMode : null;
+        var cliSessionId = isLive ? live!.Agent?.CliSessionId ?? row.Cli_Session_Id : row.Cli_Session_Id;
+        var pendingApproval = isLive ? live!.PendingApproval : null;
+        if (pendingApproval is null && row.Status == "awaitingApproval")
+        {
+            pendingApproval = await ReadPendingApprovalAsync(row.Id, ct).ConfigureAwait(false);
+        }
+
         return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, row.Model, mode, StatusOf(row.Status),
             row.Status_Code, row.Status_Detail, lastSeq, launcher.CapabilitiesOf(kind).LiveSteering,
             row.Usage_Json is null ? null : JsonElement.Parse(row.Usage_Json), row.Created_At, row.Started_At, row.Ended_At, position,
-            approvalMode, pendingApprovalMode);
+            approvalMode, pendingApprovalMode, row.Effort, cliSessionId, row.Workflow_Step, pendingApproval);
+    }
+
+    private sealed record PendingApprovalRow(string Request_Id, string? Tool_Name, string Payload_Json, string? Policy_Reason, long Created_At);
+
+    private async Task<PendingApprovalDto?> ReadPendingApprovalAsync(string sessionId, CancellationToken ct)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var pending = await c.QueryFirstOrDefaultAsync<PendingApprovalRow>(new CommandDefinition(
+            """
+            SELECT request_id, tool_name, payload_json, policy_reason, created_at
+            FROM approval_requests
+            WHERE session_id = @sessionId AND status = 'pending'
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """, new
+            {
+                sessionId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        if (pending is null)
+        {
+            return null;
+        }
+
+        string? description = null;
+        var canRemember = false;
+        var eventJson = await c.QueryFirstOrDefaultAsync<string?>(new CommandDefinition(
+            """
+            SELECT payload_json
+            FROM session_events
+            WHERE session_id = @sessionId AND type = 'approvalRequested'
+            ORDER BY seq DESC
+            LIMIT 1
+            """, new
+            {
+                sessionId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(eventJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(eventJson);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("requestId", out var evReqId)
+                    && string.Equals(evReqId.GetString(), pending.Request_Id, StringComparison.Ordinal))
+                {
+                    if (root.TryGetProperty("description", out var desc) && desc.ValueKind == JsonValueKind.String)
+                    {
+                        description = desc.GetString();
+                    }
+
+                    if (root.TryGetProperty("canRemember", out var remember) && remember.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        canRemember = remember.GetBoolean();
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Keep fallback fields from approval_requests.
+            }
+        }
+
+        JsonElement? inputElement = null;
+        if (!string.IsNullOrWhiteSpace(pending.Payload_Json))
+        {
+            try
+            {
+                inputElement = JsonElement.Parse(pending.Payload_Json);
+            }
+            catch (JsonException)
+            {
+                // Ignore malformed payload JSON.
+            }
+        }
+
+        return new PendingApprovalDto(
+            pending.Request_Id,
+            pending.Tool_Name,
+            description,
+            inputElement,
+            pending.Policy_Reason,
+            canRemember,
+            pending.Created_At);
     }
 
     private static bool IsSubscription(IReadOnlyList<ProviderStatusDto> statuses, ProviderKind kind, string? profileId)

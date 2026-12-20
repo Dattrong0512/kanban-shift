@@ -10,81 +10,104 @@ namespace KanbanShift.Modules.Providers.Gemini;
 /// </summary>
 internal static class GeminiPolicy
 {
-    public static readonly string[] AlwaysDeniedCommands =
+    public static readonly (string RuleId, string Command)[] AlwaysDeniedCommandEntries =
     [
-        "git push",
-        "git commit",
-        "git merge",
-        "git rebase",
-        "git cherry-pick",
-        "git reset --hard",
-        "git clean",
-        "git switch",
-        "git checkout",
-        "git branch -d",
-        "git branch -D",
-        "git branch --delete",
-        "git branch -m",
-        "git branch -M",
-        "git branch --move",
-        "git branch -f",
-        "git branch --force",
-        "git worktree remove",
-        "git worktree prune",
-        "git worktree move",
-        "git update-ref",
-        "git filter-branch",
-        "git filter-repo",
-        "git credential",
-        "cmdkey",
-        "vaultcmd",
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git push"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git commit"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git merge"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git rebase"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git cherry-pick"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git reset --hard"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git clean"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git switch"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git checkout"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -d"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -D"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch --delete"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -m"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -M"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch --move"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -f"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch --force"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git worktree remove"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git worktree prune"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git worktree move"),
+        (BuiltInPermissionRuleIds.DenyGitRefRewrite, "git update-ref"),
+        (BuiltInPermissionRuleIds.DenyGitRefRewrite, "git filter-branch"),
+        (BuiltInPermissionRuleIds.DenyGitRefRewrite, "git filter-repo"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "git credential"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "cmdkey"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "vaultcmd"),
     ];
 
+    public static readonly string[] AlwaysDeniedCommands =
+        AlwaysDeniedCommandEntries.Select(e => e.Command).ToArray();
+
     /// <summary>RE2 command regexes blocking flag-prefixed Git mutations and pipe-to-shell patterns across all modes.</summary>
-    public static readonly string[] AlwaysDeniedCommandRegexes =
+    public static readonly (string RuleId, string Pattern)[] AlwaysDeniedCommandRegexEntries =
     [
-        @"(?i)\bgit\s+-[^\r\n]*\b(?:push|commit|merge|rebase|cherry-pick|clean|switch|checkout|update-ref|filter-branch|filter-repo|credential)\b",
-        @"(?i)\bgit\s+.*\breset\s+.*--hard\b",
-        @"(?i)\bgit\s+.*\bbranch\s+.*(?:-[dDmMf]\b|--delete\b|--move\b|--force\b)",
-        @"(?i)\bgit\s+.*\bworktree\s+(?:remove|prune|move)\b",
-        @"(?i)\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b.*\|.*\b(?:sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b",
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, @"(?i)\bgit\s+-[^\r\n]*\b(?:push|commit|merge|rebase|cherry-pick|clean)\b"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, @"(?i)\bgit\s+.*\breset\s+.*--hard\b"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, @"(?i)\bgit\s+-[^\r\n]*\b(?:switch|checkout)\b"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, @"(?i)\bgit\s+.*\bbranch\s+.*(?:-[dDmMf]\b|--delete\b|--move\b|--force\b)"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, @"(?i)\bgit\s+.*\bworktree\s+(?:remove|prune|move)\b"),
+        (BuiltInPermissionRuleIds.DenyGitRefRewrite, @"(?i)\bgit\s+-[^\r\n]*\b(?:update-ref|filter-branch|filter-repo)\b"),
+        (BuiltInPermissionRuleIds.DenyCredentials, @"(?i)\bgit\s+-[^\r\n]*\bcredential\b"),
+        (BuiltInPermissionRuleIds.DenyDownloadAndRun, @"(?i)\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b.*\|.*\b(?:sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b"),
     ];
+
+    public static readonly string[] AlwaysDeniedCommandRegexes =
+        AlwaysDeniedCommandRegexEntries.Select(e => e.Pattern).ToArray();
 
     private const string GitDirectoryPattern = @"(?i)(?:^|[\\/""])\.git(?:[\\/""]|$)";
 
     private const string CredentialPathPattern =
         @"(?i)(?:[\\/""]|^)(?:\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.gemini|\.claude|\.codex|\.git-credentials|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519|id_ecdsa)(?:[\\/""]|$)|(?i)kanbanshift[\\/]providers";
 
-    public static string BuildToml(AgentMode mode)
+    public static string BuildToml(AgentMode mode, IReadOnlySet<string>? disabledBuiltInRules = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# Generated by KanbanShift for this session (D15/D26 Layer 1 policy).");
         sb.AppendLine("# User (4.999) and Admin (5.999) tier deny rules override Default-tier autoEdit and yolo rules.");
         sb.AppendLine();
 
-        // Always-denied shell command prefixes (all modes, including yolo).
-        sb.AppendLine("[[rule]]");
-        sb.AppendLine("toolName = \"run_shell_command\"");
-        sb.Append("commandPrefix = [");
-        for (var i = 0; i < AlwaysDeniedCommands.Length; i++)
+        var activeCommands = AlwaysDeniedCommandEntries
+            .Where(e => BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, e.RuleId))
+            .Select(e => e.Command)
+            .ToArray();
+
+        if (activeCommands.Length > 0)
         {
-            if (i > 0)
+            // Enabled built-in denied shell command prefixes (all modes, including yolo).
+            sb.AppendLine("[[rule]]");
+            sb.AppendLine("toolName = \"run_shell_command\"");
+            sb.Append("commandPrefix = [");
+
+            for (var i = 0; i < activeCommands.Length; i++)
             {
-                sb.Append(", ");
+                if (i > 0)
+                {
+                    sb.Append(", ");
+                }
+
+                sb.Append('"').Append(EscapeBasicString(activeCommands[i])).Append('"');
             }
 
-            sb.Append('"').Append(EscapeBasicString(AlwaysDeniedCommands[i])).Append('"');
+            sb.AppendLine("]");
+            sb.AppendLine("decision = \"deny\"");
+            sb.AppendLine("priority = 999");
+            sb.AppendLine("denyMessage = \"Blocked by KanbanShift D15/D26 safety policy.\"");
+            sb.AppendLine();
         }
 
-        sb.AppendLine("]");
-        sb.AppendLine("decision = \"deny\"");
-        sb.AppendLine("priority = 999");
-        sb.AppendLine("denyMessage = \"Blocked by KanbanShift D15/D26 safety policy.\"");
-        sb.AppendLine();
-
-        // Always-denied RE2 command patterns (flag-prefixed git mutations and download-and-execute pipes).
-        foreach (var regex in AlwaysDeniedCommandRegexes)
+        // Enabled built-in RE2 command patterns (flag-prefixed git mutations and download-and-execute pipes).
+        foreach (var (ruleId, regex) in AlwaysDeniedCommandRegexEntries)
         {
+            if (!BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, ruleId))
+            {
+                continue;
+            }
+
             sb.AppendLine("[[rule]]");
             sb.AppendLine("toolName = \"run_shell_command\"");
             sb.Append("commandRegex = '").Append(regex).AppendLine("'");
@@ -94,23 +117,29 @@ internal static class GeminiPolicy
             sb.AppendLine();
         }
 
-        // Always deny edits to .git metadata.
-        sb.AppendLine("[[rule]]");
-        sb.AppendLine("toolName = [\"write_file\", \"replace\"]");
-        sb.Append("argsPattern = '").Append(GitDirectoryPattern).AppendLine("'");
-        sb.AppendLine("decision = \"deny\"");
-        sb.AppendLine("priority = 999");
-        sb.AppendLine("denyMessage = \"Blocked by KanbanShift D15 policy: .git is read-only.\"");
-        sb.AppendLine();
+        if (BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyWorkspaceBoundary))
+        {
+            // Deny edits to .git metadata.
+            sb.AppendLine("[[rule]]");
+            sb.AppendLine("toolName = [\"write_file\", \"replace\"]");
+            sb.Append("argsPattern = '").Append(GitDirectoryPattern).AppendLine("'");
+            sb.AppendLine("decision = \"deny\"");
+            sb.AppendLine("priority = 999");
+            sb.AppendLine("denyMessage = \"Blocked by KanbanShift D15 policy: .git is read-only.\"");
+            sb.AppendLine();
+        }
 
-        // Always deny reading or writing credential stores and isolated provider homes.
-        sb.AppendLine("[[rule]]");
-        sb.AppendLine("toolName = [\"write_file\", \"replace\", \"read_file\", \"read_many_files\", \"grep_search\", \"glob\", \"list_directory\"]");
-        sb.Append("argsPattern = '").Append(CredentialPathPattern).AppendLine("'");
-        sb.AppendLine("decision = \"deny\"");
-        sb.AppendLine("priority = 999");
-        sb.AppendLine("denyMessage = \"Blocked by KanbanShift D15 policy: credential paths are off limits.\"");
-        sb.AppendLine();
+        if (BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, BuiltInPermissionRuleIds.DenyCredentials))
+        {
+            // Deny reading or writing credential stores and isolated provider homes.
+            sb.AppendLine("[[rule]]");
+            sb.AppendLine("toolName = [\"write_file\", \"replace\", \"read_file\", \"read_many_files\", \"grep_search\", \"glob\", \"list_directory\"]");
+            sb.Append("argsPattern = '").Append(CredentialPathPattern).AppendLine("'");
+            sb.AppendLine("decision = \"deny\"");
+            sb.AppendLine("priority = 999");
+            sb.AppendLine("denyMessage = \"Blocked by KanbanShift D15 policy: credential paths are off limits.\"");
+            sb.AppendLine();
+        }
 
         // Prevent the model from switching approval modes behind KanbanShift's back.
         sb.AppendLine("[[rule]]");

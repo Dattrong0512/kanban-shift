@@ -19,86 +19,99 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     public static readonly AgentCapabilities Caps = new(SteeringMode.Queued, Resume: true, Interrupt: true, NativeStructuredOutput: true,
         ApprovalRequests: true);
 
+    /// <summary>D15 always-denied Git and credential commands mapped to their switchable built-in rule ID.</summary>
+    internal static readonly (string RuleId, string Command)[] AlwaysDeniedCommandEntries =
+    [
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git push"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git commit"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git merge"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git rebase"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git cherry-pick"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git reset --hard"),
+        (BuiltInPermissionRuleIds.DenyGitHistoryMutations, "git clean"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git switch"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git checkout"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -d"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -D"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch --delete"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -m"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -M"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch --move"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch -f"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git branch --force"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git worktree remove"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git worktree prune"),
+        (BuiltInPermissionRuleIds.DenyGitBranchWorktree, "git worktree move"),
+        (BuiltInPermissionRuleIds.DenyGitRefRewrite, "git update-ref"),
+        (BuiltInPermissionRuleIds.DenyGitRefRewrite, "git filter-branch"),
+        (BuiltInPermissionRuleIds.DenyGitRefRewrite, "git filter-repo"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "git credential"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "cmdkey"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "vaultcmd"),
+    ];
+
     /// <summary>D15 always-denied Git and credential commands for Layer 1 CLI enforcement.</summary>
     internal static readonly string[] AlwaysDeniedCommands =
+        AlwaysDeniedCommandEntries.Select(e => e.Command).ToArray();
+
+    /// <summary>D15 always-denied file rules mapped to their switchable built-in rule ID (.git and credential folders).</summary>
+    internal static readonly (string RuleId, string Rule)[] AlwaysDeniedFileRuleEntries =
     [
-        "git push",
-        "git commit",
-        "git merge",
-        "git rebase",
-        "git cherry-pick",
-        "git reset --hard",
-        "git clean",
-        "git switch",
-        "git checkout",
-        "git branch -d",
-        "git branch -D",
-        "git branch --delete",
-        "git branch -m",
-        "git branch -M",
-        "git branch --move",
-        "git branch -f",
-        "git branch --force",
-        "git worktree remove",
-        "git worktree prune",
-        "git worktree move",
-        "git update-ref",
-        "git filter-branch",
-        "git filter-repo",
-        "git credential",
-        "cmdkey",
-        "vaultcmd",
+        (BuiltInPermissionRuleIds.DenyWorkspaceBoundary, "Edit(.git/**)"),
+        (BuiltInPermissionRuleIds.DenyWorkspaceBoundary, "Write(.git/**)"),
+        (BuiltInPermissionRuleIds.DenyWorkspaceBoundary, "MultiEdit(.git/**)"),
+        (BuiltInPermissionRuleIds.DenyWorkspaceBoundary, "NotebookEdit(.git/**)"),
+        (BuiltInPermissionRuleIds.DenyWorkspaceBoundary, "Edit(**/.git/**)"),
+        (BuiltInPermissionRuleIds.DenyWorkspaceBoundary, "Write(**/.git/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.ssh/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.ssh/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.ssh/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.aws/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.aws/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.aws/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.azure/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.azure/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.azure/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.gnupg/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.gnupg/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.gnupg/**)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.git-credentials)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.git-credentials)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.git-credentials)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.npmrc)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.npmrc)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.npmrc)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.netrc)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.netrc)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.netrc)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.claude/.credentials*)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.claude/.credentials*)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.claude/.credentials*)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Read(~/.codex/auth.json)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Edit(~/.codex/auth.json)"),
+        (BuiltInPermissionRuleIds.DenyCredentials, "Write(~/.codex/auth.json)"),
     ];
 
     /// <summary>D15 always-denied file rules for Layer 1 CLI enforcement (.git and credential folders).</summary>
     internal static readonly string[] AlwaysDeniedFileRules =
-    [
-        "Edit(.git/**)",
-        "Write(.git/**)",
-        "MultiEdit(.git/**)",
-        "NotebookEdit(.git/**)",
-        "Edit(**/.git/**)",
-        "Write(**/.git/**)",
-        "Read(~/.ssh/**)",
-        "Edit(~/.ssh/**)",
-        "Write(~/.ssh/**)",
-        "Read(~/.aws/**)",
-        "Edit(~/.aws/**)",
-        "Write(~/.aws/**)",
-        "Read(~/.azure/**)",
-        "Edit(~/.azure/**)",
-        "Write(~/.azure/**)",
-        "Read(~/.gnupg/**)",
-        "Edit(~/.gnupg/**)",
-        "Write(~/.gnupg/**)",
-        "Read(~/.git-credentials)",
-        "Edit(~/.git-credentials)",
-        "Write(~/.git-credentials)",
-        "Read(~/.npmrc)",
-        "Edit(~/.npmrc)",
-        "Write(~/.npmrc)",
-        "Read(~/.netrc)",
-        "Edit(~/.netrc)",
-        "Write(~/.netrc)",
-        "Read(~/.claude/.credentials*)",
-        "Edit(~/.claude/.credentials*)",
-        "Write(~/.claude/.credentials*)",
-        "Read(~/.codex/auth.json)",
-        "Edit(~/.codex/auth.json)",
-        "Write(~/.codex/auth.json)",
-    ];
+        AlwaysDeniedFileRuleEntries.Select(e => e.Rule).ToArray();
 
     /// <summary>D15 always-denied operations as Claude Code permission rules (Layer 1, enforced even under bypassPermissions).</summary>
-    internal static readonly string[] AlwaysDeniedTools =
-        AlwaysDeniedCommands
-            .SelectMany(c => new[]
+    internal static readonly string[] AlwaysDeniedTools = BuildAlwaysDeniedTools(null);
+
+    internal static string[] BuildAlwaysDeniedTools(IReadOnlySet<string>? disabledBuiltInRules) =>
+        AlwaysDeniedCommandEntries
+            .Where(e => BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, e.RuleId))
+            .SelectMany(e => new[]
             {
-                $"Bash({c})",
-                $"Bash({c} *)",
-                $"PowerShell({c})",
-                $"PowerShell({c} *)",
+                $"Bash({e.Command})",
+                $"Bash({e.Command} *)",
+                $"PowerShell({e.Command})",
+                $"PowerShell({e.Command} *)",
             })
-            .Concat(AlwaysDeniedFileRules)
+            .Concat(AlwaysDeniedFileRuleEntries
+                .Where(e => BuiltInPermissionRuleIds.IsEnabled(disabledBuiltInRules, e.RuleId))
+                .Select(e => e.Rule))
             .ToArray();
 
     private static readonly TimeSpan ControlTimeout = TimeSpan.FromSeconds(15);
@@ -156,7 +169,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         {
             try
             {
-                settingsPath = PrivateFile.Write(mcpConfigDirectory, "claude-settings-" + spec.SessionId, BuildSettings().ToJsonString());
+                settingsPath = PrivateFile.Write(mcpConfigDirectory, "claude-settings-" + spec.SessionId, BuildSettings(spec.DisabledBuiltInRules).ToJsonString());
             }
             catch
             {
@@ -232,10 +245,10 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     }
 
     /// <summary>D15 Layer 1 settings file: hard permissions.deny floor enforced before allow/bypass.</summary>
-    internal static JsonObject BuildSettings()
+    internal static JsonObject BuildSettings(IReadOnlySet<string>? disabledBuiltInRules = null)
     {
         var deny = new JsonArray();
-        foreach (var rule in AlwaysDeniedTools)
+        foreach (var rule in BuildAlwaysDeniedTools(disabledBuiltInRules))
         {
             deny.Add(rule);
         }
@@ -285,6 +298,11 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             args.AddRange(["--model", spec.Model]);
         }
 
+        if (EffortLevels.IsValid(spec.Effort))
+        {
+            args.AddRange(["--effort", spec.Effort!]);
+        }
+
         args.AddRange(["--strict-mcp-config", "--mcp-config", mcpConfigPath]);
         if (!string.IsNullOrWhiteSpace(spec.SystemPrompt))
         {
@@ -307,8 +325,13 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                 "--allow-dangerously-skip-permissions",
             ]);
 
-            // D15 defence in depth: Claude refuses these itself even under bypassPermissions, and Layer 2 denies them too.
-            args.AddRange(["--disallowedTools", string.Join(',', AlwaysDeniedTools)]);
+            // D15 defence in depth: Claude refuses enabled built-in denials itself even under bypassPermissions, and Layer 2 denies them too.
+            var disallowedTools = BuildAlwaysDeniedTools(spec.DisabledBuiltInRules);
+            if (disallowedTools.Length > 0)
+            {
+                args.AddRange(["--disallowedTools", string.Join(',', disallowedTools)]);
+            }
+
             if (!string.IsNullOrWhiteSpace(settingsPath))
             {
                 args.AddRange(["--settings", settingsPath]);

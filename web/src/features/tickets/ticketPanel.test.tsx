@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TicketDetail } from '../../lib/jira'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
+import type { TerminalDescriptor } from '../../lib/terminals'
 import type { Delivery, Workflow } from '../../lib/workflow'
 import { TicketPanel } from './TicketPanel'
 
@@ -79,6 +80,7 @@ interface Routes {
   delivery?: () => Delivery
   watch?: () => unknown
   refresh?: () => Response
+  sessions?: () => unknown[]
 }
 
 function stub(routes: Routes = {}) {
@@ -120,6 +122,10 @@ function stub(routes: Routes = {}) {
         return Promise.resolve(json({ rules: [], builtIn: { alwaysDenied: ['git push'], alwaysAllowed: [] } }))
       }
 
+      if (url.endsWith('/sessions')) {
+        return Promise.resolve(json(routes.sessions?.() ?? []))
+      }
+
       if (url.includes('/verification')) {
         return Promise.resolve(json({ configHash: 'h', commands: [] }))
       }
@@ -152,38 +158,41 @@ function fakeRealtime() {
 }
 
 describe('TicketPanel', () => {
-  it('has a sticky header with key, serif title, one status chip and three tabs', async () => {
+  it('has a sticky header with key, serif title, one status chip and Overview-only body with no tab bar', async () => {
     stub()
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
     const title = await screen.findByRole('heading', { name: 'Sign in with email' })
     expect(title).toHaveClass('font-serif', 'text-[18px]')
     expect(screen.getByText('PROJ-1')).toHaveClass('font-mono')
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Chat', 'Changes'])
-    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryAllByRole('tab')).toHaveLength(0)
     expect(screen.getByRole('navigation', { name: 'Workflow progress' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Start' })).toHaveLength(1)
   })
 
-  it('opens the Start form from the header Start button, which then hides itself', async () => {
+  it('opens the centered Setup Modal Dialog from the header Start button and closes on Escape or Cancel', async () => {
     stub()
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
-    expect(screen.queryByRole('form', { name: 'Start ticket' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Start' }))
-    const form = await screen.findByRole('form', { name: 'Start ticket' })
+    const dialog = await screen.findByRole('dialog', { name: /Set up PROJ-1/ })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    const form = within(dialog).getByRole('form', { name: 'Start ticket' })
     expect(within(form).getByRole('button', { name: 'Start' })).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Start' })).toHaveLength(1)
-    expect(screen.queryByRole('region', { name: 'Needs your input' })).toBeInTheDocument()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('opens the Start form when the board asks to start a Backlog ticket', async () => {
+  it('opens the Setup Modal Dialog when the board asks to start a Backlog ticket', async () => {
     stub()
     const { rerender } = render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} startRequestKey={0} />)
     await screen.findByRole('heading', { name: 'Sign in with email' })
-    expect(screen.queryByRole('form', { name: 'Start ticket' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     rerender(<TicketPanel ticketId="t1" projectId="p1" realtime={null} startRequestKey={1} />)
-    expect(await screen.findByRole('form', { name: 'Start ticket' })).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: /Set up PROJ-1/ })
+    expect(within(dialog).getByRole('form', { name: 'Start ticket' })).toBeInTheDocument()
   })
 
   it('renders "Needs your input" only when the user must act', async () => {
@@ -195,18 +204,19 @@ describe('TicketPanel', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
   })
 
-  it('shows the manual-changes guidance with Run tests as the one primary action', async () => {
+  it('shows the manual-changes guidance with Run tests and Open terminal actions', async () => {
+    const onOpenTerminal = vi.fn()
     stub({
       workflow: () =>
         workflow({ column: 'testing', substate: 'awaitingUser', reason: 'manualChanges', allowedActions: ['runTests', 'changeCode', 'changeScope'] }),
     })
-    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} onOpenTerminal={onOpenTerminal} />)
 
     const block = await screen.findByRole('region', { name: 'Needs your input' })
     expect(block).toHaveTextContent('Files changed outside an agent step')
     expect(screen.getByRole('button', { name: 'Run tests' })).toBeInTheDocument()
-    fireEvent.click(within(block).getByRole('button', { name: /Ask AI to change/ }))
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(within(block).getByRole('button', { name: 'Open terminal' }))
+    expect(onOpenTerminal).toHaveBeenCalledTimes(1)
   })
 
   it('collapses requirements to four lines with Show more / Show less', async () => {
@@ -235,7 +245,7 @@ describe('TicketPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     expect(await screen.findByText('Jira watcher · disabled')).toBeInTheDocument()
     expect(screen.getByText('Agent permissions')).toBeInTheDocument()
-    expect(screen.getByText('Verification commands')).toBeInTheDocument()
+    expect(screen.queryByText('Verification commands')).not.toBeInTheDocument()
     expect(screen.getByText('C:/wt/PROJ-1')).toBeInTheDocument()
     expect(screen.getByText('rev 3')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Versions' })).toHaveTextContent('Imported from Jira.')
@@ -321,24 +331,189 @@ describe('TicketPanel', () => {
     expect(trigger).toHaveFocus()
   })
 
-  it('renders Chat and Changes through the provided slots', async () => {
-    stub()
+  it('shows Open terminal and Hand back to workflow for editing terminal leases without a right-panel Logs tab', async () => {
+    const onOpenTerminal = vi.fn()
+    const onResume = vi.fn(async () => undefined)
+    const onHandBack = vi.fn(async () => undefined)
+    const activeTerminal: TerminalDescriptor = {
+      terminalId: 'term-edit',
+      projectId: 'p1',
+      ticketId: 't1',
+      ticketKey: 'PROJ-1',
+      provider: 'claudeCode',
+      profileId: null,
+      model: 'sonnet',
+      effort: 'medium',
+      role: 'code',
+      isReadOnly: false,
+      permissionMode: 'acceptEdits',
+      cliSessionId: 'cli-1',
+      resumedFromSessionId: null,
+      workspacePath: 'C:/wt/PROJ-1',
+      codexHomePath: null,
+      status: 'running',
+      waitingCode: null,
+      waitingDetail: null,
+      holdsWorkspaceLease: true,
+      exitCode: null,
+      errorDetail: null,
+      cols: 80,
+      rows: 24,
+      createdAt: 1000,
+      startedAt: 1001,
+      endedAt: null,
+    }
+
+    stub({
+      workflow: () =>
+        workflow({
+          column: 'codeReview',
+          substate: 'running',
+          codeProvider: 'claudeCode',
+          reviewProvider: 'codex',
+          allowedActions: ['cancel'],
+        }),
+    })
+
     render(
       <TicketPanel
         ticketId="t1"
         projectId="p1"
         realtime={null}
-        changesBadge={2}
-        renderChat={() => <p>chat slot</p>}
-        renderChanges={() => <p>changes slot</p>}
+        activeTerminal={activeTerminal}
+        onOpenTerminal={onOpenTerminal}
+        onResumeSessionInTerminal={onResume}
+        onHandBackTerminal={onHandBack}
       />,
     )
 
-    await screen.findByRole('heading', { name: 'Sign in with email' })
-    expect(screen.getByRole('tab', { name: /Changes/ })).toHaveTextContent('2')
-    fireEvent.click(screen.getByRole('tab', { name: 'Chat' }))
-    expect(screen.getByText('chat slot')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('tab', { name: /Changes/ }))
-    expect(screen.getByText('changes slot')).toBeInTheDocument()
+    const pausedCard = await screen.findByRole('region', { name: 'Workspace paused by terminal' })
+    expect(pausedCard).toHaveTextContent('Terminal open · workflow paused')
+    expect(screen.queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    fireEvent.click(within(pausedCard).getByRole('button', { name: 'Hand back to workflow' }))
+    await waitFor(() => expect(onHandBack).toHaveBeenCalledWith('term-edit'))
+  })
+
+  it('auto-refreshes a Backlog ticket once when its stored title equals issueKey and Jira is connected', async () => {
+    let refreshed = false
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+
+        if (url.endsWith('/workflow/watch')) {
+          return Promise.resolve(json({ mode: 'disabled', minutes: 5, dailyLimit: 3, outcome: null, lastCheck: null, nextCheck: null }))
+        }
+
+        if (url.endsWith('/refresh')) {
+          refreshed = true
+          return Promise.resolve(json({ issueKey: 'PROJ-1', outcome: 'updated', ticketId: 't1', version: 2, error: null, errorCode: null }))
+        }
+
+        if (url.endsWith('/workflow')) {
+          return Promise.resolve(json(workflow()))
+        }
+
+        return Promise.resolve(json({ ...detail, title: refreshed ? 'Real Jira summary title' : 'PROJ-1' }))
+      }),
+    )
+
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} jiraConnected />)
+
+    expect(await screen.findByRole('heading', { name: 'Real Jira summary title' })).toBeInTheDocument()
+    expect(calls.filter((c) => c === 'POST /api/tickets/t1/refresh')).toHaveLength(1)
+  })
+
+  it('renders ApprovalCard inside Needs your input when an Ask-mode session awaits approval and resolves via resolveApproval (B14)', async () => {
+    const resolvedRequests: Array<{ url: string; body: unknown }> = []
+    let pending = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.endsWith('/workflow/watch')) {
+          return Promise.resolve(json({ mode: 'disabled', minutes: 5, dailyLimit: 3, outcome: null, lastCheck: null, nextCheck: null }))
+        }
+
+        if (url.endsWith('/workflow')) {
+          return Promise.resolve(
+            json(
+              workflow({
+                column: 'implement',
+                substate: 'running',
+                allowedActions: ['cancel'],
+              }),
+            ),
+          )
+        }
+
+        if (url.endsWith('/sessions')) {
+          return Promise.resolve(
+            json([
+              {
+                id: 'sess-ask-1',
+                projectId: 'p1',
+                ticketId: 't1',
+                provider: 'claudeCode',
+                profileId: null,
+                model: 'sonnet',
+                mode: 'write',
+                status: pending ? 'awaitingApproval' : 'running',
+                statusCode: null,
+                statusDetail: null,
+                lastSeq: 4,
+                steering: 'none',
+                usage: null,
+                createdAt: 1000,
+                startedAt: 1001,
+                endedAt: null,
+                queuePosition: null,
+                pendingApproval: pending
+                  ? {
+                      requestId: 'req-approve-1',
+                      toolName: 'Bash',
+                      description: 'Run project build',
+                      input: { command: 'npm run build' },
+                      reason: 'Ask mode requires confirmation before running shell commands.',
+                      canRemember: true,
+                      createdAt: 1005,
+                    }
+                  : null,
+              },
+            ]),
+          )
+        }
+
+        if (url === '/api/sessions/sess-ask-1/approvals/req-approve-1' && init?.method === 'POST') {
+          pending = false
+          resolvedRequests.push({ url, body: JSON.parse(String(init.body)) })
+          return Promise.resolve(json({ id: 'sess-ask-1', status: 'running' }))
+        }
+
+        return Promise.resolve(json(detail))
+      }),
+    )
+
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const needsInput = await screen.findByRole('region', { name: 'Needs your input' })
+    expect(within(needsInput).getByText(/The agent asks to use Bash/)).toBeInTheDocument()
+    expect(within(needsInput).getByText('npm run build')).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Allow once' })).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Allow for this ticket' })).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Allow for project' })).toBeInTheDocument()
+    expect(within(needsInput).getByRole('button', { name: 'Deny' })).toBeInTheDocument()
+
+    fireEvent.click(within(needsInput).getByRole('button', { name: 'Allow for project' }))
+
+    await waitFor(() =>
+      expect(resolvedRequests).toEqual([
+        {
+          url: '/api/sessions/sess-ask-1/approvals/req-approve-1',
+          body: { decision: 'allow', scope: 'project' },
+        },
+      ]),
+    )
+    await waitFor(() => expect(screen.queryByText(/The agent asks to use Bash/)).not.toBeInTheDocument())
   })
 })

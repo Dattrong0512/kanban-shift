@@ -197,7 +197,7 @@ internal sealed class MemoryVectors(SqliteDatabase db, AppPaths paths, Credentia
                 var rows = await c.QueryAsync<MemoryItem>(new CommandDefinition("""
                     SELECT m.id,m.body,m.kind,m.state,m.revision,m.updated_at AS UpdatedAt,
                         (SELECT json_group_array(json_object('ticketId',ticket_id,'version',ticket_version,'runId',run_id,
-                          'revision',workflow_revision,'evidence',evidence,'files',json(files))) FROM memory_sources WHERE memory_id=m.id) AS Sources
+                          'revision',workflow_revision,'step',workflow_step,'evidence',evidence,'files',json(files))) FROM memory_sources WHERE memory_id=m.id) AS Sources
                     FROM memories m JOIN memory_vectors v ON v.memory_id=m.id AND m.body_hash=v.body_hash
                     WHERE m.project_id=@project AND m.state='verified' AND v.model=@model AND v.dimensions=@size
                     AND vec_distance_cosine(v.embedding,@data) < 0.68 ORDER BY vec_distance_cosine(v.embedding,@data) LIMIT 20

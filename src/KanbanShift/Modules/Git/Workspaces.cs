@@ -3,7 +3,13 @@ using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
 
-internal sealed class Workspaces(WorktreeService worktrees, FingerprintService fingerprints, GitDiffService diff, GitService git, AppPaths paths) : IWorkspaces
+internal sealed class Workspaces(
+    WorktreeService worktrees,
+    FingerprintService fingerprints,
+    GitDiffService diff,
+    GitService git,
+    RepoWatcher watcher,
+    AppPaths paths) : IWorkspaces
 {
     public Task<WorkspacePreview> PreviewAsync(string repoPath, string projectId, WorkspaceRequest request, CancellationToken ct = default) =>
         Wrap(() => worktrees.PreviewAsync(repoPath, paths.Worktrees, GitEndpoints.ShortId(projectId), request, ct));
@@ -15,7 +21,19 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
         Wrap(() => fingerprints.ComputeAsync(workspacePath, ct));
 
     public Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
-        Wrap(() => diff.GetFileDiffAsync(workspacePath, mode, baseRef, path, ct));
+        Wrap(() => diff.GetFileDiffAsync(workspacePath, mode, baseRef, path, force: false, ct));
+
+    public Task<FileDiff> FileDiffAsync(string workspacePath, string path, DiffMode mode, string? baseRef, bool force, CancellationToken ct = default) =>
+        Wrap(() => diff.GetFileDiffAsync(workspacePath, mode, baseRef, path, force, ct));
+
+    public Task<string?> CurrentBranchAsync(string workspacePath, CancellationToken ct = default) =>
+        Wrap(() => git.GetCurrentBranchAsync(workspacePath, ct));
+
+    public IDisposable WatchWorkspace(string projectId, string workspaceId, string path) =>
+        watcher.WatchWorkspace(projectId, workspaceId, path);
+
+    public void UnwatchWorkspace(string projectId, string workspaceId) =>
+        watcher.UnwatchWorkspace(projectId, workspaceId);
 
     public Task<string> CompareTreesAsync(string workspacePath, string before, string after, CancellationToken ct = default) =>
         Wrap(() => GitRunner.RunCheckedAsync(workspacePath, ["diff", "--no-ext-diff", "--no-textconv", before, after, "--"],
@@ -27,14 +45,39 @@ internal sealed class Workspaces(WorktreeService worktrees, FingerprintService f
     public Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.GetStatusAsync(workspacePath, ct));
 
+    public Task<BranchList> BranchesAsync(string workspacePath, CancellationToken ct = default) =>
+        Wrap(() => git.GetBranchesAsync(workspacePath, ct));
+
+    public Task<BranchList> BranchesAsync(string workspacePath, string? preferredBase, CancellationToken ct = default) =>
+        Wrap(() => git.GetBranchesAsync(workspacePath, preferredBase, ct));
+
+    public Task<string> DetectDefaultBaseAsync(string workspacePath, string? preferredBase = null, CancellationToken ct = default) =>
+        Wrap(() => GitDiffService.DetectDefaultBaseAsync(workspacePath, preferredBase, ct));
+
+    public Task<WorkingTreeStatus> StageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default) =>
+        Wrap(() => git.StageAsync(workspacePath, paths, ct));
+
+    public Task<WorkingTreeStatus> UnstageAsync(string workspacePath, IReadOnlyList<string> paths, CancellationToken ct = default) =>
+        Wrap(() => git.UnstageAsync(workspacePath, paths, ct));
+
     public Task<PublishPreview> PublishPreviewAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.PreviewPublishAsync(workspacePath, null, ct));
 
     public Task<CommitResult> CommitAsync(string workspacePath, string message, IReadOnlyList<string> paths, CancellationToken ct = default) =>
         Wrap(() => git.CommitAsync(workspacePath, message, paths, ct));
 
+    public Task<CommitResult> CommitStagedAsync(string workspacePath, string message, CancellationToken ct = default) =>
+        Wrap(() => git.CommitStagedAsync(workspacePath, message, ct));
+
+    public Task<CommitMessageSuggestion> GenerateCommitMessageAsync(string workspacePath, string? ticketKey = null, string? ticketTitle = null,
+        string? planSummary = null, CancellationToken ct = default) =>
+        Wrap(() => git.GenerateCommitMessageAsync(workspacePath, ticketKey, ticketTitle, planSummary, ct));
+
     public Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default) =>
         Wrap(() => git.PushAsync(workspacePath, null, acknowledgeSecrets, previewToken, ct));
+
+    public Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default) =>
+        Wrap(() => git.MergeAsync(repoPath, sourceBranch, ct));
 
     private static async Task<T> Wrap<T>(Func<Task<T>> action)
     {

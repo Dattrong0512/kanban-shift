@@ -37,9 +37,11 @@ internal sealed partial class JiraConnectionService(
     private string? _lastFlowError;
     private long _connectionGeneration;
 
-    private sealed class ConnectFlow(string id)
+    private sealed class ConnectFlow(string id, Uri? returnOrigin)
     {
         public string Id { get; } = id;
+
+        public Uri? ReturnOrigin { get; } = returnOrigin;
 
         public CancellationTokenSource Cts { get; } = new();
 
@@ -103,8 +105,13 @@ internal sealed partial class JiraConnectionService(
     }
 
     /// <summary>Starts the browser sign-in (OAuth 2.1 + DCR + PKCE, loopback redirect) in the background.</summary>
-    public Task<JiraConnectionDto> StartOAuthAsync(CancellationToken ct = default)
+    public Task<JiraConnectionDto> StartOAuthAsync(CancellationToken ct = default) =>
+        StartOAuthAsync(null, ct);
+
+    /// <summary>Starts the browser sign-in (OAuth 2.1 + DCR + PKCE, loopback redirect) in the background.</summary>
+    public Task<JiraConnectionDto> StartOAuthAsync(Uri? returnOrigin, CancellationToken ct = default)
     {
+        var safeOrigin = LoopbackAuthorization.NormalizeReturnOrigin(returnOrigin);
         ConnectFlow flow;
         lock (_lock)
         {
@@ -113,7 +120,7 @@ internal sealed partial class JiraConnectionService(
                 return GetConnectionAsync(ct);
             }
 
-            flow = new ConnectFlow(Ulid.NewUlid(time.GetUtcNow()));
+            flow = new ConnectFlow(Ulid.NewUlid(time.GetUtcNow()), safeOrigin);
             _flow = flow;
             _lastFlowError = null;
         }
@@ -370,7 +377,7 @@ internal sealed partial class JiraConnectionService(
                 flow.AuthorizeUrl = url.AbsoluteUri;
                 Publish("connecting");
                 browser.Open(url);
-            }, options.AuthorizationTimeout, ct), loopback.RedirectUri, flow.Cts.Token).ConfigureAwait(false);
+            }, options.AuthorizationTimeout, ct, flow.ReturnOrigin), loopback.RedirectUri, flow.Cts.Token).ConfigureAwait(false);
             var sites = await ListSitesAsync(auth, flow.Cts.Token).ConfigureAwait(false);
             var email = await TryReadEmailAsync(auth, flow.Cts.Token).ConfigureAwait(false);
             await SaveGlobalAsync(flow.Id, JiraAuthKind.Oauth, email, sites, null, flow.Cts.Token).ConfigureAwait(false);

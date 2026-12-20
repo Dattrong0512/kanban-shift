@@ -48,6 +48,25 @@ internal static class GitRunner
     };
 
     private static readonly Lazy<string?> GitPath = new(() => CommandProbe.Find("git"));
+    private static readonly AsyncLocal<Action<string, IReadOnlyList<string>>?> SpawnObserver = new();
+
+    internal static IDisposable TrackSpawns(Action<string, IReadOnlyList<string>> observer)
+    {
+        var previous = SpawnObserver.Value;
+        SpawnObserver.Value = previous is null
+            ? observer
+            : (dir, args) =>
+            {
+                previous(dir, args);
+                observer(dir, args);
+            };
+        return new SpawnScope(previous);
+    }
+
+    private sealed class SpawnScope(Action<string, IReadOnlyList<string>>? previous) : IDisposable
+    {
+        public void Dispose() => SpawnObserver.Value = previous;
+    }
 
     public static async Task<GitResult> RunAsync(
         string workingDirectory,
@@ -58,7 +77,10 @@ internal static class GitRunner
         bool literalPathspecs = false,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         var git = GitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
+        var argList = args as IReadOnlyList<string> ?? [.. args];
 
         var psi = new ProcessStartInfo(git)
         {
@@ -91,7 +113,7 @@ internal static class GitRunner
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("core.longpaths=true");
 
-        foreach (var arg in args)
+        foreach (var arg in argList)
         {
             psi.ArgumentList.Add(arg);
         }
@@ -102,7 +124,10 @@ internal static class GitRunner
             psi.Environment[key] = value;
         }
 
+        ct.ThrowIfCancellationRequested();
+
         using var process = Process.Start(psi) ?? throw new GitOperationException("git_failed", "Could not start git.");
+        SpawnObserver.Value?.Invoke(workingDirectory, argList);
         process.StandardInput.Close();
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -118,6 +143,8 @@ internal static class GitRunner
         catch (OperationCanceledException)
         {
             TryKill(process);
+            ObserveCancelledRead(stdoutTask);
+            ObserveCancelledRead(stderrTask);
 
             if (ct.IsCancellationRequested)
             {
@@ -181,6 +208,9 @@ internal static class GitRunner
 
         return ChildEnvironment.Build(inject);
     }
+
+    private static void ObserveCancelledRead(Task<string> readTask) =>
+        _ = readTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
     private static void TryKill(Process process)
     {

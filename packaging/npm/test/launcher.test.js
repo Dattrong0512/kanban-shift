@@ -16,13 +16,66 @@ const execFileAsync = promisify(execFile)
 const {
   assertSupportedPlatform,
   cacheDir,
+  createProgressReporter,
+  dropMisplacedVersionTags,
   ensureBinary,
   isServerCommand,
   launchBinary,
   releaseUrl,
+  renderProgressBar,
   run,
   sha256File,
 } = require('../lib/launcher')
+
+test('renderProgressBar draws a fixed-width bar with percent and sizes, or the size alone without a length', () => {
+  const mb = 1024 * 1024
+  assert.equal(renderProgressBar(0, 100 * mb, 10), `  [${'░'.repeat(10)}]   0%  0.0 MB / 100.0 MB`)
+  assert.equal(renderProgressBar(42 * mb, 100 * mb, 10), `  [${'█'.repeat(4)}${'░'.repeat(6)}]  42%  42.0 MB / 100.0 MB`)
+  assert.equal(renderProgressBar(100 * mb, 100 * mb, 10), `  [${'█'.repeat(10)}] 100%  100.0 MB / 100.0 MB`)
+  assert.equal(renderProgressBar(5 * mb, 0), '  5.0 MB downloaded')
+})
+
+test('progress redraws one line in a terminal and ends it with a newline', () => {
+  const out = []
+  const progress = createProgressReporter((m) => out.push(m), true)
+  for (let got = 0; got <= 1000; got += 5) {
+    progress.update(got, 1000)
+  }
+  progress.finish()
+
+  const draws = out.filter((m) => m.startsWith('\r'))
+  assert.equal(draws.length, 101, 'one redraw per percent, not one per chunk')
+  assert.ok(draws.every((m) => !m.includes('\n')), 'the bar stays on one line')
+  assert.ok(draws.at(-1).includes('100%'))
+  assert.equal(out.at(-1), '\n')
+})
+
+test('progress prints a line every 10% when the output is not a terminal', () => {
+  const out = []
+  const progress = createProgressReporter((m) => out.push(m), false)
+  for (let got = 0; got <= 1000; got += 7) {
+    progress.update(got, 1000)
+  }
+  progress.update(1000, 1000)
+  progress.finish()
+
+  assert.deepEqual(out, ['  10%\n', '  20%\n', '  30%\n', '  40%\n', '  50%\n', '  60%\n', '  70%\n', '  80%\n', '  90%\n', '  100%\n'])
+})
+
+test('a version tag typed after a space is dropped with a hint, unless such a folder exists', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-npm-tag-'))
+  try {
+    fs.mkdirSync(path.join(root, '@team'))
+    const logs = []
+    const argv = dropMisplacedVersionTags(['@latest', '.', '@team', '--no-browser'], root, (m) => logs.push(m))
+
+    assert.deepEqual(argv, ['.', '@team', '--no-browser'])
+    assert.equal(logs.length, 1)
+    assert.match(logs[0], /Ignoring '@latest'.*npx kanban-shift@latest/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
 
 function isProcessAlive(pid) {
   try {
@@ -223,6 +276,10 @@ test('downloads asset from local fake release server with redirect, verifies SHA
     assert.equal(assetHits, 1)
     assert.equal(await sha256File(exe), sha256)
     assert.ok(logs.some((line) => line.includes('Downloading KanbanShift 0.1.0-rc.1')))
+    assert.ok(logs.some((line) => line.includes(path.dirname(exe))), 'tells the user where the exe is kept')
+    const verifying = logs.findIndex((line) => line.startsWith('Verifying the download'))
+    const starting = logs.findIndex((line) => line.startsWith('Starting KanbanShift'))
+    assert.ok(verifying > 0 && starting > verifying, 'reports the steps after the download so it never looks frozen')
 
     // Second invocation must reuse the verified cached binary without hitting the server again.
     const cached = await ensureBinary({

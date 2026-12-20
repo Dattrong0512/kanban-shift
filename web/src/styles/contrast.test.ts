@@ -169,8 +169,7 @@ describe('WCAG 2.x design token contrast', () => {
 
   it('defines warm paper typography, radii, shadows, and layout tokens without a status bar', () => {
     expect(lightTokens['--layout-topbar']).toBe('52px')
-    expect(lightTokens['--layout-sidebar']).toBe('200px')
-    expect(lightTokens['--layout-sidebar-collapsed']).toBe('56px')
+    expect(lightTokens['--layout-rail']).toBe('64px')
     expect(lightTokens['--layout-column']).toBe('296px')
     expect(lightTokens['--layout-statusbar']).toBeUndefined()
 

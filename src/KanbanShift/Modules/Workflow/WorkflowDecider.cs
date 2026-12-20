@@ -63,7 +63,7 @@ internal sealed record StepOutcome(OutcomeKind Kind, string? Code = null, string
 
 internal abstract record WorkflowCommand;
 
-internal sealed record StartCommand : WorkflowCommand;
+internal sealed record StartCommand(bool OpenTerminal = false, Column? TargetColumn = null) : WorkflowCommand;
 
 internal sealed record StepCompletedCommand(Column Step, int Revision, StepOutcome Outcome, string? RunId = null) : WorkflowCommand;
 
@@ -143,7 +143,7 @@ internal static class WorkflowDecider
         } => RequirePlanForImplement(s, ctx) ?? Run(s with { AutoVersion = null }, Column.Implement),
         ReworkCommand { Scope: false } when s.AutoVersion is not null =>
             Decision.Reject(s, "approval_required", "Approve the reviewed plan before implementing."),
-        StartCommand => Start(s),
+        StartCommand start => Start(s, start),
         StepCompletedCommand c => StepCompleted(s, c, ctx),
         ConfirmAcCommand => ConfirmAc(s),
         RetryCommand => Retry(s, ctx),
@@ -220,11 +220,19 @@ internal static class WorkflowDecider
         return actions;
     }
 
-    private static Decision Start(WorkflowState s)
+    private static Decision Start(WorkflowState s, StartCommand cmd)
     {
         if (s.Column != Column.Backlog)
         {
             return Decision.Reject(s, "already_started", "This ticket is already in the workflow.");
+        }
+
+        if (cmd.OpenTerminal)
+        {
+            var target = cmd.TargetColumn is { } col && col is not (Column.Backlog or Column.Done)
+                ? col
+                : Column.Explain;
+            return new Decision(s.To(target, Substate.Idle) with { InvalidRetries = 0 }, []);
         }
 
         return new Decision(s.To(Column.Explain, Substate.Running) with { InvalidRetries = 0 }, [new StartStepEffect(Column.Explain)]);

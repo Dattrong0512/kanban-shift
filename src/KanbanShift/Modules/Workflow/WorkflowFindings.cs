@@ -49,16 +49,51 @@ internal sealed partial class WorkflowEngine
         ReadWorkspaceAsync(ticketId, path => workspaces.PublishPreviewAsync(path, ct), ct);
 
     public Task<DiffSummary> WorkspaceSummaryAsync(string ticketId, string? mode, string? baseRef, CancellationToken ct) =>
-        ReadWorkspaceAsync(ticketId, path => workspaces.DiffSummaryAsync(path, DiffModeOf(mode), baseRef, ct), ct);
+        ReadWorkspaceAsync(ticketId, async (row, path) =>
+        {
+            var diffMode = DiffModeOf(mode);
+            var resolvedBase = await ResolveEffectiveBaseRefAsync(row, path, diffMode, baseRef, ct).ConfigureAwait(false);
+            return await workspaces.DiffSummaryAsync(path, diffMode, resolvedBase, ct).ConfigureAwait(false);
+        }, ct);
 
-    public Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, string? mode, string? baseRef, CancellationToken ct) =>
-        ReadWorkspaceAsync(ticketId, root => workspaces.FileDiffAsync(root, path, DiffModeOf(mode), baseRef, ct), ct);
+    public Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, string? mode, string? baseRef, bool force = false,
+        CancellationToken ct = default) =>
+        ReadWorkspaceAsync(ticketId, async (row, root) =>
+        {
+            var diffMode = DiffModeOf(mode);
+            var resolvedBase = await ResolveEffectiveBaseRefAsync(row, root, diffMode, baseRef, ct).ConfigureAwait(false);
+            return await workspaces.FileDiffAsync(root, path, diffMode, resolvedBase, force, ct).ConfigureAwait(false);
+        }, ct);
 
-    private async Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<string, Task<T>> action, CancellationToken ct)
+    private Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<string, Task<T>> action, CancellationToken ct) =>
+        ReadWorkspaceAsync(ticketId, (_, path) => action(path), ct);
+
+    private async Task<T> ReadWorkspaceAsync<T>(string ticketId, Func<Row, string, Task<T>> action, CancellationToken ct)
     {
         var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
-        await TicketTreeAsync(row, path, ct).ConfigureAwait(false);
-        return await DeliveryGitAsync(() => action(path)).ConfigureAwait(false);
+        await EnsureTicketBranchAsync(row, path, ct).ConfigureAwait(false);
+        return await DeliveryGitAsync(() => action(row, path)).ConfigureAwait(false);
+    }
+
+    private async Task<string?> ResolveEffectiveBaseRefAsync(Row row, string workspacePath, DiffMode diffMode, string? baseRef, CancellationToken ct)
+    {
+        if (diffMode != DiffMode.Base || !string.IsNullOrWhiteSpace(baseRef))
+        {
+            return baseRef;
+        }
+
+        if (!string.IsNullOrWhiteSpace(row.Base_Branch))
+        {
+            return row.Base_Branch;
+        }
+
+        var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(project?.DefaultBaseBranch))
+        {
+            return await workspaces.DetectDefaultBaseAsync(workspacePath, project.DefaultBaseBranch, ct).ConfigureAwait(false);
+        }
+
+        return null;
     }
 
     private static DiffMode DiffModeOf(string? mode) => mode switch

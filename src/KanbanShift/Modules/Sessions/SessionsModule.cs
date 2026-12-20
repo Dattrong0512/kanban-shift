@@ -1,6 +1,8 @@
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Sessions.SessionLogs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -16,7 +18,8 @@ public sealed record StartTicketSessionRequest(
     string? ProfileId,
     string? Model,
     ApprovalMode? ApprovalMode = null,
-    bool ConfirmFullAccess = false);
+    bool ConfirmFullAccess = false,
+    string? Effort = null);
 
 public sealed record SendSessionMessageRequest(
     string Text,
@@ -32,6 +35,15 @@ public sealed class SessionsModule : IAppModule
     public void ConfigureServices(IServiceCollection services)
     {
         services.TryAddSingleton(new SessionOptions());
+        services.AddSingleton<AppSettingsStore>();
+        services.AddSingleton<IAppSettings>(sp => sp.GetRequiredService<AppSettingsStore>());
+        services.AddSingleton<IAgentLimitsProvider>(sp => sp.GetRequiredService<AppSettingsStore>());
+        services.AddSingleton<AgentSlotCoordinator>();
+        services.AddSingleton<IAgentSlotCoordinator>(sp => sp.GetRequiredService<AgentSlotCoordinator>());
+        services.TryAddSingleton(new AgentSummaryOptions());
+        services.AddSingleton<ISessionLogReader, SessionLogReader>();
+        services.AddSingleton<StructuredSessionTracker>();
+        services.AddSingleton<BuiltInPermissionStore>();
         services.AddSingleton<IHookPolicy, HookPolicy>();
         services.AddSingleton<PermissionRules>();
         services.AddSingleton<IPermissionPolicyQuery>(sp => sp.GetRequiredService<PermissionRules>());
@@ -42,7 +54,11 @@ public sealed class SessionsModule : IAppModule
         services.AddSingleton<IWorkspaceLeases>(sp => sp.GetRequiredService<WorkspaceLeases>());
         services.AddSingleton<SessionManager>();
         services.AddSingleton<ISessions>(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<ISessionUsageQuery>(sp => sp.GetRequiredService<SessionManager>());
         services.AddHostedService(sp => sp.GetRequiredService<SessionManager>());
+        services.AddSingleton<AgentSummaryService>();
+        services.AddSingleton<IAgentSummaries>(sp => sp.GetRequiredService<AgentSummaryService>());
+        services.AddHostedService(sp => sp.GetRequiredService<AgentSummaryService>());
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -56,6 +72,7 @@ public sealed class SessionsModule : IAppModule
             {
                 ApprovalMode = body.ApprovalMode,
                 ConfirmFullAccess = body.ConfirmFullAccess,
+                Effort = body.Effort,
             }, ct)));
 
         var session = api.MapGroup("/sessions/{sessionId}");
@@ -94,12 +111,25 @@ public sealed class SessionsModule : IAppModule
         session.MapPost("/approvals/{requestId}", (string sessionId, string requestId, ResolveApprovalRequest body, SessionManager sessions,
             CancellationToken ct) => Run(() => sessions.ResolveApprovalAsync(sessionId, requestId, body.Decision, body.Scope ?? ApprovalScope.Once, ct)));
 
-        // D15 user rules (built-in tiers are in code and listed for the settings screen).
+        api.MapGet("/projects/{projectId}/agents", async (string projectId, IAgentSummaries summaries, CancellationToken ct) =>
+            Results.Ok(await summaries.ListForProjectAsync(projectId, ct).ConfigureAwait(false)));
+
+        // D15 user rules and per-project switchable built-in rules (structured runs; all ON by default).
         var rules = api.MapGroup("/projects/{projectId}/permission-rules");
         rules.MapGet("", async (string projectId, PermissionRules store, CancellationToken ct) => Results.Ok(new
         {
             rules = await store.ListAsync(projectId, ct).ConfigureAwait(false),
-            builtIn = PermissionPolicy.BuiltInSummary,
+            builtIn = await store.GetBuiltInTiersAsync(projectId, ct).ConfigureAwait(false),
+        }));
+        rules.MapPut("/built-in/{ruleId}", (string projectId, string ruleId, UpdateBuiltInPermissionRuleRequest body, PermissionRules store,
+            CancellationToken ct) => Run(async () =>
+        {
+            var builtIn = await store.SetBuiltInRuleAsync(projectId, ruleId, body.Enabled, body.ConfirmDisableDenial, ct).ConfigureAwait(false);
+            return new
+            {
+                rules = await store.ListAsync(projectId, ct).ConfigureAwait(false),
+                builtIn,
+            };
         }));
         rules.MapPost("", (string projectId, AddPermissionRuleRequest body, PermissionRules store, CancellationToken ct) =>
             Run(() => store.AddAsync(projectId, null, body.Kind, body.Pattern, body.Decision, "settings", ct)));
@@ -130,6 +160,28 @@ public sealed class SessionsModule : IAppModule
 
             return Run(() => store.SetAsync(projectId, kind, body.ApprovalMode, body.ConfirmFullAccess, ct));
         });
+
+        // D5 / D17 configurable concurrency limits persisted in app_settings and applied live.
+        var concurrency = api.MapGroup("/settings/concurrency");
+        concurrency.MapGet("", async (IAppSettings settings, CancellationToken ct) =>
+            Results.Ok(await settings.GetConcurrencyLimitsAsync(ct).ConfigureAwait(false)));
+        concurrency.MapPut("", (UpdateConcurrencyLimitsRequest body, IAppSettings settings, SessionManager sessions, CancellationToken ct) =>
+            Run(async () =>
+            {
+                if (body.MaxConcurrentAgents is null)
+                {
+                    throw new SessionException("invalid_limits", "Agents at once is required.");
+                }
+
+                if (body.MaxPerSubscription is null)
+                {
+                    throw new SessionException("invalid_limits", "Per subscription is required.");
+                }
+
+                var updated = await settings.UpdateConcurrencyLimitsAsync(body.MaxConcurrentAgents.Value, body.MaxPerSubscription.Value, ct).ConfigureAwait(false);
+                await sessions.ReevaluateQueueAsync().ConfigureAwait(false);
+                return updated;
+            }));
     }
 
     private static async Task<IResult> Run<T>(Func<Task<T>> action)
@@ -148,8 +200,9 @@ public sealed class SessionsModule : IAppModule
     {
         var status = ex.Code switch
         {
-            "not_found" => StatusCodes.Status404NotFound,
-            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "full_access_confirmation_required" => StatusCodes.Status409Conflict,
+            "not_found" or "unknown_rule" => StatusCodes.Status404NotFound,
+            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "full_access_confirmation_required"
+                or "confirmation_required" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
         return Results.Json(new

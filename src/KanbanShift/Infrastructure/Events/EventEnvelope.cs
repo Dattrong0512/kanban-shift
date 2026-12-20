@@ -18,6 +18,10 @@ public sealed record EventEnvelope(
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters =
+        {
+            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
+        },
     };
 
     public static EventEnvelope Create<T>(string type, T payload, string? projectId = null, string? ticketId = null,

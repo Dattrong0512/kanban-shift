@@ -18,6 +18,11 @@ internal sealed partial class SessionManager
         switch (e.Kind)
         {
             case AgentEventKind.Started:
+                if (!string.IsNullOrWhiteSpace(e.Model))
+                {
+                    live.Model = e.Model;
+                }
+
                 await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
                     "UPDATE agent_sessions SET cli_session_id = COALESCE(@cli, cli_session_id), model = COALESCE(@model, model) WHERE id = @id", new
                     {
@@ -29,6 +34,7 @@ internal sealed partial class SessionManager
                 {
                     model = e.Model,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnStarted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep);
                 break;
             case AgentEventKind.MessageDelta:
                 await OnDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
@@ -69,23 +75,30 @@ internal sealed partial class SessionManager
                     name = e.ToolName,
                     input = redactedInput,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnToolStarted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+                    e.ToolName, redactedInput);
                 break;
             case AgentEventKind.ToolCompleted:
+                var toolOutput = Truncate(redactor.Redact(e.Text), ToolOutputLimit);
                 await EmitAsync(live, "toolCompleted", new
                 {
                     callId = e.CallId,
-                    output = Truncate(redactor.Redact(e.Text), ToolOutputLimit),
+                    output = toolOutput,
                     isError = e.IsError == true,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnToolCompleted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+                    toolOutput, e.IsError == true);
                 break;
             case AgentEventKind.ApprovalRequested:
                 await OnApprovalRequestedAsync(live, e).ConfigureAwait(false);
                 break;
             case AgentEventKind.Usage:
+                var usageNode = RedactJson(e.Usage);
                 await EmitAsync(live, "usage", new
                 {
-                    usage = RedactJson(e.Usage),
+                    usage = usageNode,
                 }, persist: true, default).ConfigureAwait(false);
+                summaryTracker.OnUsage(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, usageNode);
                 break;
             case AgentEventKind.Quota when e.Quota is { } quota:
                 await providers.ReportQuotaAsync(live.Kind, quota).ConfigureAwait(false);
@@ -143,6 +156,8 @@ internal sealed partial class SessionManager
                 messageId = live.PartialId,
                 text = safeDelta,
             }, persist: false, default).ConfigureAwait(false);
+            summaryTracker.OnMessageText(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+                live.Partial.ToString());
         }
 
         if (live.Partial.Length - Math.Max(live.FlushedLength, 0) >= FlushBytes)
@@ -184,6 +199,7 @@ internal sealed partial class SessionManager
             messageId = id,
             text,
         }, persist: false, default).ConfigureAwait(false);
+        summaryTracker.OnMessageText(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, text);
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
     }
 
@@ -251,17 +267,29 @@ internal sealed partial class SessionManager
         await InsertApprovalRequestAsync(live, requestId, e.ToolName, input, "pending", null, policy.Reason, resolved: false).ConfigureAwait(false);
         var rememberKind = PermissionPolicy.IsShellTool(e.ToolName) ? PermissionRuleKind.Command : PermissionRuleKind.Tool;
         var rememberPatterns = live.TicketId is not null ? PermissionPolicy.RulePatterns(e.ToolName, input, context) : [];
-        var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p));
+        var canRemember = rememberPatterns.Count > 0 && rememberPatterns.All(p => PermissionRules.CanStore(rememberKind, p, context.DisabledBuiltInRules));
+        var redactedDescription = e.Description is null ? null : redactor.Redact(e.Description);
+        var redactedReason = redactor.Redact(policy.Reason);
+        live.PendingApproval = new PendingApprovalDto(
+            requestId,
+            e.ToolName,
+            redactedDescription,
+            input is null ? null : JsonSerializer.SerializeToElement(input, EventEnvelope.Json),
+            redactedReason,
+            canRemember,
+            Now());
         await EmitAsync(live, "approvalRequested", new
         {
             requestId,
             toolName = e.ToolName,
             callId = e.CallId,
             input,
-            description = e.Description is null ? null : redactor.Redact(e.Description),
-            reason = redactor.Redact(policy.Reason),
+            description = redactedDescription,
+            reason = redactedReason,
             canRemember,
         }, persist: true, default).ConfigureAwait(false);
+        summaryTracker.OnApprovalRequested(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
+            e.ToolName, input, e.Description);
         await SetLiveStatusAsync(live, SessionStatus.AwaitingApproval, null, null, default).ConfigureAwait(false);
     }
 
@@ -303,8 +331,9 @@ internal sealed partial class SessionManager
         }
 
         var rules = await permissionRules.ForSessionAsync(live.ProjectId, live.TicketId, ct).ConfigureAwait(false);
+        var disabledBuiltInRules = await permissionRules.GetDisabledBuiltInRulesAsync(live.ProjectId, ct).ConfigureAwait(false);
         var effectiveMode = live.Mode == AgentMode.Write ? live.ApprovalMode : ApprovalMode.ReadOnly;
-        return new PolicyContext(live.Workspace, approved, rules, effectiveMode);
+        return new PolicyContext(live.Workspace, approved, rules, effectiveMode, disabledBuiltInRules);
     }
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)
@@ -331,13 +360,15 @@ internal sealed partial class SessionManager
                 id = live.Id,
                 usage = usage.ToJsonString(),
             }, tx))).ConfigureAwait(false);
+            summaryTracker.OnUsage(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, usage);
         }
 
         if (e.Code == "auth_expired")
         {
-            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
-            // D5: stop and ask the user to sign in again with the official command; never retry silently.
+            // D5: stop this session. Mark the provider first: the workflow then re-checks the sign-in with the provider's own
+            // status command and retries the step only if the CLI still reports signed in; otherwise the user signs in again.
             await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
+            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
             live.StopDetail = StopDetailFor(live.Kind, "auth_expired");
@@ -425,16 +456,16 @@ internal sealed partial class SessionManager
         {
             return code switch
             {
-                "auth_expired" => "Gemini CLI sign-in expired. Re-authenticate using the official gemini CLI in your terminal inside KanbanShift's isolated provider home (GEMINI_CLI_HOME), then send a message to continue.",
-                "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: wait for the limit to reset, then send a message to continue.",
+                "auth_expired" => "Gemini CLI sign-in expired. Re-authenticate using the official gemini CLI in your terminal inside KanbanShift's isolated provider home (GEMINI_CLI_HOME), then click Retry.",
+                "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: wait for the limit to reset, then click Retry.",
                 _ => "The provider refused requests from this account. Check the provider's usage policy; KanbanShift does not switch billing or retry automatically.",
             };
         }
 
         return code switch
         {
-            "auth_expired" => "The provider sign-in expired. Sign in again from Settings → Providers, then send a message to continue.",
-            "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: send a message after the limit resets, "
+            "auth_expired" => "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry.",
+            "rate_limited" => "The provider's usage limit was reached. KanbanShift does not retry on its own: wait for the limit to reset and click Retry, "
                               + "or use an API key profile (Settings → Providers) if you prefer.",
             _ => "The provider refused requests from this account. Check the provider's usage policy. KanbanShift does not switch to "
                  + "API billing for you; you can choose an API key profile in Settings → Providers.",
@@ -532,7 +563,7 @@ internal sealed partial class SessionManager
 
             live.StopStatus = SessionStatus.Completed;
             live.StopCode = "idle_timeout";
-            live.StopDetail = "Stopped after being idle. Send a message to continue the conversation.";
+            live.StopDetail = "Stopped after being idle. Click Retry or open in a terminal to continue.";
         }
         finally
         {
@@ -604,9 +635,9 @@ internal sealed partial class SessionManager
     }
 
     /// <summary>D17: records why a queued session waits (its status code) and announces it once per change.</summary>
-    private async Task MarkQueuedAsync(SessionRow row, string code)
+    private async Task MarkQueuedAsync(SessionRow row, string code, string? detail = null)
     {
-        if (row.Status_Code == code)
+        if (row.Status_Code == code && row.Status_Detail == detail)
         {
             return;
         }
@@ -614,35 +645,20 @@ internal sealed partial class SessionManager
         await db.WriteAsync(async (c, tx) =>
         {
             var n = await c.ExecuteAsync(new CommandDefinition(
-                "UPDATE agent_sessions SET status_code = @code WHERE id = @id AND status = 'queued' AND status_code IS NOT @code", new
+                "UPDATE agent_sessions SET status_code = @code, status_detail = @detail WHERE id = @id AND status = 'queued' AND (status_code IS NOT @code OR status_detail IS NOT @detail)", new
                 {
                     id = row.Id,
                     code,
+                    detail,
                 }, tx)).ConfigureAwait(false);
             if (n > 0)
             {
-                await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, "queued", code, default).ConfigureAwait(false);
+                await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, "queued", code, default, detail).ConfigureAwait(false);
             }
         }).ConfigureAwait(false);
         outbox.Notify();
-    }
-
-    private async Task MarkAllQueuedAsync(string code)
-    {
-        List<SessionRow> queued;
-        await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
-        {
-            queued = [.. await c.QueryAsync<SessionRow>(new CommandDefinition(
-                $"SELECT {SessionColumns} FROM agent_sessions WHERE status = 'queued' AND status_code IS NOT @code ORDER BY queued_at, id", new
-                {
-                    code,
-                })).ConfigureAwait(false)];
-        }
-
-        foreach (var row in queued)
-        {
-            await MarkQueuedAsync(row, code).ConfigureAwait(false);
-        }
+        summaryTracker.OnStatusChanged(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), row.Model, row.Effort, ModeOf(row.Mode),
+            row.Workflow_Step, SessionStatus.Queued, code, null);
     }
 
     /// <summary>A finished session continues: its CLI session is resumed with the new message queued.</summary>
@@ -679,5 +695,7 @@ internal sealed partial class SessionManager
             await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, "queued", null, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
+        summaryTracker.OnStatusChanged(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), row.Model, row.Effort, ModeOf(row.Mode),
+            row.Workflow_Step, SessionStatus.Queued, null, null);
     }
 }

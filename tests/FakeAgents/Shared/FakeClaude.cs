@@ -34,8 +34,7 @@ internal static class FakeClaude
 
         if (!args.Contains("-p"))
         {
-            Console.Error.WriteLine("fake claude: unsupported arguments");
-            return 2;
+            return await FakeTerminal.RunAsync("claude", args).ConfigureAwait(false);
         }
 
         await new Session(args).RunAsync().ConfigureAwait(false);

@@ -9,7 +9,7 @@ namespace KanbanShift.Modules.Git;
 /// <c>&lt;root&gt;\&lt;projectShortId&gt;\&lt;TICKET-ID&gt;</c> or as a local branch in the main checkout.
 /// Preview shows exactly what will run; nothing is created on preview or cancel. Removal is guarded (D26).
 /// </summary>
-internal sealed partial class WorktreeService(GitService git)
+internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache? cache = null, RepoWatcher? watcher = null)
 {
     public async Task<IReadOnlyList<WorktreeInfo>> ListAsync(string repo, CancellationToken ct = default)
     {
@@ -72,6 +72,15 @@ internal sealed partial class WorktreeService(GitService git)
         return result;
     }
 
+    /// <summary>A ticket worktree next to the project: <c>&lt;parent&gt;\&lt;repo folder&gt;.worktrees\&lt;TICKET-ID&gt;</c>.</summary>
+    internal static string BesideProject(string repo, string issueKey)
+    {
+        var full = Path.GetFullPath(repo).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(full) ?? full;
+        var name = Path.GetFileName(full);
+        return Path.GetFullPath(Path.Combine(parent, (name.Length > 0 ? name : "project") + ".worktrees", issueKey));
+    }
+
     public async Task<WorkspacePreview> PreviewAsync(string repo, string worktreeRoot, string projectShortId, WorkspaceRequest request,
         CancellationToken ct = default)
     {
@@ -82,9 +91,24 @@ internal sealed partial class WorktreeService(GitService git)
             throw new GitOperationException("invalid_issue_key", "Ticket keys look like PROJ-102.");
         }
 
-        var branch = await GitRefs.ValidateBranchNameAsync(repo, BranchSlug.ForTicket(issueKey, request.Title), ct).ConfigureAwait(false);
+        var branches = await git.GetBranchesAsync(repo, ct).ConfigureAwait(false);
+        string rawBranch;
+        if (!string.IsNullOrWhiteSpace(request.BranchName))
+        {
+            rawBranch = request.BranchName.Trim();
+        }
+        else if (request.Mode == WorkspaceMode.LocalBranch && request.ReuseExisting && !string.IsNullOrWhiteSpace(branches.Current))
+        {
+            rawBranch = branches.Current;
+        }
+        else
+        {
+            rawBranch = BranchSlug.ForTicket(issueKey, request.Title);
+        }
+
+        var branch = await GitRefs.ValidateBranchNameAsync(repo, rawBranch, ct).ConfigureAwait(false);
         var baseBranch = string.IsNullOrWhiteSpace(request.BaseBranch)
-            ? await GitDiffService.DetectDefaultBaseAsync(repo, ct).ConfigureAwait(false)
+            ? await GitDiffService.DetectDefaultBaseAsync(repo, request.DefaultBaseBranch, ct).ConfigureAwait(false)
             : request.BaseBranch.Trim();
 
         var problems = new List<string>();
@@ -96,8 +120,8 @@ internal sealed partial class WorktreeService(GitService git)
         var baseExists = await GitRunner
             .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", baseBranch + "^{commit}"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
+        var baseSha = baseExists.Ok && baseExists.Stdout.Trim().Length > 0 ? baseExists.Stdout.Trim() : null;
 
-        var branches = await git.GetBranchesAsync(repo, ct).ConfigureAwait(false);
         var existing = branches.Local.FirstOrDefault(b => b.Name == branch);
 
         if (existing is null && !baseExists.Ok)
@@ -106,8 +130,12 @@ internal sealed partial class WorktreeService(GitService git)
         }
 
         var worktrees = await ListAsync(repo, ct).ConfigureAwait(false);
+
+        // New worktrees live next to the project; a ticket started before that keeps its worktree under the app data folder.
+        var legacyPath = Path.GetFullPath(Path.Combine(worktreeRoot, projectShortId, issueKey));
+        var keepLegacy = worktrees.Any(w => SamePath(w.Path, legacyPath) && w.Branch == branch);
         var path = request.Mode == WorkspaceMode.Worktree
-            ? Path.GetFullPath(Path.Combine(worktreeRoot, projectShortId, issueKey))
+            ? keepLegacy ? legacyPath : BesideProject(repo, issueKey)
             : Path.GetFullPath(repo);
 
         var pathExists = request.Mode == WorkspaceMode.Worktree && Directory.Exists(path);
@@ -144,22 +172,33 @@ internal sealed partial class WorktreeService(GitService git)
         {
             var status = await git.GetStatusAsync(repo, ct).ConfigureAwait(false);
             mainDirty = status.HasTrackedChanges;
+            var onCurrentBranch = !status.Detached
+                                  && !string.IsNullOrEmpty(status.Branch)
+                                  && string.Equals(status.Branch, branch, StringComparison.Ordinal);
 
-            if (mainDirty)
+            if (onCurrentBranch && request.ReuseExisting)
             {
-                problems.Add("The main working tree has uncommitted changes. Commit them or use a worktree.");
+                canReuse = true;
+                commands.Add($"(use current branch {branch} in {path})");
             }
-
-            if (checkedOutAt is not null && !SamePath(checkedOutAt, repo))
+            else
             {
-                problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
-            }
+                if (mainDirty)
+                {
+                    problems.Add("The main working tree has uncommitted changes. Commit them or use a worktree.");
+                }
 
-            commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} --no-track {baseBranch}");
+                if (checkedOutAt is not null && !SamePath(checkedOutAt, repo))
+                {
+                    problems.Add($"Branch '{branch}' is already checked out at {checkedOutAt}.");
+                }
+
+                commands.Add(existing is not null ? $"git switch {branch}" : $"git switch -c {branch} --no-track {baseBranch}");
+            }
         }
 
         return new WorkspacePreview(branch, path, request.Mode, baseBranch, existing is not null, pathExists, checkedOutAt, canReuse,
-            mainDirty, commands, problems);
+            mainDirty, commands, problems, baseSha);
     }
 
     public async Task<WorkspaceResult> CreateAsync(string repo, string worktreeRoot, string projectShortId, WorkspaceRequest request,
@@ -174,7 +213,7 @@ internal sealed partial class WorktreeService(GitService git)
                 throw new GitOperationException("exists", "This ticket already has a worktree. Choose “Reuse existing”.");
             }
 
-            return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: true);
+            return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: true, preview.BaseBranch, preview.BaseSha);
         }
 
         if (preview.Problems.Count > 0)
@@ -201,7 +240,8 @@ internal sealed partial class WorktreeService(GitService git)
             await GitRunner.RunCheckedAsync(repo, args, "switch_failed", ct: ct).ConfigureAwait(false);
         }
 
-        return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: false);
+        cache?.InvalidateRepository(repo);
+        return new WorkspaceResult(preview.Branch, preview.Path, preview.Mode, Reused: false, preview.BaseBranch, preview.BaseSha);
     }
 
     /// <summary>Manual removal only (D26): blocked while the worktree has uncommitted changes or unpushed commits. Branch is kept.</summary>
@@ -246,6 +286,9 @@ internal sealed partial class WorktreeService(GitService git)
 
         await GitRunner.RunCheckedAsync(repo, ["worktree", "remove", target.Path], "worktree_failed", ct: ct).ConfigureAwait(false);
         await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
+        watcher?.UnwatchPath(target.Path);
+        cache?.Invalidate(target.Path);
+        cache?.InvalidateRepository(repo);
     }
 
     private static bool SamePath(string a, string b) =>

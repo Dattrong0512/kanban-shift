@@ -100,6 +100,10 @@ public interface IIssueTracker
     /// <summary>Fetches an issue (evidence view) and extracts AC with the project's AC source (D30).</summary>
     Task<JiraIssueContent> FetchIssueContentAsync(string projectId, string issueKey, CancellationToken ct = default);
 
+    /// <summary>Re-parses a stored raw Jira issue snapshot offline (used to auto-heal tickets whose stored title fell back to issueKey).</summary>
+    Task<JiraIssueContent?> ParseSnapshotAsync(string projectId, string issueKey, string payloadJson, CancellationToken ct = default) =>
+        Task.FromResult<JiraIssueContent?>(null);
+
     /// <summary>Custom fields of a sample issue, for choosing the AC field.</summary>
     Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default);
 

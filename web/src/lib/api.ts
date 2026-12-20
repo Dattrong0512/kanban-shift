@@ -11,13 +11,22 @@ export class ApiError extends Error {
   readonly code: string | null
   /** Extra diagnostic text (e.g. pre-commit hook output), when provided. */
   readonly detail: string | null
+  /** Parsed JSON error payload when returned by the server (e.g. activeTerminalId on 409). */
+  readonly data: Record<string, unknown> | null
 
-  constructor(status: number, message: string, code: string | null = null, detail: string | null = null) {
+  constructor(
+    status: number,
+    message: string,
+    code: string | null = null,
+    detail: string | null = null,
+    data: Record<string, unknown> | null = null,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.detail = detail
+    this.data = data
   }
 }
 
@@ -46,21 +55,32 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     let message = res.statusText
     let code: string | null = null
     let detail: string | null = null
+    let payload: Record<string, unknown> | null = null
 
     try {
-      const data = (await res.json()) as { error?: string; code?: string; detail?: string | null }
+      const parsed = (await res.json()) as unknown
 
-      if (data.error) {
-        message = data.error
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const data = parsed as Record<string, unknown>
+
+        if (typeof data.error === 'string' && data.error.length > 0) {
+          message = data.error
+        }
+
+        code = typeof data.code === 'string' ? data.code : null
+        detail = typeof data.detail === 'string' ? data.detail : null
+
+        const hasExtraFields = Object.keys(data).some((key) => key !== 'error' && key !== 'code' && key !== 'detail')
+
+        if (hasExtraFields) {
+          payload = data
+        }
       }
-
-      code = data.code ?? null
-      detail = data.detail ?? null
     } catch {
       // Non-JSON error body: keep the status text.
     }
 
-    throw new ApiError(res.status, message, code, detail)
+    throw new ApiError(res.status, message, code, detail, payload)
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T

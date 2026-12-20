@@ -224,14 +224,40 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
         var review = step is Column.PlanReview or Column.CodeReview;
         var provider = review ? KindOf(row.Review_Provider) ?? codeProvider : codeProvider;
-        var profile = review && row.Review_Provider is not null ? row.Review_Profile_Id : row.Code_Profile_Id;
+        var useReviewAgent = review && row.Review_Provider is not null;
+        var profile = useReviewAgent ? row.Review_Profile_Id : row.Code_Profile_Id;
+        string? model;
+        string? effort;
+        if (review)
+        {
+            if (row.Review_Provider is not null)
+            {
+                model = row.Review_Model;
+                effort = row.Review_Effort;
+            }
+            else if (row.Review_Model is not null)
+            {
+                model = row.Review_Model;
+                effort = row.Review_Effort;
+            }
+            else
+            {
+                model = row.Code_Model;
+                effort = row.Review_Effort ?? row.Code_Effort;
+            }
+        }
+        else
+        {
+            model = row.Code_Model;
+            effort = row.Code_Effort;
+        }
         var (openFindings, decisions) = await ReadDialogueAsync(ticketId, step, revision).ConfigureAwait(false);
         var sections = StepContracts.BriefSections(spec, new BriefInput(ticket.IssueKey, ticket.Title, ticket.Description, ticket.Version, revision,
             ac?.Items ?? [], ac?.Source == "jira", plan, note)
         {
             OpenFindings = openFindings,
             Decisions = decisions,
-            Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description).ConfigureAwait(false),
+            Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description, ticketId).ConfigureAwait(false),
             Skills = await automation.SkillCatalogAsync(row.Project_Id, row.Col, KindDb(provider)).ConfigureAwait(false),
         });
         var brief = StepContracts.Join(sections);
@@ -246,7 +272,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             ? await approvalPreferences.GetDefaultAsync(row.Project_Id, provider).ConfigureAwait(false)
             : ApprovalMode.ReadOnly;
 
-        var resume = await ResumableAsync(ticketId, step, revision, provider, profile, spec, sections, approvalMode).ConfigureAwait(false);
+        var resume = await ResumableAsync(ticketId, ticket.IssueKey, row.Workspace_Path, step, revision, provider, profile, spec, sections, approvalMode).ConfigureAwait(false);
 
         if (await VerifyWorkspaceBranchAsync(row).ConfigureAwait(false) is { } branchProblem)
         {
@@ -338,8 +364,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
         try
         {
-            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile)
+            await sessions.StartAsync(new StartSessionRequest(ticketId, provider, spec.Mode, StepContracts.Opening(step, ticket.IssueKey), profile, model)
             {
+                Effort = effort,
                 SessionId = sessionId,
                 WorkspacePath = row.Workspace_Path,
                 ExpectedBranch = spec.Mode == AgentMode.Write ? row.Branch : null,
@@ -480,12 +507,14 @@ internal sealed partial class WorkflowEngine : IEventHandler
     }
 
     /// <summary>D17: the Sessions queue says why a step's agent session has not launched yet (its status code while queued).</summary>
-    private static (string Waiting, string Detail)? SessionWaiting(string? code) => code switch
+    private static (string Waiting, string Detail)? SessionWaiting(string? code, string? detail = null) => code switch
     {
         SessionQueueCodes.SubscriptionLimit => (WorkflowWaiting.SubscriptionLimit,
-            "Waiting for the provider's subscription: another session of this provider is running (one at a time)."),
-        SessionQueueCodes.WorkspaceBusy => (WorkflowWaiting.WorkspaceBusy, "Waiting for the workspace: another run is writing in it."),
-        SessionQueueCodes.ConcurrencyLimit => (WorkflowWaiting.AgentSlot, "Waiting for a free agent slot: the maximum number of sessions is running."),
+            detail ?? "Waiting for the provider's subscription: another session of this provider is running (one at a time)."),
+        SessionQueueCodes.WorkspaceBusy => (WorkflowWaiting.WorkspaceBusy,
+            detail ?? "Waiting for the workspace: another run is writing in it."),
+        SessionQueueCodes.ConcurrencyLimit => (WorkflowWaiting.AgentSlot,
+            detail ?? "Waiting for a free agent slot: the maximum number of sessions is running."),
         _ => null,
     };
 
@@ -494,10 +523,14 @@ internal sealed partial class WorkflowEngine : IEventHandler
     private sealed record PreviousRun(string Status, string? Session_Id, string? Brief_Sections_Json);
 
     /// <summary>
-    /// D24: a rerun of the same step in the same revision continues the previous run's session when that session ended cleanly
-    /// with the same provider, profile and mode. Only the changed brief sections are sent. Anything else starts a new session.
+    /// D24/B08: a rerun of the same step in the same revision continues the previous run's session when:
+    /// (1) that session ended cleanly (<see cref="SessionStatus.Completed"/>) with the same provider, profile and mode
+    ///     (sending only changed brief sections), OR
+    /// (2) that session failed with <c>auth_expired</c> and its CLI transcript still exists on disk (B08), re-sending
+    ///     the step's opening prompt to preserve prior context.
+    /// Anything else starts a new session.
     /// </summary>
-    private async Task<ResumePlan?> ResumableAsync(string ticketId, Column step, int revision, ProviderKind provider, string? profile,
+    private async Task<ResumePlan?> ResumableAsync(string ticketId, string issueKey, string workspacePath, Column step, int revision, ProviderKind provider, string? profile,
         StepSpec spec, IReadOnlyList<BriefSection> sections, ApprovalMode approvalMode)
     {
         PreviousRun? previous;
@@ -515,14 +548,13 @@ internal sealed partial class WorkflowEngine : IEventHandler
             })).ConfigureAwait(false);
         }
 
-        if (previous is not { Status: "succeeded" or "rejected" or "failed", Session_Id: { } sessionId, Brief_Sections_Json: { } json })
+        if (previous is not { Status: "succeeded" or "rejected" or "failed", Session_Id: { } sessionId })
         {
             return null;
         }
 
         var session = await sessions.GetAsync(sessionId).ConfigureAwait(false);
-        if (session is null || session.Status != SessionStatus.Completed || session.Provider != provider || session.ProfileId != profile
-            || session.Mode != spec.Mode)
+        if (session is null || session.Provider != provider || session.ProfileId != profile || session.Mode != spec.Mode)
         {
             return null;
         }
@@ -533,6 +565,21 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         _ = approvalMode;
+
+        if (session.Status == SessionStatus.Failed && string.Equals(session.StatusCode, "auth_expired", StringComparison.Ordinal))
+        {
+            if (!await HasResumableTranscriptAsync(provider, profile, workspacePath, session.CliSessionId).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            return new ResumePlan(sessionId, StepContracts.Opening(step, issueKey));
+        }
+
+        if (session.Status != SessionStatus.Completed || previous.Brief_Sections_Json is not { } json)
+        {
+            return null;
+        }
 
         List<BriefSection>? before;
         try
@@ -550,6 +597,34 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         return new ResumePlan(sessionId, delta);
+    }
+
+    private async Task<bool> HasResumableTranscriptAsync(ProviderKind provider, string? profileId, string workspacePath, string? cliSessionId)
+    {
+        if (string.IsNullOrWhiteSpace(cliSessionId))
+        {
+            return false;
+        }
+
+        if (provider == ProviderKind.ClaudeCode)
+        {
+            return SessionLogLocator.FindClaudeSessionLog(workspacePath, cliSessionId, options.ClaudeProjectsRoot) is not null;
+        }
+
+        if (provider == ProviderKind.Codex)
+        {
+            try
+            {
+                var resolved = await providerRegistry.ResolveAsync(provider, profileId).ConfigureAwait(false);
+                return SessionLogLocator.FindCodexRolloutLog(resolved.CodexHome, cliSessionId: cliSessionId) is not null;
+            }
+            catch (ProviderException)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Queues the delta on the resumed session. If the session cannot take it, the run falls back to a new session.</summary>

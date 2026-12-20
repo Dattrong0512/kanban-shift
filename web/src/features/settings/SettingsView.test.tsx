@@ -115,6 +115,45 @@ describe('SettingsView', () => {
     await waitFor(() => expect(onRemoveProject).toHaveBeenCalledWith('p2'))
   })
 
+  it('saves a project default base branch in General -> Projects', async () => {
+    const calls: Array<{ url: string; method?: string; body?: unknown }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+        return Promise.resolve(Response.json({ ...sampleProjects[0], defaultBaseBranch: 'origin/develop' }))
+      }),
+    )
+
+    render(
+      <SettingsView
+        connection="connected"
+        system={sampleSystem}
+        theme="dark"
+        onThemeChange={vi.fn()}
+        projects={sampleProjects}
+        currentProject={sampleProjects[0]}
+        section="general"
+        onSectionChange={vi.fn()}
+      />,
+    )
+
+    const baseInputs = screen.getAllByLabelText('Default base branch')
+    fireEvent.change(baseInputs[0]!, { target: { value: 'origin/develop' } })
+    const saveButtons = screen.getAllByRole('button', { name: 'Save' })
+    fireEvent.click(saveButtons[0]!)
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        url: '/api/projects/p1/default-base-branch',
+        method: 'PUT',
+        body: { defaultBaseBranch: 'origin/develop' },
+      }),
+    )
+    expect(await screen.findByText('Default base set to origin/develop.')).toBeInTheDocument()
+  })
+
   it('shows a calm empty state in Project sections when no project is selected', () => {
     const onAddProject = vi.fn()
     render(
@@ -258,7 +297,8 @@ describe('SettingsView', () => {
     render(<Harness />)
 
     expect(screen.getByRole('heading', { name: 'Atlassian connection' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
-    expect(await screen.findByDisplayValue('PROJ')).toBeInTheDocument()
+    // Settings -> Jira holds only the connection; the project's requirement rules live in the Jira view.
+    expect(screen.queryByRole('region', { name: 'Project Jira settings' })).not.toBeInTheDocument()
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
     fireEvent.click(within(nav).getByRole('button', { name: 'Global defaults' }))
@@ -293,68 +333,5 @@ describe('SettingsView', () => {
     expect(screen.getByRole('heading', { name: 'Hooks' })).toHaveClass('font-serif', 'text-[18px]', 'font-medium')
     expect(screen.getByRole('textbox', { name: 'Hooks JSON' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Recent hook runs' })).toBeInTheDocument()
-  })
-
-  it('reloads Atlassian connection in Settings -> Jira when Load fields reports reauth_required', async () => {
-    let connectionState = {
-      status: 'connected',
-      authKind: 'oauth',
-      accountEmail: 'dev@example.com',
-      cloudId: 'c1',
-      siteUrl: 'https://acme.atlassian.net',
-      sites: [{ cloudId: 'c1', name: 'acme', url: 'https://acme.atlassian.net' }],
-      authorizeUrl: null,
-      error: null as string | null,
-      lastTestedAt: null,
-    }
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((input: string | URL | Request) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-
-        if (url.includes('/jira/connection')) {
-          return Promise.resolve(Response.json(connectionState))
-        }
-
-        if (url.includes('/projects/p1/jira')) {
-          return Promise.resolve(Response.json({ jiraProjectKey: 'PROJ', acSource: { kind: 'field', fieldId: null, fieldName: null } }))
-        }
-
-        if (url.includes('/jira/issues/PROJ-1/fields')) {
-          connectionState = {
-            ...connectionState,
-            status: 'reconnectRequired',
-            error: 'Your Atlassian sign-in expired. Reconnect Jira to continue.',
-          }
-          return Promise.resolve(Response.json({ error: connectionState.error, code: 'reauth_required' }, { status: 424 }))
-        }
-
-        return Promise.resolve(Response.json([]))
-      }),
-    )
-
-    render(
-      <SettingsView
-        connection="connected"
-        system={sampleSystem}
-        theme="light"
-        onThemeChange={vi.fn()}
-        projects={sampleProjects}
-        currentProject={sampleProjects[0]}
-        section="jira"
-        onSectionChange={vi.fn()}
-      />,
-    )
-
-    const sampleInput = await screen.findByLabelText('Sample issue')
-    fireEvent.change(sampleInput, { target: { value: 'PROJ-1' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Load fields' }))
-
-    const connectionRegion = screen.getByRole('region', { name: 'Atlassian connection' })
-    const alert = await within(connectionRegion).findByRole('alert')
-    expect(alert).toHaveTextContent('Reconnect required')
-    expect(alert).toHaveTextContent('Your Atlassian sign-in expired. Reconnect Jira to continue.')
-    expect(await screen.findByText('Connect Atlassian above to configure project Jira settings.')).toBeInTheDocument()
   })
 })

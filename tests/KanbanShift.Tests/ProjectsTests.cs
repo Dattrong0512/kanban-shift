@@ -146,6 +146,37 @@ public class ProjectsTests
     [InlineData(@"C:\src\repo", false)]
     public void Synced_folders_are_detected(string path, bool expected) =>
         Assert.Equal(expected, KanbanShift.Modules.Projects.SyncedFoldersProbe.IsSynced(path));
+
+    [Fact]
+    public async Task Project_default_base_branch_persists_and_drives_branches_default_base()
+    {
+        using var repo = await GitTestRepo.CreateAsync();
+        await repo.PushFromOtherCloneAsync("dev.txt", "from develop");
+        await repo.GitAsync("fetch", "-q", "origin", "main:refs/remotes/origin/develop");
+        await using var f = await HostFixture.StartAsync();
+
+        using var created = await SendAsync(f, HttpMethod.Post, "/api/projects", new { path = repo.Path });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+
+        using var bad = await SendAsync(f, HttpMethod.Put, $"/api/projects/{id}/default-base-branch", new { defaultBaseBranch = "--bad" });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+
+        using var updated = await SendAsync(f, HttpMethod.Put, $"/api/projects/{id}/default-base-branch", new { defaultBaseBranch = "origin/develop" });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        var dto = await updated.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("origin/develop", dto.GetProperty("defaultBaseBranch").GetString());
+
+        using var branchesRes = await SendAsync(f, HttpMethod.Get, $"/api/projects/{id}/git/branches");
+        Assert.Equal(HttpStatusCode.OK, branchesRes.StatusCode);
+        var branches = await branchesRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("origin/develop", branches.GetProperty("defaultBase").GetString());
+
+        using var cleared = await SendAsync(f, HttpMethod.Put, $"/api/projects/{id}/default-base-branch", new { defaultBaseBranch = "" });
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        var clearedDto = await cleared.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(JsonValueKind.Null, clearedDto.GetProperty("defaultBaseBranch").ValueKind);
+    }
 }
 
 public class InstancePipeCommandTests

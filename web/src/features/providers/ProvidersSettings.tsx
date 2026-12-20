@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { InlineCodeText } from '../../components/InlineCodeText'
 import { QuotaMeter } from '../../components/QuotaMeter'
+import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
+import { filterVisibleModels, formatModelOptionLabel } from './ModelEffortPicker'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import {
@@ -20,6 +22,7 @@ import {
   type ProviderStatus,
 } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 
 const input = 'h-8 rounded-card border border-border bg-background px-2'
 const primaryButton =
@@ -80,6 +83,7 @@ export function ProvidersSettings({
   }, [load])
 
   useRealtimeEvents(realtime, EVENTS, null, load)
+  useTabReturnRefresh(load, true)
 
   const replace = (next: ProviderStatus) => {
     setProviders((list) => (list ?? []).map((p) => (p.kind === next.kind ? next : p)))
@@ -99,6 +103,7 @@ export function ProvidersSettings({
           <span>Checking…</span>
         </p>
       )}
+      {!compact && <ConcurrencyLimitsCard realtime={realtime} />}
       {providers?.map((p) => (
         <ProviderCard key={p.kind} provider={p} compact={compact} onChange={replace} onReload={load} />
       ))}
@@ -131,6 +136,7 @@ function ProviderCard({
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  const [awaitingLogin, setAwaitingLogin] = useState(false)
   const [path, setPath] = useState(p.pathOverridden ? (p.executablePath ?? '') : '')
   const auth = AUTH[p.auth.state]
   const AuthIcon = auth.icon
@@ -160,8 +166,18 @@ function ProviderCard({
   const login = () =>
     run('login', async () => {
       await openProviderLogin(p.kind)
-      setNote('A console window opened with the official login command. Finish there, then select Refresh.')
+      setAwaitingLogin(true)
+      setNote('A console window opened with the official login command. Sign-in status refreshes automatically when you return here.')
     })
+
+  useTabReturnRefresh(
+    () => {
+      if (busy === null) {
+        void refresh()
+      }
+    },
+    awaitingLogin && p.installed && p.auth.state !== 'loggedIn',
+  )
 
   return (
     <section aria-label={p.displayName} className={`min-w-0 rounded-card border border-border ${compact ? 'bg-card' : 'bg-surface'}`}>
@@ -287,6 +303,7 @@ function Profiles({
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState('')
   const canUseKey = p.kind === 'claudeCode'
+  const visibleModels = filterVisibleModels(p.models)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -339,9 +356,9 @@ function Profiles({
                 })}
               >
                 <option value="">Provider default</option>
-                {p.models.map((m) => (
+                {visibleModels.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.displayName}
+                    {formatModelOptionLabel(m)}
                   </option>
                 ))}
               </select>
@@ -398,9 +415,9 @@ function Profiles({
             Model
             <select className={input} value={model} onChange={(e) => setModel(e.target.value)}>
               <option value="">Provider default</option>
-              {p.models.map((m) => (
+              {visibleModels.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.displayName}
+                  {formatModelOptionLabel(m)}
                 </option>
               ))}
             </select>
@@ -425,7 +442,7 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
   const [checking, setChecking] = useState(false)
   const [failed, setFailed] = useState(false)
 
-  useEffect(() => {
+  const loadAdditional = useCallback(() => {
     listAdditionalProviders()
       .then((list) => {
         if (Array.isArray(list)) {
@@ -439,6 +456,12 @@ function AdditionalProviders({ compact }: { compact: boolean }) {
         setLoaded(true)
       })
   }, [])
+
+  useEffect(() => {
+    loadAdditional()
+  }, [loadAdditional])
+
+  useTabReturnRefresh(loadAdditional, true)
 
   const check = async () => {
     setChecking(true)
@@ -599,6 +622,20 @@ function AdditionalCliCard({
       {entry.installed && (
         <p className="text-[12px] text-muted-foreground">
           JSON events {entry.jsonEvents ? 'detected' : 'unknown'} · Read-only flag {entry.planMode ? 'detected' : 'unknown'}
+          {Array.isArray(entry.models) && entry.models.length > 0
+            ? ` · ${entry.models.length} model${entry.models.length === 1 ? '' : 's'} discovered`
+            : entry.modelsUnavailableReason
+              ? ` · ${entry.modelsUnavailableReason}`
+              : ''}
+        </p>
+      )}
+
+      {entry.installed && (
+        <p className="text-[12px] text-muted-foreground">
+          Thinking budget/level is managed in Gemini CLI settings via{' '}
+          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">modelConfigs.customOverrides</code> (
+          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">thinkingBudget</code> for 2.5,{' '}
+          <code className="rounded-md bg-muted px-1 font-mono text-[12px]">thinkingLevel</code> for 3.x).
         </p>
       )}
 

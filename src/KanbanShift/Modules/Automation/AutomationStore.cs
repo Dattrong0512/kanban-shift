@@ -1081,6 +1081,9 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
     public async Task<IReadOnlyList<string>> ReadToolsAsync(string projectId, CancellationToken ct) =>
         [.. (await ActiveAsync(projectId, "mcp", ct).ConfigureAwait(false)).Select(v => v.Rule.Name)];
 
+    public async Task<IReadOnlyList<ProjectReadToolInfo>> ReadToolInfosAsync(string projectId, CancellationToken ct) =>
+        [.. (await ActiveAsync(projectId, "mcp", ct).ConfigureAwait(false)).Select(v => new ProjectReadToolInfo(v.Rule.Name, v.Rule.Description, v.Rule.Body))];
+
     public async Task<string?> CallAsync(string projectId, string toolName, IReadOnlyDictionary<string, object?> arguments, CancellationToken ct)
     {
         var servers = await ActiveAsync(projectId, "mcp", ct).ConfigureAwait(false);

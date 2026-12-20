@@ -302,6 +302,295 @@ public class IssueTrackingTests
     }
 
     [Fact]
+    public async Task Loopback_authorization_renders_redirect_card_and_strips_untrusted_origins()
+    {
+        // Strictly allow only http://127.0.0.1[:port]/ and strip path/query/fragment tokens.
+        Assert.Equal("http://127.0.0.1:43210/", LoopbackAuthorization.TryGetReturnOrigin("http", "127.0.0.1:43210")?.AbsoluteUri);
+        Assert.Equal(
+            "http://127.0.0.1:43210/",
+            LoopbackAuthorization.NormalizeReturnOrigin(new Uri("http://127.0.0.1:43210/settings?token=secret#frag"))?.AbsoluteUri);
+        Assert.Null(LoopbackAuthorization.TryGetReturnOrigin("https", "127.0.0.1:43210"));
+        Assert.Null(LoopbackAuthorization.TryGetReturnOrigin("http", "localhost:43210"));
+        Assert.Null(LoopbackAuthorization.TryGetReturnOrigin("http", "evil.example:43210"));
+        Assert.Null(LoopbackAuthorization.TryGetReturnOrigin("http", "127.0.0.1@evil.example"));
+        Assert.Null(LoopbackAuthorization.NormalizeReturnOrigin(new Uri("https://evil.example/")));
+
+        var untrustedHtml = LoopbackAuthorization.RenderCallbackHtml(true, new Uri("https://evil.example/?token=leak"));
+        Assert.DoesNotContain("http-equiv=\"refresh\"", untrustedHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<script>", untrustedHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("evil.example", untrustedHtml, StringComparison.OrdinalIgnoreCase);
+
+        string? callbackBody = null;
+        string? cacheControl = null;
+        string? referrerPolicy = null;
+        Task? fetchTask = null;
+        using (var ok = LoopbackAuthorization.Start())
+        {
+            var context = new AuthorizationCallbackContext
+            {
+                AuthorizationUri = new Uri("https://auth.example.com/authorize?state=s1"),
+                RedirectUri = ok.RedirectUri,
+            };
+            var result = await ok.WaitAsync(context, _ =>
+            {
+                fetchTask = Task.Run(async () =>
+                {
+                    using var http = new HttpClient();
+                    using var response = await http.GetAsync(new Uri(ok.RedirectUri + "?code=abc&state=s1"));
+                    cacheControl = response.Headers.CacheControl?.ToString();
+                    referrerPolicy = response.Headers.TryGetValues("Referrer-Policy", out var rp) ? rp.FirstOrDefault() : null;
+                    callbackBody = await response.Content.ReadAsStringAsync();
+                });
+            }, TimeSpan.FromSeconds(10), CancellationToken.None, new Uri("http://127.0.0.1:43210/jira?token=secret-value"));
+            Assert.Equal("abc", result!.Code);
+        }
+
+        Assert.NotNull(fetchTask);
+        await fetchTask;
+
+        Assert.NotNull(callbackBody);
+        Assert.Contains("no-store", cacheControl ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("no-referrer", referrerPolicy);
+        Assert.Contains("Connected to Jira — Returning to KanbanShift…", callbackBody, StringComparison.Ordinal);
+        Assert.Contains("<meta http-equiv=\"refresh\" content=\"1;url=http://127.0.0.1:43210/\">", callbackBody, StringComparison.Ordinal);
+        Assert.Contains("window.opener.location.reload();", callbackBody, StringComparison.Ordinal);
+        Assert.Contains("window.opener.focus();", callbackBody, StringComparison.Ordinal);
+        Assert.Contains("window.location.replace(returnUrl);", callbackBody, StringComparison.Ordinal);
+        Assert.Contains("href=\"http://127.0.0.1:43210/\"", callbackBody, StringComparison.Ordinal);
+        Assert.Contains("Return to KanbanShift", callbackBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-value", callbackBody, StringComparison.Ordinal);
+
+        var errorHtml = LoopbackAuthorization.RenderCallbackHtml(false, new Uri("http://127.0.0.1:43210/"));
+        Assert.Contains("Could not connect to Jira", errorHtml, StringComparison.Ordinal);
+        Assert.Contains("Return to KanbanShift", errorHtml, StringComparison.Ordinal);
+
+        // End-to-end POST /api/jira/connection/oauth captures the active KanbanShift loopback origin for the callback redirect.
+        await using var ctx = await SetupAsync();
+        await ctx.JsonAsync(HttpMethod.Post, "/api/jira/connection/oauth");
+        string? authorizeUrl = null;
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        while (DateTimeOffset.UtcNow < deadline && authorizeUrl is null)
+        {
+            lock (ctx.F.OpenedUrls)
+            {
+                if (ctx.F.OpenedUrls.Count > 0)
+                {
+                    authorizeUrl = ctx.F.OpenedUrls[^1];
+                }
+            }
+
+            if (authorizeUrl is null)
+            {
+                await Task.Delay(25);
+            }
+        }
+
+        Assert.NotNull(authorizeUrl);
+        var query = System.Web.HttpUtility.ParseQueryString(new Uri(authorizeUrl).Query);
+        var callbackUrl = $"{query["redirect_uri"]}?code=fake-auth-code&state={Uri.EscapeDataString(query["state"]!)}&iss={Uri.EscapeDataString(ctx.Fake.BaseOrigin)}";
+        using var callbackClient = new HttpClient();
+        using var callbackRes = await callbackClient.GetAsync(callbackUrl);
+        callbackRes.EnsureSuccessStatusCode();
+        var endToEndHtml = await callbackRes.Content.ReadAsStringAsync();
+        var expectedOrigin = ctx.F.Origin.TrimEnd('/') + "/";
+        Assert.Contains($"<meta http-equiv=\"refresh\" content=\"1;url={expectedOrigin}\">", endToEndHtml, StringComparison.Ordinal);
+        Assert.Contains($"href=\"{expectedOrigin}\"", endToEndHtml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Wrapped_jira_issue_payloads_extract_summary_description_ac_and_search_items()
+    {
+        var wrappedIssue = JsonElement.Parse("""
+            {
+              "result": {
+                "issue": {
+                  "key": "SHOP-1051",
+                  "fields": {
+                    "summary": "Fix OAuth callback redirect",
+                    "description": "## Acceptance Criteria\n- Redirects back to KanbanShift",
+                    "status": { "name": "In Progress" },
+                    "issueType": { "name": "Bug" }
+                  }
+                }
+              }
+            }
+            """);
+        var unwrapped = JiraJson.UnwrapIssue(wrappedIssue);
+        var fields = JiraJson.Fields(wrappedIssue);
+        Assert.Equal("SHOP-1051", JiraJson.String(unwrapped, "key"));
+        Assert.Equal("Fix OAuth callback redirect", JiraJson.Summary(unwrapped, fields));
+        Assert.Contains("Redirects back to KanbanShift", JiraJson.Description(unwrapped, fields), StringComparison.Ordinal);
+
+        var titleAndAdfSummary = JsonElement.Parse("""
+            {
+              "data": {
+                "key": "SHOP-1020",
+                "title": "Top-level title fallback"
+              }
+            }
+            """);
+        var unwrappedTitle = JiraJson.UnwrapIssue(titleAndAdfSummary);
+        Assert.Equal("Top-level title fallback", JiraJson.Summary(unwrappedTitle, JiraJson.Fields(unwrappedTitle)));
+
+        var adfSummary = JsonElement.Parse("""
+            {
+              "issue": {
+                "key": "SHOP-1020",
+                "fields": {
+                  "summary": {
+                    "type": "doc",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          { "type": "text", "text": "ADF summary heading" }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            """);
+        var unwrappedAdf = JiraJson.UnwrapIssue(adfSummary);
+        Assert.Equal("ADF summary heading", JiraJson.Summary(unwrappedAdf, JiraJson.Fields(unwrappedAdf)));
+
+        var wrappedSearch = JiraJson.ParseSearchPage(JsonElement.Parse("""
+            {
+              "result": {
+                "results": [
+                  {
+                    "issue": {
+                      "key": "SHOP-1051",
+                      "title": "Wrapped search summary",
+                      "status": { "name": "To Do" },
+                      "issueType": { "name": "Task" }
+                    }
+                  }
+                ],
+                "nextPageToken": "page-2",
+                "isLast": false
+              }
+            }
+            """));
+        var found = Assert.Single(wrappedSearch.Issues);
+        Assert.Equal("SHOP-1051", found.Key);
+        Assert.Equal("Wrapped search summary", found.Summary);
+        Assert.Equal("To Do", found.Status);
+        Assert.Equal("Task", found.IssueType);
+        Assert.False(wrappedSearch.IsLast);
+        Assert.Equal("page-2", wrappedSearch.NextPageToken);
+
+        var fromValues = JiraJson.ParseSearchPage(JsonElement.Parse("""
+            {"values":[{"key":"SHOP-1020","fields":{"summary":"From values"}}],"isLast":true}
+            """));
+        Assert.Equal("From values", Assert.Single(fromValues.Issues).Summary);
+
+        var trailingText = JiraGateway.ParseJson("""{"key":"SHOP-1051","fields":{"summary":"Before warning"}}""" + "\nWarning: markdown fallback");
+        Assert.Equal("Before warning", JiraJson.Summary(JiraJson.UnwrapIssue(trailingText), JiraJson.Fields(trailingText)));
+
+        // End-to-end import with a wrapped Atlassian MCP issue envelope must populate real title, description, and AC.
+        await using var ctx = await SetupAsync();
+        using var repo = await GitTestRepo.CreateAsync();
+        await ctx.ConnectAsync();
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new
+        {
+            path = repo.Path,
+        }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+
+        ctx.Fake.Issues["SHOP-1051"] = new
+        {
+            issue = new
+            {
+                key = "SHOP-1051",
+                fields = new
+                {
+                    summary = "Restore imported ticket summary and description",
+                    description = "Details about the fix.\n\n## Acceptance Criteria\n- Summary is not the issue key\n- Description is imported",
+                    status = new
+                    {
+                        name = "In Progress",
+                    },
+                    issuetype = new
+                    {
+                        name = "Bug",
+                    },
+                },
+            },
+        };
+
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "SHOP-1051" },
+        });
+        Assert.Equal("imported", imported[0].GetProperty("outcome").GetString());
+        var ticketId = imported[0].GetProperty("ticketId").GetString()!;
+        var detail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        Assert.Equal("Restore imported ticket summary and description", detail.GetProperty("title").GetString());
+        Assert.Contains("Details about the fix.", detail.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.Equal(2, detail.GetProperty("acceptanceCriteria").GetArrayLength());
+
+        // Preamble containing brackets before JSON + evidence wrapper + object summary/description values must still parse cleanly.
+        var bracketPreamble = JiraGateway.ParseJson(
+            "[SHOP-1052] Evidence view payload:\n" +
+            """{"evidence":{"key":"SHOP-1052","summary":{"value":"Evidence wrapped summary"},"description":{"markdown":"Body text\n\n## Acceptance Criteria\n- Extracts evidence summary"}}}""");
+        var unwrappedEvidence = JiraJson.UnwrapIssue(bracketPreamble);
+        var evidenceFields = JiraJson.Fields(unwrappedEvidence);
+        Assert.Equal("Evidence wrapped summary", JiraJson.Summary(unwrappedEvidence, evidenceFields));
+        Assert.Contains("Body text", JiraJson.Description(unwrappedEvidence, evidenceFields), StringComparison.Ordinal);
+
+        var fenced = JiraGateway.ParseJson("Here is the issue:\n```json\n{\"key\":\"SHOP-1053\",\"summary\":\"Fenced summary\"}\n```");
+        Assert.Equal("Fenced summary", JiraJson.Summary(JiraJson.UnwrapIssue(fenced), JiraJson.Fields(fenced)));
+
+        // Auto-heal: a pre-v0.4.1 ticket stored with title == issueKey heals offline from its stored snapshot on GET,
+        // and also updates title/description/AC cleanly on POST /refresh.
+        ctx.Fake.Issues["SHOP-1054"] = new
+        {
+            evidence = new
+            {
+                key = "SHOP-1054",
+                summary = "Healed from stored snapshot",
+                description = "Snapshot body\n\n## Acceptance Criteria\n- Restored AC",
+            },
+        };
+        var imported2 = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new
+        {
+            issueKeys = new[] { "SHOP-1054" },
+        });
+        var ticket2Id = imported2[0].GetProperty("ticketId").GetString()!;
+
+        // Simulate legacy pre-v0.4.1 row where title had fallen back to issueKey while raw snapshot holds the evidence payload.
+        var db = ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Sqlite.SqliteDatabase>();
+        await db.WriteAsync(async (c, tx) =>
+        {
+            await using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE tickets SET title = 'SHOP-1054' WHERE id = @id; UPDATE ticket_versions SET title = 'SHOP-1054', description = '' WHERE ticket_id = @id;";
+            cmd.Parameters.AddWithValue("@id", ticket2Id);
+            await cmd.ExecuteNonQueryAsync();
+        });
+
+        var healedDetail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticket2Id}");
+        Assert.Equal("Healed from stored snapshot", healedDetail.GetProperty("title").GetString());
+        Assert.Contains("Snapshot body", healedDetail.GetProperty("description").GetString(), StringComparison.Ordinal);
+
+        // Now simulate a refresh pulling an updated summary/description/AC from Jira.
+        ctx.Fake.Issues["SHOP-1054"] = new
+        {
+            key = "SHOP-1054",
+            summary = "Refreshed flat summary",
+            description = "Updated description\n\n## Acceptance Criteria\n- Restored AC\n- Added AC",
+        };
+        var refreshed = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticket2Id}/refresh");
+        Assert.Equal("updated", refreshed.GetProperty("outcome").GetString());
+        var afterRefresh = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticket2Id}");
+        Assert.Equal("Refreshed flat summary", afterRefresh.GetProperty("title").GetString());
+        Assert.Contains("Updated description", afterRefresh.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.Equal(2, afterRefresh.GetProperty("acceptanceCriteria").GetArrayLength());
+    }
+
+    [Fact]
     public void Json_readers_tolerate_shapes_and_rate_limit_waits_for_reset()
     {
         var sites = JiraJson.ParseSites(JsonElement.Parse("""{"resources":[{"id":"c1","name":"a","url":"https://a.atlassian.net/"},{"id":"c1","url":"x"}]}"""));

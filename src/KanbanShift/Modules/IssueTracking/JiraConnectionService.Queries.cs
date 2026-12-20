@@ -44,20 +44,89 @@ internal sealed partial class JiraConnectionService
         var (row, auth, cloudId) = await RequireSiteAsync(ct).ConfigureAwait(false);
         var site = row.Site_Url;
         var raw = await GetIssueOnSiteAsync(row, auth, cloudId, issueKey, ct).ConfigureAwait(false);
-        var fields = JiraJson.Fields(raw);
-        var key = JiraJson.String(raw, "key") ?? issueKey;
-        var description = fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("description", out var d)
-            ? AcceptanceCriteriaParser.TextOf(d)
-            : "";
-        var (ac, found) = AcceptanceCriteriaParser.Extract(raw, description, settings.AcSource);
+        var content = BuildIssueContent(raw, issueKey, settings, site, cloudId);
+
         // Parse AC first. A requirement comment can change the brief but cannot supply acceptance criteria.
-        if (JiraJson.CommentTotal(fields) > 0)
+        if (content.CommentCount > 0)
         {
-            description += await RequirementCommentsAsync(row, auth, cloudId, key, settings.RequirementAuthors ?? [], ct).ConfigureAwait(false);
+            var extra = await RequirementCommentsAsync(row, auth, cloudId, content.Key, settings.RequirementAuthors ?? [], ct).ConfigureAwait(false);
+            content = content with
+            {
+                Description = content.Description + extra,
+            };
         }
 
+        return content;
+    }
+
+    public async Task<JiraIssueContent?> ParseSnapshotAsync(string projectId, string issueKey, string payloadJson, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson))
+        {
+            return null;
+        }
+
+        var raw = JiraGateway.ParseJson(payloadJson);
+        if (raw.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var settings = await GetProjectSettingsAsync(projectId, ct).ConfigureAwait(false);
+        return BuildIssueContent(raw, issueKey, settings, site: null, cloudId: null);
+    }
+
+    private static JiraIssueContent BuildIssueContent(JsonElement raw, string issueKey, ProjectJiraSettingsDto settings, string? site, string? cloudId)
+    {
+        var issue = JiraJson.UnwrapIssue(raw);
+        var fields = JiraJson.Fields(issue);
+        var key = JiraJson.String(issue, "key") ?? JiraJson.String(raw, "key") ?? JiraJson.String(fields, "key") ?? issueKey;
+        var summary = JiraJson.Summary(issue, fields);
+        var description = JiraJson.Description(issue, fields);
+        var (ac, found) = AcceptanceCriteriaParser.Extract(issue, description, settings.AcSource);
+        var commentCount = JiraJson.CommentTotal(fields);
+        if (commentCount == 0)
+        {
+            commentCount = JiraJson.CommentTotal(issue);
+        }
+
+        var labels = ReadLabels(fields);
+        if (labels.Count == 0)
+        {
+            labels = ReadLabels(issue);
+        }
+
+        var links = JiraJson.ParseLinks(fields);
+        if (links.Count == 0)
+        {
+            links = JiraJson.ParseLinks(issue);
+        }
+
+        return new JiraIssueContent(
+            key,
+            summary,
+            description,
+            JiraJson.Named(fields, "issuetype") ?? JiraJson.Named(fields, "issueType") ?? JiraJson.Named(issue, "issuetype") ?? JiraJson.Named(issue, "issueType"),
+            JiraJson.Named(fields, "priority") ?? JiraJson.Named(issue, "priority"),
+            JiraJson.Named(fields, "status") ?? JiraJson.Named(issue, "status"),
+            labels,
+            JiraJson.String(fields, "updated") ?? JiraJson.String(issue, "updated"),
+            ac,
+            found,
+            settings.AcSource.Kind,
+            site is null ? null : $"{site.TrimEnd('/')}/browse/{Uri.EscapeDataString(key)}",
+            raw)
+        {
+            Links = links,
+            CommentCount = commentCount,
+            CloudId = cloudId,
+        };
+    }
+
+    private static List<string> ReadLabels(JsonElement holder)
+    {
         var labels = new List<string>();
-        if (fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("labels", out var l) && l.ValueKind == JsonValueKind.Array)
+        if (holder.ValueKind == JsonValueKind.Object && holder.TryGetProperty("labels", out var l) && l.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in l.EnumerateArray())
             {
@@ -68,25 +137,7 @@ internal sealed partial class JiraConnectionService
             }
         }
 
-        return new JiraIssueContent(
-            key,
-            JiraJson.String(fields, "summary") ?? "",
-            description,
-            JiraJson.Named(fields, "issuetype"),
-            JiraJson.Named(fields, "priority"),
-            JiraJson.Named(fields, "status"),
-            labels,
-            JiraJson.String(fields, "updated"),
-            ac,
-            found,
-            settings.AcSource.Kind,
-            site is null ? null : $"{site.TrimEnd('/')}/browse/{Uri.EscapeDataString(key)}",
-            raw)
-        {
-            Links = JiraJson.ParseLinks(fields),
-            CommentCount = JiraJson.CommentTotal(fields),
-            CloudId = cloudId,
-        };
+        return labels;
     }
 
     private async Task<string> RequirementCommentsAsync(Row row, JiraAuth auth, string cloudId, string key, string[] authors, CancellationToken ct)

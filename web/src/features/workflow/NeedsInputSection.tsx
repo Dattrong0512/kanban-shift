@@ -1,13 +1,14 @@
 import { useState } from 'react'
-import { AlertTriangle, Hand, MessageSquare } from 'lucide-react'
+import { AlertTriangle, Hand, Terminal } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Disclosure } from '../../components/Disclosure'
+import type { ApprovalChoice, PendingApproval } from '../../lib/sessions'
 import type { ReviewAnswer, StartTicketBody, Workflow } from '../../lib/workflow'
 import { AcEditor } from './AcEditor'
+import { ApprovalCard } from './ApprovalCard'
 import { ReviewQuestions } from './ReviewQuestions'
 import { StartTicketForm } from './StartTicketForm'
-import { VerificationSettings } from './VerificationSettings'
 
 /** Concise one-sentence explanations for workflow attention states (text-reduction rule). */
 const REASON_TEXT: Record<string, string> = {
@@ -19,8 +20,8 @@ const REASON_TEXT: Record<string, string> = {
   providerUnavailable: 'The agent is unavailable; check Settings → Providers.',
   rateLimited: 'The provider usage limit was reached; retry after the limit resets.',
   providerPolicy: 'The provider refused this account; check its policy or select an API key profile in Settings → Providers.',
-  ticketBusy: 'Another agent session is active on this ticket; end it in Chat, then retry.',
-  noVerificationCommands: 'No approved verification commands; approve or add one below, then retry.',
+  ticketBusy: 'Another agent session or terminal is active on this ticket; stop or hand it back, then retry.',
+  noVerificationCommands: 'No approved verification commands. Add or approve one in Settings → AI agent → Verification, then retry.',
   verificationError: 'A verification command failed to start or timed out.',
   verificationStale: 'Files changed while tests ran; run them again.',
   testsFailed: 'Required verification commands failed.',
@@ -37,6 +38,11 @@ interface ReconnectBanner {
   message: string
 }
 
+interface PendingSessionApproval {
+  sessionId: string
+  approval: PendingApproval
+}
+
 interface Props {
   ticketId: string
   projectId: string
@@ -44,6 +50,9 @@ interface Props {
   busy: boolean
   startFormOpen: boolean
   reconnectBanner: ReconnectBanner | null
+  pendingApprovals?: readonly PendingSessionApproval[]
+  approvalBusyId?: string | null
+  approvalError?: string | null
   acFormId: string
   answerFormId: string
   onStart: (body: StartTicketBody) => Promise<boolean>
@@ -51,7 +60,8 @@ interface Props {
   onConfirmAc: (items: string[]) => Promise<boolean>
   onAnswerReview: (answers: ReviewAnswer[]) => Promise<boolean>
   onRework: (scope: boolean, text: string) => Promise<boolean>
-  onOpenChat?: () => void
+  onResolveApproval?: (sessionId: string, requestId: string, choice: ApprovalChoice) => void | Promise<void>
+  onOpenTerminal?: () => void
 }
 
 /** Overview section 2: "Needs your input" — rendered ONLY when user action is actually required. */
@@ -62,6 +72,9 @@ export function NeedsInputSection({
   busy,
   startFormOpen,
   reconnectBanner,
+  pendingApprovals = [],
+  approvalBusyId = null,
+  approvalError = null,
   acFormId,
   answerFormId,
   onStart,
@@ -69,7 +82,8 @@ export function NeedsInputSection({
   onConfirmAc,
   onAnswerReview,
   onRework,
-  onOpenChat,
+  onResolveApproval,
+  onOpenTerminal,
 }: Props) {
   const can = (action: string) => !!workflow?.allowedActions.includes(action as never)
   const pendingQuestions = workflow?.reviews.find((r) => r.questions.length > 0 && !r.answers) ?? null
@@ -82,6 +96,7 @@ export function NeedsInputSection({
   const showManualChanges = workflow?.substate === 'awaitingUser' && workflow.reason === 'manualChanges'
   const showBlocked = workflow?.substate === 'blocked' || workflow?.substate === 'interrupted'
   const showReconnect = reconnectBanner !== null
+  const showApprovals = pendingApprovals.length > 0 && Boolean(onResolveApproval)
 
   const hasContent =
     showStart ||
@@ -91,7 +106,8 @@ export function NeedsInputSection({
     showContinue ||
     showManualChanges ||
     showBlocked ||
-    showReconnect
+    showReconnect ||
+    showApprovals
 
   if (!hasContent) {
     return null
@@ -120,6 +136,19 @@ export function NeedsInputSection({
           onCancel={onCancelStart}
         />
       )}
+
+      {showApprovals &&
+        onResolveApproval &&
+        pendingApprovals.map(({ sessionId, approval }) => (
+          <ApprovalCard
+            key={`${sessionId}:${approval.requestId}`}
+            sessionId={sessionId}
+            approval={approval}
+            busy={busy || approvalBusyId === approval.requestId}
+            error={approvalError}
+            onDecide={onResolveApproval}
+          />
+        ))}
 
       {(showConfirmAc || showQuestions || showApprove || showContinue || showManualChanges || showBlocked) && workflow && (
         <Card
@@ -169,17 +198,11 @@ export function NeedsInputSection({
               />
             )}
 
-            {showManualChanges && onOpenChat && (
+            {showManualChanges && onOpenTerminal && (
               <div className="flex flex-wrap gap-2 pt-0.5">
-                <Button variant="secondary" onClick={onOpenChat} className="h-8 px-3 text-[13px]">
-                  <MessageSquare aria-hidden="true" className="size-3.5" /> Ask AI to change
+                <Button variant="secondary" onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
+                  <Terminal aria-hidden="true" className="size-3.5" /> Open terminal
                 </Button>
-              </div>
-            )}
-
-            {workflow.reason === 'noVerificationCommands' && (
-              <div className="pt-1">
-                <VerificationSettings projectId={projectId} open />
               </div>
             )}
 

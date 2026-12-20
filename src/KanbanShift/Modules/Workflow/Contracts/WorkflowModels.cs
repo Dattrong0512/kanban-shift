@@ -36,6 +36,9 @@ public static class WorkflowReasons
     public const string StepFailed = "stepFailed";
     public const string ProviderUnavailable = "providerUnavailable";
 
+    /// <summary>D5: the provider sign-in expired; sign in again and retry.</summary>
+    public const string AuthExpired = "authExpired";
+
     /// <summary>D5: the subscription's usage limit was reached; the user retries after the reset.</summary>
     public const string RateLimited = "rateLimited";
 
@@ -177,11 +180,24 @@ public sealed record WorkflowDto(
     public string? Waiting { get; init; }
 
     public string? WaitingDetail { get; init; }
+
+    /// <summary>Persisted base branch and commit SHA resolved when the ticket started (null for pre-0038 tickets).</summary>
+    public string? BaseBranch { get; init; }
+
+    public string? BaseSha { get; init; }
+
+    public string? CodeModel { get; init; }
+
+    public string? CodeEffort { get; init; }
+
+    public string? ReviewModel { get; init; }
+
+    public string? ReviewEffort { get; init; }
 }
 
 /// <summary>BeforeTicketStart (D26/D29): where the agent works and which providers run the code and review steps (snapshot).</summary>
 /// <summary>What the Start form would create (BeforeTicketStart preview); nothing is created.</summary>
-public sealed record StartPreviewRequest(WorkspaceMode WorkspaceMode, string? BaseBranch, bool ReuseExisting);
+public sealed record StartPreviewRequest(WorkspaceMode WorkspaceMode, string? BaseBranch, bool ReuseExisting, string? BranchName = null);
 
 public sealed record StartTicketRequest(
     WorkspaceMode WorkspaceMode,
@@ -190,7 +206,14 @@ public sealed record StartTicketRequest(
     ProviderKind CodeProvider,
     string? CodeProfileId,
     ProviderKind? ReviewProvider,
-    string? ReviewProfileId);
+    string? ReviewProfileId,
+    string? CodeModel = null,
+    string? CodeEffort = null,
+    string? ReviewModel = null,
+    string? ReviewEffort = null,
+    string? BranchName = null,
+    bool OpenTerminal = false,
+    Column? TargetColumn = null);
 
 public sealed class WorkflowException(string code, string message, string? detail = null) : Exception(message)
 {
@@ -242,6 +265,16 @@ public sealed record WorkflowCardDto(
     public string? Waiting { get; init; }
 
     public string? WaitingDetail { get; init; }
+
+    public string? CodeModel { get; init; }
+
+    public string? CodeEffort { get; init; }
+
+    public ProviderKind? ReviewProvider { get; init; }
+
+    public string? ReviewModel { get; init; }
+
+    public string? ReviewEffort { get; init; }
 }
 
 /// <summary>A changed file of the ticket's workspace; <paramref name="Kind"/> is staged, unstaged, untracked or conflicted.</summary>
@@ -272,7 +305,9 @@ public sealed record DeliveryDto(
     public bool SecretScanFailed { get; init; }
 }
 
-public sealed record DeliveryCommitRequest(string? Message, IReadOnlyList<string>? Paths);
+public sealed record DeliveryCommitRequest(string? Message, IReadOnlyList<string>? Paths, bool StagedOnly = false);
+
+public sealed record DeliveryStageRequest(IReadOnlyList<string>? Paths);
 
 public sealed record DeliveryPushRequest(bool AcknowledgeSecrets, string? PreviewToken = null);
 
@@ -284,4 +319,6 @@ public sealed record FindingMarkRequest(bool Resolved);
 public interface IWorkflow
 {
     Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default);
+
+    Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default);
 }

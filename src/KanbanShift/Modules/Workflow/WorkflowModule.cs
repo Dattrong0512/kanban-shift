@@ -115,12 +115,22 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.CompareAsync(ticketId, from, to, ct)));
         g.MapGet("/git/status", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspaceStatusAsync(ticketId, ct)));
+        g.MapGet("/git/branches", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.WorkspaceBranchesAsync(ticketId, ct)));
+        g.MapPost("/git/stage", (string ticketId, DeliveryStageRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.StageDeliveryAsync(ticketId, body.Paths ?? [], ct)));
+        g.MapPost("/git/unstage", (string ticketId, DeliveryStageRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.UnstageDeliveryAsync(ticketId, body.Paths ?? [], ct)));
+        g.MapPost("/git/commit-message", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.GenerateDeliveryCommitMessageAsync(ticketId, ct)));
+        g.MapPost("/git/merge", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.MergeDeliveryAsync(ticketId, ct)));
         g.MapGet("/git/publish/preview", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspacePublishAsync(ticketId, ct)));
         g.MapGet("/git/diff", (string ticketId, string? mode, string? @base, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspaceSummaryAsync(ticketId, mode, @base, ct)));
-        g.MapGet("/diff", (string ticketId, string? path, string? mode, string? @base, WorkflowEngine engine, CancellationToken ct) =>
-            Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, ct)));
+        g.MapGet("/diff", (string ticketId, string? path, string? mode, string? @base, bool? force, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, force == true, ct)));
         g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", ct)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
@@ -154,7 +164,9 @@ public sealed class WorkflowModule : IAppModule
         {
             "not_found" => StatusCodes.Status404NotFound,
             "invalid" or "invalid_ac" or "invalid_message" or "invalid_answer" or "unknown_action" or "message_required" or "message_too_long"
-                or "nothing_selected" or "invalid_path" or "invalid_ref" or "forbidden_command" => StatusCodes.Status400BadRequest,
+                or "nothing_selected" or "nothing_staged" or "nothing_to_summarize" or "invalid_path" or "invalid_ref" or "invalid_branch"
+                or "workspace_invalid_branch" or "workspace_invalid_ref" or "workspace_invalid_issue_key"
+                or "forbidden_command" or "nested_repository" => StatusCodes.Status400BadRequest,
             _ => StatusCodes.Status409Conflict,
         };
         return Results.Json(new

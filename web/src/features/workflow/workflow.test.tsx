@@ -16,6 +16,21 @@ const claude = {
   displayName: 'Claude Code',
   installed: true,
   auth: { state: 'loggedIn' },
+  models: [
+    { id: 'sonnet', displayName: 'Claude Sonnet 4.6 (claude-sonnet-4-6)', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+    { id: 'opus', displayName: 'Claude Opus 4.6 (claude-opus-4-6)', isDefault: false, efforts: ['low', 'medium', 'high', 'max'], defaultEffort: 'high' },
+  ],
+  profiles: [],
+} as unknown as ProviderStatus
+
+const codex = {
+  kind: 'codex',
+  displayName: 'Codex',
+  installed: true,
+  auth: { state: 'loggedIn' },
+  models: [
+    { id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol (gpt-6.2-sol)', isDefault: true, efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high' },
+  ],
   profiles: [],
 } as unknown as ProviderStatus
 
@@ -117,9 +132,12 @@ describe('WorkflowPanel', () => {
       return json(url.endsWith('/preview') ? { ...startPreview(), baseBranch: bodies[url]?.baseBranch ?? 'main' } : workflow())
     }))
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Workspace options/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Fetch branches' }))
-    await screen.findByRole('option', { name: 'origin/develop' })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Remote base branch' }), { target: { value: 'origin/develop' } })
+    const baseInput = screen.getByRole('combobox', { name: 'Base branch' }) as HTMLInputElement
+    fireEvent.focus(baseInput)
+    const option = await screen.findByRole('option', { name: /origin\/develop/ })
+    fireEvent.mouseDown(option)
     const start = startButton()
     expect(start).toBeDisabled()
     await waitFor(() => expect(start).toBeEnabled())
@@ -128,22 +146,116 @@ describe('WorkflowPanel', () => {
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start']?.baseBranch).toBe('origin/develop'))
   })
 
-  it('previews the branch and folder, and blocks Start while there is a problem', async () => {
+  it('previews the editable branch and workspace options, blocks Start while there is a problem, and offers a worktree escape hatch', async () => {
     const bodies: Record<string, unknown> = {}
     let problems: string[] = []
     stub(() => workflow(), bodies, () => startPreview(problems))
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
 
-    expect(await screen.findByText('PROJ-1-sign-in')).toBeInTheDocument()
-    expect(screen.getByText('C:/repo/.worktrees/PROJ-1-sign-in')).toBeInTheDocument()
+    const branchInput = (await screen.findByLabelText('Branch name')) as HTMLInputElement
+    await waitFor(() => expect(branchInput.value).toBe('PROJ-1-sign-in'))
+    expect(screen.getByRole('radio', { name: /Create new worktree/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /Use current folder/ })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Workspace options/ }))
+    expect(screen.getAllByText('C:/repo/.worktrees/PROJ-1-sign-in').length).toBeGreaterThan(0)
+    const baseInput = screen.getByRole('combobox', { name: 'Base branch' }) as HTMLInputElement
+    expect(baseInput.value).toBe('main')
+    expect(screen.getByText('Recommended')).toBeInTheDocument()
     await waitFor(() => expect(startButton()).toBeEnabled())
 
     problems = ['PROJ-2 is already working on a Local Branch in this repository.']
-    fireEvent.click(screen.getByRole('radio', { name: /Branch in my checkout/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Use current folder/ }))
 
     expect(await screen.findByText(/already working on a Local Branch/)).toBeInTheDocument()
     expect(startButton()).toBeDisabled()
     expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({ workspaceMode: 'localBranch', reuseExisting: false })
+
+    // Escape hatch immediately switches back to Worktree mode and clears the blocker.
+    problems = []
+    fireEvent.click(screen.getByRole('button', { name: 'Use a worktree instead' }))
+    expect(screen.getByRole('radio', { name: /Create new worktree/ })).toBeChecked()
+    await waitFor(() => expect(startButton()).toBeEnabled())
+  })
+
+  it('supports editing the recommended branch name and reusing current branch main', async () => {
+    const bodies: Record<string, { workspaceMode?: string; branchName?: string; reuseExisting?: boolean }> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.body) {
+          bodies[url] = JSON.parse(String(init.body))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude]))
+        }
+
+        if (url.endsWith('/branches')) {
+          return Promise.resolve(
+            json({
+              current: 'main',
+              local: [
+                { name: 'main', isCurrent: true },
+                { name: 'feature/existing', isCurrent: false },
+              ],
+              remote: [],
+            }),
+          )
+        }
+
+        if (url.endsWith('/start/preview')) {
+          const req = bodies[url]
+          return Promise.resolve(
+            json({
+              ...startPreview(),
+              mode: req?.workspaceMode ?? 'worktree',
+              branch: req?.branchName ?? 'SHOP-1010-Online-Store-Add-Gift-Card-Option-1',
+            }),
+          )
+        }
+
+        return Promise.resolve(json(workflow()))
+      }),
+    )
+
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+
+    const branchInput = (await screen.findByLabelText('Branch name')) as HTMLInputElement
+    await waitFor(() => expect(branchInput.value).toBe('SHOP-1010-Online-Store-Add-Gift-Card-Option-1'))
+
+    // Switching to Use current folder keeps the editable Title-Case branch name.
+    fireEvent.click(screen.getByRole('radio', { name: /Use current folder/ }))
+    await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start/preview']?.workspaceMode).toBe('localBranch'))
+    expect(branchInput.value).toBe('SHOP-1010-Online-Store-Add-Gift-Card-Option-1')
+
+    // Checking Reuse existing branch immediately pre-fills current branch `main`, shows local branches dropdown, and hides Base combobox.
+    fireEvent.click(screen.getByRole('checkbox', { name: /Reuse existing branch/ }))
+    expect(branchInput.value).toBe('main')
+    const localSelect = screen.getByRole('combobox', { name: 'Existing local branch' }) as HTMLSelectElement
+    expect(localSelect.value).toBe('main')
+
+    fireEvent.click(screen.getByRole('button', { name: /Workspace options/ }))
+    expect(screen.getByText('Uses the branch as it is')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Base branch' })).not.toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({
+        workspaceMode: 'localBranch',
+        branchName: 'main',
+        reuseExisting: true,
+      }),
+    )
+
+    // User can pick another existing branch or edit Branch name manually.
+    fireEvent.change(branchInput, { target: { value: 'SHOP-1010-Custom-Branch' } })
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/start/preview']).toEqual({
+        workspaceMode: 'localBranch',
+        branchName: 'SHOP-1010-Custom-Branch',
+        reuseExisting: true,
+      }),
+    )
   })
 
   it('starts a ticket in a worktree with the ready agent and moves Stop into the overflow menu', async () => {
@@ -159,7 +271,13 @@ describe('WorkflowPanel', () => {
     fireEvent.click(startButton())
 
     await waitFor(() =>
-      expect(bodies['/api/tickets/t1/workflow/start']).toEqual({ workspaceMode: 'worktree', reuseExisting: false, codeProvider: 'claudeCode' }),
+      expect(bodies['/api/tickets/t1/workflow/start']).toMatchObject({
+        workspaceMode: 'worktree',
+        baseBranch: 'main',
+        reuseExisting: false,
+        codeProvider: 'claudeCode',
+        permissionMode: 'acceptEdits',
+      }),
     )
     expect(await screen.findByRole('heading', { name: 'Explain' })).toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
@@ -387,7 +505,7 @@ describe('WorkflowPanel', () => {
     expect(screen.getByRole('group', { name: 'Confirm export' })).toBeInTheDocument()
   })
 
-  it('shows test results and lets the user approve a suggested verification command', async () => {
+  it('shows test results and points to Settings for verification commands instead of an inline editor', async () => {
     const calls: string[] = []
     const w = workflow({
       column: 'testing',
@@ -441,9 +559,10 @@ describe('WorkflowPanel', () => {
     expect(results).toHaveTextContent('Failed')
     expect(results).toHaveTextContent('exit 1')
     expect(results).toHaveTextContent('1 failing')
-    expect(await screen.findByText('Suggested')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Approve/ }))
-    await waitFor(() => expect(calls).toContain('POST /api/verification-commands/c1/approve'))
+    // Verification commands are configured in one place: Settings -> AI agent -> Verification.
+    expect(screen.getByText(/Settings → AI agent → Verification/)).toBeInTheDocument()
+    expect(screen.queryByText('Suggested')).not.toBeInTheDocument()
+    expect(calls).not.toContain('GET /api/projects/p1/verification')
   })
 
   it('shows Git delivery only at Done and never offers Commit for zero files', async () => {
@@ -585,6 +704,15 @@ describe('Board', () => {
                   nativeStructuredOutput: false,
                 },
                 supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
+                models: [
+                  {
+                    id: 'gemini-2.5-pro',
+                    displayName: 'Gemini 2.5 Pro',
+                    description: 'Best for complex tasks',
+                    isDefault: true,
+                    efforts: [],
+                  },
+                ],
               },
             ]),
           )
@@ -612,9 +740,86 @@ describe('Board', () => {
 
     fireEvent.change(codeSelect, { target: { value: 'geminiCli' } })
     fireEvent.change(reviewSelect, { target: { value: 'geminiCli' } })
+    expect(within(form).getAllByRole('option', { name: 'Set by Gemini CLI' }).length).toBeGreaterThan(0)
     await waitFor(() => expect(startButton()).not.toBeDisabled())
     fireEvent.click(startButton())
 
     await waitFor(() => expect(bodies['/api/tickets/t1/workflow/start']).toMatchObject({ codeProvider: 'geminiCli', reviewProvider: 'geminiCli' }))
+  })
+
+  it('supports independent Review model/effort when Review is Same as code agent and explicit CLI permission mode defaults', async () => {
+    const bodies: Record<string, unknown> = {}
+    const current = workflow()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (init?.body) {
+          bodies[url] = JSON.parse(String(init.body))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(json([claude, codex]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(json([]))
+        }
+
+        if (url.endsWith('/start/preview')) {
+          return Promise.resolve(json(startPreview()))
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(json({ local: [{ name: 'main', isCurrent: true }], remote: [], defaultBase: 'main' }))
+        }
+
+        return Promise.resolve(json(current))
+      }),
+    )
+
+    render(<WorkflowPanel projectId="p1" ticketId="t1" realtime={null} />)
+
+    const form = await screen.findByRole('form', { name: 'Start ticket' })
+    const codeSelect = within(form).getByLabelText('Code agent') as HTMLSelectElement
+    const reviewSelect = within(form).getByLabelText('Review agent') as HTMLSelectElement
+    const permissionSelect = (await within(form).findByLabelText('CLI permission mode')) as HTMLSelectElement
+
+    // Claude Code defaults to Accept edits; Codex defaults to Default.
+    expect(codeSelect.value).toBe('claudeCode')
+    expect(reviewSelect.value).toBe('')
+    expect(permissionSelect.value).toBe('acceptEdits')
+
+    fireEvent.change(codeSelect, { target: { value: 'codex' } })
+    expect(permissionSelect.value).toBe('default')
+
+    fireEvent.change(codeSelect, { target: { value: 'claudeCode' } })
+    expect(permissionSelect.value).toBe('acceptEdits')
+    fireEvent.change(permissionSelect, { target: { value: 'bypassPermissions' } })
+
+    // Review ModelEffortPicker is rendered even when Review agent is "Same as code agent".
+    const modelSelects = within(form).getAllByLabelText('Model') as HTMLSelectElement[]
+    const effortSelects = within(form).getAllByLabelText('Reasoning') as HTMLSelectElement[]
+    expect(modelSelects).toHaveLength(2)
+    expect(effortSelects).toHaveLength(2)
+
+    fireEvent.change(modelSelects[0]!, { target: { value: 'sonnet' } })
+    fireEvent.change(effortSelects[0]!, { target: { value: 'low' } })
+    fireEvent.change(modelSelects[1]!, { target: { value: 'opus' } })
+    fireEvent.change(effortSelects[1]!, { target: { value: 'max' } })
+
+    await waitFor(() => expect(startButton()).toBeEnabled())
+    fireEvent.click(startButton())
+
+    await waitFor(() =>
+      expect(bodies['/api/tickets/t1/workflow/start']).toMatchObject({
+        codeProvider: 'claudeCode',
+        codeModel: 'sonnet',
+        codeEffort: 'low',
+        reviewModel: 'opus',
+        reviewEffort: 'max',
+        permissionMode: 'bypassPermissions',
+      }),
+    )
+    expect((bodies['/api/tickets/t1/workflow/start'] as Record<string, unknown>).reviewProvider).toBeUndefined()
   })
 })

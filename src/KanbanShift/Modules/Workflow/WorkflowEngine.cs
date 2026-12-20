@@ -27,6 +27,9 @@ public sealed class WorkflowOptions
 
     /// <summary>How often a waiting verification run checks the workspace lease again.</summary>
     public TimeSpan LeasePollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Optional override for <c>%USERPROFILE%\.claude\projects</c> when verifying transcripts on resume (used in tests).</summary>
+    public string? ClaudeProjectsRoot { get; set; }
 }
 
 /// <summary>
@@ -57,12 +60,13 @@ internal sealed partial class WorkflowEngine(
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
     private readonly ConcurrentDictionary<long, Task> _background = new();
+    private readonly ConcurrentDictionary<string, (string Path, IDisposable Handle)> _workspaceWatches = new(StringComparer.Ordinal);
     private long _backgroundSeq;
 
     private const string Columns = """
         ticket_id, project_id, col, substate, reason, detail, revision, used_plan_review, used_testing, used_code_review, used_implementation,
         invalid_retries, workspace_path, workspace_mode, branch, code_provider, code_profile_id, review_provider, review_profile_id, started_at, updated_at,
-        pending_ticket_version, auto_version
+        pending_ticket_version, auto_version, code_model, code_effort, review_model, review_effort, base_branch, base_sha
         """;
 
     internal sealed record Row(
@@ -87,7 +91,13 @@ internal sealed partial class WorkflowEngine(
         string? Review_Profile_Id,
         long? Started_At,
         long Updated_At,
-        long? Pending_Ticket_Version, long? Auto_Version)
+        long? Pending_Ticket_Version, long? Auto_Version,
+        string? Code_Model = null,
+        string? Code_Effort = null,
+        string? Review_Model = null,
+        string? Review_Effort = null,
+        string? Base_Branch = null,
+        string? Base_Sha = null)
     {
         public WorkflowState State => new(ColumnOf(Col), SubstateOf(Substate), Reason, Detail, (int)Revision,
             new Budget((int)Used_Plan_Review, (int)Used_Testing, (int)Used_Code_Review, (int)Used_Implementation), (int)Invalid_Retries,
@@ -130,10 +140,24 @@ internal sealed partial class WorkflowEngine(
             outbox.Notify();
             log.LogInformation("Marked {Count} running workflow step(s) interrupted after restart.", count);
         }
+
+        await using (var c = await db.OpenReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var active = await c.QueryAsync<(string ProjectId, string TicketId, string WorkspacePath)>(new CommandDefinition(
+                "SELECT project_id, ticket_id, workspace_path FROM ticket_workflow WHERE col <> 'backlog' AND workspace_path IS NOT NULL",
+                cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+            foreach (var item in active)
+            {
+                EnsureWorkspaceWatched(item.ProjectId, item.TicketId, item.WorkspacePath);
+            }
+        }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        ReleaseAllWorkspaceWatches();
+
         foreach (var ticketId in _verifications.Keys)
         {
             CancelVerification(ticketId);
@@ -151,9 +175,57 @@ internal sealed partial class WorkflowEngine(
 
     public void Dispose()
     {
+        ReleaseAllWorkspaceWatches();
+
         foreach (var l in _locks.Values)
         {
             l.Dispose();
+        }
+    }
+
+    internal void EnsureWorkspaceWatched(string projectId, string ticketId, string workspacePath)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return;
+        }
+
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspacePath));
+
+        if (_workspaceWatches.TryGetValue(ticketId, out var existing))
+        {
+            if (string.Equals(existing.Path, fullPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (_workspaceWatches.TryRemove(ticketId, out var old))
+            {
+                old.Handle.Dispose();
+            }
+        }
+
+        var handle = workspaces.WatchWorkspace(projectId, ticketId, fullPath);
+
+        if (!_workspaceWatches.TryAdd(ticketId, (fullPath, handle)))
+        {
+            handle.Dispose();
+        }
+    }
+
+    internal void ReleaseWorkspaceWatch(string ticketId)
+    {
+        if (_workspaceWatches.TryRemove(ticketId, out var existing))
+        {
+            existing.Handle.Dispose();
+        }
+    }
+
+    private void ReleaseAllWorkspaceWatches()
+    {
+        foreach (var key in _workspaceWatches.Keys.ToList())
+        {
+            ReleaseWorkspaceWatch(key);
         }
     }
 
@@ -202,12 +274,31 @@ internal sealed partial class WorkflowEngine(
         WorkspaceResult workspace;
         try
         {
-            if (request.WorkspaceMode == WorkspaceMode.LocalBranch
-                && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: true, ct).ConfigureAwait(false) is { } holder)
+            var workspaceRequest = new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting,
+                request.BranchName, project.DefaultBaseBranch);
+            if (request.WorkspaceMode == WorkspaceMode.LocalBranch)
             {
-                var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
-                throw new WorkflowException("local_branch_busy",
-                    $"{key} is already working on a Local Branch in this repository. Finish it or move it back to Backlog, or start this ticket in a worktree.");
+                var reuseCurrentBranch = false;
+                if (request.ReuseExisting)
+                {
+                    try
+                    {
+                        var preview = await workspaces.PreviewAsync(project.RepoPath, project.Id, workspaceRequest, ct).ConfigureAwait(false);
+                        reuseCurrentBranch = preview.CanReuse;
+                    }
+                    catch (WorkspaceException ex)
+                    {
+                        throw new WorkflowException("workspace_" + ex.Code, ex.Message);
+                    }
+                }
+
+                if (!reuseCurrentBranch
+                    && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: true, ct).ConfigureAwait(false) is { } holder)
+                {
+                    var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
+                    throw new WorkflowException("local_branch_busy",
+                        $"{key} is already working on a Local Branch in this repository. Finish it or move it back to Backlog, or start this ticket in a worktree.");
+                }
             }
 
             if (await automation.FireAsync("BeforeTicketStart", new(project.Id, ticketId, project.RepoPath, "backlog"), ct).ConfigureAwait(false) is { } problem)
@@ -218,21 +309,24 @@ internal sealed partial class WorkflowEngine(
             // BeforeTicketStart (confirmed by the user in the dialog): create or reuse the workspace first.
             try
             {
-                workspace = await workspaces.CreateAsync(project.RepoPath, project.Id,
-                    new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting), ct).ConfigureAwait(false);
+                workspace = await workspaces.CreateAsync(project.RepoPath, project.Id, workspaceRequest, ct).ConfigureAwait(false);
             }
             catch (WorkspaceException ex)
             {
                 throw new WorkflowException("workspace_" + ex.Code, ex.Message);
             }
 
+            EnsureWorkspaceWatched(project.Id, ticketId, workspace.Path);
+
             var jiraAc = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
-            await ExecuteAsync(ticketId, new StartCommand(), "start", "user", async (c, tx, row) =>
+            await ExecuteAsync(ticketId, new StartCommand(request.OpenTerminal, request.TargetColumn), "start", "user", async (c, tx, row) =>
             {
                 await c.ExecuteAsync(new CommandDefinition(
                     """
                 UPDATE ticket_workflow SET workspace_path = @path, workspace_mode = @mode, branch = @branch, code_provider = @code,
-                    code_profile_id = @codeProfile, review_provider = @review, review_profile_id = @reviewProfile, started_at = @now
+                    code_profile_id = @codeProfile, review_provider = @review, review_profile_id = @reviewProfile, started_at = @now,
+                    code_model = @codeModel, code_effort = @codeEffort, review_model = @reviewModel, review_effort = @reviewEffort,
+                    base_branch = @baseBranch, base_sha = @baseSha
                 WHERE ticket_id = @ticketId
                 """, new
                     {
@@ -245,6 +339,12 @@ internal sealed partial class WorkflowEngine(
                         review = request.ReviewProvider is { } r ? KindDb(r) : null,
                         reviewProfile = request.ReviewProfileId,
                         now = Now(),
+                        codeModel = AgentModel(request.CodeModel),
+                        codeEffort = AgentEffort(request.CodeEffort),
+                        reviewModel = AgentModel(request.ReviewModel),
+                        reviewEffort = AgentEffort(request.ReviewEffort),
+                        baseBranch = workspace.BaseBranch,
+                        baseSha = workspace.BaseSha,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (jiraAc.Count > 0)
                 {
@@ -274,7 +374,9 @@ internal sealed partial class WorkflowEngine(
         try
         {
             preview = await workspaces.PreviewAsync(project.RepoPath, project.Id,
-                new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting), ct).ConfigureAwait(false);
+                new WorkspaceRequest(ticket.IssueKey, ticket.Title, request.WorkspaceMode, request.BaseBranch, request.ReuseExisting, request.BranchName,
+                    project.DefaultBaseBranch), ct)
+                .ConfigureAwait(false);
         }
         catch (WorkspaceException ex)
         {
@@ -288,6 +390,7 @@ internal sealed partial class WorkflowEngine(
         }
 
         if (request.WorkspaceMode == WorkspaceMode.LocalBranch
+            && !(request.ReuseExisting && preview.CanReuse)
             && await LocalBranchHolderAsync(project.Id, ticketId, repoLockHeld: false, ct).ConfigureAwait(false) is { } holder)
         {
             var key = (await tickets.GetAsync(holder, ct).ConfigureAwait(false))?.IssueKey ?? "Another ticket";
@@ -353,6 +456,7 @@ internal sealed partial class WorkflowEngine(
             try
             {
                 CancelVerification(ticketId);
+                ReleaseWorkspaceWatch(ticketId);
                 var now = Now();
                 await db.WriteAsync(async (c, tx) =>
                 {
@@ -799,6 +903,25 @@ internal sealed partial class WorkflowEngine(
     internal static string SubstateDb(Substate s) => JsonNamingPolicy.CamelCase.ConvertName(s.ToString());
 
     internal static Substate SubstateOf(string value) => Enum.Parse<Substate>(value, ignoreCase: true);
+
+    /// <summary>A model id or alias from the CLI's own list; an empty or unusual value means the CLI's default model.</summary>
+    internal static string? AgentModel(string? model)
+    {
+        var trimmed = model?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > 100 || trimmed.StartsWith('-'))
+        {
+            return null;
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>A reasoning effort word (low … max); anything else means the CLI's default effort.</summary>
+    internal static string? AgentEffort(string? effort)
+    {
+        var trimmed = effort?.Trim();
+        return EffortLevels.IsValid(trimmed) ? trimmed : null;
+    }
 
     internal static string KindDb(ProviderKind kind) => kind switch
     {

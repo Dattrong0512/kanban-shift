@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Design tokens — D3, UI guidelines. Warm paper light is the default (:root); `.dark` on <html> switches to warm charcoal. */
+/* Design tokens — D3, UI guidelines. Warm charcoal dark (`.dark` on <html>) is the primary default; `:root` provides warm paper light. */
 
 :root {
   --background: #F7F5EF;
@@ -30,8 +30,7 @@
   --shadow-card-drag: 0 8px 24px rgb(28 27 24 / 0.10);
 
   --layout-topbar: 52px;
-  --layout-sidebar: 200px;
-  --layout-sidebar-collapsed: 56px;
+  --layout-rail: 64px;
   --layout-column: 296px;
   color-scheme: light;
 }
@@ -102,6 +101,17 @@
     height: 100%;
   }
 
+  /* The app is a full-height shell: only inner regions scroll. Without this, visually hidden (sr-only) text inside a
+     scrolled panel stretches the page and the whole shell can scroll away, leaving a blank area below it. */
+  body {
+    overflow: hidden;
+  }
+
+  #root {
+    position: relative;
+    overflow: hidden;
+  }
+
   body {
     margin: 0;
     background: var(--background);
@@ -159,4 +169,28 @@ textarea {
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--primary);
+}
+
+/* Phase 2 board agent cards: inset warning edge and warning-tinted live activity box. */
+.card-needs-user {
+  box-shadow: inset 3px 0 0 var(--status-warning), var(--shadow-card);
+}
+
+.card-needs-user-drag {
+  box-shadow: inset 3px 0 0 var(--status-warning), var(--shadow-card-drag);
+}
+
+.agent-live-ask {
+  background: color-mix(in oklab, var(--status-warning) 10%, var(--muted));
+  color: var(--foreground);
+}
+
+/* Redesigned terminal dock: thin horizontal tab scrollbar so narrow viewports (< 1100px) scroll cleanly without clipping actions. */
+.dock-tabs-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.dock-info-strip {
+  height: 28px;
 }

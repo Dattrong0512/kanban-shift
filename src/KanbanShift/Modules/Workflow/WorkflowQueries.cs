@@ -121,6 +121,12 @@ internal sealed partial class WorkflowEngine
             Tests = tests,
             Waiting = waiting.Waiting,
             WaitingDetail = waiting.Detail,
+            BaseBranch = row.Base_Branch,
+            BaseSha = row.Base_Sha,
+            CodeModel = row.Code_Model,
+            CodeEffort = row.Code_Effort,
+            ReviewModel = row.Review_Model,
+            ReviewEffort = row.Review_Effort,
         };
     }
 
@@ -153,14 +159,16 @@ internal sealed partial class WorkflowEngine
     }
 
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,
-        string? Last_Test, string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail);
+        string? Code_Model, string? Code_Effort, string? Review_Provider, string? Review_Model, string? Review_Effort, string? Last_Test,
+        string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail);
 
     public async Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
         var rows = await c.QueryAsync<CardRow>(new CommandDefinition(
             """
-            SELECT w.ticket_id, w.col, w.substate, w.reason, w.revision, w.branch, w.code_provider,
+            SELECT w.ticket_id, w.col, w.substate, w.reason, w.revision, w.branch, w.code_provider, w.code_model, w.code_effort,
+                w.review_provider, w.review_model, w.review_effort,
                 (SELECT t.status FROM test_results t WHERE t.ticket_id = w.ticket_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS last_test,
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
@@ -176,6 +184,11 @@ internal sealed partial class WorkflowEngine
             Delivery = r.Delivery,
             Waiting = r.Waiting,
             WaitingDetail = r.Waiting_Detail,
+            CodeModel = r.Code_Model,
+            CodeEffort = r.Code_Effort,
+            ReviewProvider = KindOf(r.Review_Provider),
+            ReviewModel = r.Review_Model,
+            ReviewEffort = r.Review_Effort,
         })];
     }
 

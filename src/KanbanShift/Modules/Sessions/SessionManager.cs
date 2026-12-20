@@ -12,7 +12,9 @@ using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.McpProxy.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.AgentSummaries;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Sessions.SessionLogs;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Hosting;
@@ -22,8 +24,8 @@ namespace KanbanShift.Modules.Sessions;
 
 public sealed class SessionOptions
 {
-    /// <summary>D17: global limit of concurrently running agent processes.</summary>
-    public int MaxConcurrent { get; set; } = 3;
+    /// <summary>D17: global limit of concurrently running agents (fallback default before saved in <c>app_settings</c>).</summary>
+    public int MaxConcurrent { get; set; } = ConcurrencyLimitsBounds.DefaultConcurrentAgents;
 
     /// <summary>An idle process is stopped after this long; the next message resumes the CLI session.</summary>
     public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromMinutes(15);
@@ -34,8 +36,8 @@ public sealed class SessionOptions
     /// <summary>Partial assistant text is written at most this often (or every 4 KB).</summary>
     public TimeSpan FlushInterval { get; set; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Subscription safeguard (D5): running sessions per provider on a Subscription profile (API key profiles only use <see cref="MaxConcurrent"/>).</summary>
-    public int MaxPerSubscriptionProvider { get; set; } = 1;
+    /// <summary>Subscription safeguard (D5): running agents per provider on a Subscription profile (fallback default before saved in <c>app_settings</c>).</summary>
+    public int MaxPerSubscriptionProvider { get; set; } = ConcurrencyLimitsBounds.DefaultPerSubscription;
 
     /// <summary>Number of queued rows inspected per keyset page while searching for an eligible session.</summary>
     internal int QueueScanPageSize { get; set; } = 50;
@@ -57,9 +59,12 @@ internal sealed partial class SessionManager(
     IWorkspaces workspaces,
     SecretRedactor redactor,
     SessionOptions options,
+    IAppSettings appSettings,
+    IAgentSlotCoordinator slots,
     PermissionRules permissionRules,
     ApprovalPreferences approvalPreferences,
     WorkspaceLeases leases,
+    StructuredSessionTracker summaryTracker,
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
     IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     TimeProvider time,
@@ -86,8 +91,12 @@ internal sealed partial class SessionManager(
         /// <summary>The ticket workspace: writes inside it are allowed, outside denied (D15).</summary>
         public string Workspace { get; init; } = string.Empty;
         public AgentMode Mode { get; init; }
+        public string? Model { get; set; }
+        public string? Effort { get; init; }
+        public string? WorkflowStep { get; init; }
         public ApprovalMode ApprovalMode { get; set; } = ApprovalMode.Ask;
         public ApprovalMode? PendingApprovalMode { get; set; }
+        public PendingApprovalDto? PendingApproval { get; set; }
         public int RingCapacity { get; } = ringCapacity;
         public Queue<SessionEventDto> Ring { get; } = new();
         public CancellationTokenSource Life { get; } = new();
@@ -96,7 +105,7 @@ internal sealed partial class SessionManager(
 
         /// <summary>Last seq before this process run; later events are in <see cref="Ring"/> until it overflows.</summary>
         public long BaseSeq { get; init; }
-        public SessionStatus Status { get; set; } = SessionStatus.Starting;
+        public SessionStatus Status { get; set; } = SessionStatus.Queued;
         public bool TurnActive { get; set; }
         public SessionStatus? StopStatus { get; set; }
         public string? StopCode { get; set; }
@@ -137,7 +146,8 @@ internal sealed partial class SessionManager(
         long? Ended_At,
         string Approval_Mode,
         string? Expected_Branch,
-        string? Workflow_Step);
+        string? Workflow_Step,
+        string? Effort);
 
     private sealed record MessageRow(string Id, long Seq_First, long Seq_Last, string Role, string Content, string Status, long Created_At, long? Completed_At);
 
@@ -145,23 +155,25 @@ internal sealed partial class SessionManager(
 
     private const string SessionColumns =
         "id, project_id, ticket_id, provider_kind, profile_id, model, mode, workspace_path, system_prompt, output_schema, cli_session_id, status, " +
-        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode, expected_branch, workflow_step";
+        "status_code, status_detail, last_seq, usage_json, created_at, queued_at, started_at, ended_at, approval_mode, expected_branch, workflow_step, effort";
 
     // ================================================================ hosted service
 
     /// <summary>D9 crash recovery: nothing resumes on its own; running work becomes Interrupted, partial text stays partial.</summary>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        // D17: leases of the previous (dead) process are void; a released lease may unblock a queued write session.
+        // D17: leases of the previous (dead) process are void; a released lease or slot/limit update may unblock queued sessions.
+        await appSettings.GetConcurrencyLimitsAsync(cancellationToken).ConfigureAwait(false);
         await leases.RecoverAsync(cancellationToken).ConfigureAwait(false);
-        leases.Released += () => _ = Task.Run(PumpQueueAsync);
+        leases.Released += OnCapacityChanged;
+        slots.CapacityChanged += OnCapacityChanged;
         var now = Now();
         var recovered = await db.WriteAsync(async (c, tx) =>
         {
             var n = await c.ExecuteAsync(new CommandDefinition(
                 """
                 UPDATE agent_sessions SET status = 'interrupted', status_code = 'app_restarted',
-                    status_detail = 'KanbanShift stopped while this session was active. Send a message to continue.', ended_at = @now
+                    status_detail = 'KanbanShift stopped while this session was active. Click Retry to continue.', ended_at = @now
                 WHERE status IN ('queued', 'starting', 'running', 'awaitingApproval', 'idle')
                 """, new
                 {
@@ -188,7 +200,7 @@ internal sealed partial class SessionManager(
         {
             live.StopStatus ??= SessionStatus.Interrupted;
             live.StopCode ??= "app_stopped";
-            live.StopDetail ??= "KanbanShift was closed while the agent was working. Send a message to continue.";
+            live.StopDetail ??= "KanbanShift was closed while the agent was working. Click Retry to continue.";
             await DisposeAgentAsync(live).ConfigureAwait(false);
             await WaitFinishedAsync(live, cancellationToken).ConfigureAwait(false);
         });
@@ -204,6 +216,8 @@ internal sealed partial class SessionManager(
 
     public void Dispose()
     {
+        leases.Released -= OnCapacityChanged;
+        slots.CapacityChanged -= OnCapacityChanged;
         _slotLock.Dispose();
         foreach (var gate in _gates.Values)
         {
@@ -214,6 +228,13 @@ internal sealed partial class SessionManager(
         {
             live.Life.Dispose();
         }
+    }
+
+    internal Task ReevaluateQueueAsync() => PumpQueueAsync();
+
+    private void OnCapacityChanged()
+    {
+        _ = Task.Run(PumpQueueAsync);
     }
 
     // ================================================================ facade
@@ -234,6 +255,11 @@ internal sealed partial class SessionManager(
         if (request.Mode == AgentMode.Review && !caps.ReadOnly)
         {
             throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Effort) && !EffortLevels.IsValid(request.Effort.Trim()))
+        {
+            throw new SessionException("invalid_effort", "Choose a reasoning effort the agent offers (for example low, medium or high).");
         }
 
         var text = redactor.Redact(ValidateText(request.Text));
@@ -281,10 +307,10 @@ internal sealed partial class SessionManager(
 
                 await c.ExecuteAsync(new CommandDefinition(
                     """
-                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, mode, approval_mode, workspace_path, expected_branch,
-                                               workflow_step, system_prompt, output_schema, status, last_seq, created_at, queued_at)
-                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @mode, @approvalMode, @workspace, @expectedBranch,
-                            @workflowStep, @prompt, @schema, 'queued', 1, @now, @now)
+                    INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, effort, mode, approval_mode, workspace_path,
+                                               expected_branch, workflow_step, system_prompt, output_schema, status, last_seq, created_at, queued_at)
+                    VALUES (@id, @project, @ticket, @kind, @profile, @model, @effort, @mode, @approvalMode, @workspace,
+                            @expectedBranch, @workflowStep, @prompt, @schema, 'queued', 1, @now, @now)
                     """, new
                     {
                         id,
@@ -293,6 +319,7 @@ internal sealed partial class SessionManager(
                         kind = KindDb(request.Provider),
                         profile = request.ProfileId,
                         model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+                        effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(),
                         mode = ModeDb(request.Mode),
                         approvalMode = ApprovalPreferences.ModeDb(approvalMode),
                         workspace,
@@ -312,6 +339,10 @@ internal sealed partial class SessionManager(
         }
 
         outbox.Notify();
+        summaryTracker.OnStatusChanged(id, ticket.ProjectId, ticket.Id, request.Provider,
+            string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+            string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(), request.Mode,
+            string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim(), SessionStatus.Queued, null, null);
         await PumpQueueAsync().ConfigureAwait(false);
         return (await GetAsync(id, ct).ConfigureAwait(false))!;
     }
@@ -320,6 +351,102 @@ internal sealed partial class SessionManager(
     {
         var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false);
         return row is null ? null : await ToDtoAsync(row, ct).ConfigureAwait(false);
+    }
+
+    public async Task<SessionResumeInfo?> GetResumeInfoAsync(string sessionId, CancellationToken ct = default)
+    {
+        var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var status = _live.TryGetValue(row.Id, out var live) ? live.Status : StatusOf(row.Status);
+        var cliSessionId = _live.TryGetValue(row.Id, out var active) ? active.Agent?.CliSessionId ?? row.Cli_Session_Id : row.Cli_Session_Id;
+        return new SessionResumeInfo(
+            row.Id,
+            row.Project_Id,
+            row.Ticket_Id,
+            KindOf(row.Provider_Kind),
+            row.Profile_Id,
+            row.Model,
+            row.Effort,
+            ModeOf(row.Mode),
+            row.Workflow_Step,
+            row.Workspace_Path,
+            cliSessionId,
+            status);
+    }
+
+    public async Task<IReadOnlyList<ResumableWorkflowSessionInfo>> ListResumableForTicketAsync(string ticketId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var rows = (await c.QueryAsync<SessionRow>(new CommandDefinition(
+            $"""
+             SELECT {SessionColumns} FROM agent_sessions
+             WHERE ticket_id = @ticketId
+             ORDER BY COALESCE(ended_at, started_at, created_at) DESC, created_at DESC, id DESC
+             """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false)).ToList();
+
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var sessionIds = rows.Select(r => r.Id).ToArray();
+        var latestMessages = (await c.QueryAsync<(string SessionId, string Content)>(new CommandDefinition(
+            """
+            SELECT m.session_id, m.content
+            FROM session_messages m
+            WHERE m.session_id IN @ids AND m.role = 'assistant'
+            ORDER BY m.seq_last DESC, m.created_at DESC
+            """, new
+            {
+                ids = sessionIds,
+            }, cancellationToken: ct)).ConfigureAwait(false))
+            .GroupBy(m => m.SessionId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Content, StringComparer.Ordinal);
+
+        var result = new List<ResumableWorkflowSessionInfo>(rows.Count);
+        foreach (var row in rows)
+        {
+            var isLive = _live.TryGetValue(row.Id, out var live);
+            var status = isLive ? live!.Status : StatusOf(row.Status);
+            var cliSessionId = isLive ? live!.Agent?.CliSessionId ?? row.Cli_Session_Id : row.Cli_Session_Id;
+            string? lastLine = null;
+            if (latestMessages.TryGetValue(row.Id, out var content))
+            {
+                lastLine = AgentLineFormatter.ExtractLastMeaningfulLine(content, redactor);
+            }
+
+            if (lastLine is null && !string.IsNullOrWhiteSpace(row.Status_Detail))
+            {
+                lastLine = AgentLineFormatter.Format(row.Status_Detail, redactor);
+            }
+
+            result.Add(new ResumableWorkflowSessionInfo(
+                row.Id,
+                row.Project_Id,
+                row.Ticket_Id,
+                KindOf(row.Provider_Kind),
+                row.Profile_Id,
+                row.Model,
+                row.Effort,
+                ModeOf(row.Mode),
+                row.Workflow_Step,
+                row.Workspace_Path,
+                cliSessionId,
+                status,
+                row.Created_At,
+                row.Started_At,
+                row.Ended_At,
+                lastLine));
+        }
+
+        return result;
     }
 
     public async Task<IReadOnlyList<SessionDto>> ListForTicketAsync(string ticketId, CancellationToken ct = default)
@@ -723,8 +850,12 @@ internal sealed partial class SessionManager(
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false) ?? throw new SessionException("not_found", "Session not found.");
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
-                live.StopStatus = status;
-                live.StopCode = code;
+                if (live.StopStatus != SessionStatus.Failed)
+                {
+                    live.StopStatus = status;
+                    live.StopCode = code;
+                }
+
                 stopping = live;
             }
             else if (row.Status == "queued")
@@ -834,6 +965,7 @@ internal sealed partial class SessionManager(
                 }
             }
 
+            live.PendingApproval = null;
             await EmitAsync(live, "approvalResolved", new
             {
                 requestId,
@@ -841,6 +973,7 @@ internal sealed partial class SessionManager(
                 scope = allow ? ScopeDb(scope) : null,
                 decidedBy = "user",
             }, persist: true, ct).ConfigureAwait(false);
+            summaryTracker.OnApprovalResolved(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep, allow);
             await SetLiveStatusAsync(live, live.TurnActive ? SessionStatus.Running : SessionStatus.Idle, null, null, ct).ConfigureAwait(false);
         }
         finally

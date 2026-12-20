@@ -737,4 +737,55 @@ describe('Onboarding', () => {
     expect(within(geminiRow).getByText('Not installed')).toHaveClass('text-warning')
     expect(within(geminiRow).getByText('npm install -g @google/gemini-cli')).toBeInTheDocument()
   })
+
+  it('auto-refreshes providers and Jira on tab focus and visibility return during Step 2 (throttled)', async () => {
+    let providersList: ProviderStatus[] = [
+      makeProvider({ auth: { state: 'loggedOut', method: null, plan: null, account: null, detail: null, checkedAt: 1 } }),
+    ]
+    let jiraState: JiraConnection = disconnectedJira
+    const loadProviders = vi.fn(() => Promise.resolve(providersList))
+    const loadAdditionalProviders = vi.fn(() => Promise.resolve([]))
+    const loadJira = vi.fn(() => Promise.resolve(jiraState))
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/projects' && init?.method === 'POST') {
+          return Promise.resolve(json(project, 201))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    render(
+      <Onboarding
+        projects={[]}
+        load={() => Promise.resolve(baseState)}
+        loadProviders={loadProviders}
+        loadAdditionalProviders={loadAdditionalProviders}
+        loadJira={loadJira}
+        onProjectAdded={() => {}}
+        onLaunch={() => {}}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /Add this project/ }))
+    await screen.findByRole('heading', { name: 'Connect your tools' })
+    expect(await screen.findByText('Not set up')).toBeInTheDocument()
+    expect(screen.getByText('Not connected')).toBeInTheDocument()
+
+    const callsBeforeReturn = loadProviders.mock.calls.length
+    providersList = [makeProvider()]
+    jiraState = connectedJira
+
+    // Paired visibilitychange + focus within the throttle window triggers only one refresh.
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    fireEvent(document, new Event('visibilitychange'))
+    fireEvent(window, new Event('focus'))
+
+    expect(await screen.findByText('Ready: Claude Code')).toBeInTheDocument()
+    expect(await screen.findByText('Connected to Acme Workspace')).toBeInTheDocument()
+    expect(loadProviders.mock.calls.length).toBe(callsBeforeReturn + 1)
+  })
 })
