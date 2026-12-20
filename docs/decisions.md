@@ -88,7 +88,13 @@ Automated tests cover unit state-machine/policy/slug logic, SQLite and real-Git 
 
 ## D21. Modular monolith structure
 
-The backend is a single ASP.NET Core project (`backend/KanbanShift`) organized into vertical-slice feature folders under `Modules/` (`Automation`, `Git`, `IssueTracking`, `McpProxy`, `Memory`, `Onboarding`, `Projects`, `Providers`, `Sessions`, `Tickets`, `Workflow`) and shared `Infrastructure/`. Module internals are `internal`, cross-module calls go strictly through public `Contracts` facades and domain events, and no module queries another module's SQLite tables; `ArchitectureTests` enforces these boundaries in CI. Persistence uses SQLite + Dapper with a single writer connection, ULID identifiers, Unix-millisecond timestamps, and embedded transactional `NNNN_name.sql` migrations (no EF Core).
+The ASP.NET Core host in `backend/KanbanShift/` is one executable. `AppModules` registers Automation, Git, IssueTracking, McpProxy, Memory, Onboarding, Projects, Providers, Sessions, Terminals, Tickets, Usage, and Workflow. Shared Windows, process, SQLite, security, and hosting code lives in `Infrastructure/`.
+
+Each module keeps implementation classes internal and exposes a public `Contracts` namespace for cross-module calls and events. A module owns its tables. SQLite uses Dapper, one writer connection, ULID identifiers, Unix milliseconds, and embedded transactional SQL migrations. `ArchitectureTests` checks dependency boundaries and table ownership for shared persistence surfaces.
+
+The React app in `frontend/src/` groups domains under `features/`. Each feature owns its API types and request functions. `lib/api.ts` handles HTTP and CSRF for all clients. `shared/ui/` holds reusable UI primitives. The frontend build embeds into the executable, and the browser uses loopback REST for commands and snapshots and SignalR for live updates.
+
+Backend tests in `tests/KanbanShift.Tests/` follow module and infrastructure folders. Integrations that cross module boundaries live under `EndToEnd/`. The [interactive guide](guide.html#architecture) shows how the host, agent processes, storage, and Atlassian connect.
 
 ## D22. Project memory and optional local embeddings
 

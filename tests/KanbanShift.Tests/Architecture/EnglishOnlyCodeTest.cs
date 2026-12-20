@@ -5,7 +5,7 @@ namespace KanbanShift.Tests;
 /// <summary>
 /// Guards the codebase and documentation against Vietnamese text outside the explicit, minimal allowlist:
 /// - <c>backend/KanbanShift/Infrastructure/Text/VietFold.cs</c> (only the d-stroke folding map U+0110/U+0111)
-/// - <c>tests/KanbanShift.Tests/VietnameseSamples.cs</c> (consolidated C# Vietnamese feature test fixtures)
+/// - <c>tests/KanbanShift.Tests/Support/VietnameseSamples.cs</c> (consolidated C# Vietnamese feature test fixtures)
 /// - <c>frontend/e2e/vietnameseSamples.mjs</c> (consolidated Playwright E2E Vietnamese search fixture)
 /// All repository documentation is in English and checked by this suite.
 /// </summary>
@@ -23,7 +23,7 @@ public sealed partial class EnglishOnlyCodeTest
 
     private static readonly HashSet<string> SampleAllowlist = new(StringComparer.OrdinalIgnoreCase)
     {
-        "tests/KanbanShift.Tests/VietnameseSamples.cs",
+        "tests/KanbanShift.Tests/Support/VietnameseSamples.cs",
         "frontend/e2e/vietnameseSamples.mjs",
     };
 
@@ -63,6 +63,8 @@ public sealed partial class EnglishOnlyCodeTest
     private static readonly string[] PublicDocs =
     [
         "AGENTS.md",
+        "CLAUDE.md",
+        "CHANGELOG.md",
         "CONTRIBUTING.md",
         "FEATURES.md",
         "README.md",
@@ -72,6 +74,8 @@ public sealed partial class EnglishOnlyCodeTest
         "docs/automation.md",
         "docs/cli-compatibility.md",
         "docs/decisions.md",
+        "docs/guide.html",
+        "docs/jira.md",
         "docs/ui-guidelines.md",
         "docs/release/INSTALL.md",
         "docs/release/checklist.md",
@@ -143,7 +147,7 @@ public sealed partial class EnglishOnlyCodeTest
         Assert.StartsWith("backend/KanbanShift/Example.cs:2: ", violation, StringComparison.Ordinal);
         Assert.Contains(VietnameseSamples.SignIn, violation, StringComparison.Ordinal);
 
-        Assert.Empty(FindViolations("tests/KanbanShift.Tests/VietnameseSamples.cs", lines));
+        Assert.Empty(FindViolations("tests/KanbanShift.Tests/Support/VietnameseSamples.cs", lines));
         Assert.Empty(FindViolations("frontend/e2e/vietnameseSamples.mjs", lines));
         Assert.Empty(FindViolations(VietFoldPath, ["private const char Lower = '\u0111';", "private const char Upper = '\u0110';"]));
         Assert.Single(FindViolations(VietFoldPath, lines));

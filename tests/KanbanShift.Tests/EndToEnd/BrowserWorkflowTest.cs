@@ -45,6 +45,18 @@ public sealed class BrowserWorkflowTest
         Assert.Equal("main", (await GitTestRepo.RunAsync(env.Repo.RemotePath, "branch", "--format=%(refname:short)")).Trim());
     }
 
+    [Fact]
+    public async Task Interactive_guide_supports_keyboard_and_diagram_navigation()
+    {
+        if (Environment.GetEnvironmentVariable("KANBANSHIFT_E2E") != "1")
+        {
+            Assert.Skip("Set KANBANSHIFT_E2E=1 after installing Playwright Chromium.");
+        }
+
+        var errors = await RunNodeAsync("e2e/guide.mjs", new { ready = true });
+        Assert.True(errors is null, errors);
+    }
+
     /// <summary>Runs a Playwright script from frontend/ with a JSON line on stdin; returns its stderr when it fails, otherwise null.</summary>
     private static async Task<string?> RunNodeAsync(string script, object input)
     {
@@ -89,16 +101,16 @@ public sealed class BrowserWorkflowTest
     }
 
     /// <summary>
-    /// README capture (opt-in): KANBANSHIFT_SCREENSHOTS=&lt;folder&gt; seeds a board with tickets in several states through the API,
+    /// Browser captures (opt-in): KANBANSHIFT_SCREENSHOTS=&lt;folder&gt; seeds a board with tickets in several states through the API,
     /// then e2e/readme.mjs saves screenshots and a video of one ticket running from Backlog to Done. Fake Jira and agents only.
     /// </summary>
     [Fact]
-    public async Task Readme_screenshots()
+    public async Task Capture_board_and_workflow_media()
     {
         var output = Environment.GetEnvironmentVariable("KANBANSHIFT_SCREENSHOTS");
         if (string.IsNullOrEmpty(output))
         {
-            Assert.Skip("Set KANBANSHIFT_SCREENSHOTS to a folder to capture the README screenshots.");
+            Assert.Skip("Set KANBANSHIFT_SCREENSHOTS to a folder to capture application screenshots.");
         }
 
         Directory.CreateDirectory(output);
