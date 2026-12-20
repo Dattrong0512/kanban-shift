@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.Extensions.Logging;
 using static KanbanShift.Modules.Providers.Agents.AgentJson;

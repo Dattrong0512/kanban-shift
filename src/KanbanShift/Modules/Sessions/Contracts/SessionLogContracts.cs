@@ -205,13 +205,23 @@ public static class SessionLogLocator
             return null;
         }
 
+        return FindCodexRolloutLogInDirectory(
+            Path.Combine(codexHomePath, "sessions"), cliSessionId, workspacePath, startedAfterMs, excludeSessionIds);
+    }
+
+    internal static string? FindCodexRolloutLogInDirectory(
+        string sessionsRoot,
+        string? cliSessionId,
+        string? workspacePath = null,
+        long? startedAfterMs = null,
+        IReadOnlySet<string>? excludeSessionIds = null)
+    {
         var hasExplicitId = !string.IsNullOrWhiteSpace(cliSessionId);
         if (hasExplicitId && !IsSafeSessionId(cliSessionId))
         {
             return null;
         }
 
-        var sessionsRoot = Path.Combine(codexHomePath, "sessions");
         if (!Directory.Exists(sessionsRoot))
         {
             return null;
