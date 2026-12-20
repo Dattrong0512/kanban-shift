@@ -1,6 +1,6 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { createContext, useContext, useEffect, useState } from 'react'
-import type { TerminalOutputChunk } from './terminals'
+import type { TerminalOutputChunk } from '../features/agents/terminalApi'
 
 export const RealtimeContext = createContext<Realtime | null>(null)
 

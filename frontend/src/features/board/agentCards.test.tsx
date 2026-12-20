@@ -1,10 +1,10 @@
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HubConnectionState } from '@microsoft/signalr'
-import { formatAgentFooter, type AgentSummary } from '../../lib/agents'
-import type { TicketCard } from '../../lib/jira'
+import { formatAgentFooter, type AgentSummary } from '../agents/agentApi'
+import type { TicketCard } from '../jira/jiraApi'
 import { Realtime, type EventEnvelope } from '../../lib/realtime'
-import type { WorkflowCard } from '../../lib/workflow'
+import type { WorkflowCard } from '../workflow/workflowApi'
 import { Board, TicketCardView } from './Board'
 import { useAgentSummaries } from './useAgentSummaries'
 

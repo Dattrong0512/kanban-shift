@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import type { TerminalDescriptor } from '../../lib/terminals'
+import type { TerminalDescriptor } from './terminalApi'
 import { SessionEndedBar } from './SessionEndedBar'
 import { resetDockProvidersStore } from './useDockProviders'
 

@@ -1,4 +1,4 @@
-import { api } from './api'
+import { api } from '../../lib/api'
 
 export type PermissionRuleKind = 'command' | 'tool'
 export type PermissionRuleDecision = 'allow' | 'deny'

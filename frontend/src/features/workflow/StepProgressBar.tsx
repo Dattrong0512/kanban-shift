@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Circle, Hand, Loader2, PauseCircle } from 'lucide-react'
-import { COLUMNS, type Column, type Substate } from '../../lib/workflow'
+import { COLUMNS, type Column, type Substate } from './workflowApi'
 
 /** Workflow steps after Backlog: Explain → Plan → Plan Review → Implement → Testing → Code Review → Done. */
 const WORKFLOW_STEPS = COLUMNS.slice(1)

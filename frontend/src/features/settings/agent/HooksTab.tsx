@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../components'
+import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../shared/ui'
 import { apiErrorMessage } from '../../../lib/api'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
 import { CopyRuleDialog } from './CopyRuleDialog'
-import { FormFeedback } from './FormFeedback'
+import { FormFeedback } from '../../../shared/ui/FormFeedback'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'
 import {
   DEFAULT_HOOK_EVENTS,

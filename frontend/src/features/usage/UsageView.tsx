@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, BarChart3, Gauge, RefreshCw } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Card } from '../../components/Card'
-import { QuotaMeter } from '../../components/QuotaMeter'
+import { Button } from '../../shared/ui/Button'
+import { Card } from '../../shared/ui/Card'
+import { QuotaMeter } from '../providers/QuotaMeter'
 import { apiErrorMessage } from '../../lib/api'
-import type { ProviderQuota } from '../../lib/providers'
+import type { ProviderQuota } from '../providers/providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   buildDailySeries,
@@ -15,7 +15,7 @@ import {
   getUsage,
   type DailyBarPoint,
   type UsageResponse,
-} from '../../lib/usage'
+} from './usageApi'
 
 export interface UsageViewProps {
   realtime?: Realtime | null

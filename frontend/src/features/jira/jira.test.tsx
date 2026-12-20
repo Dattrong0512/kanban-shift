@@ -4,7 +4,7 @@ import { Board } from '../board/Board'
 import { TicketPanel } from '../tickets/TicketPanel'
 import { TicketWatch } from '../tickets/TicketWatch'
 import { JiraView } from './JiraView'
-import type { JiraConnection, TicketCard, TicketDetail } from '../../lib/jira'
+import type { JiraConnection, TicketCard, TicketDetail } from './jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 

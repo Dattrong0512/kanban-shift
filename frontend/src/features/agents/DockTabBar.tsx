@@ -13,11 +13,11 @@ import {
   ScrollText,
   X,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
-import type { AgentSummary } from '../../lib/agents'
-import type { ProviderKind } from '../../lib/providers'
+import { Button } from '../../shared/ui/Button'
+import type { AgentSummary } from './agentApi'
+import type { ProviderKind } from '../providers/providerApi'
 import type { Realtime } from '../../lib/realtime'
-import { isTerminalActive, terminalRoleLabel, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
+import { isTerminalActive, terminalRoleLabel, type StartTerminalRequest, type TerminalDescriptor } from './terminalApi'
 import { useAgentSummary } from '../board/useAgentSummaries'
 import { ACTIVITY_TAB_ID, LOGS_TAB_ID } from './dockPersistence'
 import { SessionsMenu } from './SessionsMenu'

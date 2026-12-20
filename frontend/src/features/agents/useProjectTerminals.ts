@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
-import type { TicketCard } from '../../lib/jira'
+import type { TicketCard } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { createProjectStoreRegistry, preserveArrayItems, useStore } from '../../lib/store'
 import {
@@ -17,7 +17,7 @@ import {
   type StartTerminalRequest,
   type TerminalChangedPayload,
   type TerminalDescriptor,
-} from '../../lib/terminals'
+} from './terminalApi'
 import { getTicketsSnapshot } from '../tickets/useTickets'
 import { eventToActivity, mergeActivityEntries, type ActivityEntry } from './activityFeed'
 import { ACTIVITY_TAB_ID, loadPersistedDockState, savePersistedDockState } from './dockPersistence'

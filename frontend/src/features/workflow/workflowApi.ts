@@ -1,7 +1,7 @@
-import { api } from './api'
-import type { FileDiff } from './git'
-import type { ProviderKind } from './providers'
-import type { TerminalPermissionMode } from './terminals'
+import { api } from '../../lib/api'
+import type { FileDiff } from '../git/gitApi'
+import type { ProviderKind } from '../providers/providerApi'
+import type { TerminalPermissionMode } from '../agents/terminalApi'
 
 export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'

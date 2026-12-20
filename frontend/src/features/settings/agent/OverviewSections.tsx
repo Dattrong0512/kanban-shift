@@ -16,9 +16,9 @@ import {
   Webhook,
   Wrench,
 } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, Chip } from '../../../components'
-import { APPROVAL_MODES } from '../../../lib/approvals'
-import type { ProviderKind } from '../../../lib/providers'
+import { Button, Card, CardHeader, CardTitle, Chip } from '../../../shared/ui'
+import { APPROVAL_MODES } from '../../agents/approvals'
+import type { ProviderKind } from '../../providers/providerApi'
 import { McpToolCatalogGroups } from './McpToolCatalogView'
 import {
   formatProviderLabel,

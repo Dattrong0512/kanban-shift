@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 import { api } from '../../lib/api'
-import type { TicketDetail } from '../../lib/jira'
+import type { TicketDetail } from '../jira/jiraApi'
 
 interface Snapshot {
   requirement: { title: string; description: string; criteria: { key: string; text: string }[] }

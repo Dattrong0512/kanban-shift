@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlignLeft, AlertTriangle, Braces, Check, CheckCircle2, Copy, RotateCcw, Save, XCircle } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, Chip } from '../../components'
+import { Button, Card, CardHeader, CardTitle, Chip } from '../../shared/ui'
 import {
   getCachedManifestSchema,
   loadManifestSchema,

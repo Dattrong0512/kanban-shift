@@ -1,6 +1,6 @@
-import { api } from './api'
-import type { ProviderKind } from './providers'
-import type { WorkflowCard } from './workflow'
+import { api } from '../../lib/api'
+import type { ProviderKind } from '../providers/providerApi'
+import type { WorkflowCard } from '../workflow/workflowApi'
 
 export type AgentSummaryStatus =
   | 'running'

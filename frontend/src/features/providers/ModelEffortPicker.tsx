@@ -1,5 +1,5 @@
 import { Loader2, RefreshCw } from 'lucide-react'
-import type { ProviderKind, ProviderModel } from '../../lib/providers'
+import type { ProviderKind, ProviderModel } from './providerApi'
 
 /** '' means "the CLI's default" for both fields. */
 export interface ModelChoice {

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AdditionalCliReadiness, ProviderStatus } from '../../lib/providers'
+import type { AdditionalCliReadiness, ProviderStatus } from '../providers/providerApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { SETUP_NOTICE_DISMISSED_KEY, SetupNotice } from './SetupNotice'
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, Trash2 } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle } from '../../components'
+import { Button, Card, CardHeader, CardTitle } from '../../shared/ui'
 import { apiErrorMessage } from '../../lib/api'
 import { EmbeddingSettings } from '../memory/EmbeddingSettings'
 import {
@@ -9,7 +9,7 @@ import {
   setConversationIndexing,
   type ConversationIndexingStatus,
 } from '../memory/memoryApi'
-import { FormFeedback } from './agent/FormFeedback'
+import { FormFeedback } from '../../shared/ui/FormFeedback'
 
 /**
  * Settings -> AI agent -> Memory: configuration only (embedding provider, conversation-indexing toggle,

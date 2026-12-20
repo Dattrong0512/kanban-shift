@@ -9,10 +9,10 @@ import {
   RotateCcw,
   XCircle,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from './TerminalConflictDialog'
 import { apiErrorMessage } from '../../lib/api'
-import type { ProviderKind } from '../../lib/providers'
+import type { ProviderKind } from '../providers/providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   listResumableSessions,
@@ -21,8 +21,8 @@ import {
   terminalProviderLabel,
   type ResumableSession,
   type StartTerminalRequest,
-} from '../../lib/terminals'
-import { formatShortModel } from '../../lib/agents'
+} from './terminalApi'
+import { formatShortModel } from './agentApi'
 
 const SESSION_REFRESH_EVENTS = ['ProviderChanged', 'TerminalChanged', 'TerminalDismissed', 'SessionChanged'] as const
 

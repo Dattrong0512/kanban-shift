@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import type { ProviderQuota } from '../lib/providers'
+import type { ProviderQuota } from './providerApi'
 import { QuotaMeter } from './QuotaMeter'
 
 const quota = (over: Partial<ProviderQuota> = {}): ProviderQuota => ({

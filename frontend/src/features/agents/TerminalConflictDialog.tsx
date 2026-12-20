@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { AlertTriangle, Loader2, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 import { ApiError } from '../../lib/api'
-import type { StartTerminalRequest } from '../../lib/terminals'
+import type { StartTerminalRequest } from './terminalApi'
 
 export interface BusyConflict {
   activeTerminalId: string

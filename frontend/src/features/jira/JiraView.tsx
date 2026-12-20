@@ -9,7 +9,7 @@ import {
   Unplug,
   XCircle,
 } from 'lucide-react'
-import { Disclosure } from '../../components'
+import { Disclosure } from '../../shared/ui'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
 import {
   defaultJql,
@@ -20,7 +20,7 @@ import {
   type JiraConnection,
   type JiraIssueSummary,
   type ProjectJiraSettings,
-} from '../../lib/jira'
+} from './jiraApi'
 import type { Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { BoardSourceCard } from './BoardSourceCard'

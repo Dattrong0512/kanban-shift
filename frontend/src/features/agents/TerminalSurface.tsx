@@ -18,13 +18,13 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 import type { Realtime } from '../../lib/realtime'
 import {
   isTerminalActive,
   normalizeTerminalDescriptor,
   type TerminalDescriptor,
-} from '../../lib/terminals'
+} from './terminalApi'
 import { defaultTerminalPool, type TerminalPool } from './terminalPool'
 import type { TerminalSession, TerminalSessionState } from './terminalSession'
 

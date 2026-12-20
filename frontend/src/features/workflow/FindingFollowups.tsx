@@ -1,6 +1,6 @@
 import { CheckCircle2, CircleDot, ShieldCheck, Wrench, XCircle, type LucideIcon } from 'lucide-react'
-import { Markdown } from '../../components/Markdown'
-import type { FindingFollowup, FindingThread, ReviewAnswer } from '../../lib/workflow'
+import { Markdown } from '../../shared/ui/Markdown'
+import type { FindingFollowup, FindingThread, ReviewAnswer } from './workflowApi'
 
 const STATUS: Record<FindingFollowup['status'], { icon: LucideIcon; label: string; tone: string }> = {
   resolved: { icon: CheckCircle2, label: 'Resolved', tone: 'text-success' },

@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { CheckCircle2, Loader2, Save, XCircle } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../components'
+import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../shared/ui'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
-import { listIssueFields, saveProjectJiraSettings, type AcSource, type JiraField, type ProjectJiraSettings } from '../../lib/jira'
+import { listIssueFields, saveProjectJiraSettings, type AcSource, type JiraField, type ProjectJiraSettings } from './jiraApi'
 
 /** The one place for a project's Jira requirement rules (AC source, requirement authors); the Jira project itself is picked in Board source. */
 export function ProjectJiraSettingsCard({

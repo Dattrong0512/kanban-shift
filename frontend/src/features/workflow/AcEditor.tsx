@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { CheckCircle2, Plus, Trash2 } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 
 interface Props {
   initial: string[]

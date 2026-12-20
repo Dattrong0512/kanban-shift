@@ -4,7 +4,7 @@ import { BASE_REF_DEBOUNCE_MS, ChangesPanel } from './ChangesPanel'
 import { DiffView, parsePatch } from './DiffView'
 import { buildUntrackedTree } from './untrackedTree'
 import { statusSignature, useGitStatus, type GitStatusState } from './useGitStatus'
-import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from '../../lib/git'
+import { changedPaths, expandCommitPaths, type WorkingTreeStatus } from './gitApi'
 import { Realtime, type EventEnvelope } from '../../lib/realtime'
 
 const status: WorkingTreeStatus = {

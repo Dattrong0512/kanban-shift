@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiErrorMessage } from '../../lib/api'
-import { getJiraConnection, type JiraConnection } from '../../lib/jira'
+import { getJiraConnection, type JiraConnection } from './jiraApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 
 const JIRA_EVENTS = ['JiraConnectionChanged'] as const

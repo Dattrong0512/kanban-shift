@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { ProviderModel } from '../../lib/providers'
+import type { ProviderModel } from './providerApi'
 import { DEFAULT_CHOICE, ModelEffortPicker, effectiveModel, effortLabel } from './ModelEffortPicker'
 
 const MODELS: ProviderModel[] = [

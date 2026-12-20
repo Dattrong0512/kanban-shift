@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, SlidersHorizontal } from 'lucide-react'
-import { Button, FIELD_INPUT_CLASS, Field, InlineCodeText } from '../../components'
+import { Button, FIELD_INPUT_CLASS, Field, InlineCodeText } from '../../shared/ui'
 import { apiErrorMessage } from '../../lib/api'
-import { CONCURRENCY_BOUNDS, getConcurrencyLimits, updateConcurrencyLimits } from '../../lib/concurrency'
+import { CONCURRENCY_BOUNDS, getConcurrencyLimits, updateConcurrencyLimits } from './concurrencyApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 
 const EVENTS = ['ConcurrencyLimitsChanged'] as const

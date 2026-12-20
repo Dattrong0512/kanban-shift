@@ -1,7 +1,7 @@
 import { Hand, Loader2, ShieldCheck, ShieldX, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { InlineCodeText } from '../../components/InlineCodeText'
-import type { ApprovalChoice, PendingApproval } from '../../lib/sessions'
+import { Button } from '../../shared/ui/Button'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
+import type { ApprovalChoice, PendingApproval } from '../agents/sessionApi'
 
 export interface ApprovalCardProps {
   sessionId: string

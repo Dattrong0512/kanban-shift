@@ -1,5 +1,5 @@
-import type { TicketCard } from '../../lib/jira'
-import type { WorkflowCard } from '../../lib/workflow'
+import type { TicketCard } from '../jira/jiraApi'
+import type { WorkflowCard } from '../workflow/workflowApi'
 
 const PHRASE: Partial<Record<WorkflowCard['substate'], string>> = {
   awaitingUser: 'needs you',
