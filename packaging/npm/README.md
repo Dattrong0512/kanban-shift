@@ -12,6 +12,8 @@ npx kanban-shift@latest doctor             # check Windows, SQLite, Git and the 
 
 On first run for a published version, the launcher downloads `kanban-shift.exe` from GitHub Releases into `%LOCALAPPDATA%\KanbanShift\bin\<version>\`, verifies its SHA-256 digest against the `checksums.json` shipped inside this npm package, and starts the local server on `127.0.0.1`.
 
+The executable creates a **KanbanShift** shortcut on your desktop on first interactive launch. Launch a newer npm version to update the shortcut target.
+
 Pre-release reservation builds without a bundled release checksum exit with instructions to wait for or install a published GitHub Release.
 
 ## Requirements
