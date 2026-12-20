@@ -125,7 +125,9 @@ describe('MemoryView — Knowledge tab', () => {
     expect(onOpenTicket).toHaveBeenCalledWith('t-2437')
 
     // Pressing E opens inline edit on the focused pending item.
-    fireEvent.keyDown(window, { key: 'e' })
+    const pendingBody = within(reviewQueue).getByText('pscDetails.kind decides individual vs corporate officers')
+    fireEvent.click(pendingBody)
+    fireEvent.keyDown(pendingBody, { key: 'e' })
     const editor = await screen.findByRole('textbox', { name: 'Edit memory text' })
     fireEvent.change(editor, { target: { value: 'pscDetails.kind distinguishes individual vs corporate officers' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save as candidate' }))
@@ -141,8 +143,9 @@ describe('MemoryView — Knowledge tab', () => {
     )
 
     // Pressing V verifies the focused pending item.
-    await screen.findByText('pscDetails.kind distinguishes individual vs corporate officers')
-    fireEvent.keyDown(window, { key: 'v' })
+    const editedBody = await screen.findByText('pscDetails.kind distinguishes individual vs corporate officers')
+    fireEvent.click(editedBody)
+    fireEvent.keyDown(editedBody, { key: 'v' })
     await waitFor(() =>
       expect(mutations).toContainEqual(
         expect.objectContaining({
