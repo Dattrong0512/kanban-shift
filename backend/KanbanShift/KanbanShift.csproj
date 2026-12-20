@@ -22,7 +22,7 @@
     <!-- Frontend is embedded as resources, served through ManifestEmbeddedFileProvider -->
     <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
-    <WebDir>$(MSBuildProjectDirectory)\..\..\web</WebDir>
+    <FrontendDir>$(MSBuildProjectDirectory)\..\..\frontend</FrontendDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -46,9 +46,9 @@
 
   <Target Name="EmbedVectorExtension" BeforeTargets="PrepareForBuild" DependsOnTargets="BuildWeb">
     <PropertyGroup>
-      <VectorLibrary>$(WebDir)\node_modules\sqlite-vec-windows-x64\vec0.dll</VectorLibrary>
+      <VectorLibrary>$(FrontendDir)\node_modules\sqlite-vec-windows-x64\vec0.dll</VectorLibrary>
     </PropertyGroup>
-    <Exec Condition="!Exists('$(VectorLibrary)')" Command="npm ci --no-audit --no-fund" WorkingDirectory="$(WebDir)" />
+    <Exec Condition="!Exists('$(VectorLibrary)')" Command="npm ci --no-audit --no-fund" WorkingDirectory="$(FrontendDir)" />
     <GetFileHash Files="$(VectorLibrary)" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="VectorHash" />
     </GetFileHash>
@@ -71,8 +71,8 @@
 
   <!-- D31: `dotnet publish` builds the web app first (skip with -p:SkipWeb=true). -->
   <Target Name="BuildWeb" BeforeTargets="BeforeBuild" Condition="'$(_IsPublishing)' == 'true' And '$(SkipWeb)' != 'true'">
-    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(WebDir)" />
-    <Exec Command="npm run build" WorkingDirectory="$(WebDir)" />
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(FrontendDir)" />
+    <Exec Command="npm run build" WorkingDirectory="$(FrontendDir)" />
     <ItemGroup>
       <EmbeddedResource Include="wwwroot\**" Exclude="@(EmbeddedResource)" />
     </ItemGroup>

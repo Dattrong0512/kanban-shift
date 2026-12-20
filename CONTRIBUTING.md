@@ -25,7 +25,7 @@ Working with AI coding agents is welcome too — point your agent to [`AGENTS.md
 Before committing UI changes, build the web app and run the browser workflow locally. From the repository root after the web checks below, run:
 
 ```powershell
-cd web
+cd frontend
 npx playwright install --only-shell chromium
 cd ..
 $env:KANBANSHIFT_E2E = '1'
@@ -36,7 +36,7 @@ dotnet test --solution kanban-shift.slnx -c Release
 dotnet format kanban-shift.slnx
 dotnet build kanban-shift.slnx
 dotnet test --solution kanban-shift.slnx
-cd web; npm ci; npx tsc --noEmit -p .; npm run lint; npm run test -- --run; npm run build
+cd frontend; npm ci; npx tsc --noEmit -p .; npm run lint; npm run test -- --run; npm run build
 ```
 
 For a visible Edge session, set `KANBANSHIFT_E2E_INSPECT_UNTIL` to a fresh absolute file path before running the browser workflow. After the automated checks, Edge stays open on the sandbox Board so you can inspect it. Create the file or close the browser to finish the test. The fixture uses a temporary repository and fake Jira and agent services.
@@ -65,7 +65,7 @@ To clean generated outputs (`bin/`, `obj/`, `.artifacts/`, legacy root output fo
 
 - Keep changes focused and include tests (unit, integration, architecture, or Vitest/Playwright) with behaviour changes.
 - **Required `FEATURES.md` update:** every PR that adds or changes user-visible behaviour must add an entry under `## Unreleased` in [`FEATURES.md`](FEATURES.md) — use `- [x]` when complete, or `- [ ]` with a short note when partial. When implementing an item from `## Planned`, move that line into `## Unreleased`. PRs with no user-visible change may note that in the PR checklist.
-- **Dependencies:** pin exact versions (`Directory.Packages.props`, `web/package-lock.json`), use an Apache-2.0-compatible license, and record the entry in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+- **Dependencies:** pin exact versions (`Directory.Packages.props`, `frontend/package-lock.json`), use an Apache-2.0-compatible license, and record the entry in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - **Secrets and artifacts:** never commit credentials, tokens, `.env` files, databases, logs, or generated binaries.
 
 ## Release process

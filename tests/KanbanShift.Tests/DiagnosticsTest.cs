@@ -231,7 +231,7 @@ public class DiagnosticsTest
             root = root.Parent!;
         }
 
-        return Path.Combine(root.FullName, "src", "KanbanShift", "bin", configuration, tfm, bin.Name, "kanban-shift.exe");
+        return Path.Combine(root.FullName, "backend", "KanbanShift", "bin", configuration, tfm, bin.Name, "kanban-shift.exe");
     }
 
     private static string ReadShared(string path)

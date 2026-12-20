@@ -13,7 +13,7 @@
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\KanbanShift\KanbanShift.csproj" />
+    <ProjectReference Include="..\..\backend\KanbanShift\KanbanShift.csproj" />
     <!-- Fake claude.exe / codex.exe / gemini.exe used by provider and session tests; built first, not referenced. -->
     <ProjectReference Include="..\FakeAgents\Claude\FakeClaude.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\FakeAgents\Codex\FakeCodex.csproj" ReferenceOutputAssembly="false" />

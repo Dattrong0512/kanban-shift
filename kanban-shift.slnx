@@ -1,6 +1,6 @@
 <Solution>
-  <Folder Name="/src/">
-    <Project Path="src/KanbanShift/KanbanShift.csproj" />
+  <Folder Name="/backend/">
+    <Project Path="backend/KanbanShift/KanbanShift.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/KanbanShift.Tests/KanbanShift.Tests.csproj" />

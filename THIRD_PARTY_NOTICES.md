@@ -1,6 +1,6 @@
 # Third-party notices
 
-KanbanShift is licensed under Apache-2.0. It includes or depends on the following third-party components. Exact versions are pinned in `Directory.Packages.props` and `web/package-lock.json`.
+KanbanShift is licensed under Apache-2.0. It includes or depends on the following third-party components. Exact versions are pinned in `Directory.Packages.props` and `frontend/package-lock.json`.
 
 ## Bundled in `kanban-shift.exe`
 | Component | License |
@@ -29,7 +29,7 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | sqlite-vec-windows-x64 0.1.9 (Alex Garcia, extracted on demand) | MIT OR Apache-2.0 |
 | [Model2Vec potion-multilingual-128M](https://huggingface.co/minishlab/potion-multilingual-128M) (MinishLab, separate opt-in download) | MIT |
 
-Exact pinned versions live in `Directory.Packages.props` and `web/package-lock.json`; NuGet and npm production licenses are verified in CI before every release.
+Exact pinned versions live in `Directory.Packages.props` and `frontend/package-lock.json`; NuGet and npm production licenses are verified in CI before every release.
 
 ## Build & test only (not shipped)
 Playwright and playwright-core 1.66.0 (Microsoft, Apache-2.0), used with a separately installed Chromium headless shell for browser tests.
