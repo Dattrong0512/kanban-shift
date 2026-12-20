@@ -9,9 +9,6 @@ export interface BroadcastToggleButtonProps {
 
 const DEFAULT_TOOLTIP = 'Broadcast input: what you type goes to every underlined tab (Ctrl+click tabs to choose)'
 
-/**
- * Dock tab-bar toggle button for terminal-native broadcast input (matching mockup `.iconbtn[aria-pressed="true"]`).
- */
 export function BroadcastToggleButton({ enabled, groupedCount, onToggle, className }: BroadcastToggleButtonProps) {
   const label = groupedCount > 0 ? `Broadcast input (${groupedCount} tabs grouped)` : 'Broadcast input'
   const pressedStyle = enabled
