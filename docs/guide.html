@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>KanbanShift guide</title>
+  <style>
+    :root {
+      --paper: #f7f5ef;
+      --surface: #fbfaf6;
+      --card: #fff;
+      --ink: #1c1b18;
+      --muted: #5f5c54;
+      --line: #e4e0d5;
+      --accent: #4b4fc0;
+      --selected: #ececfd;
+      --warn: #8c5810;
+      --warn-fill: #fbefd4;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #1b1a17;
+        --surface: #22211d;
+        --card: #292823;
+        --ink: #f2efe6;
+        --muted: #b3aea2;
+        --line: #3a3832;
+        --accent: #a1a5ff;
+        --selected: #302e48;
+        --warn: #e3b25c;
+        --warn-fill: #392f21;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 1rem/1.6 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    }
+
+    a { color: var(--accent); text-underline-offset: .2em; }
+    button, summary { color: inherit; font: inherit; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    h1, h2 { font-family: "Source Serif 4", Georgia, serif; font-weight: 500; line-height: 1.12; }
+    h1 { margin: .3rem 0; font-size: clamp(3rem, 8vw, 5.7rem); letter-spacing: -.055em; }
+    h2 { margin: 0 0 .6rem; font-size: clamp(2rem, 5vw, 3.1rem); letter-spacing: -.035em; }
+    h3, p { margin: 0 0 .7rem; }
+    code { font: .9em "JetBrains Mono", Consolas, monospace; }
+
+    .container { width: min(70rem, 100% - 2rem); margin-inline: auto; }
+    .topbar { border-bottom: 1px solid var(--line); }
+    .topbar .container { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; padding-block: .75rem; }
+    .topbar a { font-weight: 600; }
+    .topbar .brand { margin-right: auto; color: var(--ink); text-decoration: none; }
+    .hero, .section { padding-block: clamp(2.2rem, 7vw, 4.8rem); }
+    .section, footer { border-top: 1px solid var(--line); }
+    .intro { max-width: 53ch; color: var(--muted); font-size: 1.1rem; }
+    .launch { display: inline-block; margin-top: .6rem; padding: .45rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); }
+    .eyebrow { color: var(--accent); font-size: .75rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .workflow { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.1rem, 1fr)); gap: .55rem; margin-block: 1.5rem .85rem; }
+    .workflow[hidden] { display: none; }
+    .workflow button { min-height: 3.2rem; padding: .5rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); cursor: pointer; font-weight: 600; }
+    .workflow button[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent); }
+    .workflow-example, details, .diagram { border: 1px solid var(--line); border-radius: .8rem; background: var(--card); }
+    .workflow-example { padding: clamp(1rem, 4vw, 2rem); }
+    .gate { color: var(--warn); background: var(--warn-fill); width: fit-content; padding: .15rem .45rem; border-radius: .3rem; }
+    .workflow-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.1rem; }
+    .workflow-actions[hidden] { display: none; }
+    .workflow-actions button {
+      padding: .4rem .75rem;
+      border: 1px solid var(--accent);
+      border-radius: .5rem;
+      background: var(--selected);
+      color: var(--accent);
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .step h3 { margin: .75rem 0 .35rem; font-size: 1.3rem; }
+    .step p:last-child, details p:last-child { margin-bottom: 0; }
+    .diagram { margin: 1.4rem 0 1rem; overflow: hidden; }
+    .diagram-scroll { overflow: auto; }
+    svg { display: block; width: 100%; min-width: 47rem; }
+    .boundary { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+    .node rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+    .node.primary rect { fill: var(--selected); stroke: var(--accent); }
+    .node:hover rect, .node:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
+    svg text { fill: var(--ink); font-size: 16px; font-weight: 650; }
+    svg .detail, svg .label { fill: var(--muted); font-size: 13px; font-weight: 500; }
+    svg .zone { fill: var(--muted); font-size: 12px; letter-spacing: .14em; }
+    .link { fill: none; stroke: var(--muted); stroke-width: 1.45; marker-end: url(#arrow); }
+    .two-way { marker-start: url(#arrow); }
+    .external { stroke: var(--accent); stroke-dasharray: 5 4; }
+    figcaption { padding: .6rem 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+    .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .75rem; align-items: start; }
+    details { padding: .7rem .9rem; scroll-margin-top: 1rem; }
+    summary { cursor: pointer; font-weight: 650; }
+    details[open] summary { color: var(--accent); margin-bottom: .55rem; }
+    footer { color: var(--muted); padding-block: 1.4rem; }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="container" aria-label="Guide">
+      <a class="brand" href="#home">KanbanShift</a>
+      <a href="#workflow">Workflow</a>
+      <a href="#architecture">Architecture</a>
+      <a href="../README.md">README</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="container hero" id="home">
+      <p class="eyebrow">Windows x64 · Jira · Local development</p>
+      <h1>KanbanShift</h1>
+      <p class="intro">Turn a Jira ticket into reviewed, tested code with the agent you already use.
+        Explore the ticket workflow and follow requests through the local app.</p>
+      <code class="launch">npx kanban-shift</code>
+    </section>
+
+    <section class="section" id="workflow">
+      <div class="container">
+        <h2>Follow a ticket</h2>
+        <p class="intro">Select a stage to inspect it, or use the actions below the example to move the ticket and try a return path.</p>
+        <div class="workflow" role="group" aria-label="Ticket stages" hidden>
+          <button type="button" aria-pressed="true" data-stage="backlog">Backlog</button>
+          <button type="button" aria-pressed="false" data-stage="explain">Explain</button>
+          <button type="button" aria-pressed="false" data-stage="plan">Plan</button>
+          <button type="button" aria-pressed="false" data-stage="plan-review">Plan Review</button>
+          <button type="button" aria-pressed="false" data-stage="implement">Implement</button>
+          <button type="button" aria-pressed="false" data-stage="testing">Testing</button>
+          <button type="button" aria-pressed="false" data-stage="code-review">Code Review</button>
+          <button type="button" aria-pressed="false" data-stage="done">Done</button>
+        </div>
+        <div class="workflow-example" aria-live="polite">
+          <p class="eyebrow">Example · APP-248 · Add CSV export to the activity report</p>
+          <article class="step" id="backlog">
+            <h3>Backlog</h3>
+            <p>Import the Jira ticket, select the base branch and workspace mode, and choose a coding and review agent. Start the workflow when the setup is ready.</p>
+          </article>
+          <article class="step" id="explain">
+            <h3>Explain</h3>
+            <p>The agent explains the existing report and maps the request to acceptance criteria. Missing criteria pause the ticket for you to confirm them.</p>
+          </article>
+          <article class="step" id="plan">
+            <h3>Plan</h3>
+            <p>The agent proposes changes and checks for CSV headings, escaping, and an empty report. A scope change creates a new workflow revision.</p>
+          </article>
+          <article class="step" id="plan-review">
+            <h3>Plan Review</h3>
+            <p class="gate">Gate · Read-only review</p>
+            <p>The reviewer checks every acceptance criterion. A question pauses for your answer. Blocking findings send the plan back for rework.</p>
+          </article>
+          <article class="step" id="implement">
+            <h3>Implement</h3>
+            <p>The coding agent edits the ticket workspace under a writer lease. A writable interactive terminal holds that lease until it hands control back or exits.</p>
+          </article>
+          <article class="step" id="testing">
+            <h3>Testing</h3>
+            <p class="gate">Gate · Approved verification commands</p>
+            <p>KanbanShift runs the required checks and records the workspace fingerprint. Failed checks return to Implement. Missing commands or timeouts block the step.</p>
+          </article>
+          <article class="step" id="code-review">
+            <h3>Code Review</h3>
+            <p class="gate">Gate · Review of the verified fingerprint</p>
+            <p>The review agent reads the diff, criteria, and verification results. Blocking findings return to Implement. Approval requires passing checks for the current workspace and ticket version.</p>
+          </article>
+          <article class="step" id="done">
+            <h3>Done</h3>
+            <p>Testing and Code Review passed for this workspace. Review and deliver the change from the Changes panel. An edit after verification can send the ticket back to Testing.</p>
+          </article>
+          <div class="workflow-actions" role="group" aria-label="Example workflow actions" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="container">
+        <h2>Architecture</h2>
+        <p class="intro">Select a component in the diagram for its responsibilities and source. The dashed arrow crosses the local machine boundary.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll" tabindex="0" role="region" aria-label="Scrollable system architecture diagram">
+            <svg viewBox="0 0 1000 646" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+              <title id="architecture-title">KanbanShift system architecture</title>
+              <desc id="architecture-desc">React and local CLIs communicate with the loopback host. Backend modules use a shared SQLite database, Git workspaces, Windows Credential Manager and read-only Atlassian Remote MCP.</desc>
+              <defs>
+                <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
+                  <path d="M 1 1 L 6 4 L 1 7" fill="none" stroke="context-stroke" stroke-width="1.15"/>
+                </marker>
+              </defs>
+
+              <rect class="boundary" x="18" y="18" width="964" height="508" rx="14"/>
+              <text class="zone" x="38" y="48">WINDOWS USER SESSION</text>
+              <rect class="boundary" x="324" y="146" width="352" height="261" rx="12"/>
+              <text class="zone" x="348" y="171">KANBAN-SHIFT.EXE</text>
+
+              <path class="link two-way" d="M500 122 V191"/>
+              <path class="link" d="M170 293 V238 Q170 228 180 228 H360"/>
+              <path class="link" d="M500 257 V302"/>
+              <path class="link" d="M360 337 H282"/>
+              <path class="link" d="M640 337 H718"/>
+              <path class="link" d="M169 373 V443"/>
+              <path class="link" d="M360 360 H322 Q312 360 312 370 V464 Q312 474 302 474 H282"/>
+              <path class="link" d="M640 360 H680 Q690 360 690 370 V466 Q690 476 700 476 H718"/>
+              <path class="link external" d="M500 375 V554"/>
+
+              <text class="label" x="518" y="140">REST + SignalR</text>
+              <text class="label" x="184" y="215">Read-only MCP tools</text>
+              <text class="label" x="513" y="282">Contracts and events</text>
+              <text class="label" x="320" y="323" text-anchor="middle">Starts</text>
+              <text class="label" x="680" y="323" text-anchor="middle">Queries</text>
+              <text class="label" x="184" y="412">Workspace I/O</text>
+              <text class="label" x="514" y="467">Read-only Jira requests</text>
+
+              <a class="node" href="#react">
+                <rect x="360" y="55" width="280" height="67" rx="9"/>
+                <text x="378" y="81">Browser</text>
+                <text class="detail" x="378" y="103">React · Vite · terminal dock</text>
+              </a>
+              <a class="node primary" href="#host">
+                <rect x="360" y="191" width="280" height="66" rx="9"/>
+                <text x="378" y="217">Loopback host</text>
+                <text class="detail" x="378" y="239">Kestrel · 127.0.0.1 · REST and SignalR</text>
+              </a>
+              <a class="node primary" href="#modules">
+                <rect x="360" y="302" width="280" height="73" rx="9"/>
+                <text x="378" y="329">Feature modules</text>
+                <text class="detail" x="378" y="351">Workflow · sessions · Git · Jira · memory</text>
+              </a>
+              <a class="node" href="#agents">
+                <rect x="58" y="293" width="224" height="80" rx="9"/>
+                <text x="76" y="320">Agent CLI processes</text>
+                <text class="detail" x="76" y="342">Structured stdio or ConPTY</text>
+                <text class="detail" x="76" y="359">Windows Job Objects</text>
+              </a>
+              <a class="node" href="#database">
+                <rect x="718" y="302" width="224" height="73" rx="9"/>
+                <text x="736" y="329">SQLite database</text>
+                <text class="detail" x="736" y="351">One writer · migrations · FTS5</text>
+              </a>
+              <a class="node" href="#workspace">
+                <rect x="58" y="443" width="224" height="66" rx="9"/>
+                <text x="76" y="470">Git workspace</text>
+                <text class="detail" x="76" y="491">Ticket worktree or local branch</text>
+              </a>
+              <a class="node" href="#credentials">
+                <rect x="718" y="443" width="224" height="66" rx="9"/>
+                <text x="736" y="470">Credential Manager</text>
+                <text class="detail" x="736" y="491">Jira credentials · provider API keys</text>
+              </a>
+              <a class="node" href="#atlassian">
+                <rect x="360" y="554" width="280" height="69" rx="9"/>
+                <text x="378" y="582">Atlassian Remote MCP</text>
+                <text class="detail" x="378" y="603">Streamable HTTP · Jira and Confluence</text>
+              </a>
+            </svg>
+          </div>
+          <figcaption>Solid arrows show local calls and resource access. The Atlassian arrow shows KanbanShift-managed network traffic. Agent CLIs also connect to their own providers.</figcaption>
+        </figure>
+
+        <div class="notes">
+          <details id="react">
+            <summary>Browser frontend</summary>
+            <p>React renders the board, ticket results, changes, terminal dock and settings. HTTP loads snapshots and sends commands. SignalR delivers updates and terminal output through <code>/hubs/app</code>. Vite builds the assets that the .NET publish embeds.</p>
+            <a href="../frontend/src/app/App.tsx">Application shell</a>
+          </details>
+          <details id="host">
+            <summary>Local host and MCP boundary</summary>
+            <p>Kestrel binds to <code>127.0.0.1</code>. Browser requests use a session cookie after a one-time sign-in, with origin and CSRF checks. The separate <code>/mcp/agent</code> route accepts scoped, per-session bearer tokens and exposes allowlisted read-only tools.</p>
+            <a href="../backend/KanbanShift/Infrastructure/Hosting/KanbanShiftHost.cs">Host composition</a>
+          </details>
+          <details id="modules">
+            <summary>Modules in the executable</summary>
+            <p>Onboarding and Projects manage the local setup. IssueTracking imports Jira issues into Tickets. Workflow coordinates Sessions, Terminals and Automation. Providers resolves CLI profiles. Git handles delivery, Memory indexes approved knowledge and redacted transcripts, and Usage aggregates provider usage. McpProxy serves scoped context to agents.</p>
+            <a href="../backend/KanbanShift/AppModules.cs">Module registration</a>
+          </details>
+          <details id="agents">
+            <summary>Agent and command execution</summary>
+            <p>Claude Code, Codex and Gemini run workflow steps over structured stdio. Interactive Claude Code and Codex tabs use ConPTY and their own CLI approval prompts. Windows Job Objects manage the lifetime of these child processes.</p>
+            <a href="cli-compatibility.md">CLI compatibility</a>
+          </details>
+          <details id="database">
+            <summary>Data and recovery</summary>
+            <p>SQLite uses a single writer and embedded migrations. It stores tickets, workflow evidence, settings, process records and terminal metadata. FTS5 indexes memory and redacted conversations. The default database is <code>%LOCALAPPDATA%\KanbanShift\data\kanban-shift.db</code>.</p>
+            <a href="../backend/KanbanShift/Infrastructure/Migrations">Migrations</a>
+          </details>
+          <details id="workspace">
+            <summary>Git and verification</summary>
+            <p>Each writable session or check acquires a workspace writer lease. KanbanShift computes a Git tree fingerprint through a temporary index and records it with verification results. Git delivery is triggered explicitly from the browser.</p>
+            <a href="decisions.md#d17-concurrency-and-workspace-locking">Workspace locking</a>
+          </details>
+          <details id="credentials">
+            <summary>Credential isolation</summary>
+            <p>Windows Credential Manager holds Jira credentials and configured provider API keys. Agents receive scoped MCP access and an explicit environment allowlist. Provider subscription sign-in runs through each provider's official CLI.</p>
+            <a href="decisions.md#d5-subscription-authentication-and-safeguards">Authentication decision</a>
+          </details>
+          <details id="atlassian">
+            <summary>Jira and Confluence</summary>
+            <p>The IssueTracking module authenticates to Atlassian Remote MCP and loads ticket context, acceptance criteria and read-only updates. A changed ticket can trigger a new workflow revision and send work back to Plan.</p>
+            <a href="jira.md">Jira setup</a>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container"><a href="decisions.md">Architecture decisions</a> · <a href="../CONTRIBUTING.md">Contributing</a></div>
+  </footer>
+
+  <script>
+    const controls = document.querySelector('.workflow');
+    const buttons = [...controls.querySelectorAll('[data-stage]')];
+    const steps = [...document.querySelectorAll('.step')];
+
+    const actions = document.querySelector('.workflow-actions');
+    const nextActions = {
+      backlog: [['Start ticket', 'explain']],
+      explain: [['Confirm acceptance criteria', 'plan']],
+      plan: [['Submit plan for review', 'plan-review']],
+      'plan-review': [['Approve plan', 'implement'], ['Request plan changes', 'plan']],
+      implement: [['Run verification', 'testing']],
+      testing: [['Checks passed', 'code-review'], ['Checks failed', 'implement']],
+      'code-review': [['Approve reviewed changes', 'done'], ['Request code changes', 'implement']],
+      done: [['Restart example', 'backlog']],
+    };
+
+    function showStage(id, moveFocus = false) {
+      for (const button of buttons) {
+        button.setAttribute('aria-pressed', String(button.dataset.stage === id));
+      }
+
+      for (const step of steps) {
+        step.hidden = step.id !== id;
+      }
+
+      const choices = nextActions[id].map(([label, target]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.addEventListener('click', () => showStage(target, true));
+        return button;
+      });
+      actions.replaceChildren(...choices);
+      actions.hidden = false;
+
+      if (moveFocus) {
+        const heading = document.getElementById(id).querySelector('h3');
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+    }
+
+    for (const button of buttons) {
+      button.addEventListener('click', () => showStage(button.dataset.stage));
+    }
+
+    controls.hidden = false;
+    showStage('backlog');
+
+    function openComponent() {
+      const component = document.getElementById(location.hash.slice(1));
+      if (component instanceof HTMLDetailsElement) {
+        component.open = true;
+      }
+    }
+
+    window.addEventListener('hashchange', openComponent);
+    document.querySelector('svg').addEventListener('click', (event) => {
+      const link = event.target.closest('a');
+      if (link) {
+        const component = document.getElementById(link.getAttribute('href').slice(1));
+        component.open = true;
+      }
+    });
+    openComponent();
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- Create a Windows desktop shortcut on the first interactive launch.
+- Add an offline, interactive guide to the ticket workflow and local architecture.
+
+### Changed
+
+- Rename the source directories to `backend/` and `frontend/`. Group backend tests by module and give frontend features ownership of their API clients.
+- Share session-log discovery and private-file handling. Embed the published repository manifest schema directly in the executable.
+- Extract terminal output buffering, manifest Markdown parsing, provider model parsing, and file-diff requests from their coordinators.
+
+### Fixed
+
+- Preserve terminal input modes when replaying truncated output. Keep Changes usable when the terminal dock is open.
+- Refresh open file diffs after edits even when the Git status letter stays the same.
+- Preserve transcript continuity when a conversation resumes. Clean up only Jira credentials owned by the current database.
+- Keep workflow results readable across retries and organize agent sign-in guidance in Settings.
+
+## 0.5.0
+
+- Added the terminal dock with durable session metadata, model and effort controls, and quota status.
+- Added project memory and redacted conversation search.
+- Improved Git diff, worktree watching, browser performance, and workflow recovery.
+
+See the [feature history](FEATURES.md) for details on this and earlier releases.
