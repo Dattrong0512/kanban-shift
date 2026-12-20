@@ -438,7 +438,7 @@ public sealed class ProviderTests
             ]
             """) as System.Text.Json.Nodes.JsonArray;
 
-        var claudeModels = ProviderService.ParseClaudeModels(rawClaude);
+        var claudeModels = ProviderModelCatalog.ParseClaudeModels(rawClaude);
         Assert.Equal(3, claudeModels.Count);
         Assert.DoesNotContain(claudeModels, m => string.Equals(m.Id, "default", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(claudeModels, m => m.DisplayName.Contains("Default (recommended)", StringComparison.OrdinalIgnoreCase));
@@ -458,13 +458,13 @@ public sealed class ProviderTests
         Assert.Equal(["low", "medium", "high", "max"], opus.Efforts);
 
         // Fallback models when probe returns nothing carry explicit versioned IDs, names, and efforts.
-        var fallback = ProviderService.ParseClaudeModels(null);
+        var fallback = ProviderModelCatalog.ParseClaudeModels(null);
         Assert.Contains(fallback, m => m.Id == "claude-opus-4-6" && m.DisplayName == "Claude Opus 4.6 (claude-opus-4-6)");
         Assert.Contains(fallback, m => m.Id == "claude-sonnet-4-6" && m.DisplayName == "Claude Sonnet 4.6 (claude-sonnet-4-6)" && m.IsDefault);
         Assert.Contains(fallback, m => m.Id == "claude-haiku-4-5" && m.DisplayName == "Claude Haiku 4.5 (claude-haiku-4-5)");
 
         // Cached SQLite normalization heals stale pre-v0.4.2 rows with bare aliases and "Default (recommended)".
-        var healed = ProviderService.NormalizeCachedClaudeModels(
+        var healed = ProviderModelCatalog.NormalizeCachedClaudeModels(
         [
             new ModelDto("default", "Default (recommended)", true, ["low", "medium", "high"]),
             new ModelDto("opus", "Opus", false, []),
@@ -507,7 +507,7 @@ public sealed class ProviderTests
             ]
             """) as System.Text.Json.Nodes.JsonArray)!.OfType<System.Text.Json.Nodes.JsonObject>();
 
-        var codexModels = ProviderService.ParseCodexModels(rawCodex);
+        var codexModels = ProviderModelCatalog.ParseCodexModels(rawCodex);
         Assert.Equal(2, codexModels.Count);
         Assert.Equal("GPT-5.4 (gpt-5.4)", codexModels[0].DisplayName);
         Assert.Equal("Flagship coding and reasoning model", codexModels[0].Description);

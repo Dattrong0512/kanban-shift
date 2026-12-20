@@ -530,7 +530,7 @@ internal sealed class RepositoryManifestService(
             var currentSteps = RepositoryManifestReader.SplitScopeTokens(existing.Rule.Step);
             var currentProviders = RepositoryManifestReader.SplitScopeTokens(existing.Rule.Provider);
             var currentBody = AutomationStore.EffectiveSkillBody(existing.Rule);
-            var currentRaw = RepositoryManifestReader.RenderSkillMarkdown(currentDesc, currentSteps, currentProviders, currentBody);
+            var currentRaw = SkillMarkdown.RenderSkillMarkdown(currentDesc, currentSteps, currentProviders, currentBody);
             var currentContent = new SkillSuggestionContent(existing.Rule.Name, currentDesc, currentSteps, currentProviders, currentBody, currentRaw);
 
             var matching = entry.ValidationError is null
@@ -767,7 +767,7 @@ internal sealed class RepositoryManifestService(
             var steps = RepositoryManifestReader.SplitScopeTokens(skill.Rule.Step);
             var providers = RepositoryManifestReader.SplitScopeTokens(skill.Rule.Provider);
             var instructions = AutomationStore.EffectiveSkillBody(skill.Rule);
-            var markdown = RepositoryManifestReader.RenderSkillMarkdown(description, steps, providers, instructions);
+            var markdown = SkillMarkdown.RenderSkillMarkdown(description, steps, providers, instructions);
             files.Add(new ProposedExportFile($".kanbanshift/skills/{skill.Rule.Name}.md", "skills", markdown, skill));
         }
 
@@ -850,8 +850,8 @@ internal sealed class RepositoryManifestService(
         CancellationToken ct)
     {
         if (string.Equals(
-                RepositoryManifestReader.NormalizeLineEndings(existingText),
-                RepositoryManifestReader.NormalizeLineEndings(proposed.Content),
+                SkillMarkdown.NormalizeLineEndings(existingText),
+                SkillMarkdown.NormalizeLineEndings(proposed.Content),
                 StringComparison.Ordinal))
         {
             return true;
@@ -866,7 +866,7 @@ internal sealed class RepositoryManifestService(
         {
             case "skills" when proposed.SkillRule is { } skill:
                 {
-                    if (!RepositoryManifestReader.TryParseSkillForComparison(
+                    if (!SkillMarkdown.TryParseSkillForComparison(
                             existingText,
                             out var diskDesc,
                             out var diskSteps,
