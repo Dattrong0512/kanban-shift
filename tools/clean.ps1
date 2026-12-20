@@ -141,8 +141,8 @@ $fixedRelativePaths = @(
     'out',
     'publish',
     'TestResults',
-    'web/test-results',
-    'web/playwright-report'
+    'frontend/test-results',
+    'frontend/playwright-report'
 )
 
 foreach ($rel in $fixedRelativePaths)
