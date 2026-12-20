@@ -176,6 +176,8 @@ public sealed record WorkflowDto(
 {
     public IReadOnlyList<TestResultDto> Tests { get; init; } = [];
 
+    public bool SignInRestored { get; init; }
+
     /// <summary>D17: why the running step has not started yet (<see cref="WorkflowWaiting"/>), or null.</summary>
     public string? Waiting { get; init; }
 
@@ -258,6 +260,8 @@ public sealed record WorkflowCardDto(
     string? LastCodeReview,
     long UpdatedAt)
 {
+    public bool SignInRestored { get; init; }
+
     /// <summary>D26 Git delivery status: uncommitted, committed, pushed, or null (not checked / nothing to deliver).</summary>
     public string? Delivery { get; init; }
 
@@ -318,6 +322,8 @@ public sealed record FindingMarkRequest(bool Resolved);
 
 public interface IWorkflow
 {
+    Task RunIdleStepAsync(string ticketId, CancellationToken ct = default);
+
     Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default);
 
     Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default);

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { CommandPalette, type Command } from '../components/CommandPalette'
 import { ACTIVITY_TAB_ID } from '../features/agents/AgentDock'
-import { TerminalLaunchDialog } from '../features/agents/TerminalLaunchDialog'
+import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../features/agents/TerminalConflictDialog'
 import {
   findProjectTicketTerminal,
   focusProjectTab,
@@ -48,7 +48,6 @@ import {
   useTicket,
   useTicketsList,
 } from '../features/tickets/useTickets'
-import { StartTicketModal } from '../features/workflow/StartTicketModal'
 import { apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../lib/terminals'
@@ -65,6 +64,15 @@ export { PANEL }
 export type { View }
 
 export const RIGHT_PANEL_OPEN_KEY = 'kanbanshift.rightPanelOpen'
+
+const LazyStartTicketModal = lazy(() => import('../features/workflow/StartTicketModal').then((m) => ({ default: m.StartTicketModal })))
+const LazyTerminalLaunchDialog = lazy(() => import('../features/agents/TerminalLaunchDialog').then((m) => ({ default: m.TerminalLaunchDialog })))
+
+const DialogLoadingFallback = (
+  <div className="fixed inset-0 z-50 grid place-items-center bg-foreground/25">
+    <p role="status" className="rounded-card bg-card px-4 py-3 text-[13px] text-muted-foreground">Loading dialog…</p>
+  </div>
+)
 
 const LazyJiraView = lazy(() => import('../features/jira/JiraView').then((m) => ({ default: m.JiraView })))
 const LazyMemoryView = lazy(() => import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView })))
@@ -292,31 +300,35 @@ const StartModalHost = memo(function StartModalHost({
   }
 
   return (
-    <StartTicketModal
-      open
-      projectId={projectId}
-      ticketId={ticket.id}
-      ticketKey={ticket.issueKey}
-      ticketTitle={ticket.title}
-      jiraConnected={jiraConnected}
-      targetColumn={request.targetColumn}
-      defaultOpenTerminal={request.defaultOpenTerminal}
-      onClose={onClose}
-      onTicketRefreshed={onTicketRefreshed}
-      onStarted={(wf, body) => onStarted(ticket.id, wf, body)}
-    />
+    <Suspense fallback={DialogLoadingFallback}>
+      <LazyStartTicketModal
+        open
+        projectId={projectId}
+        ticketId={ticket.id}
+        ticketKey={ticket.issueKey}
+        ticketTitle={ticket.title}
+        jiraConnected={jiraConnected}
+        targetColumn={request.targetColumn}
+        defaultOpenTerminal={request.defaultOpenTerminal}
+        onClose={onClose}
+        onTicketRefreshed={onTicketRefreshed}
+        onStarted={(wf, body) => onStarted(ticket.id, wf, body)}
+      />
+    </Suspense>
   )
 })
 
 const LaunchTerminalDialogHost = memo(function LaunchTerminalDialogHost({
   projectId,
   ticketId,
+  previous,
   onCancel,
   onLaunch,
 }: {
   projectId: string | null
   ticketId: string
   onCancel: () => void
+  previous?: TerminalDescriptor
   onLaunch: (ticketId: string, request: StartTerminalRequest) => Promise<void>
 }) {
   const ticket = useTicket(projectId, ticketId)
@@ -327,13 +339,16 @@ const LaunchTerminalDialogHost = memo(function LaunchTerminalDialogHost({
   }
 
   return (
-    <TerminalLaunchDialog
-      open
-      ticketKey={ticket.issueKey}
-      defaultProvider={workflow?.codeProvider ?? null}
-      onCancel={onCancel}
-      onLaunch={(req) => onLaunch(ticket.id, req)}
-    />
+    <Suspense fallback={DialogLoadingFallback}>
+      <LazyTerminalLaunchDialog
+        open
+        ticketKey={ticket.issueKey}
+        previous={previous}
+        defaultProvider={workflow?.codeProvider ?? null}
+        onCancel={onCancel}
+        onLaunch={(req) => onLaunch(ticket.id, req)}
+      />
+    </Suspense>
   )
 })
 
@@ -378,7 +393,7 @@ export function AppShell({
     defaultOpenTerminal: boolean
   } | null>(null)
   const [workflowRefreshKey, setWorkflowRefreshKey] = useState(0)
-  const [launchDialogTicketId, setLaunchDialogTicketId] = useState<string | null>(null)
+  const [launchDialog, setLaunchDialog] = useState<{ ticketId: string; previous?: TerminalDescriptor } | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
   const [memoryPending, setMemoryPending] = useState<{ projectId: string | null; count: number }>({
     projectId: null,
@@ -532,7 +547,7 @@ export function AppShell({
   )
 
   const openTicketTerminal = useCallback(
-    (ticketId: string) => {
+    (ticketId: string, previous?: TerminalDescriptor) => {
       if (!projectId) {
         return
       }
@@ -548,16 +563,70 @@ export function AppShell({
 
       const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
 
-      if (existingTerminal && isTerminalActive(existingTerminal.status)) {
+      if (!previous && existingTerminal && isTerminalActive(existingTerminal.status)) {
         expandDock()
         focusProjectTab(projectId, existingTerminal.terminalId)
         return
       }
 
-      setLaunchDialogTicketId(ticketId)
+      setLaunchDialog({ ticketId, previous: previous ?? existingTerminal })
     },
     [projectId, isBacklogTicket, openSetupModal, setRightPanelOpen, expandDock],
   )
+
+  const [conflict, setConflict] = useState<(BusyConflict & { ticketId: string; projectId: string }) | null>(null)
+  const [replacing, setReplacing] = useState(false)
+  const [replaceError, setReplaceError] = useState<string | null>(null)
+
+  const showLaunchedTerminal = useCallback((ticketId: string, terminalId?: string) => {
+    if (projectId) {
+      setView('board')
+      setSelection({ projectId, ticketId })
+      setRightPanelOpen(true)
+      expandDock()
+      if (terminalId) {
+        focusProjectTab(projectId, terminalId, true)
+      }
+    }
+  }, [projectId, setRightPanelOpen, expandDock])
+
+  const launchTerminal = useCallback(async (ticketId: string, request: StartTerminalRequest) => {
+    if (!projectId) {
+      return false
+    }
+
+    try {
+      await openNewProjectTerminal(projectId, ticketId, request)
+      showLaunchedTerminal(ticketId)
+      return true
+    } catch (error) {
+      const activeTerminalId = extractConflictTerminalId(error)
+      if (!activeTerminalId || request.replaceTerminalId) {
+        throw error
+      }
+
+      setReplaceError(null)
+      setConflict({ projectId, ticketId, request, activeTerminalId })
+      return false
+    }
+  }, [projectId, showLaunchedTerminal])
+
+  const replaceConflictingTerminal = async () => {
+    if (!conflict || conflict.projectId !== projectId) {
+      return
+    }
+
+    setReplacing(true)
+    setReplaceError(null)
+    try {
+      await launchTerminal(conflict.ticketId, { ...conflict.request, replaceTerminalId: conflict.activeTerminalId })
+      setConflict(null)
+    } catch (error) {
+      setReplaceError(apiErrorMessage(error, 'Could not replace the open terminal.'))
+    } finally {
+      setReplacing(false)
+    }
+  }
 
   const handleTicketStarted = useCallback(
     (ticketId: string, _workflow: Workflow, startedWith: StartTicketBody) => {
@@ -574,7 +643,7 @@ export function AppShell({
 
       if (startedWith.openTerminal && (startedWith.codeProvider === 'claudeCode' || startedWith.codeProvider === 'codex')) {
         const permissionMode = startedWith.permissionMode ?? (startedWith.codeProvider === 'claudeCode' ? 'acceptEdits' : 'default')
-        void openNewProjectTerminal(projectId, ticketId, {
+        void launchTerminal(ticketId, {
           provider: startedWith.codeProvider,
           profileId: startedWith.codeProfileId,
           model: startedWith.codeModel,
@@ -592,34 +661,23 @@ export function AppShell({
       const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
       focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : ACTIVITY_TAB_ID)
     },
-    [projectId, setRightPanelOpen, expandDock],
+    [projectId, setRightPanelOpen, expandDock, launchTerminal],
   )
 
   const handleResumeSessionInTerminal = useCallback(
     async (ticketId: string, request: StartTerminalRequest) => {
-      await openNewProjectTerminal(projectId, ticketId, request)
-      expandDock()
+      await launchTerminal(ticketId, request)
     },
-    [projectId, expandDock],
+    [launchTerminal],
   )
 
   const handleResumeConversationInTerminal = useCallback(
-    async (request: ResumeConversationRequest) => {
-      if (!projectId) {
-        return
-      }
-
-      setView('board')
-      setSelection({ projectId, ticketId: request.ticketId })
-      setRightPanelOpen(true)
-      await openNewProjectTerminal(projectId, request.ticketId, {
-        provider: request.provider,
-        cliSessionId: request.cliSessionId,
-        role: 'code',
-      })
-      expandDock()
-    },
-    [projectId, setRightPanelOpen, expandDock],
+    (request: ResumeConversationRequest) => launchTerminal(request.ticketId, {
+      provider: request.provider,
+      cliSessionId: request.cliSessionId,
+      role: 'code',
+    }),
+    [launchTerminal],
   )
 
   const handleMemoryPendingCountChange = useCallback(
@@ -630,14 +688,6 @@ export function AppShell({
   )
 
   const memoryPendingCount = memoryPending.projectId === projectId ? memoryPending.count : null
-
-  const handleLaunchTerminal = useCallback(
-    async (ticketId: string, request: StartTerminalRequest) => {
-      await openNewProjectTerminal(projectId, ticketId, request)
-      expandDock()
-    },
-    [projectId, expandDock],
-  )
 
   const handleHandBackTerminal = useCallback(
     async (terminalId: string) => {
@@ -683,7 +733,7 @@ export function AppShell({
   }, [])
 
   const closeLaunchDialog = useCallback(() => {
-    setLaunchDialogTicketId(null)
+    setLaunchDialog(null)
   }, [])
 
   useEffect(() => {
@@ -740,12 +790,26 @@ export function AppShell({
           onStarted={handleTicketStarted}
         />
       )}
-      {launchDialogTicketId && (
+      {launchDialog && (
         <LaunchTerminalDialogHost
           projectId={projectId}
-          ticketId={launchDialogTicketId}
+          ticketId={launchDialog.ticketId}
+          previous={launchDialog.previous}
           onCancel={closeLaunchDialog}
-          onLaunch={handleLaunchTerminal}
+          onLaunch={handleResumeSessionInTerminal}
+        />
+      )}
+      {conflict && conflict.projectId === projectId && (
+        <TerminalConflictDialog
+          conflict={conflict}
+          busy={replacing}
+          error={replaceError}
+          onGoToOpen={(id) => {
+            showLaunchedTerminal(conflict.ticketId, id)
+            setConflict(null)
+          }}
+          onStopAndResume={() => void replaceConflictingTerminal()}
+          onCancel={() => setConflict(null)}
         />
       )}
       <BoardLiveAnnouncer projectId={projectId} />
@@ -777,7 +841,7 @@ export function AppShell({
           />
 
           <main className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={current.label}>
-            <SetupNotice realtime={realtime} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
+            <SetupNotice realtime={realtime} jiraStatus={jiraLoaded ? (jira.connection?.status ?? null) : undefined} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
             <div className="min-h-0 flex-1">
               {view === 'board' ? (
                 <div className="flex h-full min-h-0 flex-col">

@@ -31,13 +31,7 @@ internal sealed class ProjectsService(
         var rows = await c.QueryAsync<Row>(new CommandDefinition(
             $"SELECT {Columns} FROM projects WHERE removed_at IS NULL ORDER BY COALESCE(last_opened_at, created_at) DESC", cancellationToken: ct))
             .ConfigureAwait(false);
-        var result = new List<ProjectDto>();
-        foreach (var r in rows)
-        {
-            result.Add(await ToDtoAsync(r, ct).ConfigureAwait(false));
-        }
-
-        return result;
+        return [.. rows.Select(ToDto)];
     }
 
     public async Task<ProjectDto?> GetAsync(string id, CancellationToken ct = default)
@@ -48,7 +42,7 @@ internal sealed class ProjectsService(
             {
                 id
             }, cancellationToken: ct)).ConfigureAwait(false);
-        return row is null ? null : await ToDtoAsync(row, ct).ConfigureAwait(false);
+        return row is null ? null : ToDto(row);
     }
 
     public async Task<AddProjectResult> AddAsync(string path, string? name = null, CancellationToken ct = default)
@@ -245,12 +239,9 @@ internal sealed class ProjectsService(
                 at = time.GetUtcNow().ToUnixTimeMilliseconds()
             }, tx, cancellationToken: ct)).ConfigureAwait(false) == 1, ct);
 
-    private async Task<ProjectDto> ToDtoAsync(Row r, CancellationToken ct)
-    {
-        var repo = await git.FindRepositoryAsync(r.Repo_Path, ct).ConfigureAwait(false);
-        return new ProjectDto(r.Id, r.Name, r.Repo_Path, repo?.CurrentBranch, r.In_Synced_Folder == 1, r.Created_At, r.Last_Opened_At,
-            r.Default_Base_Branch);
-    }
+    private static ProjectDto ToDto(Row r) =>
+        new(r.Id, r.Name, r.Repo_Path, GitFacade.ReadCurrentBranch(r.Repo_Path), r.In_Synced_Folder == 1,
+            r.Created_At, r.Last_Opened_At, r.Default_Base_Branch);
 
     private static AddProjectResult Fail(string error, string code) => new(null, error, code);
 }

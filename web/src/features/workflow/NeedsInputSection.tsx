@@ -4,14 +4,18 @@ import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Disclosure } from '../../components/Disclosure'
 import type { ApprovalChoice, PendingApproval } from '../../lib/sessions'
-import type { ReviewAnswer, StartTicketBody, Workflow } from '../../lib/workflow'
+import type { ReviewAnswer, StartTicketBody, Workflow, WorkflowReason } from '../../lib/workflow'
+import { ProviderSignIn } from '../providers/ProviderSignIn'
 import { AcEditor } from './AcEditor'
 import { ApprovalCard } from './ApprovalCard'
 import { ReviewQuestions } from './ReviewQuestions'
 import { StartTicketForm } from './StartTicketForm'
 
 /** Concise one-sentence explanations for workflow attention states (text-reduction rule). */
-const REASON_TEXT: Record<string, string> = {
+const REASON_TEXT: Record<WorkflowReason, string> = {
+  authExpired: 'Your sign-in expired. Sign in again, then retry this step.',
+  branch_changed: 'Check out the ticket branch in this workspace, then retry the step.',
+  hookFailed: 'A workflow hook failed. Check the hook settings and retry.',
   confirmAc: 'Confirm the acceptance criteria to continue to planning.',
   manualChanges: 'Files changed outside an agent step; run tests when ready or ask the agent to change code.',
   invalidStructuredOutput: 'The agent returned invalid structured output twice.',
@@ -113,7 +117,12 @@ export function NeedsInputSection({
     return null
   }
 
-  const reason = workflow?.reason ? (REASON_TEXT[workflow.reason] ?? workflow.reason) : null
+  const reason = workflow?.reason === 'authExpired' && workflow.signInRestored
+    ? workflow.detail
+    : workflow?.reason ? REASON_TEXT[workflow.reason] : null
+  const provider = workflow?.column === 'planReview' || workflow?.column === 'codeReview'
+    ? workflow.reviewProvider ?? workflow.codeProvider
+    : workflow?.codeProvider
 
   return (
     <section aria-label="Needs your input" className="flex flex-col gap-2.5">
@@ -167,6 +176,9 @@ export function NeedsInputSection({
             </h3>
 
             {reason && <p className="text-[13px] text-muted-foreground">{reason}</p>}
+            {workflow.reason === 'authExpired' && !workflow.signInRestored && provider && (
+              <ProviderSignIn key={provider} kind={provider} />
+            )}
 
             {workflow.detail && workflow.detail !== reason && (
               <Disclosure title="Details">

@@ -1,4 +1,16 @@
-export const DOCK = { min: 120, max: 760, initial: 300, collapsedHeight: 40 } as const
+// Reserve 18 terminal rows at 20px plus tabs, resize grip, padding, and the info strip.
+export function defaultDockHeight(viewportHeight: number): number {
+  return Math.min(760, Math.max(448, Math.round(viewportHeight * 0.45)))
+}
+
+export const DOCK = {
+  min: 120,
+  max: 760,
+  get initial() {
+    return defaultDockHeight(window.innerHeight)
+  },
+  collapsedHeight: 40,
+} as const
 export const ACTIVITY_TAB_ID = 'activity'
 export const LOGS_TAB_ID = 'logs'
 

@@ -36,13 +36,11 @@ public sealed class ReviewFindingsV020BackendTests
             version = "0.74.0",
         });
 
-        var originalPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         var shortLivedPath = string.Join(
             Path.PathSeparator,
             fakeClaude.Dir,
             fakeCodex.Dir,
-            fakeGemini.Dir,
-            originalPath);
+            fakeGemini.Dir);
 
         // Verify rapid startup and immediate dispose cleanly handles cancellation without throwing.
         await using (var shortLived = await HostFixture.StartAsync(s => s.AddSingleton(new ProviderOptions
@@ -73,8 +71,7 @@ public sealed class ReviewFindingsV020BackendTests
             Path.PathSeparator,
             claude.Dir,
             codex.Dir,
-            gemini.Dir,
-            originalPath);
+            gemini.Dir);
 
         var fakeJira = await FakeAtlassianMcp.StartAsync();
         var fixture = await HostFixture.StartAsync(s => s.AddSingleton(new ProviderOptions

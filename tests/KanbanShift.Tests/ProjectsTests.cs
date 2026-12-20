@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Security;
+using KanbanShift.Modules.Projects.Contracts;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
 
@@ -111,13 +113,16 @@ public class ProjectsTests
         await using var f = await HostFixture.StartAsync();
         f.Launch.SuggestProject(Path.Combine(repo, "src"));
 
-        using var res = await SendAsync(f, HttpMethod.Get, "/api/onboarding");
+        using var res = await SendAsync(f, HttpMethod.Get, "/api/onboarding/checks");
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
         var ids = body.GetProperty("checks").EnumerateArray().Select(c => c.GetProperty("id").GetString()).ToList();
         Assert.Equal(["platform", "sqlite", "longpaths", "git", "claude", "codex", "gemini"], ids);
         Assert.Equal("ok", body.GetProperty("checks")[1].GetProperty("state").GetString(), ignoreCase: true);
         Assert.Equal("ok", body.GetProperty("checks")[0].GetProperty("state").GetString(), ignoreCase: true);
-        var pending = body.GetProperty("pendingProject");
+        using var launch = await SendAsync(f, HttpMethod.Get, "/api/launch");
+        var suggestion = await launch.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(suggestion.TryGetProperty("checks", out _));
+        var pending = suggestion.GetProperty("pendingProject");
         Assert.Equal(repo, pending.GetProperty("repoRoot").GetString(), ignoreCase: true);
         Assert.False(pending.GetProperty("alreadyAdded").GetBoolean());
 
@@ -126,8 +131,38 @@ public class ProjectsTests
             path = pending.GetProperty("repoRoot").GetString()
         });
         Assert.Equal(HttpStatusCode.Created, add.StatusCode);
-        using var after = await SendAsync(f, HttpMethod.Get, "/api/onboarding");
+        using var after = await SendAsync(f, HttpMethod.Get, "/api/launch");
         Assert.Equal(JsonValueKind.Null, (await after.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("pendingProject").ValueKind);
+    }
+
+    [Fact]
+    public async Task Project_reads_resolve_linked_worktree_head_without_spawning_git()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        using var dir = new TempDir();
+        var worktree = Path.Combine(dir.Path, "linked");
+        await repo.GitAsync("worktree", "add", "-b", "feature/linked", worktree);
+        await using var f = await HostFixture.StartAsync();
+        var projects = f.App.Services.GetRequiredService<IProjectsFacade>();
+        var spawns = 0;
+        CommandProbe.SpawnObserver.Value = () => Interlocked.Increment(ref spawns);
+        try
+        {
+            var linked = (await projects.AddAsync(worktree)).Project!;
+            Assert.True(spawns > 0);
+            spawns = 0;
+            Assert.Equal("feature/linked", (await projects.GetAsync(linked.Id))?.CurrentBranch);
+            Assert.Equal("feature/linked", Assert.Single(await projects.ListAsync()).CurrentBranch);
+            Assert.Equal(0, spawns);
+            await repo.GitAsync("-C", worktree, "checkout", "--detach");
+            spawns = 0;
+            Assert.Null((await projects.GetAsync(linked.Id))?.CurrentBranch);
+            Assert.Equal(0, spawns);
+        }
+        finally
+        {
+            CommandProbe.SpawnObserver.Value = null;
+        }
     }
 
     [Fact]

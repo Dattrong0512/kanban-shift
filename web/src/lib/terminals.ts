@@ -78,6 +78,8 @@ export interface StartTerminalRequest {
 export interface TerminalSnapshot {
   terminal: TerminalDescriptor
   scrollback: string
+  modePrefix?: string | null
+  transcript?: readonly { role: string; text: string }[] | null
   startOffset: number
   endOffset: number
   truncated: boolean
@@ -449,6 +451,13 @@ export async function hideTerminal(terminalId: string): Promise<TerminalDescript
     body: {},
   })
   return normalizeTerminalDescriptor(descriptor)
+}
+
+export async function showTerminal(terminalId: string): Promise<TerminalDescriptor> {
+  return normalizeTerminalDescriptor(await api<TerminalDescriptor>(`/api/terminals/${encodeURIComponent(terminalId)}/show`, {
+    method: 'POST',
+    body: {},
+  }))
 }
 
 /** Lists merged resumable terminal and workflow sessions with server-assessed resume state. */

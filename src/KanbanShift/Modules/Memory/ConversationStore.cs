@@ -30,7 +30,8 @@ internal sealed record ConversationUpsertRequest(
     long NewIndexedOffset,
     bool TranscriptMissing,
     bool ResetExistingTurns,
-    IReadOnlyList<ConversationTurnInput> Turns);
+    IReadOnlyList<ConversationTurnInput> Turns,
+    long? ExpectedOffset = null);
 
 internal sealed record ConversationSearchQuery(
     string? Query = null,
@@ -98,7 +99,8 @@ internal sealed record ConversationCheckpoint(
     string Id,
     long IndexedOffset,
     bool TranscriptMissing,
-    string? TranscriptPath);
+    string? TranscriptPath,
+    string? CliSessionId);
 
 internal sealed partial class ConversationStore(
     SqliteDatabase db,
@@ -242,19 +244,27 @@ internal sealed partial class ConversationStore(
     public Task ClearProjectAsync(string projectId, CancellationToken ct = default) =>
         DeleteProjectDataAsync(projectId, includeSettings: false, ct);
 
-    public async Task<ConversationCheckpoint?> GetCheckpointAsync(string projectId, string sourceKey, CancellationToken ct = default)
+    public Task<ConversationCheckpoint?> GetCheckpointAsync(string projectId, string sourceKey, CancellationToken ct = default) =>
+        GetCheckpointAsync(projectId, sourceKey, null, null, ct);
+
+    public async Task<ConversationCheckpoint?> GetCheckpointAsync(
+        string projectId, string sourceKey, string? provider, string? transcriptPath, CancellationToken ct)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
-        var row = await c.QuerySingleOrDefaultAsync<(string Id, long IndexedOffset, long TranscriptMissing, string? TranscriptPath)>(new CommandDefinition(
+        var row = await c.QuerySingleOrDefaultAsync<(string Id, long IndexedOffset, long TranscriptMissing, string? TranscriptPath, string? CliSessionId)>(new CommandDefinition(
             """
-            SELECT id AS Id, indexed_offset AS IndexedOffset, transcript_missing AS TranscriptMissing, transcript_path AS TranscriptPath
+            SELECT id, indexed_offset, transcript_missing, transcript_path, cli_session_id
             FROM conversations
-            WHERE project_id = @projectId AND source_key = @sourceKey
+            WHERE project_id = @projectId AND (source_key = @sourceKey
+                OR (source = 'terminal' AND provider = @provider AND transcript_path = @transcriptPath))
+            ORDER BY source_key = @sourceKey DESC LIMIT 1
             """,
             new
             {
                 projectId,
                 sourceKey,
+                provider,
+                transcriptPath,
             },
             cancellationToken: ct)).ConfigureAwait(false);
 
@@ -263,7 +273,7 @@ internal sealed partial class ConversationStore(
             return null;
         }
 
-        return new ConversationCheckpoint(row.Id, row.IndexedOffset, row.TranscriptMissing == 1, row.TranscriptPath);
+        return new ConversationCheckpoint(row.Id, row.IndexedOffset, row.TranscriptMissing == 1, row.TranscriptPath, row.CliSessionId);
     }
 
     public async Task<string?> UpsertConversationTurnsAsync(ConversationUpsertRequest request, CancellationToken ct = default)
@@ -307,17 +317,44 @@ internal sealed partial class ConversationStore(
                 return null;
             }
 
-            var existingId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
-                "SELECT id FROM conversations WHERE project_id = @projectId AND source_key = @sourceKey",
+            var cliSessionId = string.IsNullOrWhiteSpace(request.CliSessionId) ? null : request.CliSessionId;
+            var existing = await c.QuerySingleOrDefaultAsync<(string Id, string SourceKey, long IndexedOffset)>(new CommandDefinition(
+                """
+                SELECT id, source_key, indexed_offset FROM conversations
+                WHERE project_id = @projectId AND
+                    (source_key = @sourceKey OR (provider = @provider AND cli_session_id = @cliSessionId))
+                ORDER BY cli_session_id = @cliSessionId DESC LIMIT 1
+                """,
                 new
                 {
                     projectId = request.ProjectId,
                     sourceKey = request.SourceKey,
+                    provider = request.Provider,
+                    cliSessionId,
                 },
                 tx,
                 cancellationToken: ct)).ConfigureAwait(false);
 
-            var conversationId = existingId;
+            var conversationId = existing.Id;
+            var switchingSource = conversationId is not null && existing.SourceKey != request.SourceKey;
+            if (switchingSource)
+            {
+                // Workflow sequence numbers and transcript byte offsets cannot be mixed.
+                // Replace the full view only when the new source covers at least as many turns.
+                var count = await c.ExecuteScalarAsync<int>(new CommandDefinition(
+                    "SELECT COUNT(*) FROM conversation_turns WHERE conversation_id = @conversationId",
+                    new { conversationId }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (prepared.Count < count || (prepared.Count == count && request.Source == "workflow"))
+                {
+                    return null;
+                }
+            }
+            else if (request.ExpectedOffset is { } expected && existing.IndexedOffset != expected)
+            {
+                // A concurrent pass already advanced the cursor. Do not append an overlapping batch.
+                return null;
+            }
+
             if (conversationId is null)
             {
                 if (prepared.Count == 0 && !request.TranscriptMissing)
@@ -342,7 +379,7 @@ internal sealed partial class ConversationStore(
                         source = request.Source,
                         sourceKey = request.SourceKey,
                         provider = request.Provider,
-                        cliSessionId = request.CliSessionId,
+                        cliSessionId,
                         ticketId = request.TicketId,
                         ticketKey = request.TicketKey,
                         workflowStep = request.WorkflowStep,
@@ -357,7 +394,7 @@ internal sealed partial class ConversationStore(
             }
             else
             {
-                if (request.ResetExistingTurns)
+                if (request.ResetExistingTurns || switchingSource)
                 {
                     await c.ExecuteAsync(new CommandDefinition(
                         "DELETE FROM conversation_turns WHERE conversation_id = @id",
@@ -372,7 +409,7 @@ internal sealed partial class ConversationStore(
                 await c.ExecuteAsync(new CommandDefinition(
                     """
                     UPDATE conversations
-                    SET cli_session_id = COALESCE(@cliSessionId, cli_session_id),
+                    SET source_key = @sourceKey, source = @source, cli_session_id = COALESCE(@cliSessionId, cli_session_id),
                         ticket_id = COALESCE(@ticketId, ticket_id),
                         ticket_key = COALESCE(@ticketKey, ticket_key),
                         workflow_step = COALESCE(@workflowStep, workflow_step),
@@ -385,13 +422,15 @@ internal sealed partial class ConversationStore(
                     new
                     {
                         id = conversationId,
-                        cliSessionId = request.CliSessionId,
+                        sourceKey = request.SourceKey,
+                        source = request.Source,
+                        cliSessionId,
                         ticketId = request.TicketId,
                         ticketKey = request.TicketKey,
                         workflowStep = request.WorkflowStep,
                         transcriptPath = request.TranscriptPath,
                         updatedAt = request.UpdatedAt,
-                        reset = request.ResetExistingTurns ? 1 : 0,
+                        reset = request.ResetExistingTurns || switchingSource ? 1 : 0,
                         offset = request.NewIndexedOffset,
                         missing = request.TranscriptMissing ? 1 : 0,
                     },

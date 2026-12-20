@@ -14,6 +14,7 @@ internal sealed class ScrollbackRingBuffer
 
     private readonly byte[] _buffer;
     private readonly Lock _lock = new();
+    private readonly TerminalModeTracker _modesAtStart = new();
     private long _startOffset;
     private long _endOffset;
 
@@ -68,29 +69,27 @@ internal sealed class ScrollbackRingBuffer
 
             var chunkStart = _endOffset;
             var capacity = _buffer.Length;
-            if (data.Length >= capacity)
+            var newEnd = _endOffset + data.Length;
+            var newStart = Math.Max(_startOffset, newEnd - capacity);
+            if (newStart > _startOffset)
             {
-                var kept = data[^capacity..];
-                var newEnd = _endOffset + data.Length;
-                var newStart = newEnd - capacity;
-                WriteAt(newStart, kept);
+                TrackRange(_modesAtStart, _startOffset, Math.Min(newStart, _endOffset));
+                if (newStart > _endOffset)
+                {
+                    _modesAtStart.Consume(data[..^capacity]);
+                    data = data[^capacity..];
+                }
+
                 _startOffset = newStart;
-                _endOffset = newEnd;
-                return (chunkStart, _endOffset);
             }
 
-            WriteAt(_endOffset, data);
-            _endOffset += data.Length;
-            if (_endOffset - _startOffset > capacity)
-            {
-                _startOffset = _endOffset - capacity;
-            }
-
+            WriteAt(newEnd - data.Length, data);
+            _endOffset = newEnd;
             return (chunkStart, _endOffset);
         }
     }
 
-    public (string Text, long StartOffset, long EndOffset, bool Truncated) ReadSince(long? afterOffset, int? tailBytes = null)
+    public (string Text, long StartOffset, long EndOffset, bool Truncated, string? ModePrefix) ReadSince(long? afterOffset, int? tailBytes = null)
     {
         lock (_lock)
         {
@@ -110,7 +109,7 @@ internal sealed class ScrollbackRingBuffer
             }
             else if (afterOffset.Value >= validEnd)
             {
-                return (string.Empty, _startOffset, validEnd, false);
+                return (string.Empty, _startOffset, validEnd, false, null);
             }
             else
             {
@@ -129,7 +128,7 @@ internal sealed class ScrollbackRingBuffer
             var length = (int)(validEnd - from);
             if (length <= 0)
             {
-                return (string.Empty, _startOffset, validEnd, truncated);
+                return (string.Empty, _startOffset, validEnd, truncated, truncated ? _modesAtStart.Prefix() : null);
             }
 
             var slice = new byte[length];
@@ -169,8 +168,27 @@ internal sealed class ScrollbackRingBuffer
                 ? string.Empty
                 : Utf8Safe.GetString(slice, skip, slice.Length - skip);
             var startOffset = tailTruncated ? from + skip : _startOffset;
-            return (text, startOffset, validEnd, truncated);
+            string? modePrefix = null;
+            if (truncated)
+            {
+                // Capture state at the first replayed byte, not the end of the stream. Later
+                // mode changes in the retained slice must still execute in their original order.
+                var modes = _modesAtStart.Copy();
+                TrackRange(modes, _startOffset, from + skip);
+                modePrefix = modes.Prefix();
+            }
+
+            return (text, startOffset, validEnd, truncated, modePrefix);
         }
+    }
+
+    private void TrackRange(TerminalModeTracker modes, long start, long end)
+    {
+        var length = (int)(end - start);
+        var pos = (int)(start % _buffer.Length);
+        var first = Math.Min(length, _buffer.Length - pos);
+        modes.Consume(_buffer.AsSpan(pos, first));
+        modes.Consume(_buffer.AsSpan(0, length - first));
     }
 
     private long GetValidUtf8EndOffsetLocked()

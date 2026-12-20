@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 
@@ -33,7 +34,7 @@ internal sealed class AgentSlotCoordinator : IAgentSlotCoordinator, IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(holderId);
 
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(_gate, ct).ConfigureAwait(false);
         try
         {
             var limits = await _limits.GetLimitsAsync(ct).ConfigureAwait(false);
@@ -103,7 +104,7 @@ internal sealed class AgentSlotCoordinator : IAgentSlotCoordinator, IDisposable
             return false;
         }
 
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(_gate, ct).ConfigureAwait(false);
         try
         {
             if (!_active.TryGetValue(fromHolderId, out var current))
@@ -136,7 +137,7 @@ internal sealed class AgentSlotCoordinator : IAgentSlotCoordinator, IDisposable
 
     public async Task<AgentSlotSnapshot> GetSnapshotAsync(CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(_gate, ct).ConfigureAwait(false);
         try
         {
             var limits = await _limits.GetLimitsAsync(ct).ConfigureAwait(false);

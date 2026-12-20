@@ -9,6 +9,22 @@ namespace KanbanShift.Tests;
 public class CredentialStoreTests
 {
     [Fact]
+    public void Stale_credential_cleanup_preserves_real_accounts_and_tests_with_recent_writes()
+    {
+        var cutoff = DateTime.UtcNow;
+        var old = cutoff.AddDays(-1);
+        var stale = TestCredentialCleanup.StalePrefixes([
+            ("KanbanShift/jira-api-token/1", old),
+            ("KanbanShift-Test-unrelated/token/1", old),
+            ("KanbanShift-Test-aaaaaaaa/token/1", old),
+            ("KanbanShift-Test-aaaaaaaa/token/2", cutoff),
+            ("KanbanShift-Test-bbbbbbbb/token/1", old),
+            ("KanbanShift-Test-F29-1234abcd/token/1", old),
+        ], cutoff);
+        Assert.Equal(["KanbanShift-Test-bbbbbbbb", "KanbanShift-Test-F29-1234abcd"], stale);
+    }
+
+    [Fact]
     public void Write_read_delete_roundtrip_with_unicode()
     {
         var store = new CredentialStore("KanbanShift-Test-" + Guid.NewGuid().ToString("N")[..8]);

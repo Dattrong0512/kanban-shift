@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Threading.Channels;
 using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
@@ -569,7 +570,7 @@ internal sealed class TerminalManager(
                      ?? throw new TerminalException("not_found", "Ticket not found.");
 
         var ticketLock = _ticketLocks.GetOrAdd(ticket.Id, _ => new SemaphoreSlim(1, 1));
-        await ticketLock.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(ticketLock, ct).ConfigureAwait(false);
         try
         {
             return await StartUnderTicketLockAsync(ticket, request, ct).ConfigureAwait(false);
@@ -931,10 +932,10 @@ internal sealed class TerminalManager(
         ListInternal(projectId: null, ticketId: null, includeEnded, includeHidden: false);
 
     public IReadOnlyList<TerminalDescriptor> ListForProject(string projectId, bool includeEnded = true) =>
-        ListInternal(projectId, ticketId: null, includeEnded, includeHidden: false);
+        ListForProjectIncludingHiddenActive(projectId, includeEnded);
 
     public IReadOnlyList<TerminalDescriptor> ListForTicket(string ticketId, bool includeEnded = true) =>
-        ListInternal(projectId: null, ticketId, includeEnded, includeHidden: false);
+        ListInternal(projectId: null, ticketId, includeEnded, includeHidden: true);
 
     internal IReadOnlyList<TerminalDescriptor> ListAllIncludingHiddenActive(bool includeEnded = true) =>
         ListInternal(projectId: null, ticketId: null, includeEnded, includeHidden: true);
@@ -980,8 +981,67 @@ internal sealed class TerminalManager(
         }
 
         var effectiveTailBytes = tailBytes is > 0 ? tailBytes : null;
-        var (text, startOffset, endOffset, truncated) = live.Scrollback.ReadSince(afterOffset, effectiveTailBytes);
-        return new TerminalSnapshotDto(descriptor, text, startOffset, endOffset, truncated);
+        var slice = live.Scrollback.ReadSince(afterOffset, effectiveTailBytes);
+        return new TerminalSnapshotDto(descriptor, slice.Text, slice.StartOffset, slice.EndOffset, slice.Truncated, slice.ModePrefix);
+    }
+
+    internal async Task<TerminalSnapshotDto?> GetSnapshotWithHistoryAsync(string terminalId, long? afterOffset, int? tailBytes, CancellationToken ct)
+    {
+        var snapshot = GetSnapshot(terminalId, afterOffset, tailBytes);
+        if (snapshot is not { EndOffset: 0 } || !_terminals.TryGetValue(terminalId, out var live) || live.Profile is not null)
+        {
+            return snapshot;
+        }
+
+        // Restored tabs have metadata but no PTY output. Keep redacted transcript text separate
+        // from the emulator so escape sequences from the conversation can never be executed.
+        var path = resumeAssessor.FindTranscriptPath(live.Provider, live.WorkspacePath, live.CliSessionId, live.CodexHomePath);
+        if (path is not null)
+        {
+            try
+            {
+                var length = new FileInfo(path).Length;
+                var offset = Math.Max(0, length - 2 * 1024 * 1024);
+                var batch = await logReader.ReadConversationTurnsAsync(live.Provider, path, offset, ct).ConfigureAwait(false);
+                if (offset == 0 || batch.Turns.Count >= 10)
+                {
+                    return snapshot with { Transcript = batch.Turns.TakeLast(10).ToArray() };
+                }
+
+                // A long tool output may hide the preceding conversation. Read in bounded
+                // chunks, retaining only ten turns rather than loading the entire log in RAM.
+                var turns = new Queue<SessionLogConversationTurn>(10);
+                offset = 0;
+                while (offset < length)
+                {
+                    batch = await logReader.ReadConversationTurnsAsync(live.Provider, path, offset, ct).ConfigureAwait(false);
+                    if (batch.NewByteOffset <= offset)
+                    {
+                        break;
+                    }
+
+                    foreach (var turn in batch.Turns)
+                    {
+                        if (turns.Count == 10)
+                        {
+                            turns.Dequeue();
+                        }
+
+                        turns.Enqueue(turn);
+                    }
+
+                    offset = batch.NewByteOffset;
+                }
+
+                return snapshot with { Transcript = turns.ToArray() };
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The CLI may have removed the transcript since resume assessment.
+            }
+        }
+
+        return snapshot with { Transcript = [] };
     }
 
     public async Task SendInputAsync(string terminalId, string data, CancellationToken ct = default)
@@ -1052,36 +1112,60 @@ internal sealed class TerminalManager(
         return Task.CompletedTask;
     }
 
-    public async Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default)
+    public Task<TerminalDescriptor> HandBackAsync(string terminalId, CancellationToken ct = default) =>
+        StopByIdAsync(terminalId, "hand_back", handBack: true, ct);
+
+    public Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default) =>
+        StopByIdAsync(terminalId, string.IsNullOrWhiteSpace(reason) ? "stopped_by_user" : reason.Trim(), handBack: false, ct);
+
+    private Task<TerminalDescriptor> StopByIdAsync(string terminalId, string reason, bool handBack, CancellationToken ct)
     {
         if (!_terminals.TryGetValue(terminalId, out var live))
         {
             throw new TerminalException("not_found", "Terminal not found.");
         }
 
-        return await StopInternalAsync(live, string.IsNullOrWhiteSpace(reason) ? "stopped_by_user" : reason.Trim(), ct).ConfigureAwait(false);
+        return StopInternalAsync(live, reason, handBack, ct);
     }
 
-    public async Task<TerminalDescriptor?> HideAsync(string terminalId, CancellationToken ct = default)
+    public Task<TerminalDescriptor?> HideAsync(string terminalId, CancellationToken ct = default) =>
+        SetVisibilityAsync(terminalId, Now(), ct);
+
+    public Task<TerminalDescriptor?> ShowAsync(string terminalId, CancellationToken ct = default) =>
+        SetVisibilityAsync(terminalId, null, ct);
+
+    private async Task<TerminalDescriptor?> SetVisibilityAsync(string terminalId, long? hiddenAt, CancellationToken ct)
     {
         if (!_terminals.TryGetValue(terminalId, out var live))
         {
             return null;
         }
 
-        var now = Now();
-        TerminalDescriptor descriptor;
-        bool wasActive;
-        lock (_stateLock)
+        var ticketLock = _ticketLocks.GetOrAdd(live.TicketId, _ => new SemaphoreSlim(1, 1));
+        await RequestTiming.WaitForLockAsync(ticketLock, ct).ConfigureAwait(false);
+        try
         {
-            live.HiddenAt = now;
-            wasActive = live.IsActive;
-            descriptor = ToDescriptorWithResumeLocked(live);
-        }
+            if (!_terminals.ContainsKey(terminalId) || (hiddenAt is null && !live.IsActive))
+            {
+                return null;
+            }
 
-        await store.SetHiddenAsync(terminalId, now, ct).ConfigureAwait(false);
-        EmitLifecycle(descriptor, "hidden", wasActive ? "Terminal hidden (still running)" : "Terminal hidden");
-        return descriptor;
+            await store.SetHiddenAsync(terminalId, hiddenAt, ct).ConfigureAwait(false);
+            TerminalDescriptor descriptor;
+            lock (_stateLock)
+            {
+                live.HiddenAt = hiddenAt;
+                descriptor = ToDescriptorWithResumeLocked(live);
+            }
+
+            EmitLifecycle(descriptor, hiddenAt is null ? "shown" : "hidden",
+                hiddenAt is null ? "Terminal shown" : live.IsActive ? "Terminal hidden (still running)" : "Terminal hidden");
+            return descriptor;
+        }
+        finally
+        {
+            ticketLock.Release();
+        }
     }
 
     public async Task<TerminalDescriptor?> DismissAsync(string terminalId, CancellationToken ct = default)
@@ -1217,8 +1301,12 @@ internal sealed class TerminalManager(
         }
 
         return [.. merged
-            .OrderByDescending(x => x.SortAt)
+            .OrderByDescending(x => x.Dto.Source == "terminal" && x.Dto.EndedAt is null)
+            .ThenByDescending(x => x.SortAt)
             .ThenByDescending(x => x.Dto.Id, StringComparer.Ordinal)
+            .DistinctBy(x => (x.Dto.Provider, Session: string.IsNullOrWhiteSpace(x.Dto.CliSessionId) ? null : x.Dto.CliSessionId,
+                Fallback: string.IsNullOrWhiteSpace(x.Dto.CliSessionId) ? x.Dto.Id : null))
+            .OrderByDescending(x => x.SortAt)
             .Select(x => x.Dto)];
     }
 
@@ -1267,7 +1355,7 @@ internal sealed class TerminalManager(
 
         try
         {
-            await _queueLock.WaitAsync().ConfigureAwait(false);
+            await RequestTiming.WaitForLockAsync(_queueLock).ConfigureAwait(false);
         }
         catch (ObjectDisposedException)
         {
@@ -1770,7 +1858,10 @@ internal sealed class TerminalManager(
         }
     }
 
-    private async Task<TerminalDescriptor> StopInternalAsync(LiveTerminal live, string reason, CancellationToken ct)
+    private Task<TerminalDescriptor> StopInternalAsync(LiveTerminal live, string reason, CancellationToken ct) =>
+        StopInternalAsync(live, reason, handBack: false, ct);
+
+    private async Task<TerminalDescriptor> StopInternalAsync(LiveTerminal live, string reason, bool handBack, CancellationToken ct)
     {
         ConPtyProcess? process = null;
         var wasQueued = false;
@@ -1781,6 +1872,7 @@ internal sealed class TerminalManager(
                 return ToDescriptorWithResumeLocked(live);
             }
 
+            handBack = handBack && live.StopReason is null && live.HoldsWorkspaceLease;
             live.StopReason ??= reason;
             wasQueued = live.Status == TerminalStatus.Queued;
             process = live.Process;
@@ -1802,6 +1894,12 @@ internal sealed class TerminalManager(
         catch (TimeoutException)
         {
             await FinishTerminalAsync(live, exitCode: process?.ExitCode, errorDetail: null).ConfigureAwait(false);
+        }
+
+        if (handBack)
+        {
+            await live.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+            await workflow.RunIdleStepAsync(live.TicketId, ct).ConfigureAwait(false);
         }
 
         lock (_stateLock)

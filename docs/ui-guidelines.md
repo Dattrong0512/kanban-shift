@@ -67,6 +67,13 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 - **Ticket Setup Gate Modal:** Attempting to move (drag or `Move to…`), start, or open a terminal (`Open terminal` / `Enter`) for an unconfigured Backlog ticket opens a centered accessible modal dialog (`role="dialog"`, `aria-modal="true"`, backdrop dim, `Esc` / Cancel closes) containing the `StartTicketForm` (Code and Review agent/model/effort pickers, two visible workspace options — `Create new worktree` and `Use current folder`, editable Title-Case `Branch name` pre-filled from the ticket title, `Reuse existing branch (code on current branch)` toggle with local branch picker, Base branch options, and `Start`). Moves and terminal launches remain blocked until setup completes.
 - **Kanban board (`--layout-column: 296px`):** Horizontally scrollable `--surface` column trays (`12px` radius) with `1px` `--border`, a `3px` top accent border per workflow stage, accent-colored Lucide icon, monospace count pill, and `⋯` column menu; empty columns display a single muted `"No tickets"` line. Dragged cards render in a `document.body` portal `DragOverlay` with `zIndex={9999}` and `pointer-events-none` so no column or container ever clips them.
 
+### Workflow and terminal recovery
+
+- In an idle workflow, show **Run Explain**, **Run Plan**, **Run Plan Review**, **Run Implement**, **Run tests** or **Run Code Review** as appropriate. Explain unmet prerequisites beside disabled actions. Keep the writer controls in the header only.
+- **Keep running** moves the terminal to **Sessions → Running in background**. **Show**, clicking the card and **Go to open terminal** restore that same tab. Active conversations offer **Open**.
+- Start the dock at 45% of the viewport height with room for at least 18 terminal rows where the viewport permits. Preserve the user's saved height. Keep replacement tabs in place and provide scroll controls and **Close ended tabs**.
+- Display **Your turn** while waiting for the first transcript activity. Use **Working** only when a turn is active.
+
 ## Components and patterns
 
 - **Shared primitives (`web/src/components/`):**

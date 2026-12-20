@@ -17,7 +17,7 @@ import {
 import type { ChipTone } from '../../components/Chip'
 import type { AgentSummary } from '../../lib/agents'
 import type { TicketCard } from '../../lib/jira'
-import { COLUMNS, columnLabel, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard } from '../../lib/workflow'
+import { COLUMNS, columnLabel, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard, type WorkflowReason } from '../../lib/workflow'
 
 interface CardChipSpec {
   icon: LucideIcon
@@ -37,7 +37,10 @@ const PROVIDER_MAP: Record<string, ProviderMeta> = {
   geminiCli: { label: 'Gemini CLI', icon: Cpu },
 }
 
-const REASON_LABEL: Record<string, string> = {
+const REASON_LABEL: Record<WorkflowReason, string> = {
+  approveImplementation: 'Approve implementation',
+  branch_changed: 'Branch changed',
+  hookFailed: 'Hook failed',
   confirmAc: 'Confirm AC',
   manualChanges: 'Manual changes',
   invalidStructuredOutput: 'Invalid agent output',
@@ -97,12 +100,12 @@ export function resolveProvider(provider: string | null | undefined): ProviderMe
   return PROVIDER_MAP[provider] ?? { label: provider, icon: Bot }
 }
 
-export function resolveReason(reason: string | null | undefined): string | null {
+export function resolveReason(reason: WorkflowReason | null | undefined, signInRestored = false): string | null {
   if (!reason) {
     return null
   }
 
-  return REASON_LABEL[reason] ?? reason
+  return reason === 'authExpired' && signInRestored ? 'Signed in · Retry' : REASON_LABEL[reason] ?? null
 }
 
 /** Warm Paper board cards only surface High and Highest priorities visually. */

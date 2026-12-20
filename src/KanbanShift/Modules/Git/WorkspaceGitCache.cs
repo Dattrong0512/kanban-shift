@@ -80,7 +80,8 @@ internal sealed class WorkspaceGitCache
         private readonly Func<CancellationToken, Task<T>> _factory;
         private readonly CancellationTokenSource _cts = new();
         private readonly Lock _lock = new();
-        private Task<T>? _task;
+        private readonly TaskCompletionSource<Task<T>> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task<T> _task;
         private int _waiters = 1;
         private int _disposed;
         private bool _closed;
@@ -91,13 +92,13 @@ internal sealed class WorkspaceGitCache
             _entry = entry;
             _key = key;
             _factory = factory;
+            _task = _started.Task.Unwrap();
         }
 
         public void Start()
         {
-            var task = RunAsync();
-            _task = task;
-            _ = task.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            _started.SetResult(RunAsync());
+            _ = _task.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         }
 
         public bool TryAddWaiter()
@@ -127,7 +128,7 @@ internal sealed class WorkspaceGitCache
 
             try
             {
-                return await _task!.WaitAsync(ct).ConfigureAwait(false);
+                return await _task.WaitAsync(ct).ConfigureAwait(false);
             }
             finally
             {
@@ -142,6 +143,7 @@ internal sealed class WorkspaceGitCache
         {
             try
             {
+                _cts.Token.ThrowIfCancellationRequested();
                 return await _factory(_cts.Token).ConfigureAwait(false);
             }
             finally
@@ -298,12 +300,13 @@ internal sealed class WorkspaceGitCache
             }
         }
 
+        var result = operation.WaitAsync(ct);
         if (created)
         {
             operation.Start();
         }
 
-        return operation.WaitAsync(ct);
+        return result;
     }
 
     public bool TryGetHead(string workspacePath, out HeadSnapshot head)

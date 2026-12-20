@@ -411,24 +411,24 @@ describe('AppShell performance invariants', () => {
 
     const dock = screen.getByRole('region', { name: 'Agent terminals' })
     const sep = screen.getByRole('separator', { name: 'Resize terminal dock' })
-    expect(dock.style.height).toBe('300px')
+    expect(dock.style.height).toBe('448px')
 
     // Pointer drag updates DOM height directly without re-rendering Board or even DockContainer mid-drag.
     fireEvent.pointerDown(sep, { pointerId: 1, clientY: 500 })
     fireEvent.pointerMove(sep, { pointerId: 1, clientY: 480 })
     fireEvent.pointerMove(sep, { pointerId: 1, clientY: 450 })
     fireEvent.pointerMove(sep, { pointerId: 1, clientY: 410 })
-    expect(dock.style.height).toBe('390px')
+    expect(dock.style.height).toBe('538px')
     expect(componentRenderCounts.get('DockContainer') ?? 0).toBe(0)
 
     // Pointer-up commits state locally in DockContainer only.
     fireEvent.pointerUp(sep, { pointerId: 1, clientY: 410 })
-    expect(sep).toHaveAttribute('aria-valuenow', '390')
+    expect(sep).toHaveAttribute('aria-valuenow', '538')
 
     // Keyboard resize also stays completely local to DockContainer.
     fireEvent.keyDown(sep, { key: 'ArrowUp' })
-    expect(sep).toHaveAttribute('aria-valuenow', '406')
-    expect(dock.style.height).toBe('406px')
+    expect(sep).toHaveAttribute('aria-valuenow', '554')
+    expect(dock.style.height).toBe('554px')
 
     // Neither Board, BoardWorkspace, nor any ticket card re-rendered.
     expect(profilerEvents.filter((e) => e.id === 'Board')).toHaveLength(0)

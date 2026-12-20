@@ -65,6 +65,10 @@ internal static class FakeTerminal
                 var present = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name));
                 Console.WriteLine($"ENV:{name}={(present ? "present" : "absent")}");
             }
+            else if (line.Equals("PASTE_MODE", StringComparison.Ordinal))
+            {
+                Console.Write("\u001b[?2004h");
+            }
             else if (line.StartsWith("BURST:", StringComparison.Ordinal) && int.TryParse(line[6..], out var targetBytes))
             {
                 var written = 0;

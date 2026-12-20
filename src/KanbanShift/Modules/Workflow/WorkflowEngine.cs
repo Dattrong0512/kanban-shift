@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Dapper;
 using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
@@ -270,7 +271,7 @@ internal sealed partial class WorkflowEngine(
         // D17 repository lock: one Local Branch ticket per repository at a time (they share the user's working folder).
         // Checking and switching the branch happen under one per-project lock so two starts cannot race.
         var repoLock = _locks.GetOrAdd("repo:" + project.Id, _ => new SemaphoreSlim(1, 1));
-        await repoLock.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(repoLock, ct).ConfigureAwait(false);
         WorkspaceResult workspace;
         try
         {
@@ -446,13 +447,13 @@ internal sealed partial class WorkflowEngine(
             : null;
         if (repoLock is not null)
         {
-            await repoLock.WaitAsync(ct).ConfigureAwait(false);
+            await RequestTiming.WaitForLockAsync(repoLock, ct).ConfigureAwait(false);
         }
 
         try
         {
             var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
-            await gate.WaitAsync(ct).ConfigureAwait(false);
+            await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
             try
             {
                 CancelVerification(ticketId);
@@ -528,11 +529,15 @@ internal sealed partial class WorkflowEngine(
         return (await GetAsync(ticketId, ct).ConfigureAwait(false))!;
     }
 
+    public Task RunIdleStepAsync(string ticketId, CancellationToken ct = default) =>
+        ExecuteAsync(ticketId, new RunStepCommand(HandBack: true), "handBack", "user", null, ct);
+
     public async Task<WorkflowDto> CommandAsync(string ticketId, string action, string? text, Column? target, CancellationToken ct = default)
     {
         WorkflowCommand command = action switch
         {
             "retry" => new RetryCommand(),
+            "runStep" => new RunStepCommand(),
             "cancel" => new CancelCommand(),
             "runTests" => new RunTestsCommand(),
             "changeCode" => new ReworkCommand(false, RequireText(text)),
@@ -615,7 +620,7 @@ internal sealed partial class WorkflowEngine(
         Func<SqliteConnection, SqliteTransaction, Row, WorkflowCommand, Task<WorkflowCommand>>? adjustCommand = null)
     {
         var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         Decision decision;
         WorkflowState? loadedState = null;
         try
@@ -643,8 +648,17 @@ internal sealed partial class WorkflowEngine(
                         new
                         {
                             ticketId,
-                        }, tx, cancellationToken: ct)).ConfigureAwait(false)
-                              ?? throw new WorkflowException("not_started", "This ticket has not been started.");
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    if (row is null)
+                    {
+                        if (command is RunStepCommand { HandBack: true })
+                        {
+                            return Decision.Ignore(WorkflowState.New);
+                        }
+
+                        throw new WorkflowException("not_started", "This ticket has not been started.");
+                    }
+
                     var state = row.State;
                     loadedState = state;
                     if (before is not null)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Bot, Plug, X } from 'lucide-react'
 import { Button } from '../../components'
-import { getJiraConnection, type JiraConnection } from '../../lib/jira'
+import type { JiraConnection } from '../../lib/jira'
 import {
   isProviderChecking,
   isProviderReady,
@@ -14,21 +14,16 @@ import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 
 export const SETUP_NOTICE_DISMISSED_KEY = 'kanbanshift.setupNoticeDismissed'
 
-const SETUP_EVENTS = ['ProviderChanged', 'JiraConnectionChanged'] as const
+const SETUP_EVENTS = ['ProviderChanged'] as const
 
 export interface SetupNoticeProps {
   realtime?: Realtime | null
   onOpenProviders: () => void
   onOpenJira: () => void
+  jiraStatus: JiraConnection['status'] | null | undefined
   /** Optional overrides for isolated tests. */
   loadProviders?: () => Promise<ProviderStatus[]>
   loadAdditionalProviders?: () => Promise<AdditionalCliReadiness[]>
-  loadJira?: () => Promise<JiraConnection>
-}
-
-interface SetupSnapshot {
-  providerReady: boolean | null
-  jiraStatus: JiraConnection['status'] | null
 }
 
 function readDismissed(): boolean {
@@ -81,15 +76,12 @@ export function SetupNotice({
   realtime = null,
   onOpenProviders,
   onOpenJira,
+  jiraStatus,
   loadProviders = listProviders,
   loadAdditionalProviders = listAdditionalProviders,
-  loadJira = getJiraConnection,
 }: SetupNoticeProps) {
   const [dismissed, setDismissed] = useState<boolean>(readDismissed)
-  const [snapshot, setSnapshot] = useState<SetupSnapshot>({
-    providerReady: null,
-    jiraStatus: null,
-  })
+  const [providerReady, setProviderReady] = useState<boolean | null | undefined>()
   const mounted = useRef(true)
   const latest = useRef(0)
 
@@ -110,55 +102,27 @@ export function SetupNotice({
     void Promise.allSettled([
       safeCall(loadProviders),
       safeCall(loadAdditionalProviders),
-      safeCall(loadJira),
-    ]).then(([providersResult, additionalResult, jiraResult]) => {
+    ]).then(([providersResult, additionalResult]) => {
       if (!mounted.current || request !== latest.current) {
         return
       }
 
-      setSnapshot((prev) => {
-        let providerReady = prev.providerReady
+      const additionalReady =
+        additionalResult.status === 'fulfilled' &&
+        Array.isArray(additionalResult.value) &&
+        additionalResult.value.some((entry) => entry?.readyForAsk === true)
 
-        const additionalReady =
-          additionalResult.status === 'fulfilled' &&
-          Array.isArray(additionalResult.value) &&
-          additionalResult.value.some((entry) => entry?.readyForAsk === true)
+      if (providersResult.status === 'fulfilled' && Array.isArray(providersResult.value)) {
+        const primaryProviders = providersResult.value.filter(isPrimaryProviderRecord)
+        const primaryReady = primaryProviders.some(isProviderReady)
+        const anyChecking = primaryProviders.some(isProviderChecking)
 
-        if (providersResult.status === 'fulfilled' && Array.isArray(providersResult.value)) {
-          const primaryProviders = providersResult.value.filter(isPrimaryProviderRecord)
-          const primaryReady = primaryProviders.some(isProviderReady)
-          const anyChecking = primaryProviders.some(isProviderChecking)
-
-          if (primaryReady || additionalReady) {
-            providerReady = true
-          } else if (anyChecking) {
-            providerReady = null
-          } else {
-            providerReady = false
-          }
-        } else if (additionalReady) {
-          providerReady = true
-        }
-
-        let jiraStatus = prev.jiraStatus
-
-        if (
-          jiraResult.status === 'fulfilled' &&
-          jiraResult.value !== null &&
-          typeof jiraResult.value === 'object' &&
-          typeof jiraResult.value.status === 'string'
-        ) {
-          jiraStatus = jiraResult.value.status
-        }
-
-        if (providerReady === prev.providerReady && jiraStatus === prev.jiraStatus) {
-          return prev
-        }
-
-        return { providerReady, jiraStatus }
-      })
+        setProviderReady(primaryReady || additionalReady ? true : anyChecking ? null : false)
+      } else {
+        setProviderReady((previous) => additionalReady ? true : (previous ?? null))
+      }
     })
-  }, [dismissed, loadProviders, loadAdditionalProviders, loadJira])
+  }, [dismissed, loadProviders, loadAdditionalProviders])
 
   useEffect(() => {
     reload()
@@ -171,14 +135,18 @@ export function SetupNotice({
     setDismissed(true)
   }
 
-  const needsProvider = snapshot.providerReady === false
-  const needsJira = snapshot.jiraStatus !== null && snapshot.jiraStatus !== 'connected'
+  if (providerReady === undefined || jiraStatus === undefined) {
+    return null
+  }
+
+  const needsProvider = providerReady === false
+  const needsJira = jiraStatus !== null && jiraStatus !== 'connected'
 
   if (dismissed || (!needsProvider && !needsJira)) {
     return null
   }
 
-  const summary = describeMissing(needsProvider, needsJira, snapshot.jiraStatus)
+  const summary = describeMissing(needsProvider, needsJira, jiraStatus)
 
   return (
     <div

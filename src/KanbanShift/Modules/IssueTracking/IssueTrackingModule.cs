@@ -31,6 +31,8 @@ public sealed class IssueTrackingModule : IAppModule
     {
         services.TryAddSingleton(new JiraOptions());
         services.AddSingleton<JiraGateway>();
+        services.AddSingleton<JiraCredentialCleanup>();
+        services.AddHostedService(sp => sp.GetRequiredService<JiraCredentialCleanup>());
         services.AddSingleton<JiraConnectionService>();
         services.AddSingleton<IIssueTracker>(sp => sp.GetRequiredService<JiraConnectionService>());
     }

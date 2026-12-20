@@ -11,6 +11,26 @@ namespace KanbanShift.Tests;
 
 public class IssueTrackingTests
 {
+    [Fact]
+    public async Task Startup_cleans_owned_orphaned_Jira_credentials_and_keeps_live_and_unowned_entries()
+    {
+        await using var ctx = await SetupAsync();
+        await ctx.ConnectAsync();
+        var live = await ConnectionIdAsync(ctx);
+        var store = ctx.F.Credentials;
+        var cleanup = ctx.F.App.Services.GetRequiredService<JiraCredentialCleanup>();
+        var orphan = Infrastructure.Ulid.NewUlid();
+        var other = Infrastructure.Ulid.NewUlid();
+        await cleanup.TrackAsync(orphan, CredentialTokenCache.Kind, CancellationToken.None);
+        store.Write(CredentialTokenCache.Kind, orphan, new string('x', 6000));
+        store.Write(JiraGateway.ApiTokenKind, other, "different-home");
+
+        await cleanup.StartAsync(CancellationToken.None);
+        Assert.DoesNotContain(store.ListTargets(), name => name.Contains(orphan, StringComparison.Ordinal));
+        Assert.NotNull(store.Read(JiraGateway.ApiTokenKind, live));
+        Assert.NotNull(store.Read(JiraGateway.ApiTokenKind, other));
+    }
+
     [Theory]
     [InlineData("executeWrite")]
     [InlineData("executeDestructive")]

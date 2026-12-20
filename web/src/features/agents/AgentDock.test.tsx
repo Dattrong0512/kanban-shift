@@ -74,6 +74,35 @@ describe('AgentDock', () => {
     vi.restoreAllMocks()
   })
 
+  it('mounts only the visible terminal pane and keeps inactive tab targets', async () => {
+    const first = makeTerminal()
+    const second = makeTerminal({ terminalId: 'term-review', ticketKey: 'DSDR-2472' })
+    const props = {
+      terminals: [first, second],
+      onSelectTab: vi.fn(),
+      collapsed: false,
+      onCollapsedChange: vi.fn(),
+      height: 360,
+      onHeightChange: vi.fn(),
+      activities: [],
+      realtime: null,
+      selectedTicketId: first.ticketId,
+      selectedTicketKey: first.ticketKey,
+      onTerminalInput: vi.fn(),
+      onTerminalResize: vi.fn(),
+    }
+
+    const { rerender } = render(<AgentDock {...props} activeTab={first.terminalId} />)
+    expect(await screen.findByTestId('mock-term-term-code')).toHaveAttribute('data-active', 'true')
+    expect(screen.queryByTestId('mock-term-term-review')).not.toBeInTheDocument()
+    const reviewTab = screen.getByRole('tab', { name: /DSDR-2472/ })
+    const inactivePanel = document.getElementById(reviewTab.getAttribute('aria-controls') ?? '')
+    expect(inactivePanel).toHaveAttribute('hidden')
+
+    rerender(<AgentDock {...props} activeTab={ACTIVITY_TAB_ID} />)
+    expect(screen.queryByTestId('mock-term-term-code')).not.toBeInTheDocument()
+  })
+
   it('renders Activity and Logs tabs plus coding and read-only review terminal tabs with exact role labels and no chat composer', () => {
     const codeTerm = makeTerminal()
     const reviewTerm = makeTerminal({
@@ -108,6 +137,9 @@ describe('AgentDock', () => {
     )
 
     const tablist = screen.getByRole('tablist', { name: 'Terminal tabs' })
+    expect(within(tablist).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Close DSDR-2471 · Claude/ })).toHaveClass('size-6')
+    expect(screen.getByRole('tab', { name: 'DSDR-2471 · Claude Code, Your turn' })).toHaveAttribute('data-tab-status', 'your_turn')
     const tabs = within(tablist).getAllByRole('tab')
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       'Activity',
@@ -378,6 +410,7 @@ describe('AgentDock', () => {
       status: 'exited',
       exitCode: 0,
     })
+    const onHideTerminal = vi.fn()
     const onDismissTerminal = vi.fn()
     const onStopTerminal = vi.fn()
     const onOpenTerminalForSelected = vi.fn()
@@ -402,9 +435,14 @@ describe('AgentDock', () => {
         onTerminalInput={vi.fn()}
         onTerminalResize={vi.fn()}
         onStopTerminal={onStopTerminal}
+        onHideTerminal={onHideTerminal}
         onDismissTerminal={onDismissTerminal}
       />,
     )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close ended tabs' }))
+    expect(onDismissTerminal.mock.calls).toEqual([['term-done']])
+    onDismissTerminal.mockClear()
 
     // Clicking × on an already-ended tab closes immediately without confirmation.
     fireEvent.click(screen.getByRole('button', { name: 'Close DSDR-2469 · Codex terminal' }))
@@ -420,7 +458,7 @@ describe('AgentDock', () => {
     // Keep running hides the tab without stopping or dismissing the PTY.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep running' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: /DSDR-2468 · Claude Code/ })).not.toBeInTheDocument()
+    expect(onHideTerminal).toHaveBeenCalledWith('term-run')
     expect(onDismissTerminal).toHaveBeenCalledTimes(1)
     expect(onStopTerminal).not.toHaveBeenCalled()
 

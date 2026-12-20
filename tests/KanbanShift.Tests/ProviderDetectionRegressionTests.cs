@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using static KanbanShift.Tests.IssueTrackingTests;
 
 namespace KanbanShift.Tests;
@@ -10,6 +13,28 @@ namespace KanbanShift.Tests;
 /// <summary>Regression tests for background provider detection: Refresh after a late install, and probe failures.</summary>
 public sealed class ProviderDetectionRegressionTests
 {
+    [Fact]
+    public async Task Default_host_does_not_launch_provider_probes_from_the_machine()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await HostFixture.StartAsync();
+        var services = host.App.Services;
+        var options = services.GetRequiredService<ProviderOptions>();
+        Assert.Empty(options.PathVariableOverride!);
+        Assert.Empty(options.UserProfileOverride!);
+
+        var detector = services.GetServices<IHostedService>().OfType<ProviderStartupDetector>().Single();
+        await detector.ExecuteTask!.WaitAsync(ct);
+        var primary = await services.GetRequiredService<ProviderService>().ListAsync(ct);
+        Assert.Equal(2, primary.Count);
+        Assert.All(primary, cli => Assert.False(cli.Installed));
+        var gemini = Assert.Single(await services.GetRequiredService<AdditionalCli>().ListAsync(ct));
+        Assert.False(gemini.Installed);
+
+        await using var db = await services.GetRequiredService<SqliteDatabase>().OpenReadAsync(ct);
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM processes WHERE kind = 'probe'"));
+    }
+
     private static async Task<Ctx> StartAsync(ProviderOptions options)
     {
         var fakeJira = await FakeAtlassianMcp.StartAsync();

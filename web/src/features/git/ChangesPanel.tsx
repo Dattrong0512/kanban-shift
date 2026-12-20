@@ -39,7 +39,7 @@ import {
   type MergeResult,
   type PublishPreview,
 } from '../../lib/git'
-import { useRealtime, type Realtime } from '../../lib/realtime'
+import { useGitChanged, useRealtime, type Realtime } from '../../lib/realtime'
 import { commitDelivery, pushDelivery } from '../../lib/workflow'
 import { CalmError } from '../../components/CalmError'
 import { BaseBranchCombobox } from './BaseBranchCombobox'
@@ -55,6 +55,7 @@ interface Props {
   branch?: string
   running?: boolean
   git: GitStatusState
+  realtime?: Realtime | null
 }
 
 interface Failure {
@@ -181,7 +182,7 @@ export function TicketChanges({
   const contextRealtime = useRealtime()
   const activeRealtime = realtime !== undefined ? realtime : contextRealtime
   const git = useGitStatus(projectId, activeRealtime, ticketId)
-  return <ChangesPanel projectId={projectId} ticketId={ticketId} branch={branch} git={git} running={running} />
+  return <ChangesPanel projectId={projectId} ticketId={ticketId} branch={branch} git={git} running={running} realtime={activeRealtime} />
 }
 
 /**
@@ -191,7 +192,9 @@ export function TicketChanges({
  *   and Commit & Delivery footer (Generate commit message, monospace textarea, Commit N files, Push ↑n, Merge into current…).
  * - Right column: unified diff viewer (with Unified / Split toggle).
  */
-export function ChangesPanel({ projectId, git, ticketId, branch, running }: Props) {
+export function ChangesPanel({ projectId, git, ticketId, branch, running, realtime }: Props) {
+  const contextRealtime = useRealtime()
+  const activeRealtime = realtime !== undefined ? realtime : contextRealtime
   const { status, error: statusError, version, refresh, setStatus } = git
   const [mode, setMode] = useState<DiffMode>('current')
   const [baseInput, setBaseInput] = useState('')
@@ -294,6 +297,22 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
       : selectedFile !== undefined && allModePaths.includes(selectedFile)
         ? selectedFile
         : (visibleFiles[0] ?? null)
+
+  // File contents can change even when their Git status stays identical.
+  const refreshOpenDiff = useCallback((paths: readonly string[] | null) => {
+    if (!openFile) {
+      return
+    }
+
+    const selectedPath = normalizeRepoPathKey(openFile).toLowerCase()
+    if (paths === null || paths.some((path) => {
+      const changedPath = normalizeRepoPathKey(path).toLowerCase()
+      return selectedPath === changedPath || selectedPath.startsWith(`${changedPath}/`)
+    })) {
+      setDiffRetryTick((version) => version + 1)
+    }
+  }, [openFile])
+  useGitChanged(activeRealtime, projectId, refreshOpenDiff, ticketId)
 
   // Lazily load branch options when the user switches to Branch vs base mode.
   useEffect(() => {
@@ -722,10 +741,10 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col bg-surface" onKeyDown={handlePanelKeyDown}>
-      <div className="grid min-h-0 flex-1 grid-cols-1 @[720px]:grid-cols-[360px_minmax(0,1fr)]">
-        {/* Left column: branch switcher, mode toggle, grouped file list, and commit/delivery footer */}
-        <div className="flex min-h-0 flex-col border-b border-border bg-surface @[720px]:border-r @[720px]:border-b-0">
-          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(160px,2fr)_minmax(180px,3fr)] overflow-y-auto @[720px]:grid-cols-[360px_minmax(0,1fr)] @[720px]:grid-rows-[minmax(0,1fr)] @[720px]:overflow-hidden">
+        {/* Keep the controls reachable even when an expanded dock leaves little height. */}
+        <div className="flex min-h-0 flex-col overflow-y-auto border-b border-border bg-surface @[720px]:border-r @[720px]:border-b-0">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
             {ticketId ? (
               <span
                 className="inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-pill border border-border bg-card px-2.5 font-mono text-[12.5px] text-foreground"
@@ -796,7 +815,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running }: Prop
             ref={fileListRef}
             tabIndex={0}
             aria-label="Changed files"
-            className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            className="min-h-24 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {mode === 'current' ? (
               <WorkingTreeGroups

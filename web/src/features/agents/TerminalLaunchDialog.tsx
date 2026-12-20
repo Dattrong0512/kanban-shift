@@ -3,7 +3,7 @@ import { Loader2, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { apiErrorMessage } from '../../lib/api'
 import { isProviderReady, listProviders, refreshProvider, type ProviderKind, type ProviderStatus } from '../../lib/providers'
-import type { StartTerminalRequest, TerminalPermissionMode } from '../../lib/terminals'
+import type { StartTerminalRequest, TerminalDescriptor, TerminalPermissionMode } from '../../lib/terminals'
 import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
 
 type TerminalProvider = 'claudeCode' | 'codex'
@@ -29,10 +29,22 @@ export function permissionModesForProvider(provider: TerminalProvider): readonly
   return provider === 'codex' ? CODEX_PERMISSION_MODES : CLAUDE_PERMISSION_MODES
 }
 
+function launchPermissions(provider: TerminalProvider, includeReadOnly: boolean): readonly PermissionOption[] {
+  if (!includeReadOnly) {
+    return permissionModesForProvider(provider)
+  }
+
+  return [
+    ...permissionModesForProvider(provider),
+    { value: 'readOnly', label: 'Read only', hint: 'Inspect the workspace without taking its writer lease.' },
+  ]
+}
+
 export interface TerminalLaunchDialogProps {
   open: boolean
   ticketKey: string
   defaultProvider?: ProviderKind | null
+  previous?: Pick<TerminalDescriptor, 'provider' | 'model' | 'effort' | 'permissionMode' | 'role'> | null
   onCancel: () => void
   onLaunch: (request: StartTerminalRequest) => Promise<void>
 }
@@ -52,6 +64,7 @@ export function TerminalLaunchDialog({
   open,
   ticketKey,
   defaultProvider = null,
+  previous,
   onCancel,
   onLaunch,
 }: TerminalLaunchDialogProps) {
@@ -91,15 +104,22 @@ export function TerminalLaunchDialog({
         setLoaded(true)
 
         const ready = supported.filter(isProviderReady)
+        const requested = previous?.provider ?? defaultProvider
         const preferred =
-          isTerminalProvider(defaultProvider) && ready.some((p) => p.kind === defaultProvider)
-            ? defaultProvider
+          isTerminalProvider(requested) && ready.some((p) => p.kind === requested)
+            ? requested
             : (ready[0]?.kind as TerminalProvider | undefined) ??
               (isTerminalProvider(defaultProvider) ? defaultProvider : 'claudeCode')
 
         setProvider(preferred)
-        setChoice(DEFAULT_CHOICE)
-        setPermissionMode('default')
+        const prior = previous?.provider === preferred ? previous : null
+        const models = ready.find((p) => p.kind === preferred)?.models ?? []
+        const model = models.find((m) => m.id === prior?.model)
+        const effort = prior?.effort ?? ''
+        const available = model ?? models.find((m) => m.isDefault)
+        setChoice({ model: model?.id ?? '', effort: available?.efforts?.includes(effort) ? effort : '' })
+        const permissions = launchPermissions(preferred, prior?.permissionMode === 'readOnly')
+        setPermissionMode(permissions.find((mode) => mode.value === prior?.permissionMode)?.value ?? 'default')
         setError(null)
       })
       .catch(() => {
@@ -112,7 +132,7 @@ export function TerminalLaunchDialog({
     return () => {
       active = false
     }
-  }, [open, defaultProvider])
+  }, [open, defaultProvider, previous])
 
   useEffect(() => {
     if (!open) {
@@ -199,7 +219,7 @@ export function TerminalLaunchDialog({
 
   const activeProvider = providerOptions.find((p) => p.kind === provider) ?? providerOptions[0]
   const activeModels = activeProvider && Array.isArray(activeProvider.models) ? activeProvider.models : []
-  const permissionOptions = permissionModesForProvider(provider)
+  const permissionOptions = launchPermissions(provider, previous?.permissionMode === 'readOnly')
 
   const handleProviderChange = (next: TerminalProvider) => {
     setProvider(next)
@@ -243,7 +263,7 @@ export function TerminalLaunchDialog({
         model: choice.model || undefined,
         effort: choice.effort || undefined,
         permissionMode,
-        role: 'code',
+        role: permissionMode === 'readOnly' && previous?.role === 'review' ? 'review' : 'code',
       })
       onCancel()
     } catch (err) {

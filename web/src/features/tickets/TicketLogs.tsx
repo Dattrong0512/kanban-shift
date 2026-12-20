@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Eye, Loader2, RefreshCw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../components/Button'
 import { Disclosure } from '../../components/Disclosure'
 import { formatProviderScope } from '../../lib/agentLabels'
-import { ApiError, apiErrorMessage } from '../../lib/api'
+import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../agents/TerminalConflictDialog'
+import { apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   extractPendingApproval,
@@ -32,12 +33,6 @@ const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
 const HIDDEN_EVENT_TYPES = new Set(['delta', 'usage', 'quota'])
 
 const MAX_SESSIONS = 20
-
-interface ActiveTerminalConflict {
-  activeTerminalId: string
-  request: StartTerminalRequest
-  sourceKey: string
-}
 
 function time(at: number | null | undefined): string {
   if (!at) {
@@ -69,15 +64,6 @@ function canResumeInTerminal(session: Session): boolean {
   }
 
   return Boolean(session.cliSessionId)
-}
-
-function extractActiveTerminalId(error: unknown): string | null {
-  if (!(error instanceof ApiError) || error.code !== 'terminal_already_open') {
-    return null
-  }
-
-  const id = error.data?.activeTerminalId
-  return typeof id === 'string' && id.trim().length > 0 ? id.trim() : null
 }
 
 /** One readable line per event: the fields that explain what happened, in a fixed order. */
@@ -269,114 +255,6 @@ function SessionLog({
   )
 }
 
-function TerminalConflictDialog({
-  conflict,
-  busy,
-  error,
-  onGoToOpen,
-  onStopAndResume,
-  onCancel,
-}: {
-  conflict: ActiveTerminalConflict | null
-  busy: boolean
-  error: string | null
-  onGoToOpen: (terminalId: string) => void
-  onStopAndResume: (conflict: ActiveTerminalConflict) => void
-  onCancel: () => void
-}) {
-  const cancelRef = useRef<HTMLButtonElement>(null)
-  const busyRef = useRef(busy)
-  const onCancelRef = useRef(onCancel)
-
-  useEffect(() => {
-    busyRef.current = busy
-    onCancelRef.current = onCancel
-  }, [busy, onCancel])
-
-  useEffect(() => {
-    if (!conflict) {
-      return undefined
-    }
-
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    cancelRef.current?.focus()
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busyRef.current) {
-        e.preventDefault()
-        onCancelRef.current()
-      }
-    }
-
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-
-      if (previous && previous.isConnected) {
-        previous.focus()
-      }
-    }
-  }, [conflict])
-
-  if (!conflict) {
-    return null
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-4 backdrop-blur-[1px]">
-      <section
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="terminal-conflict-title"
-        aria-describedby="terminal-conflict-body"
-        className="flex w-full max-w-md flex-col gap-3 rounded-dialog border border-border bg-card p-5 shadow-card-drag"
-      >
-        <div className="flex items-start gap-2.5">
-          <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
-          <div className="flex flex-col gap-1">
-            <h2 id="terminal-conflict-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
-              Another terminal is open
-            </h2>
-            <p id="terminal-conflict-body" className="text-[13px] leading-relaxed text-muted-foreground">
-              This ticket already has a running terminal. Switch to it, or stop it and resume this session.
-            </p>
-          </div>
-        </div>
-
-        {error && (
-          <p role="alert" className="flex items-center gap-1.5 text-[12.5px] text-danger">
-            <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>{error}</span>
-          </p>
-        )}
-
-        <div className="flex flex-wrap justify-end gap-2 pt-1">
-          <Button ref={cancelRef} variant="ghost" disabled={busy} onClick={onCancel} className="h-8 px-3 text-[12.5px]">
-            Cancel
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => onGoToOpen(conflict.activeTerminalId)}
-            className="h-8 px-3 text-[12.5px]"
-          >
-            Go to open terminal
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => onStopAndResume(conflict)}
-            className="h-8 px-3 text-[12.5px]"
-          >
-            {busy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
-            Stop it and resume this one
-          </Button>
-        </div>
-      </section>
-    </div>
-  )
-}
-
 /** Ticket Logs view: workflow step results and every Code & Review agent session's events, with `Open in terminal` resume. */
 export function TicketLogs({
   ticketId,
@@ -401,7 +279,7 @@ export function TicketLogs({
   const [loading, setLoading] = useState(false)
   const [openingKey, setOpeningKey] = useState<string | null>(null)
   const [openError, setOpenError] = useState<{ key: string; message: string } | null>(null)
-  const [conflict, setConflict] = useState<ActiveTerminalConflict | null>(null)
+  const [conflict, setConflict] = useState<BusyConflict | null>(null)
   const [replacingConflict, setReplacingConflict] = useState(false)
   const [conflictError, setConflictError] = useState<string | null>(null)
 
@@ -474,7 +352,7 @@ export function TicketLogs({
 
       if (resume?.state === 'busy' && resume.activeTerminalId) {
         setConflictError(null)
-        setConflict({ activeTerminalId: resume.activeTerminalId, request, sourceKey })
+        setConflict({ activeTerminalId: resume.activeTerminalId, request })
         return
       }
 
@@ -492,11 +370,11 @@ export function TicketLogs({
       try {
         await onOpenInTerminal(request)
       } catch (e: unknown) {
-        const activeTerminalId = extractActiveTerminalId(e)
+        const activeTerminalId = extractConflictTerminalId(e)
 
         if (activeTerminalId) {
           setConflictError(null)
-          setConflict({ activeTerminalId, request, sourceKey })
+          setConflict({ activeTerminalId, request })
         } else {
           setOpenError({
             key: sourceKey,
@@ -547,7 +425,7 @@ export function TicketLogs({
     onFocusTerminal?.(terminalId)
   }
 
-  const handleStopAndResume = async (activeConflict: ActiveTerminalConflict) => {
+  const handleStopAndResume = async (activeConflict: BusyConflict) => {
     if (!onOpenInTerminal) {
       return
     }
