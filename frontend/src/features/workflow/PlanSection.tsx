@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { CheckCircle2, FileDown, Pencil, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Markdown } from '../../components/Markdown'
+import { Button } from '../../shared/ui/Button'
+import { Markdown } from '../../shared/ui/Markdown'
 import { apiErrorMessage } from '../../lib/api'
-import { exportPlan, type Plan } from '../../lib/workflow'
+import { exportPlan, type Plan } from './workflowApi'
 
 interface Props {
   ticketId: string

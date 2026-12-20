@@ -1,5 +1,5 @@
-import { api } from './api'
-import type { OnboardingState, Project } from './types'
+import { api } from '../../lib/api'
+import type { OnboardingState, Project } from '../../lib/types'
 
 export const getLaunch = () => api<Pick<OnboardingState, 'pendingProject'>>('/api/launch')
 export const getOnboarding = async (): Promise<OnboardingState> => {

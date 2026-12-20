@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { TicketCard } from '../../lib/jira'
-import type { WorkflowCard } from '../../lib/workflow'
+import type { TicketCard } from '../jira/jiraApi'
+import type { WorkflowCard } from '../workflow/workflowApi'
 import { announcement } from './announce'
 
 const card = (id: string, column: WorkflowCard['column'], substate: WorkflowCard['substate']): WorkflowCard => ({

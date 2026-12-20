@@ -14,10 +14,10 @@ import {
   Terminal,
   type LucideIcon,
 } from 'lucide-react'
-import type { ChipTone } from '../../components/Chip'
-import type { AgentSummary } from '../../lib/agents'
-import type { TicketCard } from '../../lib/jira'
-import { COLUMNS, columnLabel, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard, type WorkflowReason } from '../../lib/workflow'
+import type { ChipTone } from '../../shared/ui/Chip'
+import type { AgentSummary } from '../agents/agentApi'
+import type { TicketCard } from '../jira/jiraApi'
+import { COLUMNS, columnLabel, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard, type WorkflowReason } from '../workflow/workflowApi'
 
 interface CardChipSpec {
   icon: LucideIcon

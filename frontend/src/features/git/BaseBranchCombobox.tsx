@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, ChevronDown, GitBranch, Loader2, RefreshCw, RotateCcw } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { FIELD_INPUT_CLASS } from '../../components/Field'
-import type { BranchList } from '../../lib/git'
+import { Button } from '../../shared/ui/Button'
+import { FIELD_INPUT_CLASS } from '../../shared/ui/Field'
+import type { BranchList } from './gitApi'
 
 export interface BaseBranchComboboxProps {
   id?: string

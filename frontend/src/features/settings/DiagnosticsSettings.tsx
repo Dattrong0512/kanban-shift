@@ -1,5 +1,5 @@
 import { Activity, Wifi, WifiOff } from 'lucide-react'
-import { Card, CardHeader, CardTitle, Chip, Disclosure } from '../../components'
+import { Card, CardHeader, CardTitle, Chip, Disclosure } from '../../shared/ui'
 import { useSystemStatus, type ConnectionStatus, type Realtime, type SystemStatus } from '../../lib/realtime'
 
 const CONNECTION_LABELS: Record<ConnectionStatus, string> = {

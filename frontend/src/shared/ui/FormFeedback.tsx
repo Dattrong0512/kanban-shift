@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { CheckCircle2, XCircle } from 'lucide-react'
-import { InlineCodeText } from '../../../components/InlineCodeText'
+import { InlineCodeText } from './InlineCodeText'
 
 export interface FormFeedbackProps {
   error?: string | null

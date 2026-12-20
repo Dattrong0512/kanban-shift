@@ -11,10 +11,10 @@ import {
   type ReactNode,
 } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { ResizeHandle } from '../../components/ResizeHandle'
-import type { AgentSummary } from '../../lib/agents'
-import { openProviderLogin, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { Button } from '../../shared/ui/Button'
+import { ResizeHandle } from '../../shared/ui/ResizeHandle'
+import type { AgentSummary } from './agentApi'
+import { openProviderLogin, type ProviderKind, type ProviderStatus } from '../providers/providerApi'
 import type { Realtime } from '../../lib/realtime'
 import {
   isTerminalActive,
@@ -22,8 +22,8 @@ import {
   terminalRoleLabel,
   type StartTerminalRequest,
   type TerminalDescriptor,
-} from '../../lib/terminals'
-import type { WorkflowCard } from '../../lib/workflow'
+} from './terminalApi'
+import type { WorkflowCard } from '../workflow/workflowApi'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
 import { useBroadcastGroup } from './broadcastGroup'
 import { ACTIVITY_TAB_ID, DOCK, LOGS_TAB_ID } from './dockPersistence'

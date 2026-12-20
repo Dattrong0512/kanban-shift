@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, CheckCircle2, FolderGit2, GitBranch, Loader2, Monitor, Moon, Plus, Sun, Trash2, type LucideIcon } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS } from '../../components'
+import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { apiErrorMessage } from '../../lib/api'
-import { updateProjectDefaultBaseBranch } from '../../lib/projects'
+import { updateProjectDefaultBaseBranch } from '../projects/projectApi'
 import type { Theme } from '../../lib/theme'
 import type { Project } from '../../lib/types'
 

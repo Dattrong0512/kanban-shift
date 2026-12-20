@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { FolderGit2, Plus, Search } from 'lucide-react'
-import { Button, Card, Chip, FIELD_INPUT_CLASS } from '../../components'
+import { Button, Card, Chip, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { ConversationsTab, type ResumeConversationRequest } from './ConversationsTab'

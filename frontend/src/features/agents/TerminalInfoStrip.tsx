@@ -19,9 +19,9 @@ import {
   Shield,
   Square,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { formatShortModel, type AgentSummary } from '../../lib/agents'
-import { listProviders, type ProviderKind, type ProviderModel, type ProviderQuota, type ProviderStatus } from '../../lib/providers'
+import { Button } from '../../shared/ui/Button'
+import { formatShortModel, type AgentSummary } from './agentApi'
+import { listProviders, type ProviderKind, type ProviderModel, type ProviderQuota, type ProviderStatus } from '../providers/providerApi'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {
   isTerminalActive,
@@ -30,7 +30,7 @@ import {
   terminalProviderLabel,
   type ResumeState,
   type TerminalDescriptor,
-} from '../../lib/terminals'
+} from './terminalApi'
 import { effortLabel, filterVisibleModels, formatModelOptionLabel } from '../providers/ModelEffortPicker'
 import { TerminalElapsedClock } from './TerminalElapsedClock'
 import { isAgentCurrentlyWorking } from './terminalTabStatus'

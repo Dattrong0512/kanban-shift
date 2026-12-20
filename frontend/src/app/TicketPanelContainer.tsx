@@ -1,8 +1,8 @@
 import { lazy, memo, Suspense, useCallback, useRef, useState } from 'react'
-import { ResizeHandle } from '../components/ResizeHandle'
+import { ResizeHandle } from '../shared/ui/ResizeHandle'
 import { useTicketTerminal } from '../features/agents/useProjectTerminals'
 import type { Realtime } from '../lib/realtime'
-import type { StartTerminalRequest } from '../lib/terminals'
+import type { StartTerminalRequest } from '../features/agents/terminalApi'
 
 export const PANEL = { min: 360, max: 760, initial: 480 } as const
 

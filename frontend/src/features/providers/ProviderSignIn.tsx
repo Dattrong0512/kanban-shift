@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { LogIn } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { openProviderLogin, refreshProvider, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { Button } from '../../shared/ui/Button'
+import { openProviderLogin, refreshProvider, type ProviderKind, type ProviderStatus } from './providerApi'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 
 interface Props {

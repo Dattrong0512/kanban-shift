@@ -1,5 +1,5 @@
 import { CheckCircle2, XCircle } from 'lucide-react'
-import type { ImportResult } from '../../lib/jira'
+import type { ImportResult } from './jiraApi'
 
 const OUTCOME_TEXT: Record<ImportResult['outcome'], string> = {
   imported: 'Imported',

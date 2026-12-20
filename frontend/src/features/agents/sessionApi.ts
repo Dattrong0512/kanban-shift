@@ -1,6 +1,6 @@
-import { api } from './api'
+import { api } from '../../lib/api'
 import type { ApprovalMode } from './approvals'
-import type { ProviderKind } from './providers'
+import type { ProviderKind } from '../providers/providerApi'
 
 export type SessionStatus =
   | 'queued'

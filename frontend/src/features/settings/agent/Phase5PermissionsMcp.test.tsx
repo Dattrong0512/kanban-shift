@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BuiltInPermissionRule } from '../../../lib/permissions'
+import type { BuiltInPermissionRule } from '../../workflow/permissionsApi'
 import { ToolsPermissionsTab } from './ToolsPermissionsTab'
 
 function makeBuiltInRules(overrides: Record<string, boolean> = {}): BuiltInPermissionRule[] {

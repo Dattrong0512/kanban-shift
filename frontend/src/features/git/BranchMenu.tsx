@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, CircleDot, Cloud, GitBranch, Loader2, RefreshCw, XCircle } from 'lucide-react'
-import { InlineCodeText } from '../../components/InlineCodeText'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { apiErrorMessage } from '../../lib/api'
-import { gitBranches, gitFetch, gitSwitch, type BranchList } from '../../lib/git'
+import { gitBranches, gitFetch, gitSwitch, type BranchList } from './gitApi'
 import type { GitStatusState } from './useGitStatus'
 
 interface Props {

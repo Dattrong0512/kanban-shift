@@ -1,4 +1,4 @@
-import type { FileChange } from '../../lib/git'
+import type { FileChange } from './gitApi'
 
 export interface UntrackedFolderNode {
   kind: 'folder'

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BoardSourcePreviewPage, JiraBoardSource, JiraVisibleProject } from '../../lib/jira'
+import type { BoardSourcePreviewPage, JiraBoardSource, JiraVisibleProject } from './jiraApi'
 import { BoardSourceCard } from './BoardSourceCard'
 
 const json = (body: unknown, status = 200) =>

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { JiraConnection } from '../../lib/jira'
+import type { JiraConnection } from './jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { JiraConnectPanel } from './JiraConnectPanel'
 

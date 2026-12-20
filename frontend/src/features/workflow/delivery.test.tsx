@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import type { Delivery, WorkflowCard } from '../../lib/workflow'
+import type { Delivery, WorkflowCard } from './workflowApi'
 import { Board } from '../board/Board'
 import { DeliveryPanel } from './DeliveryPanel'
 

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ProviderStatus } from '../../lib/providers'
+import type { ProviderStatus } from '../providers/providerApi'
 import { TerminalLaunchDialog } from './TerminalLaunchDialog'
 
 const json = (body: unknown, status = 200) =>

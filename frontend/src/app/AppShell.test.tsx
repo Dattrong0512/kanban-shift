@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TerminalDescriptor } from '../lib/terminals'
+import type { TerminalDescriptor } from '../features/agents/terminalApi'
 import type { Project } from '../lib/types'
-import { COLUMNS } from '../lib/workflow'
+import { COLUMNS } from '../features/workflow/workflowApi'
 import { AppShell, PANEL } from './AppShell'
 
 vi.mock('../features/agents/TerminalView', () => ({

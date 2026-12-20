@@ -15,9 +15,9 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Chip } from '../../components/Chip'
-import { InlineCodeText } from '../../components/InlineCodeText'
+import { Button } from '../../shared/ui/Button'
+import { Chip } from '../../shared/ui/Chip'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { ApiError } from '../../lib/api'
 import {
   changedPaths,
@@ -38,10 +38,10 @@ import {
   type FileDiff,
   type MergeResult,
   type PublishPreview,
-} from '../../lib/git'
+} from './gitApi'
 import { useGitChanged, useRealtime, type Realtime } from '../../lib/realtime'
-import { commitDelivery, pushDelivery } from '../../lib/workflow'
-import { CalmError } from '../../components/CalmError'
+import { commitDelivery, pushDelivery } from '../workflow/workflowApi'
+import { CalmError } from '../../shared/ui/CalmError'
 import { BaseBranchCombobox } from './BaseBranchCombobox'
 import { BranchMenu } from './BranchMenu'
 import { DiffView } from './DiffView'

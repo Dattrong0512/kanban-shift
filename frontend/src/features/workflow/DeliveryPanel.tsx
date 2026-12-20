@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, ClipboardCopy, GitCommitHorizontal, Loader2, RefreshCw, Upload, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Card } from '../../components/Card'
-import { Disclosure } from '../../components/Disclosure'
-import { InlineCodeText } from '../../components/InlineCodeText'
+import { Button } from '../../shared/ui/Button'
+import { Card } from '../../shared/ui/Card'
+import { Disclosure } from '../../shared/ui/Disclosure'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { ApiError } from '../../lib/api'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import { commitDelivery, getDelivery, pushDelivery, type Delivery } from '../../lib/workflow'
+import { commitDelivery, getDelivery, pushDelivery, type Delivery } from './workflowApi'
 import { DeliveryChip } from './DeliveryChip'
 
 interface Props {

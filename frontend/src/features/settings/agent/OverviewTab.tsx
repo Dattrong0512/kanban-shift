@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Loader2, RefreshCw, XCircle } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../components'
+import { Button, Card, CardHeader, CardTitle, FIELD_INPUT_CLASS, Field } from '../../../shared/ui'
 import { apiErrorMessage } from '../../../lib/api'
-import type { ProviderKind } from '../../../lib/providers'
+import type { ProviderKind } from '../../providers/providerApi'
 import {
   PREVIEW_PROVIDERS,
   PREVIEW_WORKFLOW_STEPS,

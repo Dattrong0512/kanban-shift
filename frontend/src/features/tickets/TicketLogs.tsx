@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Eye, Loader2, RefreshCw, Terminal, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Disclosure } from '../../components/Disclosure'
+import { Button } from '../../shared/ui/Button'
+import { Disclosure } from '../../shared/ui/Disclosure'
 import { formatProviderScope } from '../../lib/agentLabels'
 import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../agents/TerminalConflictDialog'
 import { apiErrorMessage } from '../../lib/api'
@@ -14,15 +14,15 @@ import {
   type ApprovalChoice,
   type Session,
   type SessionEvent,
-} from '../../lib/sessions'
+} from '../agents/sessionApi'
 import {
   listResumableSessions,
   terminalProviderLabel,
   type ResumableSession,
   type ResumeInfo,
   type StartTerminalRequest,
-} from '../../lib/terminals'
-import { getWorkflow, type StepRun, type Workflow } from '../../lib/workflow'
+} from '../agents/terminalApi'
+import { getWorkflow, type StepRun, type Workflow } from '../workflow/workflowApi'
 import { ApprovalCard } from '../workflow/ApprovalCard'
 import { StepHistoryList } from '../workflow/WorkflowResults'
 

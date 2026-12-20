@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { BookMarked, FolderGit2, RefreshCw, Webhook } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../components'
+import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../shared/ui'
 import { apiErrorMessage } from '../../lib/api'
 import { AgentItemRow } from './agent/AgentItemRow'
 import { CopyRuleDialog } from './agent/CopyRuleDialog'
-import { FormFeedback } from './agent/FormFeedback'
+import { FormFeedback } from '../../shared/ui/FormFeedback'
 import {
   AGENT_WORKFLOW_STEP_OPTIONS,
   DEFAULT_HOOK_EVENTS,

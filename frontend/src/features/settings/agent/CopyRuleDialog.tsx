@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Copy, FolderGit2, Loader2, RefreshCw, X, XCircle } from 'lucide-react'
-import { Button } from '../../../components'
+import { Button } from '../../../shared/ui'
 import { formatProviderScope, formatRuleKindLabel, formatStepScope } from '../../../lib/agentLabels'
 import { apiErrorMessage } from '../../../lib/api'
 import {

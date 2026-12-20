@@ -1,5 +1,5 @@
-import { api } from './api'
-import type { ApprovalMode } from './approvals'
+import { api } from '../../lib/api'
+import type { ApprovalMode } from '../agents/approvals'
 
 export type ProviderKind = 'claudeCode' | 'codex' | 'geminiCli'
 export type AdditionalProviderKind = 'geminiCli'

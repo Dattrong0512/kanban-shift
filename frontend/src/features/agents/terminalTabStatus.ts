@@ -8,8 +8,8 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
-import type { AgentSummary } from '../../lib/agents'
-import { isTerminalActive, type TerminalDescriptor } from '../../lib/terminals'
+import type { AgentSummary } from './agentApi'
+import { isTerminalActive, type TerminalDescriptor } from './terminalApi'
 
 export type TerminalTabActivityKind = 'working' | 'needs_you' | 'your_turn' | 'resumable' | 'failed' | 'waiting' | 'ended'
 

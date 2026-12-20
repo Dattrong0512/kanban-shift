@@ -1,5 +1,5 @@
-import { api } from './api'
-import type { ProviderKind } from './providers'
+import { api } from '../../lib/api'
+import type { ProviderKind } from '../providers/providerApi'
 
 export type TerminalPermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'fullAccess' | 'readOnly'
 export type TerminalRole = 'code' | 'review'

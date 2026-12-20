@@ -15,9 +15,9 @@ import {
   useVisibleTerminals,
 } from '../features/agents/useProjectTerminals'
 import { useTicket } from '../features/tickets/useTickets'
-import { openProviderLogin, type ProviderKind } from '../lib/providers'
+import { openProviderLogin, type ProviderKind } from '../features/providers/providerApi'
 import type { Realtime } from '../lib/realtime'
-import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../lib/terminals'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../features/agents/terminalApi'
 
 export interface DockContainerProps {
   projectId: string | null

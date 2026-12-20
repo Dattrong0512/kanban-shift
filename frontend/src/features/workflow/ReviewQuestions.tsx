@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { HelpCircle, Scale, Send } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Markdown } from '../../components/Markdown'
-import type { ReviewAnswer, ReviewResult } from '../../lib/workflow'
+import { Button } from '../../shared/ui/Button'
+import { Markdown } from '../../shared/ui/Markdown'
+import type { ReviewAnswer, ReviewResult } from './workflowApi'
 
 interface Props {
   review: ReviewResult

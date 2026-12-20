@@ -9,7 +9,7 @@ import {
   type ReadonlyStore,
   type Store,
 } from '../../lib/store'
-import { COLUMNS, listWorkflowCards, type Column, type WorkflowCard } from '../../lib/workflow'
+import { COLUMNS, listWorkflowCards, type Column, type WorkflowCard } from '../workflow/workflowApi'
 import { getTicketsSnapshot, getTicketsStore } from '../tickets/useTickets'
 
 const EVENTS = ['WorkflowChanged', 'WorkflowDeliveryChanged', 'WorkflowWaitingChanged'] as const

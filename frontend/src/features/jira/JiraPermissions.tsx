@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import { Disclosure } from '../../components/Disclosure'
-import { getJiraPermissions, type JiraPermissions as Permissions } from '../../lib/jira'
+import { Disclosure } from '../../shared/ui/Disclosure'
+import { getJiraPermissions, type JiraPermissions as Permissions } from './jiraApi'
 
 const SCOPE_LABELS: Record<string, string> = {
   'read:me': 'Read your Atlassian profile',

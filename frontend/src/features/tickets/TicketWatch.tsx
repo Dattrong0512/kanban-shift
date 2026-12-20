@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Bell, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 import { api } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 
