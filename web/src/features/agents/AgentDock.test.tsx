@@ -65,7 +65,7 @@ const sampleActivities: ActivityEntry[] = [
 
 describe('AgentDock', () => {
   beforeAll(async () => {
-    await import('../tickets/TicketLogs')
+    await Promise.all([import('../tickets/TicketLogs'), import('./TerminalTabPanel')])
   }, 15000)
 
   afterEach(() => {
