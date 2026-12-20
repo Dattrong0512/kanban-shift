@@ -44,7 +44,7 @@ export interface ConversationsTabProps {
   query: string
   refreshKey: number
   onOpenTicket?: (ticketId: string) => void
-  onResumeInTerminal?: (request: ResumeConversationRequest) => Promise<void> | void
+  onResumeInTerminal?: (request: ResumeConversationRequest) => Promise<boolean | void> | void
   onMemorySaved?: () => void
 }
 
@@ -287,12 +287,15 @@ export function ConversationsTab({
     try {
       const normalizedProvider = normalizeProviderKind(detail.provider)
       if (onResumeInTerminal) {
-        await onResumeInTerminal({
+        const opened = await onResumeInTerminal({
           ticketId: detail.ticketId,
           provider: normalizedProvider,
           cliSessionId: detail.cliSessionId,
           conversationId: detail.id,
         })
+        if (opened === false) {
+          return
+        }
       } else {
         await startTerminal(detail.ticketId, {
           provider: normalizedProvider,

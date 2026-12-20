@@ -827,6 +827,14 @@ public sealed class AgentSummaryTests
         Assert.False(resolvedCard.GetProperty("needsUser").GetBoolean());
     }
 
+    [Theory]
+    [InlineData("starting")]
+    [InlineData("running")]
+    public void Terminal_without_a_transcript_waits_for_input(string status)
+    {
+        Assert.Equal(AgentSummaryStatuses.Waiting, AgentSummaryService.MapTerminalStatus(status, null, false, false));
+    }
+
     [Fact]
     public async Task Active_running_terminal_takes_precedence_over_stale_failed_structured_session_and_ended_readonly_terminal()
     {

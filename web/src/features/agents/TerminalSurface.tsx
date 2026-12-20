@@ -319,7 +319,7 @@ export function TerminalSurface({
       className="relative flex min-h-0 flex-1 flex-col bg-card"
       data-terminal-view={terminal.terminalId}
       onClick={() => {
-        if (!searchOpen) {
+        if (!searchOpen && !sessionState.transcript) {
           sessionRef.current?.focus()
         }
       }}
@@ -428,7 +428,24 @@ export function TerminalSurface({
         </div>
       )}
 
+      {sessionState.transcript && (
+        <section
+          aria-label="Read-only transcript"
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5 text-[13px]"
+        >
+          <h3 className="font-semibold text-muted-foreground">Recent conversation · Read only</h3>
+          {sessionState.transcript.length === 0 && <p>No transcript is available for this session.</p>}
+          {sessionState.transcript.map((turn, index) => (
+            <div key={index} className="mt-2 border-t border-border pt-2">
+              <span className="font-medium capitalize text-muted-foreground">{turn.role}</span>
+              <p className="whitespace-pre-wrap break-words">{turn.text}</p>
+            </div>
+          ))}
+        </section>
+      )}
       <div
+        hidden={!!sessionState.transcript}
         ref={hostRef}
         role="region"
         aria-label={`Terminal for ${terminal.ticketKey}`}

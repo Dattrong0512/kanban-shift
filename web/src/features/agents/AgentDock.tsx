@@ -1,6 +1,5 @@
 import {
   lazy,
-  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -25,23 +24,17 @@ import {
   type TerminalDescriptor,
 } from '../../lib/terminals'
 import type { WorkflowCard } from '../../lib/workflow'
-import { useAgentSummary } from '../board/useAgentSummaries'
-import { useWorkflowCard } from '../board/useWorkflowCards'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
 import { useBroadcastGroup } from './broadcastGroup'
 import { ACTIVITY_TAB_ID, DOCK, LOGS_TAB_ID } from './dockPersistence'
 import { DockTabBar } from './DockTabBar'
-import { SessionEndedBar } from './SessionEndedBar'
-import { TerminalInfoStrip } from './TerminalInfoStrip'
 import { disposePooledTerminal } from './terminalPoolRegistry'
-import type { TerminalSessionState } from './terminalSession'
-import type { TerminalSurfaceActions } from './TerminalSurface'
-import { useDockProviderStatus, useSyncDockProviders } from './useDockProviders'
+import { useSyncDockProviders } from './useDockProviders'
 
 export { ACTIVITY_TAB_ID, DOCK, LOGS_TAB_ID }
 
 const LazyTicketLogs = lazy(() => import('../tickets/TicketLogs').then((m) => ({ default: m.TicketLogs })))
-const LazyTerminalView = lazy(() => import('./TerminalView').then((m) => ({ default: m.TerminalView })))
+const LazyTerminalTabPanel = lazy(() => import('./TerminalTabPanel').then((m) => ({ default: m.TerminalTabPanel })))
 
 export interface AgentDockProps {
   terminals: readonly TerminalDescriptor[]
@@ -122,23 +115,10 @@ export function AgentDock({
   onToggleTerminalGroup,
   tabBarActions,
 }: AgentDockProps) {
-  const [hiddenTerminalIds, setHiddenTerminalIds] = useState<Set<string>>(() => new Set())
-  const [seenFocusRequest, setSeenFocusRequest] = useState(focusRequest)
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null)
   const [syncedById, setSyncedById] = useState<Map<string, { source: TerminalDescriptor; synced: TerminalDescriptor }>>(
     () => new Map(),
   )
-
-  // Restore a previously hidden running terminal when the user refocuses it (e.g., clicking its board card).
-  if (focusRequest !== seenFocusRequest) {
-    setSeenFocusRequest(focusRequest)
-
-    if (hiddenTerminalIds.has(activeTab)) {
-      const restored = new Set(hiddenTerminalIds)
-      restored.delete(activeTab)
-      setHiddenTerminalIds(restored)
-    }
-  }
 
   const allTerminals = useMemo(
     () =>
@@ -154,11 +134,9 @@ export function AgentDock({
     [rawTerminals, syncedById],
   )
   const terminals = useMemo(
-    () => allTerminals.filter((t) => !hiddenTerminalIds.has(t.terminalId)),
-    [allTerminals, hiddenTerminalIds],
+    () => allTerminals.filter((t) => t.hiddenAt == null),
+    [allTerminals],
   )
-
-  useSyncDockProviders(providers === undefined && terminals.length > 0, realtime)
 
   const openTerminalIds = useMemo(() => terminals.map((t) => t.terminalId), [terminals])
   const broadcast = useBroadcastGroup(openTerminalIds)
@@ -260,15 +238,6 @@ export function AgentDock({
 
   const performCloseTerminal = useCallback(
     (terminalId: string) => {
-      setHiddenTerminalIds((prev) => {
-        if (!prev.has(terminalId)) {
-          return prev
-        }
-
-        const next = new Set(prev)
-        next.delete(terminalId)
-        return next
-      })
       disposePooledTerminal(terminalId)
 
       if (onDismissTerminal) {
@@ -298,11 +267,6 @@ export function AgentDock({
   const handleKeepRunning = useCallback(
     (terminalId: string) => {
       setConfirmCloseId(null)
-      setHiddenTerminalIds((prev) => {
-        const next = new Set(prev)
-        next.add(terminalId)
-        return next
-      })
       onHideTerminal?.(terminalId)
 
       if (activeTab === terminalId) {
@@ -328,15 +292,6 @@ export function AgentDock({
 
   const handleFocusTerminal = useCallback(
     (terminalId: string) => {
-      setHiddenTerminalIds((prev) => {
-        if (!prev.has(terminalId)) {
-          return prev
-        }
-
-        const next = new Set(prev)
-        next.delete(terminalId)
-        return next
-      })
       onSelectTab(terminalId)
 
       if (collapsed) {
@@ -520,6 +475,7 @@ export function AgentDock({
       : ACTIVITY_TAB_ID
 
   const activeTerminal = terminals.find((t) => t.terminalId === effectiveTab) ?? null
+  useSyncDockProviders(providers === undefined && activeTerminal !== null && !collapsed, realtime)
 
   const handleTabClick = useCallback(
     (event: MouseEvent<HTMLButtonElement>, tabId: string, isTerminalTab: boolean) => {
@@ -584,6 +540,7 @@ export function AgentDock({
         projectId={projectId}
         realtime={realtime}
         terminals={terminals}
+        allTerminals={allTerminals}
         effectiveTab={effectiveTab}
         collapsed={collapsed}
         maximized={maximized}
@@ -679,37 +636,47 @@ export function AgentDock({
         </div>
 
         {terminals.map((t) => {
-          const isSelected = effectiveTab === t.terminalId
+          const visible = effectiveTab === t.terminalId && !collapsed
 
           return (
-            <TerminalTabPanel
+            <div
               key={t.terminalId}
-              projectId={projectId}
-              terminal={t}
-              realtime={realtime}
-              isSelected={isSelected}
-              collapsed={collapsed}
-              focusRequest={isSelected ? focusRequest : 0}
-              workflowProp={workflows !== undefined ? (workflows.get(t.ticketId) ?? null) : undefined}
-              summaryProp={agentSummaries !== undefined ? (agentSummaries.get(t.ticketId) ?? null) : undefined}
-              providerProp={providers !== undefined ? (providers.get(t.provider) ?? null) : undefined}
-              broadcastEnabled={!externallyControlledBroadcast && broadcast.broadcastEnabled}
-              broadcastGroupedCount={effectiveGroupedIds.size}
-              onToggleBroadcast={!externallyControlledBroadcast ? broadcast.toggleBroadcast : undefined}
-              onInput={handleTerminalInput}
-              onResize={onTerminalResize}
-              onSwitchModelEffort={
-                onSwitchModelEffort || onResumeSessionInTerminal ? handleDefaultSwitchModelEffort : undefined
-              }
-              onResumeTerminal={onRestartTerminal || onResumeSessionInTerminal ? handleResumeEndedTerminal : undefined}
-              onNewSession={handleNewSession}
-              onSignIn={handleSignIn}
-              onHandBack={onHandBack}
-              onStop={onStopTerminal}
-              onClose={onDismissTerminal || onStopTerminal ? handleCloseTerminal : undefined}
-              onFocusTerminal={handleFocusTerminal}
-              onTerminalSync={handleTerminalSync}
-            />
+              id={`dock-panel-${t.terminalId}`}
+              role="tabpanel"
+              aria-labelledby={`dock-tab-${t.terminalId}`}
+              hidden={!visible}
+              className={visible ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+            >
+              {visible && (
+                <Suspense fallback={<p role="status" className="m-auto text-[13px] text-muted-foreground">Loading terminal…</p>}>
+                  <LazyTerminalTabPanel
+                    projectId={projectId}
+                    terminal={t}
+                    realtime={realtime}
+                    focusRequest={focusRequest}
+                    workflowProp={workflows !== undefined ? (workflows.get(t.ticketId) ?? null) : undefined}
+                    summaryProp={agentSummaries !== undefined ? (agentSummaries.get(t.ticketId) ?? null) : undefined}
+                    providerProp={providers !== undefined ? (providers.get(t.provider) ?? null) : undefined}
+                    broadcastEnabled={!externallyControlledBroadcast && broadcast.broadcastEnabled}
+                    broadcastGroupedCount={effectiveGroupedIds.size}
+                    onToggleBroadcast={!externallyControlledBroadcast ? broadcast.toggleBroadcast : undefined}
+                    onInput={handleTerminalInput}
+                    onResize={onTerminalResize}
+                    onSwitchModelEffort={
+                      onSwitchModelEffort || onResumeSessionInTerminal ? handleDefaultSwitchModelEffort : undefined
+                    }
+                    onResumeTerminal={onRestartTerminal || onResumeSessionInTerminal ? handleResumeEndedTerminal : undefined}
+                    onNewSession={handleNewSession}
+                    onSignIn={handleSignIn}
+                    onHandBack={onHandBack}
+                    onStop={onStopTerminal}
+                    onClose={onDismissTerminal || onStopTerminal ? handleCloseTerminal : undefined}
+                    onFocusTerminal={handleFocusTerminal}
+                    onTerminalSync={handleTerminalSync}
+                  />
+                </Suspense>
+              )}
+            </div>
           )
         })}
       </div>
@@ -818,151 +785,3 @@ function ActiveTabCloseDialog({
     </div>
   )
 }
-
-interface TerminalTabPanelProps {
-  projectId: string | null
-  terminal: TerminalDescriptor
-  realtime: Realtime | null
-  isSelected: boolean
-  collapsed: boolean
-  focusRequest: number
-  workflowProp?: WorkflowCard | null
-  summaryProp?: AgentSummary | null
-  providerProp?: ProviderStatus | null
-  broadcastEnabled: boolean
-  broadcastGroupedCount: number
-  onToggleBroadcast?: () => void
-  onInput: (terminalId: string, data: string) => void
-  onResize: (terminalId: string, cols: number, rows: number) => void
-  onSwitchModelEffort?: (terminal: TerminalDescriptor, next: { model: string; effort: string }) => Promise<void> | void
-  onResumeTerminal?: (terminal: TerminalDescriptor) => void
-  onNewSession: (terminal: TerminalDescriptor) => void
-  onSignIn: (provider: ProviderKind) => Promise<void>
-  onHandBack?: (terminalId: string) => void
-  onStop?: (terminalId: string) => void
-  onClose?: (terminalId: string) => void
-  onFocusTerminal: (terminalId: string) => void
-  onTerminalSync?: (terminal: TerminalDescriptor) => void
-}
-
-const TerminalTabPanel = memo(function TerminalTabPanel({
-  projectId,
-  terminal,
-  realtime,
-  isSelected,
-  collapsed,
-  focusRequest,
-  workflowProp,
-  summaryProp,
-  providerProp,
-  broadcastEnabled,
-  broadcastGroupedCount,
-  onToggleBroadcast,
-  onInput,
-  onResize,
-  onSwitchModelEffort,
-  onResumeTerminal,
-  onNewSession,
-  onSignIn,
-  onHandBack,
-  onStop,
-  onClose,
-  onFocusTerminal,
-  onTerminalSync,
-}: TerminalTabPanelProps) {
-  const storeWorkflow = useWorkflowCard(workflowProp === undefined ? projectId : null, terminal.ticketId)
-  const storeSummary = useAgentSummary(summaryProp === undefined ? projectId : null, terminal.ticketId)
-  const storeProvider = useDockProviderStatus(terminal.provider)
-  const ticketWorkflow = workflowProp !== undefined ? workflowProp : storeWorkflow
-  const ticketSummary = summaryProp !== undefined ? summaryProp : storeSummary
-  const providerStatus = providerProp !== undefined ? providerProp : storeProvider
-
-  const surfaceActionsRef = useRef<TerminalSurfaceActions | null>(null)
-  const [surfaceState, setSurfaceState] = useState<{ colorsLimited: boolean; diagnosticNote: string | null }>({
-    colorsLimited: false,
-    diagnosticNote: null,
-  })
-
-  const handleSessionStateChange = useCallback((state: TerminalSessionState) => {
-    setSurfaceState((prev) => {
-      if (prev.colorsLimited === state.colorsLimited && prev.diagnosticNote === state.diagnosticNote) {
-        return prev
-      }
-
-      return {
-        colorsLimited: state.colorsLimited,
-        diagnosticNote: state.diagnosticNote,
-      }
-    })
-  }, [])
-
-  const handleOpenSearch = useCallback(() => {
-    surfaceActionsRef.current?.openSearch()
-  }, [])
-
-  const handleClear = useCallback(() => {
-    surfaceActionsRef.current?.clear()
-  }, [])
-
-  const isEnded = !isTerminalActive(terminal.status)
-  const activeVisible = isSelected && !collapsed
-
-  return (
-    <div
-      id={`dock-panel-${terminal.terminalId}`}
-      role="tabpanel"
-      aria-labelledby={`dock-tab-${terminal.terminalId}`}
-      className={isSelected ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
-    >
-      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading terminal…</div>}>
-        <LazyTerminalView
-          terminal={terminal}
-          realtime={realtime}
-          active={activeVisible}
-          focusRequest={focusRequest}
-          actionsRef={surfaceActionsRef}
-          onInput={onInput}
-          onResize={onResize}
-          onTerminalSync={onTerminalSync}
-          onSessionStateChange={handleSessionStateChange}
-        />
-      </Suspense>
-
-      {isEnded && (
-        <SessionEndedBar
-          terminal={terminal}
-          realtime={realtime}
-          providerStatus={providerStatus}
-          onResume={(t) => onResumeTerminal?.(t)}
-          onSignIn={onSignIn}
-          onNewSession={onNewSession}
-          onClose={(id) => onClose?.(id)}
-          onGoToOpenTerminal={onFocusTerminal}
-        />
-      )}
-
-      <TerminalInfoStrip
-        terminal={terminal}
-        active={activeVisible}
-        realtime={realtime}
-        branch={ticketWorkflow?.branch ?? null}
-        agentSummary={ticketSummary}
-        providerStatus={providerStatus}
-        colorsLimited={surfaceState.colorsLimited}
-        diagnosticNote={surfaceState.diagnosticNote}
-        broadcastEnabled={broadcastEnabled}
-        broadcastGroupedCount={broadcastGroupedCount}
-        hidePrimaryAction={isEnded}
-        onSwitchModelEffort={onSwitchModelEffort}
-        onHandBack={onHandBack}
-        onResumeTerminal={onResumeTerminal}
-        onSignIn={onSignIn}
-        onOpenSearch={handleOpenSearch}
-        onClear={handleClear}
-        onToggleBroadcast={onToggleBroadcast}
-        onNewSession={onNewSession}
-        onStop={onStop}
-      />
-    </div>
-  )
-})

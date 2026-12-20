@@ -11,6 +11,8 @@ public sealed record ProbeResult(bool Found, string? Path, string? Output, int? 
 /// </summary>
 public static class CommandProbe
 {
+    internal static AsyncLocal<Action?> SpawnObserver { get; } = new();
+
     public static string? Find(string name, string? pathVariable = null)
     {
         var path = pathVariable ?? Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -74,6 +76,7 @@ public static class CommandProbe
         psi.Environment["NO_COLOR"] = "1";
         try
         {
+            SpawnObserver.Value?.Invoke();
             using var p = Process.Start(psi);
             if (p is null)
             {

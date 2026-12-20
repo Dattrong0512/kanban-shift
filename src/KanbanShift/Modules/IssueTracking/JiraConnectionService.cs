@@ -21,6 +21,7 @@ internal sealed partial class JiraConnectionService(
     EventStore events,
     OutboxSignal outbox,
     CredentialStore credentials,
+    JiraCredentialCleanup credentialCleanup,
     JiraGateway gateway,
     JiraOptions options,
     ExternalBrowser browser,
@@ -174,6 +175,7 @@ internal sealed partial class JiraConnectionService(
         }
 
         var id = Ulid.NewUlid(time.GetUtcNow());
+        await credentialCleanup.TrackAsync(id, JiraGateway.ApiTokenKind, ct).ConfigureAwait(false);
         var connectScope = "jira:connect:" + id;
         redactor.RegisterScope(connectScope, token);
         credentials.Write(JiraGateway.ApiTokenKind, id, token);
@@ -371,6 +373,7 @@ internal sealed partial class JiraConnectionService(
         string? error = null;
         try
         {
+            await credentialCleanup.TrackAsync(flow.Id, CredentialTokenCache.Kind, flow.Cts.Token).ConfigureAwait(false);
             using var loopback = LoopbackAuthorization.Start();
             await gateway.ConnectAsync(auth, (context, ct) => loopback.WaitAsync(context, url =>
             {

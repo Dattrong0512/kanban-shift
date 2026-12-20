@@ -24,6 +24,7 @@ describe('ModelEffortPicker', () => {
     )
 
     expect(screen.getByText('Models unavailable')).toBeInTheDocument()
+    expect(screen.getByText('CLI did not return models')).toBeVisible()
     const refreshButton = screen.getByRole('button', { name: 'Refresh' })
     fireEvent.click(refreshButton)
     expect(onRefresh).toHaveBeenCalledOnce()

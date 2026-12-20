@@ -1,7 +1,14 @@
 import { api } from './api'
 import type { OnboardingState, Project } from './types'
 
-export const getOnboarding = () => api<OnboardingState>('/api/onboarding')
+export const getLaunch = () => api<Pick<OnboardingState, 'pendingProject'>>('/api/launch')
+export const getOnboarding = async (): Promise<OnboardingState> => {
+  const [launch, report] = await Promise.all([
+    getLaunch(),
+    api<Pick<OnboardingState, 'checks' | 'healthy'>>('/api/onboarding/checks'),
+  ])
+  return { ...launch, ...report }
+}
 export const listProjects = () => api<Project[]>('/api/projects')
 export const addProject = (path: string) => api<Project>('/api/projects', { method: 'POST', body: { path } })
 export const removeProject = (id: string) => api<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' })

@@ -18,6 +18,25 @@ namespace KanbanShift.Tests;
 public sealed class MemoryConversationsTests
 {
     [Fact]
+    public async Task Migration_0040_keeps_longest_session_per_project_and_provider_and_cleans_fts()
+    {
+        await using var t = new TestDb();
+        var runner = new MigrationRunner(t.Db);
+        await runner.MigrateAsync([.. MigrationRunner.LoadEmbedded().Where(m => m.Version < 40)]);
+        await t.Db.WriteAsync((c, tx) => c.ExecuteAsync("""
+            INSERT INTO conversations(id, project_id, source, source_key, provider, cli_session_id, started_at, updated_at)
+            VALUES ('a','p','terminal','term:a','codex','cli',0,1), ('b','p','terminal','term:b','codex','cli',0,2),
+                   ('c','p','terminal','term:c','claudeCode','cli',0,3), ('d','q','terminal','term:d','codex','cli',0,4);
+            INSERT INTO conversation_turns VALUES ('1','a',1,'user',0,'hello','hello'), ('2','a',2,'assistant',1,'reply','reply'),
+                                                   ('3','b',1,'user',0,'discarded','discarded');
+            """, transaction: tx));
+        await runner.MigrateAsync();
+        await using var db = await t.Db.OpenReadAsync();
+        Assert.Equal(["a", "c", "d"], (await db.QueryAsync<string>("SELECT id FROM conversations ORDER BY id")).ToArray());
+        Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT count(*) FROM conversation_turns_fts WHERE conversation_turns_fts MATCH 'discarded'"));
+    }
+
+    [Fact]
     public async Task Search_folds_vietnamese_diacritics_and_highlights_matching_words()
     {
         await using var env = await SessionsTests.SetupAsync();
@@ -308,7 +327,9 @@ public sealed class MemoryConversationsTests
             message = new { content = new object[] { new { type = "text", text = "Fixed retry backoff to exponential." } } },
         }) + "\n");
 
-        Assert.True(await indexer.IndexTerminalAsync(terminal));
+        var resumed = terminal with { TerminalId = "term-43" };
+        Assert.True(await indexer.IndexTerminalAsync(resumed));
+        Assert.False(await indexer.IndexTerminalAsync(terminal with { TerminalId = "term-44" }));
         Assert.False(await indexer.IndexTerminalAsync(terminal));
 
         var detailBeforeDelete = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/conversations/{convId}");

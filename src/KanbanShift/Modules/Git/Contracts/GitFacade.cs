@@ -11,6 +11,9 @@ public sealed class GitFacade
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
+    public static string? ReadCurrentBranch(string repoRoot) =>
+        WorkspaceGitCache.TryReadHeadFromDisk(repoRoot, out var branch, out _, out _) ? branch : null;
+
     public async Task<GitInstallation> DetectAsync(CancellationToken ct = default)
     {
         var r = await CommandProbe.RunAsync("git", ["--version"], Timeout, ct: ct).ConfigureAwait(false);

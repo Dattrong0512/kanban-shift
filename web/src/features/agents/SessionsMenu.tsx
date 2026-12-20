@@ -10,11 +10,14 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Button } from '../../components/Button'
-import { ApiError, apiErrorMessage } from '../../lib/api'
+import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from './TerminalConflictDialog'
+import { apiErrorMessage } from '../../lib/api'
 import type { ProviderKind } from '../../lib/providers'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   listResumableSessions,
+  isTerminalActive,
+  type TerminalDescriptor,
   terminalProviderLabel,
   type ResumableSession,
   type StartTerminalRequest,
@@ -33,6 +36,7 @@ const WORKFLOW_STEP_LABEL: Record<string, string> = {
 }
 
 export interface SessionsMenuProps {
+  terminals?: readonly TerminalDescriptor[]
   ticketId: string | null
   ticketKey: string | null
   projectId: string | null
@@ -42,12 +46,6 @@ export interface SessionsMenuProps {
   onFocusTerminal: (terminalId: string) => void
   onSignIn: (provider: ProviderKind) => Promise<void>
   onNewSession?: (ticketId: string) => void
-}
-
-interface BusyConflict {
-  activeTerminalId: string
-  request: StartTerminalRequest
-  sessionId: string
 }
 
 function formatRelativeTime(timestampMs: number | null, nowMs: number): string {
@@ -106,21 +104,13 @@ function buildResumeRequest(item: ResumableSession): StartTerminalRequest {
   }
 }
 
-function extractConflictTerminalId(error: unknown): string | null {
-  if (!(error instanceof ApiError) || error.code !== 'terminal_already_open') {
-    return null
-  }
-
-  const id = error.data?.activeTerminalId
-  return typeof id === 'string' && id.trim().length > 0 ? id.trim() : null
-}
-
 /**
  * `Sessions ▾` dropdown in the dock tab bar.
  * Powered by `GET /api/tickets/{ticketId}/resumable-sessions` (PR4), ordered newest first,
  * with every action driven strictly by server-assessed `resume.state`.
  */
 export function SessionsMenu({
+  terminals = [],
   ticketId,
   ticketKey,
   projectId,
@@ -184,8 +174,9 @@ export function SessionsMenu({
       })
   }, [ticketId])
 
+  const background = useMemo(() => terminals.filter((t) => t.hiddenAt != null && isTerminalActive(t.status)), [terminals])
   const handleToggle = () => {
-    if (!ticketId) {
+    if (!ticketId && !background.length) {
       return
     }
 
@@ -239,7 +230,8 @@ export function SessionsMenu({
     }
   }, [open, conflict])
 
-  const sortedSessions = useMemo(() => sessions, [sessions])
+  const sortedSessions = useMemo(() => sessions.filter((item) =>
+    !background.some((t) => t.terminalId === item.id)), [sessions, background])
 
   const handleResumeClick = async (item: ResumableSession) => {
     if (!ticketId) {
@@ -254,7 +246,6 @@ export function SessionsMenu({
       setConflict({
         activeTerminalId: item.resume.activeTerminalId,
         request,
-        sessionId: item.id,
       })
       return
     }
@@ -276,7 +267,6 @@ export function SessionsMenu({
         setConflict({
           activeTerminalId: conflictId,
           request,
-          sessionId: item.id,
         })
       } else {
         setRowError({
@@ -342,7 +332,7 @@ export function SessionsMenu({
       <button
         ref={triggerRef}
         type="button"
-        disabled={!ticketId}
+        disabled={!ticketId && !background.length}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={ticketKey ? `Sessions for ${ticketKey}` : 'Sessions'}
@@ -390,6 +380,17 @@ export function SessionsMenu({
           )}
 
           <div className="flex min-h-0 flex-1 flex-col divide-y divide-border overflow-y-auto">
+            {background.length > 0 && (
+              <section aria-label="Running in background" className="px-3 py-2 text-[12.5px]">
+                <h3 className="font-semibold">Running in background</h3>
+                {background.map((t) => (
+                  <div key={t.terminalId} className="flex items-center justify-between gap-2">
+                    <span>{t.ticketKey} · {terminalProviderLabel(t.provider)}</span>
+                    <Button variant="secondary" onClick={() => handleGoToOpen(t.terminalId)}>Show</Button>
+                  </div>
+                ))}
+              </section>
+            )}
             {loading && sortedSessions.length === 0 && (
               <p className="flex items-center gap-2 px-3 py-3 text-[12.5px] text-muted-foreground">
                 <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -417,6 +418,8 @@ export function SessionsMenu({
 
             {sortedSessions.map((item) => {
               const state = item.resume.state
+              const active = terminals.find((t) => isTerminalActive(t.status) && t.ticketId === ticketId &&
+                (t.terminalId === item.id || (item.cliSessionId && t.provider === item.provider && t.cliSessionId === item.cliSessionId)))
               const isBusy = busyId === item.id
               const isBlocked =
                 state === 'transcript_missing' || state === 'workspace_missing' || state === 'unsupported'
@@ -454,7 +457,9 @@ export function SessionsMenu({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
-                      {state === 'signed_out' ? (
+                      {active ? (
+                        <Button variant="secondary" onClick={() => handleGoToOpen(active.terminalId)}>Open</Button>
+                      ) : state === 'signed_out' ? (
                         <Button
                           variant="secondary"
                           disabled={isBusy}
@@ -487,7 +492,7 @@ export function SessionsMenu({
                     </div>
                   </div>
 
-                  {isBlocked && item.resume.reason && (
+                  {!active && isBlocked && item.resume.reason && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
                         <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
@@ -529,7 +534,7 @@ export function SessionsMenu({
         </div>
       )}
 
-      <SessionsConflictDialog
+      <TerminalConflictDialog
         conflict={conflict}
         busy={replacingConflict}
         error={conflictError}
@@ -540,114 +545,6 @@ export function SessionsMenu({
           setConflictError(null)
         }}
       />
-    </div>
-  )
-}
-
-function SessionsConflictDialog({
-  conflict,
-  busy,
-  error,
-  onGoToOpen,
-  onStopAndResume,
-  onCancel,
-}: {
-  conflict: BusyConflict | null
-  busy: boolean
-  error: string | null
-  onGoToOpen: (terminalId: string) => void
-  onStopAndResume: (conflict: BusyConflict) => void
-  onCancel: () => void
-}) {
-  const cancelRef = useRef<HTMLButtonElement>(null)
-  const busyRef = useRef(busy)
-  const onCancelRef = useRef(onCancel)
-
-  useEffect(() => {
-    busyRef.current = busy
-    onCancelRef.current = onCancel
-  }, [busy, onCancel])
-
-  useEffect(() => {
-    if (!conflict) {
-      return undefined
-    }
-
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    cancelRef.current?.focus()
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busyRef.current) {
-        e.preventDefault()
-        onCancelRef.current()
-      }
-    }
-
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-
-      if (previous && previous.isConnected) {
-        previous.focus()
-      }
-    }
-  }, [conflict])
-
-  if (!conflict) {
-    return null
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/25 p-4 backdrop-blur-[1px]">
-      <section
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="sessions-conflict-title"
-        aria-describedby="sessions-conflict-body"
-        className="flex w-full max-w-md flex-col gap-3 rounded-dialog border border-border bg-card p-5 shadow-card-drag"
-      >
-        <div className="flex items-start gap-2.5">
-          <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
-          <div className="flex flex-col gap-1">
-            <h2 id="sessions-conflict-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
-              Another terminal is open
-            </h2>
-            <p id="sessions-conflict-body" className="text-[13px] leading-relaxed text-muted-foreground">
-              This ticket already has a running terminal. Switch to it, or stop it and resume this session.
-            </p>
-          </div>
-        </div>
-
-        {error && (
-          <p role="alert" className="flex items-center gap-1.5 text-[12.5px] text-danger">
-            <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>{error}</span>
-          </p>
-        )}
-
-        <div className="flex flex-wrap justify-end gap-2 pt-1">
-          <Button ref={cancelRef} variant="ghost" disabled={busy} onClick={onCancel} className="h-8 px-3 text-[12.5px]">
-            Cancel
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => onGoToOpen(conflict.activeTerminalId)}
-            className="h-8 px-3 text-[12.5px]"
-          >
-            Go to open terminal
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => onStopAndResume(conflict)}
-            className="h-8 px-3 text-[12.5px]"
-          >
-            {busy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
-            <span>Stop it and resume this one</span>
-          </Button>
-        </div>
-      </section>
     </div>
   )
 }

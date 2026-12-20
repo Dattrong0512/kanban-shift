@@ -183,6 +183,25 @@ public class GitPerfAndWatcherTests
     }
 
     [Fact]
+    public async Task Coalescer_shares_the_result_with_a_waiter_that_joins_during_factory_start()
+    {
+        var cache = new WorkspaceGitCache();
+        var workspace = Path.Combine(Path.GetTempPath(), "ks-coalesce-test");
+        Task<string>? joined = null;
+
+        var first = cache.CoalesceAsync(workspace, "op:shared", _ =>
+        {
+            // Join before the factory returns its task, while the operation is already visible in the cache.
+            joined = cache.CoalesceAsync(workspace, "op:shared", _ => Task.FromResult("duplicate"), CancellationToken.None);
+            return Task.FromResult("shared");
+        });
+
+        Assert.Equal("shared", await first);
+        Assert.NotNull(joined);
+        Assert.Equal("shared", await joined);
+    }
+
+    [Fact]
     public async Task Coalescer_shares_inflight_work_and_cancels_underlying_only_when_all_waiters_cancel()
     {
         var cache = new WorkspaceGitCache();
@@ -299,7 +318,15 @@ public class GitPerfAndWatcherTests
             {
                 Assert.Equal("proj-1", e.ProjectId);
                 Assert.Equal("wt-1", e.Payload.GetProperty("workspaceId").GetString());
+                Assert.Equal("src/stream.cs", Assert.Single(e.Payload.GetProperty("paths").EnumerateArray()).GetString());
             });
+
+            var previousCount = hub.Events.Count;
+            watcher.NotifyChangeForTest(dir.Path, Path.Combine(dir.Path, ".git", "index"));
+            fakeTime.Advance(TimeSpan.FromMilliseconds(600));
+            await WaitUntilAsync(() => hub.Events.Count > previousCount, TimeSpan.FromSeconds(5));
+            var payload = hub.Events.Last().Payload;
+            Assert.True(!payload.TryGetProperty("paths", out var paths) || paths.ValueKind == JsonValueKind.Null);
         }
         finally
         {

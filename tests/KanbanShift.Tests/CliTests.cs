@@ -132,7 +132,7 @@ public class CliTests
 
         var (cookie, _) = await f.LoginAsync();
         using var client = f.Client();
-        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/onboarding");
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/launch");
         req.Headers.Add("Cookie", cookie);
         using var res = await client.SendAsync(req);
         res.EnsureSuccessStatusCode();

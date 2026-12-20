@@ -78,6 +78,8 @@ export interface StartTerminalRequest {
 export interface TerminalSnapshot {
   terminal: TerminalDescriptor
   scrollback: string
+  modePrefix?: string | null
+  transcript?: readonly { role: string; text: string }[] | null
   startOffset: number
   endOffset: number
   truncated: boolean
@@ -150,7 +152,7 @@ interface TerminalStatusContext {
 }
 
 /** Defensively normalizes TerminalStatus from camelCase, PascalCase, or legacy numeric enum values (0..6). */
-export function normalizeTerminalStatus(value: unknown, context?: TerminalStatusContext): TerminalStatus {
+function normalizeTerminalStatus(value: unknown, context?: TerminalStatusContext): TerminalStatus {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < STATUS_BY_ENUM_INDEX.length) {
     return STATUS_BY_ENUM_INDEX[value]!
   }
@@ -211,7 +213,7 @@ export function normalizeTerminalStatus(value: unknown, context?: TerminalStatus
 }
 
 /** Defensively normalizes TerminalRole from string or legacy numeric enum values. */
-export function normalizeTerminalRole(value: unknown): TerminalRole {
+function normalizeTerminalRole(value: unknown): TerminalRole {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < ROLE_BY_ENUM_INDEX.length) {
     return ROLE_BY_ENUM_INDEX[value]!
   }
@@ -328,42 +330,9 @@ export function terminalRoleLabel(terminal: Pick<TerminalDescriptor, 'provider' 
   return provider
 }
 
-export function terminalPermissionLabel(mode: TerminalPermissionMode | number | string, isReadOnly: boolean): string {
-  const normalized = normalizeTerminalPermissionMode(mode)
-
-  if (isReadOnly || normalized === 'readOnly') {
-    return 'Read-only review'
-  }
-
-  if (normalized === 'acceptEdits') {
-    return 'Accept edits'
-  }
-
-  if (normalized === 'bypassPermissions') {
-    return 'Bypass permissions'
-  }
-
-  if (normalized === 'fullAccess') {
-    return 'Full access'
-  }
-
-  return 'Default'
-}
-
-export function terminalTabTitle(terminal: Pick<TerminalDescriptor, 'ticketKey' | 'provider' | 'role' | 'isReadOnly'>): string {
-  return `${terminal.ticketKey} · ${terminalRoleLabel(terminal)}`
-}
-
 export async function listProjectTerminals(projectId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
   const list = await api<TerminalDescriptor[]>(
     `/api/projects/${encodeURIComponent(projectId)}/terminals?includeEnded=${includeEnded ? 'true' : 'false'}`,
-  )
-  return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
-}
-
-export async function listTicketTerminals(ticketId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
-  const list = await api<TerminalDescriptor[]>(
-    `/api/tickets/${encodeURIComponent(ticketId)}/terminals?includeEnded=${includeEnded ? 'true' : 'false'}`,
   )
   return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
 }
@@ -449,6 +418,13 @@ export async function hideTerminal(terminalId: string): Promise<TerminalDescript
     body: {},
   })
   return normalizeTerminalDescriptor(descriptor)
+}
+
+export async function showTerminal(terminalId: string): Promise<TerminalDescriptor> {
+  return normalizeTerminalDescriptor(await api<TerminalDescriptor>(`/api/terminals/${encodeURIComponent(terminalId)}/show`, {
+    method: 'POST',
+    body: {},
+  }))
 }
 
 /** Lists merged resumable terminal and workflow sessions with server-assessed resume state. */

@@ -424,7 +424,7 @@ export function Onboarding({
       onProjectAdded(project)
       setAddedProject(project)
       setPath('')
-      setState((s) => (s ? { ...s, pendingProject: null, projectCount: s.projectCount + 1 } : s))
+      setState((s) => (s ? { ...s, pendingProject: null } : s))
 
       if (fromWorkspace && (await resolveToolsReady())) {
         if (mountedRef.current) {

@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure.Diagnostics;
 using Microsoft.Data.Sqlite;
 
 namespace KanbanShift.Infrastructure.Sqlite;
@@ -32,6 +33,7 @@ public sealed class SqliteDatabase : IAsyncDisposable
     /// <summary>Open a pooled connection for reads. Caller disposes.</summary>
     public async Task<SqliteConnection> OpenReadAsync(CancellationToken ct = default)
     {
+        using var wait = RequestTiming.Database();
         var c = new SqliteConnection(_connectionString);
         await c.OpenAsync(ct).ConfigureAwait(false);
         _everOpened = true;
@@ -42,14 +44,28 @@ public sealed class SqliteDatabase : IAsyncDisposable
     /// <summary>Run <paramref name="work"/> inside one IMMEDIATE transaction on the single writer connection.</summary>
     public async Task<T> WriteAsync<T>(Func<SqliteConnection, SqliteTransaction, Task<T>> work, CancellationToken ct = default)
     {
-        await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+        using (RequestTiming.Database())
+        {
+            await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+        }
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var c = await GetWriterAsync(ct).ConfigureAwait(false);
-            using var tx = c.BeginTransaction(deferred: false); // BEGIN IMMEDIATE
+            SqliteConnection c;
+            SqliteTransaction transaction;
+            using (RequestTiming.Database())
+            {
+                c = await GetWriterAsync(ct).ConfigureAwait(false);
+                transaction = c.BeginTransaction(deferred: false); // BEGIN IMMEDIATE
+            }
+
+            using var tx = transaction;
             var result = await work(c, tx).ConfigureAwait(false);
-            await tx.CommitAsync(ct).ConfigureAwait(false);
+            using (RequestTiming.Database())
+            {
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+            }
+
             return result;
         }
         finally

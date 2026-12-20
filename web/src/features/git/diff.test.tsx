@@ -10,6 +10,16 @@ function buildLargePatch(lineCount: number): string {
 }
 
 describe('DiffView', () => {
+  it('explains renames and empty files when the patch contains only headers', () => {
+    const diff = { path: 'new.txt', oldPath: null, binary: false, tooLarge: false, untracked: false, lines: 2 }
+    const { rerender } = render(<DiffView diff={{ ...diff, oldPath: 'old.txt', patch: 'rename from old.txt\nrename to new.txt\n' }} />)
+    expect(screen.getByText('Renamed from old.txt, no content changes')).toBeInTheDocument()
+    rerender(<DiffView diff={{ ...diff, untracked: true, patch: '--- /dev/null\n+++ b/new.txt\n' }} />)
+    expect(screen.getByText('Empty file')).toBeInTheDocument()
+    rerender(<DiffView diff={{ ...diff, patch: 'new file mode 100644\n' }} />)
+    expect(screen.getByText('Empty file')).toBeInTheDocument()
+  })
+
   it('numbers lines and pairs a replaced line with its replacement', () => {
     const lines = parsePatch(patch)
     expect(lines.map((l) => [l.kind, l.oldNo, l.newNo])).toEqual([

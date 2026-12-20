@@ -2,6 +2,9 @@ using System.Net;
 using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -11,6 +14,60 @@ namespace KanbanShift.Tests;
 /// <summary>M7 hardening: startup failure messages, redacted file log, native SQLite probe.</summary>
 public class DiagnosticsTest
 {
+    private sealed class RequestClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _ticks;
+
+        public void Advance(int milliseconds) => _ticks += TimeSpan.FromMilliseconds(milliseconds).Ticks;
+    }
+
+    [Theory]
+    [InlineData(2000, StatusCodes.Status200OK, false)]
+    [InlineData(2001, StatusCodes.Status200OK, true)]
+    [InlineData(2001, StatusCodes.Status101SwitchingProtocols, false)]
+    public async Task Slow_requests_report_waits_and_only_the_route_template(int elapsed, int status, bool logged)
+    {
+        var captured = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(captured));
+        var clock = new RequestClock();
+        var context = new DefaultHttpContext();
+        context.Response.StatusCode = status;
+        context.Request.Method = "PUT";
+        context.Request.Path = "/api/settings/secret-path";
+        context.Request.QueryString = new QueryString("?token=secret-query");
+        context.SetEndpoint(new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/settings/{id}"), 0, null, null));
+        using var gate = new SemaphoreSlim(0, 1);
+        var middleware = new SlowRequestMiddleware(async _ =>
+        {
+            var waiting = RequestTiming.WaitForLockAsync(gate);
+            clock.Advance(350);
+            gate.Release();
+            await waiting;
+            using (RequestTiming.Database())
+            {
+                clock.Advance(700);
+            }
+
+            clock.Advance(elapsed - 1050);
+        }, clock, factory.CreateLogger<SlowRequestMiddleware>());
+
+        await middleware.InvokeAsync(context);
+        Assert.Null(RequestTiming.Active);
+        if (logged)
+        {
+            var line = Assert.Single(captured.Lines);
+            Assert.Contains("PUT /api/settings/{id} took 2001 ms (lock wait 350 ms, database wait 700 ms)", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret", line, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(captured.Lines);
+        }
+    }
+
     [Fact]
     public void Native_library_failures_get_a_temp_and_antivirus_hint()
     {

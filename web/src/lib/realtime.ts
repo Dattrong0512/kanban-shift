@@ -375,7 +375,12 @@ export function useSystemStatus(rt: Realtime | null): SystemStatus | null {
  * Calls `onChange` (debounced/throttled by the server) whenever the matching project or ticket workspace changes on disk.
  * Filters on `payload.workspaceId` when present (`workspaceId` defaults to `projectId` for the main repository checkout).
  */
-export function useGitChanged(rt: Realtime | null, projectId: string | null, onChange: () => void, workspaceId?: string) {
+export function useGitChanged(
+  rt: Realtime | null,
+  projectId: string | null,
+  onChange: (paths: readonly string[] | null) => void,
+  workspaceId?: string,
+) {
   useEffect(() => {
     if (!rt || !projectId) {
       return undefined
@@ -384,22 +389,33 @@ export function useGitChanged(rt: Realtime | null, projectId: string | null, onC
     const expectedWorkspaceId = workspaceId ?? projectId
     const leave = rt.subscribeProject(projectId)
     const unsubscribe = rt.subscribe((batch) => {
-      const matched = batch.some((e) => {
-        if (e.type !== 'GitChanged' || e.projectId !== projectId) {
-          return false
+      const paths = new Set<string>()
+      for (const event of batch) {
+        if (event.type !== 'GitChanged' || event.projectId !== projectId) {
+          continue
         }
 
-        const payload = e.payload as { workspaceId?: string } | null | undefined
-        const eventWorkspaceId = payload?.workspaceId
-        return !eventWorkspaceId || eventWorkspaceId === expectedWorkspaceId
-      })
+        const payload = event.payload as { workspaceId?: string; paths?: readonly string[] | null } | undefined
+        if (payload?.workspaceId && payload.workspaceId !== expectedWorkspaceId) {
+          continue
+        }
 
-      if (matched) {
-        onChange()
+        if (!payload?.paths) {
+          onChange(null)
+          return
+        }
+
+        for (const path of payload.paths) {
+          paths.add(path)
+        }
+      }
+
+      if (paths.size > 0) {
+        onChange([...paths])
       }
     })
     const offReconnected = rt.onReconnected?.(() => {
-      onChange()
+      onChange(null)
     })
 
     return () => {

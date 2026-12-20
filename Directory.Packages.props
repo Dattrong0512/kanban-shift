@@ -9,11 +9,9 @@
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.FileProviders.Embedded" Version="11.0.1" />
     <!-- Official MCP C# SDK (Apache-2.0): client for Atlassian Remote MCP (D13), server for the agent proxy (D14) -->
-    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
     <!-- tests -->
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
   </ItemGroup>
 </Project>

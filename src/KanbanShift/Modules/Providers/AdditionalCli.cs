@@ -61,7 +61,9 @@ internal sealed partial class AdditionalCli(
 {
     public const string UncheckedReason = "Run Check additional CLIs in Settings → Providers to verify flags.";
     internal const string GeminiPathSettingKey = "providers.geminiCli.path_override";
-    private static readonly TimeSpan ModelProbeTimeout = TimeSpan.FromSeconds(15);
+    private const string CacheSettingKey = "providers.geminiCli.probe_v1";
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(45);
+    private sealed record ProbeCache(long Size, long MtimeMs, long CheckedAt, CliReadiness Result);
 
     private readonly ConcurrentDictionary<ProviderKind, CliReadiness> _state = new();
     private readonly ConcurrentDictionary<ProviderKind, string> _overrides = new();
@@ -71,6 +73,8 @@ internal sealed partial class AdditionalCli(
     private CancellationTokenSource? _startupProbeCts;
     private int _explicitWaiters;
     private volatile bool _pathLoaded;
+    private volatile ProbeCache? _cached;
+    private int _refreshing;
 
     [GeneratedRegex(@"(?m)^\s*v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)\s*$")]
     private static partial Regex VersionPattern();
@@ -392,6 +396,7 @@ internal sealed partial class AdditionalCli(
     {
         if (_state.TryGetValue(ProviderKind.GeminiCli, out var gemini))
         {
+            RefreshIfStale(gemini);
             return [gemini];
         }
 
@@ -418,7 +423,23 @@ internal sealed partial class AdditionalCli(
                     return [existing];
                 }
 
+                if (!publish && await ReadCacheAsync(linked.Token).ConfigureAwait(false) is { } cache)
+                {
+                    var cached = cache.Result;
+                    _cached = cache;
+                    _state[cached.Kind] = cached;
+                    RefreshIfStale(cached);
+                    return [cached];
+                }
+
                 var result = await CheckOneAsync(ProviderKind.GeminiCli, linked.Token).ConfigureAwait(false);
+                if (isStartup && result.ReadyForAsk && result.Models is { Count: 0 } && _cached is { } previous
+                    && string.Equals(previous.Result.ExecutablePath, result.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // A transient discovery failure must not empty a populated model picker.
+                    result = result with { Models = previous.Result.Models };
+                }
+
                 _state[result.Kind] = result;
 
                 if (publish)
@@ -439,6 +460,66 @@ internal sealed partial class AdditionalCli(
             {
                 Interlocked.Decrement(ref _explicitWaiters);
             }
+        }
+    }
+
+    private async Task<ProbeCache?> ReadCacheAsync(CancellationToken ct)
+    {
+        if (appSettings is null || await appSettings.GetValueAsync(CacheSettingKey, ct).ConfigureAwait(false) is not { } json)
+        {
+            return null;
+        }
+
+        await EnsurePersistedPathLoadedAsync(ct).ConfigureAwait(false);
+        var custom = GetPathOverride(ProviderKind.GeminiCli);
+        var exe = ProviderLocator.Find(ProviderKind.GeminiCli, custom, options);
+        try
+        {
+            var cache = JsonSerializer.Deserialize<ProbeCache>(json);
+            return exe is not null && cache?.Result is { Kind: ProviderKind.GeminiCli, Models.Count: > 0, Capabilities: not null } result
+                && string.Equals(result.ExecutablePath, exe, StringComparison.OrdinalIgnoreCase)
+                && result.PathOverridden == (custom is not null) ? cache : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private void RefreshIfStale(CliReadiness result)
+    {
+        var cache = _cached;
+        if (cache is null || !ReferenceEquals(cache.Result, result))
+        {
+            return;
+        }
+
+        var stamp = ProviderService.StatExecutable(result.ExecutablePath);
+        var age = time.GetUtcNow().ToUnixTimeMilliseconds() - cache.CheckedAt;
+        if ((stamp != (cache.Size, cache.MtimeMs) || age >= ProviderService.CacheMaxAge.TotalMilliseconds)
+            && Interlocked.CompareExchange(ref _refreshing, 1, 0) == 0)
+        {
+            _ = RefreshCacheAsync();
+        }
+    }
+
+    private async Task RefreshCacheAsync()
+    {
+        try
+        {
+            await CheckInternalAsync(publish: true, isStartup: true, _shutdown.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // Application shutdown.
+        }
+        catch (Exception ex)
+        {
+            logs.CreateLogger<AdditionalCli>().LogDebug(ex, "Gemini cache refresh did not complete.");
+        }
+        finally
+        {
+            Volatile.Write(ref _refreshing, 0);
         }
     }
 
@@ -633,33 +714,41 @@ internal sealed partial class AdditionalCli(
         var cwd = Directory.CreateTempSubdirectory("ks-probe-");
         try
         {
-            async Task<string> RunAsync(string[] flags)
+            Task<CommandOutput> RunAsync(string[] flags)
             {
                 var spec = new ProcessSpec(exe, flags, cwd.FullName, "probe");
-                var output = await launcher.RunToEndAsync(spec, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
-                return output.ExitCode == 0 ? output.Stdout + "\n" + output.Stderr : string.Empty;
+                return RetryTimedOutAsync(() => launcher.RunToEndAsync(spec, ProbeTimeout, ct));
             }
 
-            var version = await RunAsync(["--version"]).ConfigureAwait(false);
-            var help = await RunAsync(["--help"]).ConfigureAwait(false);
-            IReadOnlyList<ModelDto> models = [];
-            string? modelsUnavailableReason = null;
-            try
+            async Task<(IReadOnlyList<ModelDto> Models, string? Reason)> ModelsAsync()
             {
-                var modelSpec = new ProcessSpec(exe, ["models", "list", "-o", "json"], cwd.FullName, "probe");
-                var modelOutput = await launcher.RunToEndAsync(modelSpec, ModelProbeTimeout, ct).ConfigureAwait(false);
-                (models, modelsUnavailableReason) = ParseGeminiModels(modelOutput);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
-            {
-                modelsUnavailableReason = "Could not query Gemini CLI models.";
+                try
+                {
+                    return ParseGeminiModels(await RunAsync(["models", "list", "-o", "json"]).ConfigureAwait(false));
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+                {
+                    return ([], "Could not query Gemini CLI models.");
+                }
             }
 
-            return Evaluate(command, version, help, found: true, exe, overridden, models, modelsUnavailableReason);
+            static string Text(CommandOutput output) => output.ExitCode == 0 ? output.Stdout + "\n" + output.Stderr : string.Empty;
+            var version = RunAsync(["--version"]);
+            var help = RunAsync(["--help"]);
+            var models = ModelsAsync();
+            await Task.WhenAll(version, help, models).ConfigureAwait(false);
+            var (list, reason) = await models.ConfigureAwait(false);
+            var result = Evaluate(command, Text(await version.ConfigureAwait(false)), Text(await help.ConfigureAwait(false)),
+                found: true, exe, overridden, list, reason);
+            if (result.ReadyForAsk && list.Count > 0 && appSettings is not null
+                && ProviderService.StatExecutable(exe) is (long size, long mtime))
+            {
+                var cache = new ProbeCache(size, mtime, time.GetUtcNow().ToUnixTimeMilliseconds(), result);
+                await appSettings.SetValueAsync(CacheSettingKey, JsonSerializer.Serialize(cache), ct).ConfigureAwait(false);
+                _cached = cache;
+            }
+
+            return result;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
@@ -667,14 +756,53 @@ internal sealed partial class AdditionalCli(
         }
         finally
         {
-            try
+            DeleteProbeDirectory(cwd);
+        }
+    }
+
+    internal static async Task<CommandOutput> RetryTimedOutAsync(Func<Task<CommandOutput>> run)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var output = await run().ConfigureAwait(false);
+            if (!output.TimedOut || attempt == 2)
             {
-                cwd.Delete();
+                return output;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        }
+    }
+
+    internal static void CleanupOldProbes(DirectoryInfo temp, DateTime cutoffUtc)
+    {
+        try
+        {
+            foreach (var dir in temp.EnumerateDirectories("ks-probe-????????.???"))
             {
-                // A CLI may have created its own files. Never recursively delete provider data.
+                if (dir.Name.Length == "ks-probe-xxxxxxxx.xxx".Length && dir.LastWriteTimeUtc < cutoffUtc)
+                {
+                    DeleteProbeDirectory(dir);
+                }
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Temp may not be readable during startup.
+        }
+    }
+
+    private static void DeleteProbeDirectory(DirectoryInfo directory)
+    {
+        try
+        {
+            // Windows Directory.Delete removes nested junctions themselves, without traversing their targets.
+            if ((directory.Attributes & FileAttributes.ReparsePoint) == 0)
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A provider may still have a file open. Retry old probe directories on startup.
         }
     }
 }

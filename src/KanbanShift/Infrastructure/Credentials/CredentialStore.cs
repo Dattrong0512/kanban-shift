@@ -154,24 +154,27 @@ public sealed partial class CredentialStore(string targetPrefix = "KanbanShift")
     }
 
     /// <summary>Target names (never secrets) under this store's prefix.</summary>
-    public IReadOnlyList<string> ListTargets()
+    public IReadOnlyList<string> ListTargets() => [.. ListTargetMetadata(targetPrefix + "/").Select(t => t.Name)];
+
+    internal static IReadOnlyList<(string Name, DateTime WrittenUtc)> ListTargetMetadata(string prefix)
     {
-        if (!CredEnumerateW(targetPrefix + "/*", 0, out var count, out var list))
+        ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+        if (!CredEnumerateW(prefix + "*", 0, out var count, out var list))
         {
             var err = Marshal.GetLastPInvokeError();
             return err == ERROR_NOT_FOUND ? [] : throw new Win32Exception(err);
         }
 
-        var targets = new List<string>();
+        var targets = new List<(string Name, DateTime WrittenUtc)>();
         try
         {
             for (var i = 0; i < count; i++)
             {
                 var item = Marshal.ReadIntPtr(list, i * IntPtr.Size);
                 var cred = Marshal.PtrToStructure<CREDENTIALW>(item);
-                if (Marshal.PtrToStringUni(cred.TargetName) is { } name)
+                if (cred.Type == CRED_TYPE_GENERIC && Marshal.PtrToStringUni(cred.TargetName) is { } name)
                 {
-                    targets.Add(name);
+                    targets.Add((name, DateTime.FromFileTimeUtc(cred.LastWritten)));
                 }
             }
         }

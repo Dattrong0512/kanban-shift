@@ -114,6 +114,7 @@ export function ModelEffortPicker({
     return (
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground" title={unavailableReason ?? undefined}>
         <span>Models unavailable</span>
+        {unavailableReason && <span>{unavailableReason}</span>}
         <button
           type="button"
           disabled={disabled || refreshing || !onRefresh}

@@ -22,7 +22,7 @@ export interface TerminalTabStatusInfo {
 }
 
 function isSummaryForTerminal(terminal: TerminalDescriptor, summary: AgentSummary | null | undefined): summary is AgentSummary {
-  if (!summary) {
+  if (!summary || summary.source === 'session') {
     return false
   }
 
@@ -156,11 +156,11 @@ export function resolveTerminalTabStatus(
   }
 
   return {
-    kind: 'working',
-    icon: Loader2,
-    tone: 'text-running',
-    spin: true,
-    label: 'Working',
+    kind: 'your_turn',
+    icon: MessageSquare,
+    tone: 'text-success',
+    spin: false,
+    label: 'Your turn',
   }
 }
 
