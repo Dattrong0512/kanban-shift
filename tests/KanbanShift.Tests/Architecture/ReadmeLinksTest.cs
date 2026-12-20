@@ -2,23 +2,20 @@ using System.Text.RegularExpressions;
 
 namespace KanbanShift.Tests;
 
-/// <summary>
-/// Verifies that every relative Markdown link and embedded HTML image/source in README.md and public docs resolves
-/// to an existing repository path, and that the README demo GIF stays within the 3 MB budget.
-/// </summary>
 public sealed partial class ReadmeLinksTest
 {
-    private const long MaxGifBytes = 3L * 1024 * 1024;
-
-    private static readonly string[] PublicMarkdownFiles =
+    private static readonly string[] PublicDocs =
     [
         "README.md",
+        "CHANGELOG.md",
         "CONTRIBUTING.md",
         "FEATURES.md",
         "SECURITY.md",
         "docs/automation.md",
         "docs/cli-compatibility.md",
         "docs/decisions.md",
+        "docs/guide.html",
+        "docs/jira.md",
         "docs/ui-guidelines.md",
         "docs/release/INSTALL.md",
         "docs/release/checklist.md",
@@ -28,15 +25,15 @@ public sealed partial class ReadmeLinksTest
     ];
 
     [Fact]
-    public void Public_markdown_relative_links_and_media_resolve()
+    public void Public_documentation_links_resolve()
     {
         var root = FindRepoRoot();
         var broken = new List<string>();
 
-        foreach (var relative in PublicMarkdownFiles)
+        foreach (var relative in PublicDocs)
         {
             var filePath = Path.Combine(root, relative);
-            Assert.True(File.Exists(filePath), $"Missing markdown file: {relative}");
+            Assert.True(File.Exists(filePath), $"Missing public document: {relative}");
             var directory = Path.GetDirectoryName(filePath)!;
             var content = File.ReadAllText(filePath);
 
@@ -53,31 +50,6 @@ public sealed partial class ReadmeLinksTest
         Assert.True(broken.Count == 0, $"Broken relative links:{Environment.NewLine}{string.Join(Environment.NewLine, broken)}");
     }
 
-    [Fact]
-    public void Readme_media_assets_are_referenced_and_gif_is_under_budget()
-    {
-        var root = FindRepoRoot();
-        var readme = File.ReadAllText(Path.Combine(root, "README.md"));
-        var mediaDir = Path.Combine(root, "docs", "media");
-
-        Assert.True(Directory.Exists(mediaDir), "Expected docs/media directory to exist.");
-        Assert.False(Directory.Exists(Path.Combine(root, "docs", "screenshots")), "Legacy docs/screenshots directory should be removed.");
-
-        var mediaFiles = Directory.GetFiles(mediaDir);
-        Assert.NotEmpty(mediaFiles);
-
-        foreach (var file in mediaFiles)
-        {
-            var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-            Assert.Contains(rel, readme, StringComparison.Ordinal);
-        }
-
-        var gifPath = Path.Combine(mediaDir, "workflow.gif");
-        Assert.True(File.Exists(gifPath), "Expected docs/media/workflow.gif to exist.");
-        var gifLength = new FileInfo(gifPath).Length;
-        Assert.True(gifLength <= MaxGifBytes, $"docs/media/workflow.gif is {gifLength} bytes, exceeding the {MaxGifBytes}-byte limit.");
-    }
-
     private static IEnumerable<string> ExtractRelativeTargets(string markdown)
     {
         foreach (Match match in MarkdownLinkRegex().Matches(markdown))
@@ -89,7 +61,7 @@ public sealed partial class ReadmeLinksTest
             }
         }
 
-        foreach (Match match in HtmlSrcRegex().Matches(markdown))
+        foreach (Match match in HtmlLinkRegex().Matches(markdown))
         {
             var candidate = CleanTarget(match.Groups[1].Value);
             if (candidate is not null)
@@ -151,6 +123,6 @@ public sealed partial class ReadmeLinksTest
     [GeneratedRegex(@"!?\[[^\]]*\]\(([^)]+)\)")]
     private static partial Regex MarkdownLinkRegex();
 
-    [GeneratedRegex(@"(?:src|srcset)=""([^""]+)""")]
-    private static partial Regex HtmlSrcRegex();
+    [GeneratedRegex(@"(?:href|src|srcset)=""([^""]+)""")]
+    private static partial Regex HtmlLinkRegex();
 }

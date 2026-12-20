@@ -58,6 +58,29 @@ function stubEmptyApiFetch(opts: StubOptions = {}) {
         )
       }
 
+      if (url.includes('/api/usage?')) {
+        return Promise.resolve(
+          Response.json({
+            days: 30,
+            generatedAt: system.startedAt,
+            summary: {
+              tokensToday: 0,
+              turnsToday: 0,
+              ticketsToday: 0,
+              tokens7Days: 0,
+              previous7DaysTokens: 0,
+              tokens7DaysDeltaPercent: null,
+              reportedCost7DaysUsd: 0,
+              agentsRunning: 0,
+              agentsWaiting: 0,
+            },
+            daily: [],
+            byTicket: [],
+            quotas: [],
+          }),
+        )
+      }
+
       if (url.includes('/verification')) {
         return Promise.resolve(Response.json({ commands: [] }))
       }

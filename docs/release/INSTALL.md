@@ -7,6 +7,8 @@ server. It runs a local server on `127.0.0.1` and opens the UI in your browser.
 > npm launcher (`npx kanban-shift@latest`; package name reserved at `0.1.0-alpha.0`, executable downloads become active
 > once a release is published to npm). You can also [build from source](../../README.md#build-from-source).
 
+The first interactive launch in the default data folder creates a **KanbanShift** shortcut on your Windows desktop. Open it to start the app again.
+
 ## 1. Requirements
 
 - Windows 10 or 11, **x64** only, and a modern browser (Edge, Chrome or Firefox).
