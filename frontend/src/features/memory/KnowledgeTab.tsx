@@ -11,7 +11,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react'
-import { Button, CalmError, FIELD_INPUT_CLASS } from '../../components'
+import { Button, CalmError, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { AGENT_WORKFLOW_STEP_OPTIONS, formatStepScope } from '../../lib/agentLabels'
 import { apiErrorMessage } from '../../lib/api'
 import {

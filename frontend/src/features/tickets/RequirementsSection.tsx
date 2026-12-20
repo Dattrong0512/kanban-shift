@@ -9,14 +9,14 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Card } from '../../components/Card'
-import { InlineCodeText } from '../../components/InlineCodeText'
-import { Markdown } from '../../components/Markdown'
+import { Button } from '../../shared/ui/Button'
+import { Card } from '../../shared/ui/Card'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
+import { Markdown } from '../../shared/ui/Markdown'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
-import { getTicketComments, type AcState, type JiraComment, type TicketDetail } from '../../lib/jira'
+import { getTicketComments, type AcState, type JiraComment, type TicketDetail } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import type { WorkflowAc } from '../../lib/workflow'
+import type { WorkflowAc } from '../workflow/workflowApi'
 
 export interface PanelAlert {
   message: string

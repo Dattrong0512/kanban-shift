@@ -1,33 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Loader2, Terminal, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 import { apiErrorMessage } from '../../lib/api'
-import { isProviderReady, listProviders, refreshProvider, type ProviderKind, type ProviderStatus } from '../../lib/providers'
-import type { StartTerminalRequest, TerminalDescriptor, TerminalPermissionMode } from '../../lib/terminals'
+import { isProviderReady, listProviders, refreshProvider, type ProviderKind, type ProviderStatus } from '../providers/providerApi'
+import type { StartTerminalRequest, TerminalDescriptor, TerminalPermissionMode } from './terminalApi'
 import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
 
-type TerminalProvider = 'claudeCode' | 'codex'
-
-interface PermissionOption {
-  value: TerminalPermissionMode
-  label: string
-  hint: string
-}
-
-const CLAUDE_PERMISSION_MODES: readonly PermissionOption[] = [
-  { value: 'default', label: 'Default', hint: 'Claude prompts before file edits and shell commands.' },
-  { value: 'acceptEdits', label: 'Accept edits', hint: 'Auto-accepts file edits; prompts before shell commands.' },
-  { value: 'bypassPermissions', label: 'Bypass permissions', hint: 'Runs tools without permission prompts.' },
-]
-
-const CODEX_PERMISSION_MODES: readonly PermissionOption[] = [
-  { value: 'default', label: 'Default', hint: 'Codex uses its standard approval and sandbox prompts.' },
-  { value: 'fullAccess', label: 'Full access', hint: 'Bypasses Codex approvals and sandbox.' },
-]
-
-export function permissionModesForProvider(provider: TerminalProvider): readonly PermissionOption[] {
-  return provider === 'codex' ? CODEX_PERMISSION_MODES : CLAUDE_PERMISSION_MODES
-}
+import { permissionModesForProvider, type PermissionOption, type TerminalProvider } from './terminalPermissions'
 
 function launchPermissions(provider: TerminalProvider, includeReadOnly: boolean): readonly PermissionOption[] {
   if (!includeReadOnly) {

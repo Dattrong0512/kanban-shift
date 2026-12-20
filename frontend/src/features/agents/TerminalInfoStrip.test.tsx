@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentSummary } from '../../lib/agents'
-import type { ProviderStatus } from '../../lib/providers'
+import type { AgentSummary } from './agentApi'
+import type { ProviderStatus } from '../providers/providerApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import type { TerminalDescriptor } from '../../lib/terminals'
+import type { TerminalDescriptor } from './terminalApi'
 import { TerminalInfoStrip } from './TerminalInfoStrip'
 import { resetDockProvidersStore } from './useDockProviders'
 

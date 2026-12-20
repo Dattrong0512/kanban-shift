@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { Button, FIELD_INPUT_CLASS } from '../../components'
+import { Button, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { api } from '../../lib/api'
-import { FormFeedback } from '../settings/agent/FormFeedback'
+import { FormFeedback } from '../../shared/ui/FormFeedback'
 
 interface Profile {
   provider: string

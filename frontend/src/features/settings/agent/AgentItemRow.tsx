@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react'
-import { Button, Chip } from '../../../components'
+import { Button, Chip } from '../../../shared/ui'
 import {
   formatProviderScope,
   formatStepScope,

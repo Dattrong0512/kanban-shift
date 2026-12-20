@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { AlertTriangle, ShieldOff } from 'lucide-react'
-import { Button } from '../../../components'
-import type { BuiltInPermissionRule } from '../../../lib/permissions'
+import { Button } from '../../../shared/ui'
+import type { BuiltInPermissionRule } from '../../workflow/permissionsApi'
 
 interface DisableBuiltInRuleDialogProps {
   rule: BuiltInPermissionRule | null

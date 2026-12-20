@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { Button } from '../components/Button'
+import { Button } from '../shared/ui/Button'
 import { useWorkflowCard } from '../features/board/useWorkflowCards'
 import { ChangesPanel, TicketChanges } from '../features/git/ChangesPanel'
 import { useGitStatusState } from '../features/git/useGitStatus'

@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Rocket, X } from 'lucide-react'
-import { Button } from '../../components/Button'
+import { Button } from '../../shared/ui/Button'
 import { apiErrorMessage } from '../../lib/api'
-import { getTicket, refreshTicket } from '../../lib/jira'
-import { startTicket, type Column, type StartTicketBody, type Workflow } from '../../lib/workflow'
+import { getTicket, refreshTicket } from '../jira/jiraApi'
+import { startTicket, type Column, type StartTicketBody, type Workflow } from './workflowApi'
 import { StartTicketForm } from './StartTicketForm'
 
 const FOCUSABLE_SELECTOR =

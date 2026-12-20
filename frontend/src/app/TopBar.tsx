@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { LogOut, Monitor, Moon, PanelRightClose, PanelRightOpen, Search, Sun, WifiOff, type LucideIcon } from 'lucide-react'
-import { Button } from '../components/Button'
+import { Button } from '../shared/ui/Button'
 import { BranchMenu } from '../features/git/BranchMenu'
 import { useGitStatusState } from '../features/git/useGitStatus'
 import type { ConnectionStatus } from '../lib/realtime'

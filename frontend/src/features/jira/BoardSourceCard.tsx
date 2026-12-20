@@ -9,7 +9,7 @@ import {
   RefreshCw,
   XCircle,
 } from 'lucide-react'
-import { Button, Card, CardHeader, Chip, FIELD_INPUT_CLASS, Field } from '../../components'
+import { Button, Card, CardHeader, Chip, FIELD_INPUT_CLASS, Field } from '../../shared/ui'
 import { ApiError, apiErrorMessage, isReauthError } from '../../lib/api'
 import {
   getJiraBoardSource,
@@ -23,7 +23,7 @@ import {
   type ImportResult,
   type JiraBoardSource,
   type JiraVisibleProject,
-} from '../../lib/jira'
+} from './jiraApi'
 import { ImportSummary } from './ImportSummary'
 
 const BOARD_VIEWS: readonly { id: BoardSourceView; label: string }[] = [

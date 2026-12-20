@@ -76,7 +76,7 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 
 ## Components and patterns
 
-- **Shared primitives (`frontend/src/components/`):**
+- **Shared primitives (`frontend/src/shared/ui/`):**
   - `Button`: `primary`, `secondary`, `ghost`, and `icon` variants (`36px` height, pill radius); icon-only buttons require `aria-label` and `title`.
   - `Chip`: pill badge combining a status-colored Lucide icon with ink-colored text.
   - `Field`: persistent visible label with inline error message directly below the control.

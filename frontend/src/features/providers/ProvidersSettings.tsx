@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { InlineCodeText } from '../../components/InlineCodeText'
-import { QuotaMeter } from '../../components/QuotaMeter'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
+import { QuotaMeter } from './QuotaMeter'
 import { ConcurrencyLimitsCard } from './ConcurrencyLimitsCard'
 import { filterVisibleModels, formatModelOptionLabel } from './ModelEffortPicker'
 import { AlertTriangle, Bot, CheckCircle2, CircleHelp, KeyRound, Loader2, LogIn, Plus, RefreshCw, Star, Trash2, XCircle, type LucideIcon } from 'lucide-react'
@@ -20,7 +20,7 @@ import {
   type AdditionalCliReadiness,
   type AuthState,
   type ProviderStatus,
-} from '../../lib/providers'
+} from './providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 

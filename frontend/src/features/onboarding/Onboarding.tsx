@@ -17,10 +17,10 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
-import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS, InlineCodeText, type ChipTone } from '../../components'
+import { Button, Card, Chip, Disclosure, FIELD_INPUT_CLASS, InlineCodeText, type ChipTone } from '../../shared/ui'
 import { apiErrorMessage } from '../../lib/api'
-import { getJiraConnection, type JiraConnection } from '../../lib/jira'
-import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../../lib/projects'
+import { getJiraConnection, type JiraConnection } from '../jira/jiraApi'
+import { addProject, dismissSuggestion, getOnboarding, pickFolder } from '../projects/projectApi'
 import {
   isProviderChecking,
   isProviderReady,
@@ -28,7 +28,7 @@ import {
   listProviders,
   type AdditionalCliReadiness,
   type ProviderStatus,
-} from '../../lib/providers'
+} from '../providers/providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 import type { CheckState, EnvironmentCheck, OnboardingState, Project } from '../../lib/types'

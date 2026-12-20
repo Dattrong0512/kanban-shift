@@ -1,8 +1,8 @@
 import { AlertTriangle, CheckCircle2, Clock, HelpCircle, Loader2, MinusCircle, Terminal, XCircle, type LucideIcon } from 'lucide-react'
-import { AnsiText } from '../../components/AnsiText'
-import { Button } from '../../components/Button'
-import { Markdown } from '../../components/Markdown'
-import { columnLabel, type ReviewResult, type StepRun, type TestResult } from '../../lib/workflow'
+import { AnsiText } from '../../shared/ui/AnsiText'
+import { Button } from '../../shared/ui/Button'
+import { Markdown } from '../../shared/ui/Markdown'
+import { columnLabel, type ReviewResult, type StepRun, type TestResult } from './workflowApi'
 import { FindingFollowups } from './FindingFollowups'
 import { FindingsList } from './FindingsList'
 

@@ -1,9 +1,9 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type MouseEvent } from 'react'
-import { Button } from '../../components/Button'
-import { InlineCodeText } from '../../components/InlineCodeText'
-import type { FileDiff } from '../../lib/git'
+import { Button } from '../../shared/ui/Button'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
+import type { FileDiff } from './gitApi'
 
 type Kind = 'add' | 'del' | 'ctx' | 'hunk'
 

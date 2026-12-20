@@ -2,12 +2,12 @@ import { Profiler, type ProfilerOnRenderCallback } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HubConnectionState } from '@microsoft/signalr'
-import type { AgentSummary } from '../lib/agents'
-import type { TicketCard } from '../lib/jira'
+import type { AgentSummary } from '../features/agents/agentApi'
+import type { TicketCard } from '../features/jira/jiraApi'
 import { Realtime, type EventEnvelope } from '../lib/realtime'
-import type { TerminalDescriptor } from '../lib/terminals'
+import type { TerminalDescriptor } from '../features/agents/terminalApi'
 import type { Project } from '../lib/types'
-import { COLUMNS, type WorkflowCard } from '../lib/workflow'
+import { COLUMNS, type WorkflowCard } from '../features/workflow/workflowApi'
 
 interface RenderRecord {
   id: string

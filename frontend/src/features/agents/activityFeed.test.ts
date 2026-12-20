@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventEnvelope } from '../../lib/realtime'
-import type { TerminalDescriptor } from '../../lib/terminals'
+import type { TerminalDescriptor } from './terminalApi'
 import { eventToActivity, mergeActivityEntries, type ActivityEntry } from './activityFeed'
 
 function makeTerminal(over: Partial<TerminalDescriptor> = {}): TerminalDescriptor {

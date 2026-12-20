@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Hourglass, Loader2, RotateCcw, Terminal, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Card } from '../../components/Card'
-import { Chip } from '../../components/Chip'
-import { Disclosure } from '../../components/Disclosure'
+import { Button } from '../../shared/ui/Button'
+import { Card } from '../../shared/ui/Card'
+import { Chip } from '../../shared/ui/Chip'
+import { Disclosure } from '../../shared/ui/Disclosure'
 import { api, apiErrorMessage, isReauthError } from '../../lib/api'
-import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../../lib/jira'
+import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../jira/jiraApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import {
   extractPendingApproval,
@@ -15,8 +15,8 @@ import {
   type ApprovalChoice,
   type PendingApproval,
   type Session,
-} from '../../lib/sessions'
-import { isTerminalActive, sendTerminalInput, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
+} from '../agents/sessionApi'
+import { isTerminalActive, sendTerminalInput, type StartTerminalRequest, type TerminalDescriptor } from '../agents/terminalApi'
 import {
   answerReview,
   COLUMNS,
@@ -35,7 +35,7 @@ import {
   type Substate,
   type Workflow,
   type WorkflowAction,
-} from '../../lib/workflow'
+} from '../workflow/workflowApi'
 import { DeliveryPanel } from '../workflow/DeliveryPanel'
 import { InlineRework, NeedsInputSection } from '../workflow/NeedsInputSection'
 import { PermissionSettings } from '../workflow/PermissionSettings'

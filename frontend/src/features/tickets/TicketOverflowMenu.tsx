@@ -10,8 +10,8 @@ import {
   Square,
   Trash2,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { columnLabel, type Column } from '../../lib/workflow'
+import { Button } from '../../shared/ui/Button'
+import { columnLabel, type Column } from '../workflow/workflowApi'
 
 interface Props {
   busy: boolean

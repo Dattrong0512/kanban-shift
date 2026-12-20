@@ -11,10 +11,10 @@ import {
   Ticket,
   Zap,
 } from 'lucide-react'
-import { Chip } from '../../components/Chip'
-import { formatAgentFooter, type AgentSummary } from '../../lib/agents'
-import type { TicketCard } from '../../lib/jira'
-import { columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../../lib/workflow'
+import { Chip } from '../../shared/ui/Chip'
+import { formatAgentFooter, type AgentSummary } from '../agents/agentApi'
+import type { TicketCard } from '../jira/jiraApi'
+import { columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../workflow/workflowApi'
 import {
   buildCardAriaLabel,
   buildCardTooltip,

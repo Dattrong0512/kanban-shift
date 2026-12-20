@@ -22,10 +22,10 @@ import {
   Terminal,
   type LucideIcon,
 } from 'lucide-react'
-import { Button } from '../../components/Button'
-import type { AgentSummary } from '../../lib/agents'
-import type { TicketCard } from '../../lib/jira'
-import { COLUMNS, type Column, type WorkflowCard } from '../../lib/workflow'
+import { Button } from '../../shared/ui/Button'
+import type { AgentSummary } from '../agents/agentApi'
+import type { TicketCard } from '../jira/jiraApi'
+import { COLUMNS, type Column, type WorkflowCard } from '../workflow/workflowApi'
 import { DraggableCard, DragOverlayCard, TicketCardView } from './BoardCard'
 import { relativeTime } from './cardMeta'
 import { useTicketColumnMap } from './useWorkflowCards'

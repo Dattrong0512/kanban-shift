@@ -1,6 +1,6 @@
 import type { EventEnvelope } from '../../lib/realtime'
-import { normalizeTerminalDescriptor, terminalProviderLabel, type TerminalChangedPayload } from '../../lib/terminals'
-import { columnLabel, type Column } from '../../lib/workflow'
+import { normalizeTerminalDescriptor, terminalProviderLabel, type TerminalChangedPayload } from './terminalApi'
+import { columnLabel, type Column } from '../workflow/workflowApi'
 
 export interface ActivityEntry {
   id: string

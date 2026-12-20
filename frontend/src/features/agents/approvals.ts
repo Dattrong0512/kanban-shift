@@ -1,7 +1,7 @@
 import { AlertTriangle, FileCheck2, Lock, ShieldAlert, type LucideIcon } from 'lucide-react'
-import type { ChipTone } from '../components/Chip'
-import { api } from './api'
-import type { ProviderKind } from './providers'
+import type { ChipTone } from '../../shared/ui/Chip'
+import { api } from '../../lib/api'
+import type { ProviderKind } from '../providers/providerApi'
 
 export type ApprovalMode = 'ask' | 'autoEdits' | 'fullAccess' | 'readOnly'
 

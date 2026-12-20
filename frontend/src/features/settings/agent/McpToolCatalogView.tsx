@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Info } from 'lucide-react'
-import { Chip } from '../../../components'
+import { Chip } from '../../../shared/ui'
 import type { AgentConfigPreviewMcpTools, AgentMcpToolDescriptor } from './OverviewPreviewApi'
 
 function McpToolDetail({ tool }: { tool: AgentMcpToolDescriptor }) {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { apiErrorMessage } from '../../lib/api'
-import { listTickets, type TicketCard } from '../../lib/jira'
+import { listTickets, type TicketCard } from '../jira/jiraApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { createProjectStoreRegistry, preserveArrayItems, shallowEqual, useStore, type Store } from '../../lib/store'
 

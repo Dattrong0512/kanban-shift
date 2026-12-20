@@ -1,5 +1,5 @@
-import { api } from './api'
-import type { ProviderKind, ProviderQuota } from './providers'
+import { api } from '../../lib/api'
+import type { ProviderKind, ProviderQuota } from '../providers/providerApi'
 
 export interface UsageSummary {
   tokensToday: number

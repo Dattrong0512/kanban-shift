@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Hourglass, Loader2, RotateCcw, Terminal, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Card } from '../../components/Card'
-import { Chip } from '../../components/Chip'
-import { Disclosure } from '../../components/Disclosure'
+import { Button } from '../../shared/ui/Button'
+import { Card } from '../../shared/ui/Card'
+import { Chip } from '../../shared/ui/Chip'
+import { Disclosure } from '../../shared/ui/Disclosure'
 import { api, apiErrorMessage } from '../../lib/api'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
-import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../agents/terminalApi'
 import {
   answerReview,
   COLUMNS,
@@ -25,7 +25,7 @@ import {
   type StepRun,
   type Workflow,
   type WorkflowAction,
-} from '../../lib/workflow'
+} from './workflowApi'
 import { TicketOverflowMenu } from '../tickets/TicketOverflowMenu'
 import { DeliveryPanel } from './DeliveryPanel'
 import { InlineRework, NeedsInputSection } from './NeedsInputSection'
