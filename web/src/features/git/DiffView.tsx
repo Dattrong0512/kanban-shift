@@ -206,8 +206,13 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
     )
   }
 
-  if (!diff.patch) {
-    return <p className="p-4 text-[13px] text-muted-foreground">No changes.</p>
+  if (lines.length === 0) {
+    const message = diff.oldPath
+      ? `Renamed from ${diff.oldPath}, no content changes`
+      : diff.untracked || /^(?:new|deleted) file mode /m.test(diff.patch)
+        ? 'Empty file'
+        : diff.patch ? 'No content changes' : 'No changes.'
+    return <p className="break-all p-4 text-[13px] text-muted-foreground">{message}</p>
   }
 
   const shouldVirtualize = lines.length > VIRTUALIZE_LINE_THRESHOLD

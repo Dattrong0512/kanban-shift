@@ -54,10 +54,11 @@ public sealed class TerminalsModule : IAppModule
             }));
 
         var terminal = api.MapGroup("/terminals/{terminalId}");
-        terminal.MapGet("", async (string terminalId, long? afterOffset, int? tailBytes, ITerminalsModule terminals, CancellationToken ct) =>
+        terminal.MapGet("", async (string terminalId, long? afterOffset, int? tailBytes, TerminalManager terminals, CancellationToken ct) =>
         {
             await terminals.RefreshProviderCacheAsync(ct).ConfigureAwait(false);
-            return terminals.GetSnapshot(terminalId, afterOffset, tailBytes) is { } snapshot ? Results.Ok(snapshot) : NotFound();
+            var snapshot = await terminals.GetSnapshotWithHistoryAsync(terminalId, afterOffset, tailBytes, ct).ConfigureAwait(false);
+            return snapshot is null ? NotFound() : Results.Ok(snapshot);
         });
         terminal.MapPost("/input", async (string terminalId, TerminalInputRequest body, ITerminalsModule terminals, CancellationToken ct) =>
         {
@@ -90,7 +91,12 @@ public sealed class TerminalsModule : IAppModule
                 return await terminals.StopAsync(terminalId, body?.Reason, ct).ConfigureAwait(false);
             }));
         terminal.MapPost("/hand-back", (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
-            Run(() => terminals.StopAsync(terminalId, "hand_back", ct)));
+            Run(() => terminals.HandBackAsync(terminalId, ct)));
+        terminal.MapPost("/show", async (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
+        {
+            var shown = await terminals.ShowAsync(terminalId, ct).ConfigureAwait(false);
+            return shown is null ? NotFound() : Results.Ok(shown);
+        });
         terminal.MapPost("/hide", async (string terminalId, ITerminalsModule terminals, CancellationToken ct) =>
         {
             try

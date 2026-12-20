@@ -40,6 +40,16 @@ const card = (over: Partial<WorkflowCard> = {}): WorkflowCard => ({
 })
 
 describe('Board', () => {
+  it('labels a changed branch and distinguishes restored sign-in from expired auth', () => {
+    const board = (value: WorkflowCard) => <Board tickets={[ticket()]} workflows={new Map([['t1', value]])} />
+    const { rerender } = render(board(card({ reason: 'branch_changed' })))
+    expect(screen.getByText('Branch changed')).toBeInTheDocument()
+    rerender(board(card({ reason: 'authExpired' })))
+    expect(screen.getByText('Sign-in expired')).toBeInTheDocument()
+    rerender(board(card({ reason: 'authExpired', signInRestored: true })))
+    expect(screen.getByText('Signed in · Retry')).toBeInTheDocument()
+  })
+
   it('renders 8 accented surface column trays with top border, colored icon, count pill, overflow menu, and empty state', () => {
     render(<Board tickets={[ticket()]} />)
 

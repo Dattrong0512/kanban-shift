@@ -266,8 +266,11 @@ internal sealed class ConversationIndexer(
         }
 
         var logPath = LocateTerminalTranscriptPath(terminal);
-        var sourceKey = "term:" + terminal.TerminalId;
-        var checkpoint = await store.GetCheckpointAsync(terminal.ProjectId, sourceKey, ct).ConfigureAwait(false);
+        var provider = ProviderWireName(terminal.Provider);
+        string TranscriptKey(string? id) => string.IsNullOrWhiteSpace(id) ? "term:" + terminal.TerminalId : $"cli:{provider}:{id}";
+        var sourceKey = TranscriptKey(terminal.CliSessionId);
+        var checkpoint = await store.GetCheckpointAsync(terminal.ProjectId, sourceKey,
+            provider, string.IsNullOrWhiteSpace(terminal.CliSessionId) ? logPath : null, ct).ConfigureAwait(false);
 
         if (string.IsNullOrWhiteSpace(logPath))
         {
@@ -280,7 +283,8 @@ internal sealed class ConversationIndexer(
             return false;
         }
 
-        var currentOffset = checkpoint?.IndexedOffset ?? 0;
+        var sameFile = string.Equals(checkpoint?.TranscriptPath, logPath, StringComparison.OrdinalIgnoreCase);
+        var currentOffset = sameFile ? checkpoint?.IndexedOffset ?? 0 : 0;
         var batch = await logReader.ReadConversationTurnsAsync(terminal.Provider, logPath, currentOffset, ct).ConfigureAwait(false);
         if (batch.FileMissing)
         {
@@ -298,6 +302,7 @@ internal sealed class ConversationIndexer(
             return false;
         }
 
+        var sessionId = terminal.CliSessionId ?? batch.CliSessionId ?? checkpoint?.CliSessionId;
         var turns = batch.Turns
             .Select(t => new ConversationTurnInput(null, t.Role, t.TimestampMs, t.Text))
             .ToList();
@@ -307,9 +312,9 @@ internal sealed class ConversationIndexer(
         var id = await store.UpsertConversationTurnsAsync(new ConversationUpsertRequest(
             terminal.ProjectId,
             "terminal",
-            sourceKey,
-            ProviderWireName(terminal.Provider),
-            batch.CliSessionId ?? terminal.CliSessionId,
+            TranscriptKey(sessionId),
+            provider,
+            sessionId,
             terminal.TicketId,
             terminal.TicketKey,
             WorkflowStep: null,
@@ -318,8 +323,9 @@ internal sealed class ConversationIndexer(
             updatedAt,
             batch.NewByteOffset,
             TranscriptMissing: false,
-            ResetExistingTurns: batch.WasReset,
-            turns), ct).ConfigureAwait(false);
+            ResetExistingTurns: batch.WasReset || !sameFile,
+            turns,
+            ExpectedOffset: checkpoint?.IndexedOffset ?? 0), ct).ConfigureAwait(false);
         return id is not null;
     }
 

@@ -6,6 +6,7 @@ import {
   dismissTerminal,
   handBackTerminal,
   hideTerminal,
+  showTerminal,
   isTerminalActive,
   listProjectTerminals,
   normalizeTerminalDescriptor,
@@ -111,7 +112,7 @@ function nextActiveTabAfterRemoval(
     return currentActiveTab
   }
 
-  const visibleBefore = terminals.filter((t) => !dismissedIds.has(t.terminalId))
+  const visibleBefore = terminals.filter((t) => !dismissedIds.has(t.terminalId) && t.hiddenAt == null)
   const removedIndex = visibleBefore.findIndex((t) => t.terminalId === removedId)
   const remaining = visibleBefore.filter((t) => t.terminalId !== removedId)
 
@@ -130,17 +131,24 @@ function nextActiveTabAfterRemoval(
   return remaining[0]?.terminalId ?? ACTIVITY_TAB_ID
 }
 
+function orderTabs(previous: readonly TerminalDescriptor[], next: TerminalDescriptor[]): TerminalDescriptor[] {
+  const positions = new Map(previous.map((t, index) => [t.terminalId, index]))
+  const rank = (terminal: TerminalDescriptor) => positions.get(terminal.terminalId) ?? previous.length
+  return next.sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt)
+}
+
 function selectTicketTerminalFromList(
   terminals: readonly TerminalDescriptor[],
   ticketId: string,
 ): TerminalDescriptor | undefined {
-  const active = terminals.find((t) => t.ticketId === ticketId && isTerminalActive(t.status))
+  const matching = terminals.filter((t) => t.ticketId === ticketId && isTerminalActive(t.status))
+  const active = matching.find((t) => !t.isReadOnly) ?? matching[0]
 
   if (active) {
     return active
   }
 
-  return terminals.find((t) => t.ticketId === ticketId)
+  return terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null)
 }
 
 function resolveTicketKeys(projectId: string, fallbackMap?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
@@ -170,10 +178,10 @@ export function loadProjectTerminals(projectId: string): void {
       }
 
       entry.store.setState((prev) => {
-        const sorted = list
+        const loaded = list
           .map(normalizeTerminalDescriptor)
           .filter((t) => !prev.dismissedIds.has(t.terminalId))
-          .sort((a, b) => a.createdAt - b.createdAt)
+        const sorted = orderTabs(prev.terminals, loaded)
         const nextTerminals = preserveArrayItems(prev.terminals, sorted, (t) => t.terminalId)
 
         if (Object.is(nextTerminals, prev.terminals)) {
@@ -209,14 +217,23 @@ export function setProjectActiveTab(projectId: string | null, tabId: string): vo
   })
 }
 
-export function focusProjectTab(projectId: string | null, tabId: string): void {
+export function focusProjectTab(projectId: string | null, tabId: string, showIfMissing = false): void {
   if (!projectId) {
     return
   }
 
-  savePersistedDockState(projectId, { activeTab: tabId })
-
   const entry = terminalsRegistry.getEntry(projectId)
+  const target = entry.store.getState().terminals.find((t) => t.terminalId === tabId)
+  if ((!target && showIfMissing) || (target?.hiddenAt != null && isTerminalActive(target.status))) {
+    void showTerminal(tabId).then((shown) => {
+      entry.requestId += 1
+      upsertProjectTerminal(projectId, shown)
+      focusProjectTab(projectId, shown.terminalId)
+    }).catch(() => loadProjectTerminals(projectId))
+    return
+  }
+
+  savePersistedDockState(projectId, { activeTab: tabId })
   entry.store.setState((prev) => ({
     ...prev,
     activeTab: tabId,
@@ -256,6 +273,29 @@ function upsertProjectTerminal(projectId: string | null, next: TerminalDescripto
   })
 }
 
+async function acceptLaunch(projectId: string, created: TerminalDescriptor, replaceId?: string): Promise<void> {
+  const entry = terminalsRegistry.getEntry(projectId)
+  entry.requestId += 1
+  upsertProjectTerminal(projectId, created)
+  focusProjectTab(projectId, created.terminalId)
+  if (!replaceId || replaceId === created.terminalId) {
+    return
+  }
+
+  // The realtime start event may have already appended this tab before the POST returned.
+  entry.store.setState((prev) => {
+    const replacement = prev.terminals.find((t) => t.terminalId === created.terminalId)
+    if (!replacement || !prev.terminals.some((t) => t.terminalId === replaceId)) {
+      return prev
+    }
+    const terminals = prev.terminals
+      .filter((t) => t.terminalId !== created.terminalId)
+      .map((t) => t.terminalId === replaceId ? replacement : t)
+    return { ...prev, terminals, dismissedIds: new Set(prev.dismissedIds).add(replaceId) }
+  })
+  await dismissTerminal(replaceId)
+}
+
 export async function openNewProjectTerminal(
   projectId: string | null,
   ticketId: string,
@@ -267,9 +307,10 @@ export async function openNewProjectTerminal(
 
   const created = await startTerminal(ticketId, body)
   const pid = projectId ?? created.projectId
-  terminalsRegistry.getEntry(pid).requestId += 1
-  upsertProjectTerminal(pid, created)
-  focusProjectTab(pid, created.terminalId)
+  const previous = body.cliSessionId && terminalsRegistry.getState(pid).terminals.find((t) =>
+    !isTerminalActive(t.status) && t.ticketId === ticketId && t.provider === created.provider &&
+    t.cliSessionId === body.cliSessionId && t.terminalId !== created.terminalId)
+  await acceptLaunch(pid, created, body.replaceTerminalId ?? (previous ? previous.terminalId : undefined))
   return created
 }
 
@@ -309,7 +350,13 @@ export function hideProjectTerminal(projectId: string | null, terminalId: string
     entry.requestId += 1
   }
 
-  void hideTerminal(terminalId).catch(() => undefined)
+  void hideTerminal(terminalId)
+    .then((hidden) => upsertProjectTerminal(projectId, hidden))
+    .catch(() => {
+      if (projectId) {
+        loadProjectTerminals(projectId)
+      }
+    })
 }
 
 export interface RestartTerminalOverrides {
@@ -343,23 +390,7 @@ export async function restartProjectTerminal(
     replaceTerminalId,
   })
   const pid = projectId ?? created.projectId
-  const entry = terminalsRegistry.getEntry(pid)
-  entry.requestId += 1
-  upsertProjectTerminal(pid, created)
-  focusProjectTab(pid, created.terminalId)
-
-  // Only dismiss/remove the previous tab AFTER the replacement terminal starts successfully.
-  entry.store.setState((prev) => {
-    const dismissedIds = new Set(prev.dismissedIds)
-    dismissedIds.add(terminal.terminalId)
-    return {
-      ...prev,
-      dismissedIds,
-      terminals: prev.terminals.filter((t) => t.terminalId !== terminal.terminalId),
-    }
-  })
-
-  await dismissTerminal(terminal.terminalId)
+  await acceptLaunch(pid, created, terminal.terminalId)
   return created
 }
 
@@ -386,24 +417,7 @@ export async function startFreshProjectTerminal(
     replaceTerminalId,
   })
   const pid = projectId ?? created.projectId
-  const entry = terminalsRegistry.getEntry(pid)
-  entry.requestId += 1
-  upsertProjectTerminal(pid, created)
-  focusProjectTab(pid, created.terminalId)
-
-  if (replaceTerminalId) {
-    entry.store.setState((prev) => {
-      const dismissedIds = new Set(prev.dismissedIds)
-      dismissedIds.add(terminal.terminalId)
-      return {
-        ...prev,
-        dismissedIds,
-        terminals: prev.terminals.filter((t) => t.terminalId !== terminal.terminalId),
-      }
-    })
-    await dismissTerminal(terminal.terminalId)
-  }
-
+  await acceptLaunch(pid, created, replaceTerminalId)
   return created
 }
 
@@ -609,7 +623,7 @@ export function useSyncProjectTerminals(
             }
           }
 
-          const sorted = Array.from(map.values()).sort((a, b) => a.createdAt - b.createdAt)
+          const sorted = orderTabs(prev.terminals, Array.from(map.values()))
           nextTerminals = preserveArrayItems(prev.terminals, sorted, (t) => t.terminalId)
         }
 

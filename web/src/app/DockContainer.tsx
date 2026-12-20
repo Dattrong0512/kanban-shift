@@ -26,7 +26,7 @@ export interface DockContainerProps {
   /** Incremented by AppShell whenever an action (card click, setup start, terminal launch) should auto-expand the dock. */
   expandRequest: number
   onSelectTicket: (ticketId: string) => void
-  onOpenTerminal: (ticketId: string) => void
+  onOpenTerminal: (ticketId: string, previous?: TerminalDescriptor) => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
   onRestartTerminal: (terminal: TerminalDescriptor) => void
   onHandBackTerminal: (terminalId: string) => Promise<void>
@@ -161,7 +161,7 @@ export const DockContainer = memo(function DockContainer({
   const handleNewSession = useCallback(
     (terminal: TerminalDescriptor) => {
       if (!isTerminalActive(terminal.status)) {
-        onOpenTerminal(terminal.ticketId)
+        onOpenTerminal(terminal.ticketId, terminal)
         return
       }
 

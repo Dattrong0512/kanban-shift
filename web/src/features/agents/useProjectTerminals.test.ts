@@ -268,7 +268,7 @@ describe('useProjectTerminals', () => {
         calls.push({ url, method: init?.method ?? 'GET', body })
 
         if (url === '/api/projects/p1/terminals?includeEnded=true') {
-          return Promise.resolve(json([makeTerminal({ terminalId: 'term-old', cliSessionId: 'cli-keep-123', status: 'running' })]))
+          return Promise.resolve(json([makeTerminal({ terminalId: 'term-old', cliSessionId: 'cli-keep-123', status: 'running' }), makeTerminal({ terminalId: 'neighbor', ticketId: 't2', createdAt: 2000 })]))
         }
 
         if (url === '/api/terminals/term-old/stop') {
@@ -293,18 +293,18 @@ describe('useProjectTerminals', () => {
 
     const { realtime } = fakeRealtime()
     const { result } = renderHook(() => useProjectTerminals('p1', sampleTickets, realtime))
-    await waitFor(() => expect(result.current.terminals).toHaveLength(1))
+    await waitFor(() => expect(result.current.terminals).toHaveLength(2))
 
     // Failed restart must NOT delete or drop the old tab.
     await expect(result.current.restartTerminal(result.current.terminals[0]!)).rejects.toThrow('Provider offline')
-    expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-old'])
+    expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-old', 'neighbor'])
     expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/terminals/term-old')).toBe(false)
 
     // Succeeding restart passes cliSessionId and deletes the old tab ONLY AFTER launch succeeds.
     failLaunch = false
     const restarted = await act(async () => result.current.restartTerminal(result.current.terminals[0]!))
     expect(restarted.terminalId).toBe('term-new')
-    expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-new'])
+    expect(result.current.terminals.map((t) => t.terminalId)).toEqual(['term-new', 'neighbor'])
     expect(result.current.activeTab).toBe('term-new')
 
     const startCall = calls.filter((c) => c.url === '/api/tickets/t1/terminals' && c.method === 'POST').at(-1)

@@ -92,6 +92,26 @@ describe('TerminalLaunchDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
+  it('prefills the last provider, model, effort and permissions for a new conversation', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json(providers))))
+    const previous = { provider: 'claudeCode', model: 'opus', effort: 'max', permissionMode: 'acceptEdits', role: 'code' } as const
+    render(<TerminalLaunchDialog open ticketKey="PROJ-1" defaultProvider="codex" previous={previous} onCancel={vi.fn()} onLaunch={vi.fn()} />)
+    expect(await screen.findByLabelText('Model')).toHaveValue('opus')
+    expect(screen.getByLabelText('Reasoning')).toHaveValue('max')
+    expect(screen.getByRole('radio', { name: /^Accept edits/ })).toBeChecked()
+  })
+
+  it('preserves a read-only review without accidentally taking the writer lease', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json(providers))))
+    const previous = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'high', permissionMode: 'readOnly', role: 'review' } as const
+    const onLaunch = vi.fn(async () => undefined)
+    render(<TerminalLaunchDialog open ticketKey="PROJ-1" previous={previous} onCancel={vi.fn()} onLaunch={onLaunch} />)
+    await screen.findByLabelText('Model')
+    expect(screen.getByRole('radio', { name: /^Read only/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Open terminal' }))
+    expect(onLaunch).toHaveBeenCalledWith(previous)
+  })
+
   it('switches to Codex permission modes (Default / Full access) when Codex is selected', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json(providers))))
     const onLaunch = vi.fn(async () => undefined)

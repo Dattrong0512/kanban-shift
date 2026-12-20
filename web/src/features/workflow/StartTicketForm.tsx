@@ -20,12 +20,14 @@ import { previewStart, type Column, type StartPreview, type StartTicketBody, typ
 import { permissionModesForProvider } from '../agents/TerminalLaunchDialog'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
 import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
+import { ProviderSignIn } from '../providers/ProviderSignIn'
 
-interface ReadyProviderOption {
+interface ProviderOption {
   kind: ProviderKind
   displayName: string
   models: ProviderModel[]
   modelsUnavailableReason?: string | null
+  needsSignIn?: boolean
 }
 
 /** Returns true when a preview/start warning can be immediately resolved by switching to a worktree. */
@@ -72,9 +74,10 @@ export function StartTicketForm({
   onCancel,
   onClearStartError,
 }: Props) {
-  const [providers, setProviders] = useState<ReadyProviderOption[]>([])
+  const [providers, setProviders] = useState<ProviderOption[]>([])
   const [refreshingKind, setRefreshingKind] = useState<ProviderKind | null>(null)
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
+  const modeBeforeReuse = useRef<WorkspaceMode>('worktree')
   const [baseBranch, setBaseBranch] = useState('')
   const [baseEdited, setBaseEdited] = useState(false)
   const [branchName, setBranchName] = useState('')
@@ -113,14 +116,15 @@ export function StartTicketForm({
           return
         }
 
-        const readyPrimary: ReadyProviderOption[] = (Array.isArray(primary) ? primary : [])
-          .filter(isProviderReady)
+        const installed: ProviderOption[] = (Array.isArray(primary) ? primary : [])
+          .filter((p) => p.installed)
           .map((p) => ({
             kind: p.kind,
             displayName: p.displayName,
+            needsSignIn: !isProviderReady(p),
             models: Array.isArray(p.models) ? p.models : [],
           }))
-        const readyAdditional: ReadyProviderOption[] = (Array.isArray(additional) ? additional : [])
+        const readyAdditional: ProviderOption[] = (Array.isArray(additional) ? additional : [])
           .filter((a) => a.readyForAsk && a.allowedModes.includes('write') && a.capabilities?.approvalRequests)
           .map((a) => ({
             kind: a.kind,
@@ -128,14 +132,14 @@ export function StartTicketForm({
             models: Array.isArray(a.models) ? a.models : [],
             modelsUnavailableReason: a.modelsUnavailableReason ?? null,
           }))
-        const ready = [...readyPrimary, ...readyAdditional]
-        setProviders(ready)
+        const options = [...installed, ...readyAdditional]
+        setProviders(options)
         setCode((current) => {
           if (current) {
             return current
           }
 
-          const initial = ready[0]?.kind ?? ''
+          const initial = options.find((p) => !p.needsSignIn)?.kind ?? ''
 
           if (initial) {
             setPermissionMode(defaultSetupPermissionMode(initial))
@@ -320,10 +324,11 @@ export function StartTicketForm({
   useEffect(() => {
     if (preview?.canReuse && !reuse && !autoReused.current) {
       autoReused.current = true
+      modeBeforeReuse.current = mode
       setPreview(null)
       setReuse(true)
     }
-  }, [preview, reuse])
+  }, [preview, reuse, mode])
 
   const switchToWorktree = () => {
     setPreview(null)
@@ -360,6 +365,7 @@ export function StartTicketForm({
     setReuse(checked)
 
     if (checked) {
+      modeBeforeReuse.current = mode
       if (mode === 'localBranch') {
         setBranchName(currentRepoBranch)
         setBranchEdited(true)
@@ -372,6 +378,7 @@ export function StartTicketForm({
       return
     }
 
+    setMode(modeBeforeReuse.current)
     if (branchName === currentRepoBranch || branchEdited) {
       setBranchName('')
       setBranchEdited(false)
@@ -489,14 +496,29 @@ export function StartTicketForm({
             onChange={(e) => handleCodeProviderChange(e.target.value as ProviderKind)}
             className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
           >
-            {providers.length === 0 && <option value="">No agent ready</option>}
+            {!code && <option value="">No agent ready</option>}
             {providers.map((p) => (
-              <option key={p.kind} value={p.kind}>
-                {p.displayName}
+              <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
+                {p.displayName}{p.needsSignIn && ' · Not signed in'}
               </option>
             ))}
           </select>
         </label>
+        {providers.filter((p) => p.needsSignIn).map((p) => (
+          <ProviderSignIn
+            key={p.kind}
+            kind={p.kind}
+            label={p.displayName}
+            onSignedIn={(status) => {
+              setProviders((prev) => prev.map((entry) => entry.kind === status.kind
+                ? { ...entry, needsSignIn: false, models: status.models }
+                : entry))
+              if (!code) {
+                handleCodeProviderChange(status.kind)
+              }
+            }}
+          />
+        ))}
         {code && (
           <div className="flex flex-wrap items-center justify-end gap-2">
             <ModelEffortPicker
@@ -524,8 +546,8 @@ export function StartTicketForm({
           >
             <option value="">Same as code agent</option>
             {providers.map((p) => (
-              <option key={p.kind} value={p.kind}>
-                {p.displayName}
+              <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
+                {p.displayName}{p.needsSignIn && ' · Not signed in'}
               </option>
             ))}
           </select>
@@ -723,8 +745,12 @@ export function StartTicketForm({
                 <dd className="break-all font-mono text-[12.5px]">{preview.path}</dd>
                 <dt className="text-muted-foreground">Branch</dt>
                 <dd className="break-all font-mono text-[12.5px]">{preview.branch}</dd>
-                <dt className="text-muted-foreground">Base</dt>
-                <dd className="break-all font-mono text-[12.5px]">{preview.baseBranch}</dd>
+                {!reuse && (
+                  <>
+                    <dt className="text-muted-foreground">Base</dt>
+                    <dd className="break-all font-mono text-[12.5px]">{preview.baseBranch}</dd>
+                  </>
+                )}
               </dl>
             )}
             {preview && preview.commands.length > 0 && (

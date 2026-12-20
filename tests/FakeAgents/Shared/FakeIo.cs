@@ -51,7 +51,19 @@ internal static class FakeIo
         };
         lock (WriteLock)
         {
-            File.AppendAllText(Path.Combine(Dir, "fake-log.jsonl"), entry.ToJsonString() + "\n");
+            // Version, help, and model probes may log concurrently from separate processes.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.AppendAllText(Path.Combine(Dir, "fake-log.jsonl"), entry.ToJsonString() + "\n");
+                    break;
+                }
+                catch (IOException) when (attempt < 10)
+                {
+                    Thread.Sleep(10);
+                }
+            }
         }
     }
 

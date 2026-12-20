@@ -232,6 +232,9 @@ public sealed class WorkflowAuthRetryTests
         }
 
         Assert.Equal("You're signed in again. Retry to continue this step.", updated.GetProperty("detail").GetString());
+        Assert.True(updated.GetProperty("signInRestored").GetBoolean());
+        var cards = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+        Assert.True(Assert.Single(cards.EnumerateArray()).GetProperty("signInRestored").GetBoolean());
         Assert.Equal("blocked", updated.GetProperty("substate").GetString());
         Assert.Equal(WorkflowReasons.AuthExpired, updated.GetProperty("reason").GetString());
 

@@ -5,8 +5,14 @@ import type { TerminalPermissionMode } from './terminals'
 
 export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'
+export type WorkflowReason =
+  | 'confirmAc' | 'manualChanges' | 'invalidStructuredOutput' | 'retryBudgetExhausted'
+  | 'stepFailed' | 'providerUnavailable' | 'authExpired' | 'rateLimited' | 'providerPolicy'
+  | 'ticketBusy' | 'noVerificationCommands' | 'verificationError' | 'verificationStale'
+  | 'testsFailed' | 'testEvidenceStale' | 'reviewInvalid' | 'reviewQuestion' | 'ticketChanged'
+  | 'cancelled' | 'appRestarted' | 'approveImplementation' | 'branch_changed' | 'hookFailed'
 export type WorkspaceMode = 'worktree' | 'localBranch'
-export type WorkflowAction = 'start' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runTests' | 'changeCode' | 'changeScope' | 'answer'
+export type WorkflowAction = 'start' | 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'confirmAc' | 'runStep' | 'runTests' | 'changeCode' | 'changeScope' | 'answer'
 
 export const COLUMNS: { id: Column; label: string }[] = [
   { id: 'backlog', label: 'Backlog' },
@@ -168,7 +174,8 @@ export interface Workflow {
   projectId: string
   column: Column
   substate: Substate
-  reason: string | null
+  reason: WorkflowReason | null
+  signInRestored?: boolean
   detail: string | null
   revision: number
   budget: {
@@ -256,7 +263,7 @@ export const answerReview = (ticketId: string, answers: ReviewAnswer[]) =>
 
 export const confirmAc = (ticketId: string, items: string[]) => api<Workflow>(`${base(ticketId)}/confirm-ac`, { method: 'POST', body: { items } })
 
-export const workflowAction = (ticketId: string, action: 'cancel' | 'retry' | 'approveImplementation' | 'continue' | 'runTests' | 'changeCode' | 'changeScope', text?: string) =>
+export const workflowAction = (ticketId: string, action: Exclude<WorkflowAction, 'start' | 'answer' | 'confirmAc'>, text?: string) =>
   api<Workflow>(`${base(ticketId)}/${action}`, { method: 'POST', body: text === undefined ? {} : { text } })
 
 const verification = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/verification`
@@ -287,7 +294,8 @@ export interface WorkflowCard {
   ticketId: string
   column: Column
   substate: Substate
-  reason: string | null
+  reason: WorkflowReason | null
+  signInRestored?: boolean
   revision: number
   branch: string | null
   codeProvider: ProviderKind | null

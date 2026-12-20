@@ -8,17 +8,18 @@ import {
   Upload,
   type LucideIcon,
 } from 'lucide-react'
-import type { Column, Delivery, Substate, Workflow, WorkflowAction } from '../../lib/workflow'
+import { columnLabel, type Column, type Delivery, type Substate, type Workflow, type WorkflowAction } from '../../lib/workflow'
 
-export type PrimaryActionId = 'start' | 'confirmAc' | 'approve' | 'answer' | 'continue' | 'runTests' | 'retry' | 'commit' | 'push'
+export type PrimaryActionId = 'start' | 'confirmAc' | 'approve' | 'answer' | 'continue' | 'runStep' | 'runTests' | 'retry' | 'commit' | 'push'
 
 export interface PrimaryAction {
   id: PrimaryActionId
   label: string
   icon: LucideIcon
+  disabledReason?: string
 }
 
-const ACTIONS: Record<PrimaryActionId, PrimaryAction> = {
+const ACTIONS: Record<Exclude<PrimaryActionId, 'runStep'>, PrimaryAction> = {
   start: { id: 'start', label: 'Start', icon: Play },
   confirmAc: { id: 'confirmAc', label: 'Confirm AC', icon: CheckCircle2 },
   approve: { id: 'approve', label: 'Approve', icon: CheckCircle2 },
@@ -80,6 +81,16 @@ export function resolvePrimaryAction({ column, substate, workflow, delivery, sta
 
   if (column === 'testing' && can('runTests')) {
     return ACTIONS.runTests
+  }
+
+  if (workflow && substate === 'idle' && column !== 'done' && column !== 'testing') {
+    const action: PrimaryAction = { id: 'runStep', label: `Run ${columnLabel(column)}`, icon: Play }
+    if (!can('runStep')) {
+      action.disabledReason = column === 'implement' && can('changeScope')
+        ? 'Get the plan approved first.'
+        : 'Confirm the acceptance criteria first.'
+    }
+    return action
   }
 
   if (column === 'done' && delivery && !delivery.stepRunning) {

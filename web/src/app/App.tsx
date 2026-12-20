@@ -1,10 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
-import { getOnboarding, listProjects, markProjectOpened, removeProject } from '../lib/projects'
+import { getLaunch, listProjects, markProjectOpened, removeProject } from '../lib/projects'
 import { Realtime, RealtimeContext, useConnectionStatus } from '../lib/realtime'
-import type { OnboardingState, Project } from '../lib/types'
+import type { Project } from '../lib/types'
 
 const LazyOnboarding = lazy(() => import('../features/onboarding/Onboarding').then((m) => ({ default: m.Onboarding })))
 
@@ -21,7 +21,6 @@ function readCurrent() {
 export function App() {
   const [auth, setAuth] = useState<AuthState | 'loading' | 'error'>('loading')
   const [projects, setProjects] = useState<Project[] | null>(null)
-  const [initial, setInitial] = useState<OnboardingState | null>(null)
   const [screen, setScreen] = useState<'onboarding' | 'workspace'>('workspace')
   const [addingFromWorkspace, setAddingFromWorkspace] = useState(false)
   const [currentId, setCurrentId] = useState<string | null>(readCurrent)
@@ -46,7 +45,7 @@ export function App() {
     }
   }, [])
 
-  // After sign-in: projects + onboarding state decide the first screen.
+  // Defer CLI probes until the onboarding screen mounts.
   useEffect(() => {
     if (auth !== 'authenticated') {
       return undefined
@@ -54,14 +53,13 @@ export function App() {
 
     let cancelled = false
 
-    Promise.all([listProjects(), getOnboarding()])
+    Promise.all([listProjects(), getLaunch()])
       .then(([list, onboarding]) => {
         if (cancelled) {
           return
         }
 
         setProjects(list)
-        setInitial(onboarding)
         const suggestion = onboarding.pendingProject
 
         if (suggestion?.alreadyAdded && suggestion.existingProjectId) {
@@ -106,8 +104,6 @@ export function App() {
 
   const connection = useConnectionStatus(rt)
 
-  const loadInitial = useCallback(() => (initial ? Promise.resolve(initial) : getOnboarding()), [initial])
-
   const current = projects?.find((p) => p.id === currentId) ?? projects?.[0] ?? null
 
   const selectProject = (id: string) => {
@@ -135,7 +131,6 @@ export function App() {
             projects={projects ?? []}
             realtime={rt}
             fromWorkspace={addingFromWorkspace}
-            load={loadInitial}
             onProjectAdded={(p) => {
               setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
               setCurrentId(p.id)
@@ -166,7 +161,6 @@ export function App() {
         currentProject={current}
         onSelectProject={selectProject}
         onAddProject={() => {
-          setInitial(null)
           setAddingFromWorkspace(true)
           setScreen('onboarding')
         }}

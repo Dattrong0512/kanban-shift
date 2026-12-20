@@ -422,7 +422,11 @@ describe('ProvidersSettings', () => {
       auth: { state: 'loggedIn', method: 'subscription', plan: 'plus', account: 'dev@example.com', detail: null, checkedAt: 2 },
     }
 
-    let signedIn = false
+    let listCalls = 0
+    let resolveStale!: (response: Response) => void
+    const staleList = new Promise<Response>((resolve) => {
+      resolveStale = resolve
+    })
     const calls: string[] = []
 
     vi.stubGlobal(
@@ -436,26 +440,33 @@ describe('ProvidersSettings', () => {
         }
 
         if (method === 'POST' && url === '/api/providers/codex/refresh') {
-          signedIn = true
           return Promise.resolve(json(codexSignedIn))
         }
 
         if (url === '/api/providers') {
-          return Promise.resolve(json([signedIn ? codexSignedIn : codexSignedOut]))
+          return ++listCalls === 1 ? Promise.resolve(json([codexSignedOut])) : staleList
         }
 
         return Promise.resolve(json([]))
       }),
     )
 
-    render(<ProvidersSettings />)
-
-    const codexCard = await screen.findByRole('region', { name: 'Codex' })
-    fireEvent.click(within(codexCard).getByRole('button', { name: 'Sign in' }))
-    expect(await within(codexCard).findByRole('status')).toHaveTextContent('refreshes automatically')
-
-    fireEvent(window, new Event('focus'))
-    expect(await within(codexCard).findByText('Signed in')).toBeInTheDocument()
+    await act(async () => {
+      render(<ProvidersSettings />)
+    })
+    const codexCard = screen.getByRole('region', { name: 'Codex' })
+    await act(async () => {
+      fireEvent.click(within(codexCard).getByRole('button', { name: 'Sign in' }))
+    })
+    expect(within(codexCard).getByRole('status')).toHaveTextContent('refreshes automatically')
+    await act(async () => {
+      fireEvent(window, new Event('focus'))
+    })
+    expect(listCalls).toBe(2)
+    await act(async () => {
+      resolveStale(json([codexSignedOut]))
+    })
+    expect(within(codexCard).getByText('Signed in')).toBeInTheDocument()
     expect(calls).toContain('POST /api/providers/codex/refresh')
   })
 })

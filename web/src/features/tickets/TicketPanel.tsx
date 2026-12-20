@@ -16,7 +16,7 @@ import {
   type PendingApproval,
   type Session,
 } from '../../lib/sessions'
-import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
+import { isTerminalActive, sendTerminalInput, type StartTerminalRequest, type TerminalDescriptor } from '../../lib/terminals'
 import {
   answerReview,
   COLUMNS,
@@ -578,6 +578,31 @@ export function TicketPanel({
 
   const canOpenTerminal = !!onOpenTerminal
 
+  const insertTicketBrief = async () => {
+    if (!activeTerminal || activeTerminal.status !== 'running') {
+      return
+    }
+
+    // Ticket text is untrusted. Do not pass control sequences or submit an Enter keystroke.
+    const criteria = workflow?.acceptanceCriteria?.items ?? ticket.acceptanceCriteria.filter((item) => item.state === 'active')
+    const brief = [
+      `${ticket.issueKey} — ${ticket.title}`,
+      ticket.description,
+      ...criteria.map((item) => `${item.key}: ${item.text}`),
+    ].filter(Boolean).join(' | ').replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 8000)
+    setBusy(true)
+    setActionAlert(null)
+    try {
+      onOpenTerminal?.()
+      await sendTerminalInput(activeTerminal.terminalId, brief)
+      setNotice('Brief inserted. Review it in the terminal and press Enter to send.')
+    } catch (error) {
+      setActionAlert({ message: apiErrorMessage(error, 'Could not insert the ticket brief.'), reauthRequired: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const openSetup = () => {
     if (onRequestStart) {
       onRequestStart()
@@ -603,8 +628,9 @@ export function TicketPanel({
       case 'continue':
         void runWorkflow(() => workflowAction(ticketId, 'continue'))
         break
+      case 'runStep':
       case 'runTests':
-        void runWorkflow(() => workflowAction(ticketId, 'runTests'))
+        void runWorkflow(() => workflowAction(ticketId, id))
         break
       case 'retry':
         void runWorkflow(() => workflowAction(ticketId, 'retry'))
@@ -683,7 +709,12 @@ export function TicketPanel({
                     Open terminal
                   </Button>
                 )}
-                <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)}>
+                <Button
+                  variant="primary"
+                  disabled={busy || !!primaryAction.disabledReason}
+                  aria-describedby={primaryAction.disabledReason ? 'run-step-requirement' : undefined}
+                  onClick={() => runPrimary(primaryAction.id)}
+                >
                   <primaryAction.icon aria-hidden="true" className="size-4" />
                   {primaryAction.label}
                 </Button>
@@ -714,6 +745,18 @@ export function TicketPanel({
             />
           </div>
         </div>
+
+        {hasEditingLease && activeTerminal.status === 'running' && (
+          <Button variant="ghost" disabled={busy} className="h-7 self-start px-2 text-[13px]" onClick={() => void insertTicketBrief()}>
+            Insert ticket brief
+          </Button>
+        )}
+
+        {!hasEditingLease && primaryAction?.disabledReason && (
+          <p id="run-step-requirement" className="text-[13px] text-muted-foreground">
+            {primaryAction.disabledReason}
+          </p>
+        )}
 
         <h2 className="line-clamp-2 font-serif text-[18px] font-medium leading-snug text-foreground" title={ticket.title}>
           {ticket.title}
@@ -753,20 +796,6 @@ export function TicketPanel({
               <p className="text-[12.5px] text-muted-foreground">
                 This editing terminal holds the workspace writer lease. Workflow steps wait until you close it or hand back.
               </p>
-              <div className="flex flex-wrap gap-2">
-                {onOpenTerminal && (
-                  <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
-                    <Terminal aria-hidden="true" className="size-3.5" />
-                    Open terminal
-                  </Button>
-                )}
-                {onHandBackTerminal && (
-                  <Button variant="primary" disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-[13px]">
-                    <RotateCcw aria-hidden="true" className="size-3.5" />
-                    Hand back to workflow
-                  </Button>
-                )}
-              </div>
             </div>
           </Card>
         )}

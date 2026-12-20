@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dapper;
+using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -19,7 +20,7 @@ internal sealed partial class SessionManager
             return;
         }
 
-        await _slotLock.WaitAsync().ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(_slotLock).ConfigureAwait(false);
         try
         {
             while (!_stopping)
@@ -134,7 +135,7 @@ internal sealed partial class SessionManager
                 }
 
                 var gate = Gate(next.Id);
-                await gate.WaitAsync().ConfigureAwait(false);
+                await RequestTiming.WaitForLockAsync(gate).ConfigureAwait(false);
                 var started = false;
                 try
                 {

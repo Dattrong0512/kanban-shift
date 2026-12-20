@@ -7,7 +7,7 @@
  * exit code 1 only when invoked with `--strict` and a budget is exceeded.
  *
  * Usage:
- *   node web/e2e/perf.mjs [--strict] [--dist <dir>] [--json]
+ *   node web/e2e/perf.mjs [--strict] [--no-webgl] [--dist <dir>] [--json]
  */
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -57,6 +57,7 @@ const BUDGETS = {
 function parseArgs(argv) {
   let strict = false
   let emitJson = false
+  let noWebgl = false
   let distOverride = null
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -64,6 +65,8 @@ function parseArgs(argv) {
 
     if (arg === '--strict') {
       strict = true
+    } else if (arg === '--no-webgl') {
+      noWebgl = true
     } else if (arg === '--json') {
       emitJson = true
     } else if (arg === '--dist' && argv[i + 1]) {
@@ -72,7 +75,7 @@ function parseArgs(argv) {
     }
   }
 
-  return { strict, emitJson, distOverride }
+  return { strict, emitJson, noWebgl, distOverride }
 }
 
 function resolveDistDir(distOverride) {
@@ -636,7 +639,7 @@ function createMockServer(distDir, fixtures) {
     }
 
     // Onboarding & projects
-    if (pathname === '/api/onboarding') {
+    if (pathname === '/api/launch') {
       sendJson(res, 200, {
         hasProjects: true,
         pendingProject: null,
@@ -1091,7 +1094,7 @@ function formatTable(rows) {
 }
 
 async function main() {
-  const { strict, emitJson, distOverride } = parseArgs(process.argv.slice(2))
+  const { strict, emitJson, noWebgl, distOverride } = parseArgs(process.argv.slice(2))
   const distDir = resolveDistDir(distOverride)
   const bundle = measureInitialJsBundle(distDir)
   const fixtures = buildFixtures()
@@ -1103,6 +1106,7 @@ async function main() {
 
   const browser = await chromium.launch({
     headless: true,
+    ...(noWebgl ? { args: ['--disable-webgl'] } : {}),
   })
 
   try {
@@ -1300,6 +1304,10 @@ async function main() {
       mock.pushTerminalBurst('term-3', buildTruecolorBurst(3, seq))
       mock.pushTerminalBurst('term-4', buildTruecolorBurst(4, seq))
     })
+
+    if (noWebgl) {
+      await page.locator('.xterm-rows span[class*="xterm-fg-"]').first().waitFor()
+    }
 
     const domCspViolations = await page.evaluate(() => window.__PERF_METRICS__.cspViolations.length)
     const totalCspErrors = cspErrors.length + domCspViolations

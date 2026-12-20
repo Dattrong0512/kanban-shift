@@ -156,6 +156,14 @@
           "ModelContextProtocol.Core": "[2.4.1]"
         }
       },
+      "ModelContextProtocol.Core": {
+        "type": "Transitive",
+        "resolved": "2.4.1",
+        "contentHash": "wo7SzY5Ro6+YEPFpONnODZVz5rQQ/mKw0NziJr0iM6fvMpmbUAvlVBdK8DlXDeQS93YS3EmYCt4UueCxPSYzBg==",
+        "dependencies": {
+          "Microsoft.Extensions.AI.Abstractions": "10.11.0"
+        }
+      },
       "SQLite": {
         "type": "Transitive",
         "resolved": "3.53.4",
@@ -270,8 +278,7 @@
           "Dapper": "[2.1.100, )",
           "Microsoft.Data.Sqlite": "[11.0.1, )",
           "Microsoft.Extensions.FileProviders.Embedded": "[11.0.1, )",
-          "ModelContextProtocol.AspNetCore": "[2.4.1, )",
-          "ModelContextProtocol.Core": "[2.4.1, )"
+          "ModelContextProtocol.AspNetCore": "[2.4.1, )"
         }
       },
       "Dapper": {
@@ -304,15 +311,6 @@
         "contentHash": "SS20clzKgS4bmKQi7J7dsYdZiVRjTSDafTR1Y8Fdlg4AQjcr5chCC6fNNMVsk/hdvoBsgTfZTvepMB1MjrydTA==",
         "dependencies": {
           "ModelContextProtocol": "[2.4.1]"
-        }
-      },
-      "ModelContextProtocol.Core": {
-        "type": "CentralTransitive",
-        "requested": "[2.4.1, )",
-        "resolved": "2.4.1",
-        "contentHash": "wo7SzY5Ro6+YEPFpONnODZVz5rQQ/mKw0NziJr0iM6fvMpmbUAvlVBdK8DlXDeQS93YS3EmYCt4UueCxPSYzBg==",
-        "dependencies": {
-          "Microsoft.Extensions.AI.Abstractions": "10.11.0"
         }
       }
     },

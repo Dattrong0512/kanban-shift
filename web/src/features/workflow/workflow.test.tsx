@@ -112,6 +112,45 @@ const startForm = () => screen.getByRole('form', { name: 'Start ticket' })
 const startButton = () => within(startForm()).getByRole('button', { name: 'Start' })
 
 describe('WorkflowPanel', () => {
+  it('restores worktree mode when reuse is cleared and omits the unused base from the preview', async () => {
+    stub(() => workflow(), {})
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Workspace options/ }))
+    const reuse = screen.getByRole('checkbox', { name: /Reuse existing branch/ })
+    fireEvent.click(reuse)
+    expect(screen.getByRole('radio', { name: /Use current folder/ })).toBeChecked()
+    await screen.findByText('Folder')
+    expect(screen.queryByText('Base')).not.toBeInTheDocument()
+    fireEvent.click(reuse)
+    expect(screen.getByRole('radio', { name: /Create new worktree/ })).toBeChecked()
+    expect(await screen.findByText('Base')).toBeInTheDocument()
+  })
+
+  it('keeps signed-out providers visible but disabled in both selectors and opens CLI login', async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url === '/api/providers') {
+        return json([{ ...codex, auth: { state: 'loggedOut' } }, claude])
+      }
+      if (url.endsWith('/refresh')) {
+        return json(codex)
+      }
+      return json(url.endsWith('/preview') ? startPreview() : workflow())
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
+    const login = await screen.findByRole('button', { name: 'Sign in to Codex' })
+    expect(screen.getByRole('combobox', { name: 'Code agent' })).toHaveValue('claudeCode')
+    const options = screen.getAllByRole('option', { name: /Codex · Not signed in/ })
+    expect(options).toHaveLength(2)
+    options.forEach((option) => expect(option).toBeDisabled())
+    fireEvent.click(login)
+    await screen.findByText('Complete sign-in in the CLI window.')
+    expect(fetch.mock.calls.some(([url]) => url === '/api/providers/codex/login')).toBe(true)
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(options[0]).toBeEnabled())
+    expect(options[1]).toBeEnabled()
+  })
+
   it('fetches remote branches and uses the selected base in both preview and Start', async () => {
     let fetched = false
     const bodies: Record<string, { baseBranch?: string }> = {}

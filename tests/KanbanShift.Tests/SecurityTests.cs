@@ -7,6 +7,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Security;
+using KanbanShift.Modules.Providers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,12 @@ namespace KanbanShift.Tests;
 /// <summary>Real Kestrel host on an ephemeral loopback port (D12 security integration tests).</summary>
 public sealed class HostFixture : IAsyncDisposable
 {
+    internal static ProviderOptions IsolatedProviders { get; } = new()
+    {
+        PathVariableOverride = string.Empty,
+        UserProfileOverride = string.Empty,
+    };
+
     private readonly TempDir _dir = new();
     public WebApplication App { get; private set; } = null!;
     public ManualTime Time { get; } = new(DateTimeOffset.UtcNow);
@@ -41,6 +48,7 @@ public sealed class HostFixture : IAsyncDisposable
                     logging.AddFilter("KanbanShift", LogLevel.Warning);
                 });
                 s.AddSingleton(f.Credentials);
+                s.AddSingleton(IsolatedProviders);
                 configure?.Invoke(s);
             }, SpaFiles: spaFiles));
         f._dir.AppPaths.EnsureCreated();

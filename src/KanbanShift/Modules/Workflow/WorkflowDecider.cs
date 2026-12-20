@@ -71,6 +71,8 @@ internal sealed record ConfirmAcCommand : WorkflowCommand;
 
 internal sealed record RetryCommand : WorkflowCommand;
 
+internal sealed record RunStepCommand(bool HandBack = false) : WorkflowCommand;
+
 internal sealed record CancelCommand : WorkflowCommand;
 
 /// <summary>D8: Change code (→ Implement) or Change scope (→ Plan); always a new human revision.</summary>
@@ -147,6 +149,7 @@ internal static class WorkflowDecider
         StepCompletedCommand c => StepCompleted(s, c, ctx),
         ConfirmAcCommand => ConfirmAc(s),
         RetryCommand => Retry(s, ctx),
+        RunStepCommand run => RunStep(s, ctx, run.HandBack),
         CancelCommand => Cancel(s),
         ReworkCommand r => Rework(s, r, ctx),
         DragCommand d => Drag(s, d.Target, ctx),
@@ -173,6 +176,12 @@ internal static class WorkflowDecider
         if (s.Substate == Substate.Running)
         {
             actions.Add("cancel");
+        }
+
+        if (s.Substate == Substate.Idle && s.Column is not (Column.Done or Column.Testing)
+            && StepGate(s, hasConfirmedAc, hasApprovedPlan) is null)
+        {
+            actions.Add("runStep");
         }
 
         if (s.Substate is Substate.Blocked or Substate.Interrupted && s.Reason != WorkflowReasons.RetryBudgetExhausted && s.Column != Column.Done)
@@ -354,6 +363,34 @@ internal static class WorkflowDecider
         return Run(s, Column.Plan);
     }
 
+    private static Decision RunStep(WorkflowState s, DecideContext ctx, bool handBack)
+    {
+        // Hand-back may just be releasing a lease for an already queued step.
+        if (s.Substate != Substate.Idle || s.Column is Column.Backlog or Column.Done)
+        {
+            return handBack ? Decision.Ignore(s) : Decision.Reject(s, "not_idle", "Only an idle workflow step can be started.");
+        }
+
+        if (s.Column == Column.Testing)
+        {
+            return RunTests(s);
+        }
+
+        if (StepGate(s, ctx.HasConfirmedAc, ctx.HasApprovedPlan) is { } rejected)
+        {
+            return handBack ? Decision.Ignore(s) : rejected;
+        }
+
+        return Run(s with { InvalidRetries = 0 }, s.Column);
+    }
+
+    private static Decision? StepGate(WorkflowState s, bool hasConfirmedAc, bool hasApprovedPlan) => s.Column switch
+    {
+        Column.Plan or Column.PlanReview when !hasConfirmedAc => Decision.Reject(s, "ac_required", "Confirm the acceptance criteria first."),
+        Column.Implement => RequirePlanForImplement(s, hasConfirmedAc, hasApprovedPlan),
+        _ => null,
+    };
+
     private static Decision Retry(WorkflowState s, DecideContext ctx)
     {
         if (s.Column is Column.Backlog or Column.Done || s.Substate is not (Substate.Blocked or Substate.Interrupted))
@@ -366,17 +403,7 @@ internal static class WorkflowDecider
             return Decision.Reject(s, "budget_exhausted", "The retry limit is reached. Change code or scope to start a new revision.");
         }
 
-        if (s.Column is Column.Plan or Column.PlanReview && RequireConfirmedAcForPlan(s, ctx) is { } noAc)
-        {
-            return noAc;
-        }
-
-        if (s.Column == Column.Implement && RequirePlanForImplement(s, ctx) is { } rejected)
-        {
-            return rejected;
-        }
-
-        return Run(s with { InvalidRetries = 0 }, s.Column);
+        return StepGate(s, ctx.HasConfirmedAc, ctx.HasApprovedPlan) ?? Run(s with { InvalidRetries = 0 }, s.Column);
     }
 
     private static Decision Cancel(WorkflowState s)
@@ -623,14 +650,17 @@ internal static class WorkflowDecider
             ? null
             : Decision.Reject(s, "ac_required", "Confirm acceptance criteria before changing scope or planning.");
 
-    private static Decision? RequirePlanForImplement(WorkflowState s, DecideContext ctx)
+    private static Decision? RequirePlanForImplement(WorkflowState s, DecideContext ctx) =>
+        RequirePlanForImplement(s, ctx.HasConfirmedAc, ctx.HasApprovedPlan);
+
+    private static Decision? RequirePlanForImplement(WorkflowState s, bool hasConfirmedAc, bool hasApprovedPlan)
     {
-        if (!ctx.HasConfirmedAc)
+        if (!hasConfirmedAc)
         {
             return Decision.Reject(s, "ac_required", "Confirm acceptance criteria before implementing or changing code.");
         }
 
-        if (!ctx.HasApprovedPlan)
+        if (!hasApprovedPlan)
         {
             return Decision.Reject(s, "plan_required", "An approved plan is required before implementing or changing code.");
         }

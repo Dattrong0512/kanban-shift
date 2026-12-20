@@ -41,7 +41,6 @@ interface ColumnAccent {
   icon: LucideIcon
 }
 
-/** 3px top accent borders and colored Lucide icons matching the agent-board mockup. */
 const COLUMN_ACCENTS: Record<Column, ColumnAccent> = {
   backlog: { borderClass: 'border-t-subtle-foreground', iconClass: 'text-subtle-foreground', icon: Circle },
   explain: { borderClass: 'border-t-running', iconClass: 'text-running', icon: Search },

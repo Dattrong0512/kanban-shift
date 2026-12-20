@@ -488,6 +488,26 @@ describe('TerminalSession & TerminalPool', () => {
     pool.disposeAll()
   })
 
+  it('maps split truecolor sequences to palette classes only on the DOM fallback', async () => {
+    vi.useFakeTimers()
+    webglMode = 'throw-always'
+    const terminal = makeDescriptor('dom')
+    const initial = '\x1b[1;38;2;255;0;0;48:2::0:0:255mone\x1b[0m'
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json({ terminal, scrollback: initial, startOffset: 0, endOffset: initial.length, truncated: false }))))
+    const session = new TerminalSession({ terminalId: 'dom', realtime: null })
+    session.attach(makeSizedContainer())
+    session.setActive(true)
+    await vi.advanceTimersByTimeAsync(30)
+    let startOffset = initial.length
+    for (const data of ['\x1b[38;2;12', '8;128;128mtwo\x1b[?2004h']) {
+      session.receiveOutputChunk({ terminalId: 'dom', data, startOffset, endOffset: startOffset + data.length })
+      startOffset += data.length
+      await vi.advanceTimersByTimeAsync(30)
+    }
+    expect(mockTerminals[0]?.writes).toEqual(['\x1b[1;38;5;196;48;5;21mone\x1b[0m', '\x1b[38;5;244mtwo\x1b[?2004h'])
+    session.dispose()
+  })
+
   it('retries WebGL once on unavailability or context loss, falls back to DOM without throwing, logs diagnostic, and flags colorsLimited', () => {
     webglMode = 'throw-always'
     const diagnostics: string[] = []
@@ -646,6 +666,13 @@ describe('TerminalSession & TerminalPool', () => {
     await vi.advanceTimersByTimeAsync(TERMINAL_RESIZE_DEBOUNCE_MS)
     expect(onResize).toHaveBeenCalledTimes(1)
     expect(onResize).toHaveBeenCalledWith('term-resize', 140, 40)
+
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json({ terminal: makeDescriptor('term-resize'), scrollback: '', startOffset: 0, endOffset: 0, truncated: false }))))
+    session.setActive(true)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(TERMINAL_RESIZE_DEBOUNCE_MS + 32)
+    expect(onResize).toHaveBeenCalledTimes(2)
+    expect(onResize).toHaveBeenLastCalledWith('term-resize', 140, 40)
 
     session.dispose()
   })

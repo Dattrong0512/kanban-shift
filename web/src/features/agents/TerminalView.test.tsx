@@ -367,6 +367,15 @@ describe('TerminalView', () => {
     vi.unstubAllGlobals()
   })
 
+  it('renders restored transcript text outside the emulator', async () => {
+    const terminal = makeTerminal({ status: 'interrupted' })
+    const transcript = [{ role: 'assistant', text: 'Saved reply' }]
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json({ terminal, transcript, scrollback: '', startOffset: 0, endOffset: 0, truncated: false }))))
+    render(<TerminalView terminal={terminal} realtime={null} active onInput={vi.fn()} onResize={vi.fn()} />)
+    expect(await screen.findByRole('region', { name: 'Read-only transcript' })).toHaveTextContent('Saved reply')
+    expect(instances[0]?.writes).toEqual([])
+  })
+
   it('replays scrollback on attach, appends live chunks without duplicates, replays on reconnect, and forwards keystrokes', async () => {
     const descriptor = makeTerminal()
     const { realtime, emitChunk, emitReconnected } = fakeRealtime()

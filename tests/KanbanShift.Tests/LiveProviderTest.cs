@@ -35,6 +35,26 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Additional_cli_endpoint_probes_installed_gemini_cli()
+    {
+        if (Environment.GetEnvironmentVariable("KANBANSHIFT_CLI_PROBE") != "1" || Environment.GetEnvironmentVariable("CI") == "true")
+        {
+            Assert.Skip("Opt in with KANBANSHIFT_CLI_PROBE=1 outside CI.");
+        }
+
+        var fake = await FakeAtlassianMcp.StartAsync();
+        var host = await HostFixture.StartAsync(s => s.AddSingleton(new ProviderOptions()));
+        var (cookie, csrf) = await host.LoginAsync();
+        await using var ctx = new Ctx(host, fake, cookie, csrf);
+        var list = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
+        Assert.Equal(1, list.GetArrayLength());
+        Assert.True(list[0].GetProperty("installed").GetBoolean());
+        Assert.True(list[0].GetProperty("planMode").GetBoolean());
+        Assert.True(list[0].GetProperty("jsonEvents").GetBoolean());
+        Assert.NotNull(list[0].GetProperty("version").GetString());
+    }
+
+    [Fact]
     public async Task Live_provider_answers_in_an_isolated_temporary_repository()
     {
         var selected = Environment.GetEnvironmentVariable("KANBANSHIFT_LIVE");
@@ -54,16 +74,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
         var ct = timeout.Token;
         using var repo = await GitTestRepo.CreateAsync(false);
         string? codexHome = kind == ProviderKind.Codex ? RequireCodexHome() : null;
-        await using var host = await HostFixture.StartAsync(s =>
-        {
-            if (codexHome is not null)
-            {
-                s.AddSingleton(new ProviderOptions
-                {
-                    CodexHomeOverride = codexHome,
-                });
-            }
-        });
+        await using var host = await HostFixture.StartAsync(s => s.AddSingleton(new ProviderOptions { CodexHomeOverride = codexHome }));
         var services = host.App.Services;
         if (kind == ProviderKind.GeminiCli)
         {
@@ -136,11 +147,15 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
         var remoteBefore = (await GitTestRepo.RunAsync(repo.RemotePath, "show-ref")).Trim();
 
         var fake = await FakeAtlassianMcp.StartAsync();
-        var f = await HostFixture.StartAsync(s => s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
+        var f = await HostFixture.StartAsync(s =>
         {
-            Endpoint = fake.Endpoint,
-            CallTimeout = TimeSpan.FromSeconds(20),
-        }));
+            s.AddSingleton(new ProviderOptions());
+            s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
+            {
+                Endpoint = fake.Endpoint,
+                CallTimeout = TimeSpan.FromSeconds(20),
+            });
+        });
         var (cookie, csrf) = await f.LoginAsync();
         await using var ctx = new Ctx(f, fake, cookie, csrf);
         var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new
@@ -282,13 +297,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
                 Endpoint = fake.Endpoint,
                 CallTimeout = TimeSpan.FromSeconds(20),
             });
-            if (codexHome is not null)
-            {
-                s.AddSingleton(new ProviderOptions
-                {
-                    CodexHomeOverride = codexHome,
-                });
-            }
+            s.AddSingleton(new ProviderOptions { CodexHomeOverride = codexHome });
         });
         var (cookie, csrf) = await f.LoginAsync();
         await using var ctx = new Ctx(f, fake, cookie, csrf);
@@ -473,13 +482,7 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
                 Endpoint = fake.Endpoint,
                 CallTimeout = TimeSpan.FromSeconds(20),
             });
-            if (codexHome is not null)
-            {
-                s.AddSingleton(new ProviderOptions
-                {
-                    CodexHomeOverride = codexHome,
-                });
-            }
+            s.AddSingleton(new ProviderOptions { CodexHomeOverride = codexHome });
         });
         var (cookie, csrf) = await f.LoginAsync();
         await using var ctx = new Ctx(f, fake, cookie, csrf);

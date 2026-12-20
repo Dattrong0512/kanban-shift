@@ -42,17 +42,7 @@ public sealed class ProviderTests
         var list = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
         Assert.Equal(1, list.GetArrayLength());
         Assert.Equal("Gemini CLI", list[0].GetProperty("name").GetString());
-        if (Environment.GetEnvironmentVariable("KANBANSHIFT_CLI_PROBE") == "1")
-        {
-            Assert.True(list[0].GetProperty("planMode").GetBoolean());
-            Assert.All(list.EnumerateArray(), row =>
-            {
-                Assert.True(row.GetProperty("installed").GetBoolean());
-                Assert.True(row.GetProperty("jsonEvents").GetBoolean());
-                Assert.NotNull(row.GetProperty("version").GetString());
-            });
-        }
-
+        Assert.False(list[0].GetProperty("installed").GetBoolean());
         await ctx.JsonAsync(HttpMethod.Post, "/api/providers/gemini/login", expected: HttpStatusCode.NotFound);
     }
 
@@ -99,18 +89,7 @@ public sealed class ProviderTests
     {
         var terminal = new CapturingTerminal();
         var fake = await FakeAtlassianMcp.StartAsync();
-        var f = await HostFixture.StartAsync(s =>
-        {
-            s.AddSingleton<ITerminalLauncher>(terminal);
-            if (Environment.GetEnvironmentVariable("KANBANSHIFT_CLI_PROBE") != "1")
-            {
-                s.AddSingleton(new ProviderOptions
-                {
-                    PathVariableOverride = string.Empty,
-                    UserProfileOverride = Path.Combine(Path.GetTempPath(), "ks-empty-profile"),
-                });
-            }
-        });
+        var f = await HostFixture.StartAsync(s => s.AddSingleton<ITerminalLauncher>(terminal));
         var (cookie, csrf) = await f.LoginAsync();
         return (new Ctx(f, fake, cookie, csrf), terminal);
     }
@@ -572,11 +551,27 @@ public sealed class ProviderTests
             ctx.F.App.Services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>(),
             ctx.F.App.Services.GetRequiredService<ProviderOptions>(),
             settings);
+        var before = gemini.Log().Count;
         var loadedAfterRestart = await restarted.ListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(before, gemini.Log().Count);
         var geminiAfterRestart = Assert.Single(loadedAfterRestart);
         Assert.True(geminiAfterRestart.PathOverridden);
         Assert.Equal(Path.GetFullPath(gemini.Exe), geminiAfterRestart.ExecutablePath);
         Assert.Equal(2, geminiAfterRestart.Models!.Count);
+
+        // A changed executable serves the previous result immediately and refreshes in the background.
+        gemini.SetState(new { modelsJson = """[{"id":"gemini-updated"}]""" });
+        File.SetLastWriteTimeUtc(gemini.Exe, File.GetLastWriteTimeUtc(gemini.Exe).AddMinutes(-5));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        var stale = Assert.Single(await restarted.ListAsync(deadline.Token));
+        Assert.Equal(2, stale.Models!.Count);
+        var refreshedModels = stale.Models;
+        while (refreshedModels is not { Count: > 0 } || refreshedModels[0].Id != "gemini-updated")
+        {
+            await Task.Delay(50, deadline.Token);
+            refreshedModels = Assert.Single(await restarted.ListAsync(deadline.Token)).Models;
+        }
 
         // Older Gemini CLI lacking `models list`: gracefully returns empty models + reason.
         gemini.SetState(new

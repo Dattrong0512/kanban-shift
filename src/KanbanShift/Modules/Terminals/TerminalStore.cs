@@ -140,7 +140,7 @@ internal sealed class TerminalStore(SqliteDatabase db)
                 cliSessionId,
             }, tx, cancellationToken: ct)), ct);
 
-    public Task SetHiddenAsync(string id, long hiddenAt, CancellationToken ct = default) =>
+    public Task SetHiddenAsync(string id, long? hiddenAt, CancellationToken ct = default) =>
         db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "UPDATE terminal_sessions SET hidden_at = @hiddenAt WHERE id = @id", new
             {

@@ -20,7 +20,7 @@ interface PendingProject {
 export interface OnboardingState {
   checks: EnvironmentCheck[]
   healthy: boolean
-  projectCount: number
+  projectCount?: number
   pendingProject: PendingProject | null
 }
 

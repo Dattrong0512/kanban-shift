@@ -1,3 +1,4 @@
+using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Sqlite;
@@ -30,6 +31,7 @@ internal sealed class ProviderOptions
 internal sealed class ProviderStartupDetector(
     ProviderService providers,
     AdditionalCli additional,
+    AppPaths paths,
     ILogger<ProviderStartupDetector> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -37,8 +39,14 @@ internal sealed class ProviderStartupDetector(
         await Task.Yield();
         try
         {
-            await providers.DetectOnStartupAsync(stoppingToken).ConfigureAwait(false);
-            await additional.DetectOnStartupAsync(stoppingToken).ConfigureAwait(false);
+            var primary = providers.DetectOnStartupAsync(stoppingToken);
+            var gemini = additional.DetectOnStartupAsync(stoppingToken);
+            if (string.Equals(paths.Root, AppPaths.Default().Root, StringComparison.OrdinalIgnoreCase))
+            {
+                AdditionalCli.CleanupOldProbes(new DirectoryInfo(Path.GetTempPath()), DateTime.UtcNow.AddDays(-1));
+            }
+
+            await Task.WhenAll(primary, gemini).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

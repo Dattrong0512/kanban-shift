@@ -181,6 +181,67 @@ describe('AppShell', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keeps Memory open on a resume conflict and restores the same hidden terminal on request', async () => {
+    const background = {
+      terminalId: 'keep-me', projectId: 'p1', ticketId: 't1', ticketKey: 'PROJ-42',
+      provider: 'claudeCode', status: 'running', role: 'code', permissionMode: 'acceptEdits',
+      hiddenAt: 123, holdsWorkspaceLease: true, createdAt: 1, startedAt: 1, endedAt: null,
+    }
+    const conversation = {
+      conversationId: 'c1', id: 'c1', ticketId: 't1', ticketKey: 'PROJ-42', ticketTitle: 'Add audit trail',
+      provider: 'claudeCode', cliSessionId: 'older', source: 'terminal', updatedAt: 10, canResume: true,
+      turnCount: 1, snippet: 'Earlier discussion', highlights: [], turns: [],
+    }
+    stubEmptyApiFetch()
+    const fallback = fetch
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      requests.push(url)
+      if (url.endsWith('/conversations/c1')) {
+        return Promise.resolve(Response.json(conversation))
+      }
+      if (url.includes('/conversations')) {
+        return Promise.resolve(Response.json({
+          groups: [{ ...conversation, matchCount: 1, conversations: [conversation] }],
+          totalConversations: 1, limit: 20, offset: 0, indexingEnabled: true,
+        }))
+      }
+      if (url === '/api/projects/p1/terminals?includeEnded=true' || url === '/api/projects/p1/terminals') {
+        return Promise.resolve(Response.json([background]))
+      }
+      if (url === '/api/tickets/t1/terminals') {
+        return Promise.resolve(Response.json({
+          code: 'terminal_already_open', error: 'Already open', activeTerminalId: 'keep-me',
+        }, { status: 409 }))
+      }
+      if (url === '/api/terminals/keep-me/show') {
+        return Promise.resolve(Response.json({ ...background, hiddenAt: null }))
+      }
+      if (url.includes('/memory')) {
+        return Promise.resolve(Response.json({ items: [], totalCount: 0, pendingCount: 0, verifiedCount: 0, archivedCount: 0 }))
+      }
+      return fallback(url, init)
+    }))
+    render(<AppShell connection="connected" initialView="memory" projects={sampleProjects} currentProject={sampleProjects[0]} />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Conversations' }, { timeout: 5000 }))
+    fireEvent.click(await screen.findByText('Earlier discussion'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume in terminal' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Another terminal is open' })
+    expect(screen.getByRole('tab', { name: 'Conversations' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Go to open terminal' }))
+    expect(await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })).toHaveAttribute('aria-selected', 'true')
+    expect(requests.filter((url) => url === '/api/tickets/t1/terminals')).toHaveLength(1)
+    expect(requests).toContain('/api/terminals/keep-me/show')
+  })
+
+  it('makes one Jira connection request for both the board and the setup notice', async () => {
+    stubEmptyApiFetch()
+    render(<AppShell connection="connected" projects={sampleProjects} currentProject={sampleProjects[0]} />)
+
+    await screen.findByRole('region', { name: 'Setup notice' })
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/api/jira/connection'))).toHaveLength(1)
+  })
+
   it('renders 64px left rail (Board, Jira, Memory, Usage, Settings), Board · Changes toolbar without Chat, search & filter, and removes bottom status bar', async () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
@@ -196,6 +257,10 @@ describe('AppShell', () => {
     // Board toolbar has only Board · Changes tabs, Search board… pill, and Filter button (no Chat tab).
     const boardTabs = screen.getByRole('tablist', { name: 'Board view' })
     expect(within(boardTabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Board', 'Changes'])
+    for (const tab of within(boardTabs).getAllByRole('tab')) {
+      const panel = document.getElementById(tab.getAttribute('aria-controls')!)
+      expect(panel).toHaveAttribute('aria-labelledby', tab.id)
+    }
     expect(screen.getByPlaceholderText('Search board…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Prompt agents/i })).not.toBeInTheDocument()
@@ -816,7 +881,7 @@ describe('AppShell', () => {
     })
     const liveTab = await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })
     expect(liveTab).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('300px')
+    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('448px')
   })
 
   it('auto-expands the collapsed dock and focuses the ticket terminal when clicking an active card', async () => {
@@ -874,7 +939,7 @@ describe('AppShell', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ }))
     await waitFor(() => expect(termTab).toHaveAttribute('aria-selected', 'true'))
-    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('300px')
+    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('448px')
     // Right panel is Overview-only (no Overview/Logs tabs).
     const rightPanel = screen.getByRole('complementary', { name: 'Ticket panel' })
     expect(within(rightPanel).queryAllByRole('tab')).toHaveLength(0)

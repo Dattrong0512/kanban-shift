@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>kanban-shift</AssemblyName>
     <RootNamespace>KanbanShift</RootNamespace>
-    <Version>0.4.0-dev</Version>
+    <Version>0.5.1</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- D2 / D31: Windows x64, self-contained single-file, no compression, no R2R, no trimming -->
@@ -29,7 +29,6 @@
     <PackageReference Include="Dapper" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" />
-    <PackageReference Include="ModelContextProtocol.Core" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
   </ItemGroup>
 

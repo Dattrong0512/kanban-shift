@@ -178,7 +178,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
         onOpenJira={vi.fn()}
         loadProviders={() => Promise.resolve([uncheckedProvider])}
         loadAdditionalProviders={() => Promise.resolve([])}
-        loadJira={() => Promise.resolve(connectedJira)}
+        jiraStatus={connectedJira.status}
       />,
     )
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument())
@@ -967,7 +967,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const method = (init?.method ?? 'GET').toUpperCase()
 
-        if (url.includes('/api/onboarding')) {
+        if (url.includes('/api/onboarding') || url.endsWith('/api/launch')) {
           return Promise.resolve(Response.json(onboardingState))
         }
 

@@ -30,7 +30,15 @@ public sealed class BrowserWorkflowTest
             },
             new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
-        var errors = await RunNodeAsync("e2e/workflow.mjs", new { origin = env.Ctx.F.Origin, token = env.Ctx.F.IssueToken() });
+        env.Repo.Write("README.md", "# test\nChanged in the project repository.\n");
+
+        var errors = await RunNodeAsync("e2e/workflow.mjs", new
+        {
+            origin = env.Ctx.F.Origin,
+            token = env.Ctx.F.IssueToken(),
+            projectId = env.ProjectId,
+            projectRoot = env.Repo.Path,
+        });
 
         Assert.True(errors is null, errors);
         Assert.Equal("initial", (await env.Repo.GitAsync("log", "-1", "--format=%s")).Trim());
@@ -52,16 +60,21 @@ public sealed class BrowserWorkflowTest
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
+            RedirectStandardOutput = true,
             RedirectStandardError = true,
             KillOnParentExit = true,
         };
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync();
+        var output = process.StandardOutput.ReadToEndAsync();
         await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(input));
         process.StandardInput.Close();
         try
         {
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
+            var deadline = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KANBANSHIFT_E2E_INSPECT_UNTIL"))
+                ? TimeSpan.FromMinutes(3)
+                : TimeSpan.FromMinutes(10);
+            await process.WaitForExitAsync().WaitAsync(deadline);
         }
         finally
         {
@@ -71,6 +84,7 @@ public sealed class BrowserWorkflowTest
             }
         }
 
+        TestContext.Current.TestOutputHelper?.WriteLine(await output);
         return process.ExitCode == 0 ? null : await errors;
     }
 
