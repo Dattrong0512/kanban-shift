@@ -7,6 +7,7 @@ using System.Threading.Channels;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Providers.Gemini;
 using Microsoft.Extensions.Logging;
