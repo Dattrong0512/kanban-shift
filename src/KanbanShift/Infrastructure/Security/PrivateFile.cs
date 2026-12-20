@@ -4,12 +4,8 @@ using System.Text;
 
 namespace KanbanShift.Infrastructure.Security;
 
-/// <summary>
-/// Short-lived files that carry a secret to a child process (such as the MCP proxy bearer token for
-/// <c>claude --mcp-config</c>) so it never appears on a command line.
-/// Only the current Windows user can read them; they are deleted on exit and stale leftovers are swept automatically.
-/// </summary>
-public static class PrivateFile
+/// <summary>Creates short-lived files readable only by the current Windows user.</summary>
+internal static class PrivateFile
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private static readonly Lock CleanLock = new();
@@ -22,7 +18,8 @@ public static class PrivateFile
         var path = Path.Combine(directory, $"{prefix}-{Guid.NewGuid():N}{extension}");
         var security = new FileSecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        var user = WindowsIdentity.GetCurrent().User ?? throw new InvalidOperationException("The current Windows user has no SID.");
+        using var identity = WindowsIdentity.GetCurrent();
+        var user = identity.User ?? throw new InvalidOperationException("The current Windows user has no SID.");
         security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
         using (var stream = new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl, FileShare.Read, 4096, FileOptions.None, security))
         using (var writer = new StreamWriter(stream, Utf8NoBom))
