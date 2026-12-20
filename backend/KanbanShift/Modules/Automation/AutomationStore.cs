@@ -55,8 +55,8 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
 
     internal static string EffectiveSkillBody(Rule rule) =>
         rule.Description is not null
-            ? RepositoryManifestReader.NormalizeLineEndings(rule.Body).Trim()
-            : RepositoryManifestReader.StripFrontmatter(rule.Body);
+            ? SkillMarkdown.NormalizeLineEndings(rule.Body).Trim()
+            : SkillMarkdown.StripFrontmatter(rule.Body);
 
     internal static Rule NormalizeRuleForStorage(Rule rule)
     {
@@ -423,7 +423,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
                     $"Skill instructions must be non-empty and at most {RepositoryManifestReader.MaxSkillBodyLength:N0} characters."));
             }
 
-            var strippedBody = RepositoryManifestReader.StripFrontmatter(rawBody);
+            var strippedBody = SkillMarkdown.StripFrontmatter(rawBody);
             if (string.IsNullOrWhiteSpace(strippedBody))
             {
                 return (null, new RuleValidationProblem("invalid_body", "Skill instructions body must not be empty."));
@@ -953,7 +953,7 @@ internal sealed partial class AutomationStore(SqliteDatabase db, IProjectsFacade
         return null;
     }
 
-    private static string UnquoteYamlScalar(string raw) => RepositoryManifestReader.UnquoteYamlValue(raw);
+    private static string UnquoteYamlScalar(string raw) => SkillMarkdown.UnquoteYaml(raw);
 
     private static string NormalizeDescription(string text)
     {

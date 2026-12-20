@@ -1,6 +1,4 @@
-using System.Buffers;
 using System.Collections.Concurrent;
-using System.Text;
 using System.Threading.Channels;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Diagnostics;
@@ -80,7 +78,6 @@ internal sealed class TerminalManager(
 {
     private const int ImmediateFlushChars = 32 * 1024;
     internal static readonly TimeSpan RecentInputWindow = TimeSpan.FromMilliseconds(250);
-    private static readonly Encoding Utf8Safe = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
     private const int MaxReadOnlyTerminalsPerTicket = TerminalResumeAssessor.MaxReadOnlyTerminalsPerTicket;
 
     private readonly ConcurrentDictionary<string, LiveTerminal> _terminals = new(StringComparer.Ordinal);
@@ -142,6 +139,7 @@ internal sealed class TerminalManager(
             Rows = rows;
             CreatedAt = createdAt;
             Scrollback = new ScrollbackRingBuffer(scrollbackCapacityBytes);
+            Output = new TerminalOutputBuffer(id);
         }
 
         public static LiveTerminal FromPersisted(TerminalSessionRecord row, string ticketKey, int scrollbackCapacityBytes)
@@ -218,13 +216,7 @@ internal sealed class TerminalManager(
         public bool HasMcpGrant { get; set; }
         public ConPtyProcess? Process { get; set; }
         public ScrollbackRingBuffer Scrollback { get; }
-        public Lock OutputLock { get; } = new();
-        public StringBuilder PendingOutput { get; } = new();
-        public long PendingStartOffset { get; set; } = -1;
-        public long PendingEndOffset { get; set; }
-        private readonly byte[] _utf8Tail = new byte[3];
-        private int _utf8TailLength;
-        private long _lastRawEndOffset;
+        public TerminalOutputBuffer Output { get; }
         private long _lastInputUtcTicks;
         public Channel<bool> OutputSignal { get; } = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
         {
@@ -306,114 +298,6 @@ internal sealed class TerminalManager(
             HiddenAt = HiddenAt,
             Resume = resume,
         };
-
-        public bool AppendUtf8Output(ReadOnlySpan<byte> bytes, long chunkStart, long chunkEnd)
-        {
-            lock (OutputLock)
-            {
-                _lastRawEndOffset = chunkEnd;
-                var prevTailLength = _utf8TailLength;
-                var totalLength = prevTailLength + bytes.Length;
-                byte[]? rentedBytes = null;
-                ReadOnlySpan<byte> combined;
-                if (prevTailLength == 0)
-                {
-                    combined = bytes;
-                }
-                else
-                {
-                    rentedBytes = ArrayPool<byte>.Shared.Rent(totalLength);
-                    _utf8Tail.AsSpan(0, prevTailLength).CopyTo(rentedBytes);
-                    bytes.CopyTo(rentedBytes.AsSpan(prevTailLength));
-                    combined = rentedBytes.AsSpan(0, totalLength);
-                }
-
-                try
-                {
-                    var newTailLength = ScrollbackRingBuffer.CountTrailingIncompleteUtf8Bytes(combined);
-                    var completeLength = combined.Length - newTailLength;
-                    if (newTailLength > 0)
-                    {
-                        combined[completeLength..].CopyTo(_utf8Tail);
-                    }
-
-                    _utf8TailLength = newTailLength;
-                    if (completeLength <= 0)
-                    {
-                        return false;
-                    }
-
-                    var completeBytes = combined[..completeLength];
-                    var maxChars = Utf8Safe.GetMaxCharCount(completeLength);
-                    var rentedChars = ArrayPool<char>.Shared.Rent(maxChars);
-                    try
-                    {
-                        var charCount = Utf8Safe.GetChars(completeBytes, rentedChars);
-                        if (charCount <= 0)
-                        {
-                            return false;
-                        }
-
-                        var validStart = chunkStart - prevTailLength;
-                        var validEnd = chunkEnd - newTailLength;
-                        if (PendingStartOffset < 0)
-                        {
-                            PendingStartOffset = validStart;
-                        }
-
-                        PendingOutput.Append(rentedChars, 0, charCount);
-                        PendingEndOffset = validEnd;
-                        return true;
-                    }
-                    finally
-                    {
-                        ArrayPool<char>.Shared.Return(rentedChars);
-                    }
-                }
-                finally
-                {
-                    if (rentedBytes is not null)
-                    {
-                        ArrayPool<byte>.Shared.Return(rentedBytes);
-                    }
-                }
-            }
-        }
-
-        public TerminalOutputChunk? DrainPendingOutput(bool flushDecoderTail)
-        {
-            lock (OutputLock)
-            {
-                if (flushDecoderTail && _utf8TailLength > 0)
-                {
-                    var tailText = Utf8Safe.GetString(_utf8Tail, 0, _utf8TailLength);
-                    if (tailText.Length > 0)
-                    {
-                        if (PendingStartOffset < 0)
-                        {
-                            PendingStartOffset = _lastRawEndOffset - _utf8TailLength;
-                        }
-
-                        PendingOutput.Append(tailText);
-                        PendingEndOffset = _lastRawEndOffset;
-                    }
-
-                    _utf8TailLength = 0;
-                }
-
-                if (PendingOutput.Length == 0)
-                {
-                    return null;
-                }
-
-                var data = PendingOutput.ToString();
-                var start = PendingStartOffset < 0 ? 0 : PendingStartOffset;
-                var end = PendingEndOffset;
-                PendingOutput.Clear();
-                PendingStartOffset = -1;
-                return new TerminalOutputChunk(Id, data, start, end);
-            }
-        }
     }
 
     // ================================================================ IEventHandler
@@ -1749,7 +1633,7 @@ internal sealed class TerminalManager(
 
         var (chunkStart, chunkEnd) = live.Scrollback.Append(bytes.Span);
         Interlocked.Exchange(ref _lastOutputUtcMs, Now());
-        if (live.AppendUtf8Output(bytes.Span, chunkStart, chunkEnd))
+        if (live.Output.Append(bytes.Span, chunkStart, chunkEnd))
         {
             live.OutputSignal.Writer.TryWrite(true);
         }
@@ -1807,14 +1691,8 @@ internal sealed class TerminalManager(
                 {
                 }
 
-                var pendingLength = 0;
-                lock (live.OutputLock)
-                {
-                    pendingLength = live.PendingOutput.Length;
-                }
-
                 var delay = ComputeFlushDelay(
-                    pendingLength,
+                    live.Output.PendingLength,
                     options.OutputFlushInterval,
                     time.GetUtcNow(),
                     lastFlushUtc,
@@ -1824,7 +1702,7 @@ internal sealed class TerminalManager(
                     await Task.Delay(delay, time).ConfigureAwait(false);
                 }
 
-                var chunk = live.DrainPendingOutput(flushDecoderTail: false);
+                var chunk = live.Output.Drain(flushDecoderTail: false);
                 if (chunk is not null)
                 {
                     lastFlushUtc = time.GetUtcNow();
@@ -1837,7 +1715,7 @@ internal sealed class TerminalManager(
             // Shutting down.
         }
 
-        var finalChunk = live.DrainPendingOutput(flushDecoderTail: true);
+        var finalChunk = live.Output.Drain(flushDecoderTail: true);
         if (finalChunk is not null)
         {
             await SendOutputChunkAsync(finalChunk).ConfigureAwait(false);
