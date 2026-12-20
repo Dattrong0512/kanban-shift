@@ -45,7 +45,7 @@ public sealed class BrowserWorkflowTest
         Assert.Equal("main", (await GitTestRepo.RunAsync(env.Repo.RemotePath, "branch", "--format=%(refname:short)")).Trim());
     }
 
-    /// <summary>Runs a Playwright script from web/ with a JSON line on stdin; returns its stderr when it fails, otherwise null.</summary>
+    /// <summary>Runs a Playwright script from frontend/ with a JSON line on stdin; returns its stderr when it fails, otherwise null.</summary>
     private static async Task<string?> RunNodeAsync(string script, object input)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
@@ -56,7 +56,7 @@ public sealed class BrowserWorkflowTest
 
         var start = new ProcessStartInfo("node", script)
         {
-            WorkingDirectory = Path.Combine(root!.FullName, "web"),
+            WorkingDirectory = Path.Combine(root!.FullName, "frontend"),
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,

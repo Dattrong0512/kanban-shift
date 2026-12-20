@@ -88,7 +88,7 @@ Automated tests cover unit state-machine/policy/slug logic, SQLite and real-Git 
 
 ## D21. Modular monolith structure
 
-The backend is a single ASP.NET Core project (`src/KanbanShift`) organized into vertical-slice feature folders under `Modules/` (`Automation`, `Git`, `IssueTracking`, `McpProxy`, `Memory`, `Onboarding`, `Projects`, `Providers`, `Sessions`, `Tickets`, `Workflow`) and shared `Infrastructure/`. Module internals are `internal`, cross-module calls go strictly through public `Contracts` facades and domain events, and no module queries another module's SQLite tables; `ArchitectureTests` enforces these boundaries in CI. Persistence uses SQLite + Dapper with a single writer connection, ULID identifiers, Unix-millisecond timestamps, and embedded transactional `NNNN_name.sql` migrations (no EF Core).
+The backend is a single ASP.NET Core project (`backend/KanbanShift`) organized into vertical-slice feature folders under `Modules/` (`Automation`, `Git`, `IssueTracking`, `McpProxy`, `Memory`, `Onboarding`, `Projects`, `Providers`, `Sessions`, `Tickets`, `Workflow`) and shared `Infrastructure/`. Module internals are `internal`, cross-module calls go strictly through public `Contracts` facades and domain events, and no module queries another module's SQLite tables; `ArchitectureTests` enforces these boundaries in CI. Persistence uses SQLite + Dapper with a single writer connection, ULID identifiers, Unix-millisecond timestamps, and embedded transactional `NNNN_name.sql` migrations (no EF Core).
 
 ## D22. Project memory and optional local embeddings
 

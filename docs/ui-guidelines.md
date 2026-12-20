@@ -4,7 +4,7 @@ KanbanShift uses a clean-room Warm Charcoal developer workspace theme ([D3](deci
 
 ## Design tokens
 
-All theme tokens live in [`web/src/styles/index.css`](../web/src/styles/index.css) and are automatically verified for WCAG 2.x contrast in [`web/src/styles/contrast.test.ts`](../web/src/styles/contrast.test.ts).
+All theme tokens live in [`frontend/src/styles/index.css`](../frontend/src/styles/index.css) and are automatically verified for WCAG 2.x contrast in [`frontend/src/styles/contrast.test.ts`](../frontend/src/styles/contrast.test.ts).
 
 | Token | Light — Warm Paper (`:root`) | Dark — Warm Charcoal (`.dark`, default) | Usage |
 | --- | --- | --- | --- |
@@ -76,7 +76,7 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 
 ## Components and patterns
 
-- **Shared primitives (`web/src/components/`):**
+- **Shared primitives (`frontend/src/components/`):**
   - `Button`: `primary`, `secondary`, `ghost`, and `icon` variants (`36px` height, pill radius); icon-only buttons require `aria-label` and `title`.
   - `Chip`: pill badge combining a status-colored Lucide icon with ink-colored text.
   - `Field`: persistent visible label with inline error message directly below the control.

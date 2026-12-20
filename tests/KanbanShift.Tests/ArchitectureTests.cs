@@ -10,9 +10,9 @@ namespace KanbanShift.Tests;
 /// </summary>
 public partial class ArchitectureTests
 {
-    private static readonly string Src = FindSrc();
+    private static readonly string Backend = FindBackend();
 
-    private static string FindSrc()
+    private static string FindBackend()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "kanban-shift.slnx")))
@@ -20,12 +20,12 @@ public partial class ArchitectureTests
             dir = dir.Parent;
         }
 
-        return Path.Combine(dir?.FullName ?? throw new InvalidOperationException("repo root not found"), "src", "KanbanShift");
+        return Path.Combine(dir?.FullName ?? throw new InvalidOperationException("repo root not found"), "backend", "KanbanShift");
     }
 
     private static IEnumerable<(string File, string Text)> Sources(string sub) =>
-        Directory.Exists(Path.Combine(Src, sub))
-            ? Directory.EnumerateFiles(Path.Combine(Src, sub), "*.cs", SearchOption.AllDirectories)
+        Directory.Exists(Path.Combine(Backend, sub))
+            ? Directory.EnumerateFiles(Path.Combine(Backend, sub), "*.cs", SearchOption.AllDirectories)
                 .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
                 .Select(f => (f, File.ReadAllText(f)))
             : [];
@@ -41,7 +41,7 @@ public partial class ArchitectureTests
     public void Modules_reference_each_other_only_through_contracts()
     {
         var offenders = new List<string>();
-        var modulesRoot = Path.Combine(Src, "Modules");
+        var modulesRoot = Path.Combine(Backend, "Modules");
         foreach (var (file, text) in Sources("Modules"))
         {
             var own = Path.GetRelativePath(modulesRoot, file).Split(Path.DirectorySeparatorChar)[0];
@@ -49,9 +49,9 @@ public partial class ArchitectureTests
             {
                 var target = m.Groups[1].Value;
                 var rest = m.Groups[2].Value;
-                if (target != own && !rest.StartsWith(".Contracts", StringComparison.Ordinal))
+                if (target != own && rest != ".Contracts" && !rest.StartsWith(".Contracts.", StringComparison.Ordinal))
                 {
-                    offenders.Add($"{Path.GetRelativePath(Src, file)} → Modules.{target}{rest}");
+                    offenders.Add($"{Path.GetRelativePath(Backend, file)} → Modules.{target}{rest}");
                 }
             }
         }
@@ -65,13 +65,13 @@ public partial class ArchitectureTests
         Assert.DoesNotContain(all, s => s.Text.Contains("0.0.0.0", StringComparison.Ordinal));
         Assert.DoesNotContain(all, s => s.Text.Contains("AllowAnyOrigin", StringComparison.Ordinal));
         Assert.DoesNotContain(all, s => s.Text.Contains("UseForwardedHeaders", StringComparison.Ordinal));
-        Assert.DoesNotContain(all, s => s.Text.Contains("Assembly.Location", StringComparison.Ordinal) && !s.File.EndsWith("ArchitectureTests.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain(all, s => s.Text.Contains("Assembly.Location", StringComparison.Ordinal));
     }
 
     [Fact]
     public void App_settings_table_is_owned_by_a_single_module()
     {
-        var modulesRoot = Path.Combine(Src, "Modules");
+        var modulesRoot = Path.Combine(Backend, "Modules");
         var owners = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (file, text) in Sources("Modules"))
         {
@@ -94,7 +94,7 @@ public partial class ArchitectureTests
     [Fact]
     public void Terminal_sessions_table_is_owned_by_a_single_module()
     {
-        var modulesRoot = Path.Combine(Src, "Modules");
+        var modulesRoot = Path.Combine(Backend, "Modules");
         var owners = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (file, text) in Sources("Modules"))
         {
@@ -114,7 +114,7 @@ public partial class ArchitectureTests
         Assert.Equal(["Terminals"], owners.Order(StringComparer.Ordinal));
     }
 
-    [GeneratedRegex(@"KanbanShift\.Modules\.([A-Za-z]+)((?:\.[A-Za-z]+)*)")]
+    [GeneratedRegex(@"\bKanbanShift\.Modules\.([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z_][A-Za-z0-9_]*)*)")]
     private static partial Regex ModuleRef();
 
     [GeneratedRegex(@"\b(?:FROM|INTO|UPDATE|DELETE\s+FROM|JOIN)\s+app_settings\b", RegexOptions.IgnoreCase)]

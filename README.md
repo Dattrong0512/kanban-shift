@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="web/public/favicon.svg" alt="KanbanShift logo" width="64" height="64" />
+<img src="frontend/public/favicon.svg" alt="KanbanShift logo" width="64" height="64" />
 
 # KanbanShift
 
@@ -135,7 +135,7 @@ Requires .NET SDK 11 and Node.js 22.
 ```powershell
 git clone https://github.com/Dattrong0512/kanban-shift.git
 cd kanban-shift
-dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish
+dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish
 .\.artifacts\publish\kanban-shift.exe
 ```
 

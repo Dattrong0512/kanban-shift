@@ -7,7 +7,7 @@
  * exit code 1 only when invoked with `--strict` and a budget is exceeded.
  *
  * Usage:
- *   node web/e2e/perf.mjs [--strict] [--no-webgl] [--dist <dir>] [--json]
+ *   node frontend/e2e/perf.mjs [--strict] [--no-webgl] [--dist <dir>] [--json]
  */
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -86,7 +86,7 @@ function resolveDistDir(distOverride) {
   const candidates = [
     ...(distOverride ? [distOverride] : []),
     path.join(webDir, 'dist'),
-    path.join(repoRoot, 'src', 'KanbanShift', 'wwwroot'),
+    path.join(repoRoot, 'backend', 'KanbanShift', 'wwwroot'),
   ]
 
   for (const dir of candidates) {
@@ -96,7 +96,7 @@ function resolveDistDir(distOverride) {
   }
 
   throw new Error(
-    `Built web bundle not found (checked: ${candidates.join(', ')}). Run "npm run build" in web/ first.`,
+    `Built web bundle not found (checked: ${candidates.join(', ')}). Run "npm run build" in frontend/ first.`,
   )
 }
 
