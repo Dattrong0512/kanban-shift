@@ -3,7 +3,7 @@ import { defineConfig, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// Dev: run the backend (`dotnet run --project src/KanbanShift -- --no-browser`, default port 7420),
+// Dev: run the backend (`dotnet run --project backend/KanbanShift -- --no-browser`, default port 7420),
 // launch kanban-shift once more to get a sign-in tab, then use http://127.0.0.1:5173.
 // The session cookie is host-scoped (not port-scoped), so the Vite origin reuses it.
 // The proxy rewrites Host/Origin so the backend's strict D12 checks still pass.
@@ -21,7 +21,7 @@ const proxy: ProxyOptions = {
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: '../src/KanbanShift/wwwroot',
+    outDir: '../backend/KanbanShift/wwwroot',
     emptyOutDir: true,
     assetsDir: 'assets',
     sourcemap: false,

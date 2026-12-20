@@ -65,12 +65,12 @@ logs/
 **/node_modules/
 dist/
 publish/
-src/KanbanShift/wwwroot/
+backend/KanbanShift/wwwroot/
 *.exe
 *.dll
 !tests/fixtures/**/*.dll
-web/test-results/
-web/playwright-report/
+frontend/test-results/
+frontend/playwright-report/
 .vs/
 .idea/
 *.user

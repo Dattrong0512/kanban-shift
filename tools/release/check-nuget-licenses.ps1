@@ -2,7 +2,7 @@
 # Reads the SPDX license expression from each package's .nuspec in the global packages folder (restore first).
 # Fails on any package whose license is not on the allow list, or that declares no SPDX expression.
 param(
-    [string]$Project = "src/KanbanShift/KanbanShift.csproj"
+    [string]$Project = "backend/KanbanShift/KanbanShift.csproj"
 )
 
 $ErrorActionPreference = 'Stop'

@@ -164,7 +164,7 @@ try
             Remove-Item -LiteralPath $publishFullPath -Recurse -Force
         }
 
-        dotnet publish src/KanbanShift/KanbanShift.csproj -c Release -o $publish -p:Version=$Version
+        dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o $publish -p:Version=$Version
         if ($LASTEXITCODE -ne 0)
         {
             throw 'dotnet publish failed'
