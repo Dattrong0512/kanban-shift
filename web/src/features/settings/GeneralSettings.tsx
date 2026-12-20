@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, FolderGit2, GitBranch, Monitor, Moon, Plus, Sun, Trash2, type LucideIcon } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, Chip } from '../../components'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { AlertTriangle, CheckCircle2, FolderGit2, GitBranch, Loader2, Monitor, Moon, Plus, Sun, Trash2, type LucideIcon } from 'lucide-react'
+import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS } from '../../components'
+import { apiErrorMessage } from '../../lib/api'
+import { updateProjectDefaultBaseBranch } from '../../lib/projects'
 import type { Theme } from '../../lib/theme'
 import type { Project } from '../../lib/types'
 
 const THEME_OPTIONS: { id: Theme; label: string; description: string; icon: LucideIcon }[] = [
-  { id: 'light', label: 'Light', description: 'Warm paper surfaces (default).', icon: Sun },
-  { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces for low-light work.', icon: Moon },
+  { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces (default).', icon: Moon },
+  { id: 'light', label: 'Light', description: 'Warm paper surfaces for bright environments.', icon: Sun },
   { id: 'system', label: 'System', description: 'Follow your operating system color preference.', icon: Monitor },
 ]
 
@@ -191,6 +193,7 @@ export function GeneralSettings({
                       </span>
                     </div>
                     <code className="mt-1.5 block truncate font-mono text-[12.5px] text-muted-foreground">{p.repoPath}</code>
+                    <ProjectDefaultBaseRow key={`${p.id}:${p.defaultBaseBranch ?? ''}`} project={p} />
                     {p.inSyncedFolder && (
                       <p className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] text-warning">
                         <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
@@ -205,5 +208,77 @@ export function GeneralSettings({
         </div>
       </section>
     </div>
+  )
+}
+
+function ProjectDefaultBaseRow({ project }: { project: Project }) {
+  const [value, setValue] = useState(project.defaultBaseBranch ?? '')
+  const [savedValue, setSavedValue] = useState(project.defaultBaseBranch ?? '')
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const dirty = value.trim() !== savedValue.trim()
+
+  const handleSave = async (event: FormEvent) => {
+    event.preventDefault()
+
+    if (saving) {
+      return
+    }
+
+    setSaving(true)
+    setError(null)
+    setNotice(null)
+
+    try {
+      const updated = await updateProjectDefaultBaseBranch(project.id, value.trim() || null)
+      const persisted = updated.defaultBaseBranch ?? ''
+      setValue(persisted)
+      setSavedValue(persisted)
+      setNotice(persisted ? `Default base set to ${persisted}.` : 'Using auto-detected default base.')
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Could not update default base branch.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form onSubmit={(event) => void handleSave(event)} className="mt-2.5 flex flex-col gap-1 border-t border-border/60 pt-2.5">
+      <div className="flex flex-wrap items-end gap-2">
+        <label htmlFor={`project-base-${project.id}`} className="flex min-w-0 flex-1 flex-col gap-1 text-[12px] text-muted-foreground">
+          <span>Default base branch</span>
+          <input
+            id={`project-base-${project.id}`}
+            type="text"
+            value={value}
+            disabled={saving}
+            spellCheck={false}
+            placeholder="Auto-detect (origin/HEAD → main → master)"
+            onChange={(event) => {
+              setValue(event.target.value)
+              setNotice(null)
+              setError(null)
+            }}
+            className={`${FIELD_INPUT_CLASS} h-8 font-mono text-[12px]`}
+          />
+        </label>
+        <Button variant="secondary" type="submit" disabled={saving || !dirty} className="h-8 px-3 text-[12px]">
+          {saving ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : null}
+          <span>Save</span>
+        </Button>
+      </div>
+      {notice && (
+        <p role="status" className="text-[12px] text-success">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-[12px] text-danger">
+          {error}
+        </p>
+      )}
+    </form>
   )
 }

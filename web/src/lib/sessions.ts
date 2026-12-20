@@ -17,6 +17,16 @@ export type AgentMode = 'ask' | 'write' | 'review'
 type SteeringMode = 'none' | 'queued' | 'inject'
 export type MessageDelivery = 'queue' | 'steer' | 'interrupt'
 
+export interface PendingApproval {
+  requestId: string
+  toolName: string | null
+  description: string | null
+  input: unknown
+  reason: string | null
+  canRemember: boolean
+  createdAt: number
+}
+
 export interface Session {
   id: string
   projectId: string
@@ -37,6 +47,10 @@ export interface Session {
   queuePosition: number | null
   approvalMode?: ApprovalMode
   pendingApprovalMode?: ApprovalMode | null
+  effort?: string | null
+  cliSessionId?: string | null
+  workflowStep?: string | null
+  pendingApproval?: PendingApproval | null
 }
 
 export interface SessionMessage {
@@ -79,7 +93,15 @@ export const listTicketSessions = (ticketId: string) => api<Session[]>(`/api/tic
 
 export const startTicketSession = (
   ticketId: string,
-  body: { provider: ProviderKind; mode: AgentMode; text: string; model?: string; approvalMode?: ApprovalMode; confirmFullAccess?: boolean },
+  body: {
+    provider: ProviderKind
+    mode: AgentMode
+    text: string
+    model?: string
+    effort?: string
+    approvalMode?: ApprovalMode
+    confirmFullAccess?: boolean
+  },
 ) => api<Session>(`/api/tickets/${encodeURIComponent(ticketId)}/sessions`, { method: 'POST', body })
 
 export const getSession = (id: string) => api<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`)
@@ -119,3 +141,46 @@ export const resolveApproval = (id: string, requestId: string, choice: ApprovalC
     method: 'POST',
     body: choice === 'deny' ? { decision: 'deny' } : choice === 'once' ? { decision: 'allow' } : { decision: 'allow', scope: choice },
   })
+
+/** Returns the pending approval for an Ask-mode session awaiting user input, falling back to session events when needed. */
+export function extractPendingApproval(session: Session, events?: readonly SessionEvent[]): PendingApproval | null {
+  if (session.status !== 'awaitingApproval') {
+    return null
+  }
+
+  if (session.pendingApproval) {
+    return session.pendingApproval
+  }
+
+  if (!events || events.length === 0) {
+    return null
+  }
+
+  const pending = new Map<string, PendingApproval>()
+
+  for (const event of events) {
+    const data = event.data ?? {}
+
+    if (event.type === 'approvalRequested' && typeof data.requestId === 'string' && data.requestId.length > 0) {
+      pending.set(data.requestId, {
+        requestId: data.requestId,
+        toolName: typeof data.toolName === 'string' ? data.toolName : null,
+        description: typeof data.description === 'string' ? data.description : null,
+        input: data.input ?? null,
+        reason: typeof data.reason === 'string' ? data.reason : null,
+        canRemember: data.canRemember === true,
+        createdAt: event.at,
+      })
+    } else if (event.type === 'approvalResolved' && typeof data.requestId === 'string') {
+      pending.delete(data.requestId)
+    }
+  }
+
+  let latest: PendingApproval | null = null
+
+  for (const item of pending.values()) {
+    latest = item
+  }
+
+  return latest
+}

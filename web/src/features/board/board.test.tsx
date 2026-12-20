@@ -40,19 +40,29 @@ const card = (over: Partial<WorkflowCard> = {}): WorkflowCard => ({
 })
 
 describe('Board', () => {
-  it('renders borderless surface column trays and a single muted line for empty columns', () => {
+  it('renders 8 accented surface column trays with top border, colored icon, count pill, overflow menu, and empty state', () => {
     render(<Board tickets={[ticket()]} />)
 
     const backlog = screen.getByRole('region', { name: 'Backlog' })
     expect(backlog.className).toContain('bg-surface')
     expect(backlog.className).toContain('rounded-[12px]')
-    expect(backlog.className).not.toMatch(/(^|\s)border(-|\s|$)/)
-    expect(within(backlog).getByRole('heading', { name: 'Backlog' }).className).toContain('text-[14px]')
+    expect(backlog.className).toContain('border-t-[3px]')
+    expect(backlog.className).toContain('border-t-subtle-foreground')
+    expect(within(backlog).getByRole('heading', { name: 'Backlog' })).toBeInTheDocument()
     expect(within(backlog).getByLabelText('1 ticket')).toHaveTextContent('1')
+    expect(within(backlog).getByRole('button', { name: 'Backlog options' })).toBeInTheDocument()
 
-    const empty = screen.getByRole('region', { name: 'Explain' })
-    expect(within(empty).getByText('No tickets')).toBeInTheDocument()
-    expect(empty.querySelector('svg')).toBeNull()
+    const explain = screen.getByRole('region', { name: 'Explain' })
+    expect(explain.className).toContain('border-t-running')
+    expect(within(explain).getByText('No tickets')).toBeInTheDocument()
+    expect(within(explain).getByRole('button', { name: 'Explain options' })).toBeInTheDocument()
+
+    expect(screen.getByRole('region', { name: 'Plan' }).className).toContain('border-t-primary')
+    expect(screen.getByRole('region', { name: 'Plan Review' }).className).toContain('border-t-warning')
+    expect(screen.getByRole('region', { name: 'Implement' }).className).toContain('border-t-running')
+    expect(screen.getByRole('region', { name: 'Testing' }).className).toContain('border-t-success')
+    expect(screen.getByRole('region', { name: 'Code Review' }).className).toContain('border-t-warning')
+    expect(screen.getByRole('region', { name: 'Done' }).className).toContain('border-t-success')
   })
 
   it('shows a calm 3-line card and moves secondary metadata to the tooltip and aria-label', () => {
@@ -190,10 +200,10 @@ describe('Board', () => {
     expect(unselectedButton.parentElement?.className).not.toContain('border-[1.5px]')
   })
 
-  it('moves a card with the Move to menu instead of dragging, closes on Escape, and opens the chat with Enter', () => {
+  it('moves a card with the Move to menu instead of dragging, closes on Escape, and opens the terminal with Enter', () => {
     const onMove = vi.fn()
-    const onOpenChat = vi.fn()
-    render(<Board tickets={[ticket()]} workflows={new Map([['t1', card()]])} onMove={onMove} onOpenChat={onOpenChat} />)
+    const onOpenTerminal = vi.fn()
+    render(<Board tickets={[ticket()]} workflows={new Map([['t1', card()]])} onMove={onMove} onOpenTerminal={onOpenTerminal} />)
 
     const trigger = screen.getByRole('button', { name: 'Move PROJ-1 to…' })
     fireEvent.click(trigger)
@@ -216,7 +226,7 @@ describe('Board', () => {
     expect(onMove).toHaveBeenCalledWith('t1', 'implement')
 
     fireEvent.keyDown(screen.getByRole('button', { name: /^PROJ-1 Sign in/ }), { key: 'Enter' })
-    expect(onOpenChat).toHaveBeenCalledWith('t1')
+    expect(onOpenTerminal).toHaveBeenCalledWith('t1')
   })
 
   it('moves focus between cards with J and K in column order', () => {
@@ -255,7 +265,6 @@ describe('Board', () => {
     // Never shown on other empty columns.
     const explain = screen.getByRole('region', { name: 'Explain' })
     expect(within(explain).queryByRole('button', { name: 'Load tickets from a Jira board' })).not.toBeInTheDocument()
-    expect(explain.querySelector('svg')).toBeNull()
 
     // Hidden when Jira is disconnected.
     rerender(<Board tickets={[]} jiraConnected={false} onLoadFromJira={onLoadFromJira} />)

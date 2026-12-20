@@ -5,8 +5,9 @@ namespace KanbanShift.Infrastructure.Text;
 
 /// <summary>
 /// Shared Vietnamese diacritic folding (D29, D22): maps Latin d-stroke (U+0111/U+0110) to ASCII d/D before NFD
-/// decomposition, strips nonspacing marks, normalizes to NFC, and converts to invariant lowercase.
-/// Used for FTS5 folded columns and search queries, and as the first step of branch slugs.
+/// decomposition, strips nonspacing marks, and normalizes to NFC. <see cref="Fold"/> additionally converts to invariant
+/// lowercase for FTS5 folded columns and search queries, while <see cref="FoldPreserveCase"/> keeps ASCII letter casing
+/// for case-preserving branch slugs.
 /// PoC-Packaging showed FTS5 unicode61 and ICU vi-VN do not fold d-stroke.
 /// </summary>
 public static class VietFold
@@ -15,7 +16,10 @@ public static class VietFold
     private const char LowerDStroke = 'đ';
     private const char UpperDStroke = 'Đ';
 
-    public static string Fold(string? text)
+    public static string Fold(string? text) =>
+        FoldPreserveCase(text).ToLowerInvariant();
+
+    public static string FoldPreserveCase(string? text)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -32,6 +36,7 @@ public static class VietFold
                 sb.Append(ch);
             }
         }
-        return sb.ToString().Normalize(NormalizationForm.FormC).ToLowerInvariant();
+
+        return sb.ToString().Normalize(NormalizationForm.FormC);
     }
 }

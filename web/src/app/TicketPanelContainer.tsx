@@ -1,0 +1,120 @@
+import { lazy, memo, Suspense, useCallback, useRef, useState } from 'react'
+import { ResizeHandle } from '../components/ResizeHandle'
+import { useTicketTerminal } from '../features/agents/useProjectTerminals'
+import type { Realtime } from '../lib/realtime'
+import type { StartTerminalRequest } from '../lib/terminals'
+
+export const PANEL = { min: 360, max: 760, initial: 480 } as const
+
+const LazyTicketPanel = lazy(() => import('../features/tickets/TicketPanel').then((m) => ({ default: m.TicketPanel })))
+
+export interface TicketPanelContainerProps {
+  projectId: string | null
+  selectedTicketId: string | null
+  realtime: Realtime | null
+  jiraConnected: boolean
+  workflowRefreshKey: number
+  onRemoved: () => void
+  onTicketRefreshed: () => void
+  onRequestStart: (ticketId: string) => void
+  onOpenTerminal: (ticketId: string) => void
+  onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
+  onHandBackTerminal: (terminalId: string) => Promise<void>
+}
+
+/** Right overview panel container: owns panel width locally (direct DOM width during drag) and lazy-loads TicketPanel. */
+export const TicketPanelContainer = memo(function TicketPanelContainer({
+  projectId,
+  selectedTicketId,
+  realtime,
+  jiraConnected,
+  workflowRefreshKey,
+  onRemoved,
+  onTicketRefreshed,
+  onRequestStart,
+  onOpenTerminal,
+  onResumeSessionInTerminal,
+  onHandBackTerminal,
+}: TicketPanelContainerProps) {
+  const [panelWidth, setPanelWidth] = useState<number>(PANEL.initial)
+  const asideRef = useRef<HTMLElement | null>(null)
+  const selectedTicketTerminal = useTicketTerminal(projectId, selectedTicketId)
+
+  const handleWidthDrag = useCallback((nextWidth: number) => {
+    if (asideRef.current) {
+      asideRef.current.style.width = `${nextWidth}px`
+    }
+  }, [])
+
+  const handleRequestStart = useCallback(() => {
+    if (selectedTicketId) {
+      onRequestStart(selectedTicketId)
+    }
+  }, [selectedTicketId, onRequestStart])
+
+  const handleOpenTerminal = useCallback(() => {
+    if (selectedTicketId) {
+      onOpenTerminal(selectedTicketId)
+    }
+  }, [selectedTicketId, onOpenTerminal])
+
+  const handleResumeSession = useCallback(
+    (req: StartTerminalRequest) => {
+      if (!selectedTicketId) {
+        return Promise.resolve()
+      }
+
+      return onResumeSessionInTerminal(selectedTicketId, req)
+    },
+    [selectedTicketId, onResumeSessionInTerminal],
+  )
+
+  return (
+    <>
+      <ResizeHandle
+        label="Resize right panel"
+        value={panelWidth}
+        min={PANEL.min}
+        max={PANEL.max}
+        onDrag={handleWidthDrag}
+        onChange={setPanelWidth}
+      />
+      <aside
+        aria-label="Ticket panel"
+        ref={(el) => {
+          asideRef.current = el
+
+          // Width via CSSOM (allowed by CSP style-src 'self'; inline style attributes are not needed).
+          if (el) {
+            el.style.width = `${panelWidth}px`
+          }
+        }}
+        className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
+      >
+        {projectId && selectedTicketId ? (
+          <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading ticket…</div>}>
+            <LazyTicketPanel
+              key={selectedTicketId}
+              ticketId={selectedTicketId}
+              projectId={projectId}
+              realtime={realtime}
+              jiraConnected={jiraConnected}
+              workflowRefreshKey={workflowRefreshKey}
+              onRemoved={onRemoved}
+              onTicketRefreshed={onTicketRefreshed}
+              onRequestStart={handleRequestStart}
+              activeTerminal={selectedTicketTerminal}
+              onOpenTerminal={handleOpenTerminal}
+              onResumeSessionInTerminal={handleResumeSession}
+              onHandBackTerminal={onHandBackTerminal}
+            />
+          </Suspense>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+            <p className="max-w-xs text-[14px]">Select a ticket to see its overview.</p>
+          </div>
+        )}
+      </aside>
+    </>
+  )
+})

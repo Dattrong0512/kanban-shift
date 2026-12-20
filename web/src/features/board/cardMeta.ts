@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { ChipTone } from '../../components/Chip'
+import type { AgentSummary } from '../../lib/agents'
 import type { TicketCard } from '../../lib/jira'
 import { COLUMNS, columnLabel, type Column, type DeliveryStatus, type ReviewResult, type Substate, type WorkflowCard } from '../../lib/workflow'
 
@@ -43,6 +44,7 @@ const REASON_LABEL: Record<string, string> = {
   retryBudgetExhausted: 'Retry limit reached',
   stepFailed: 'Step failed',
   providerUnavailable: 'Agent unavailable',
+  authExpired: 'Sign-in expired',
   rateLimited: 'Usage limit',
   providerPolicy: 'Provider refused',
   ticketBusy: 'Session busy',
@@ -179,8 +181,15 @@ export function relativeTime(at: number, now = Date.now()): string {
   return `${Math.round(h / 24)}d ago`
 }
 
-/** Full screen-reader context kept off the calm 3-line card surface. */
-export function buildCardAriaLabel(ticket: TicketCard, workflow: WorkflowCard | null, column: Column, substate: Substate, reasonLabel: string | null): string {
+/** Full screen-reader context kept off the calm card surface. */
+export function buildCardAriaLabel(
+  ticket: TicketCard,
+  workflow: WorkflowCard | null,
+  column: Column,
+  substate: Substate,
+  reasonLabel: string | null,
+  agent?: AgentSummary | null,
+): string {
   const parts: string[] = [`${ticket.issueKey} ${ticket.title}`, columnLabel(column)]
 
   if (substate !== 'idle') {
@@ -196,7 +205,19 @@ export function buildCardAriaLabel(ticket: TicketCard, workflow: WorkflowCard | 
     parts.push(reasonLabel)
   }
 
-  const provider = resolveProvider(workflow?.codeProvider)
+  if (agent?.needsUser) {
+    parts.push(agent.needsUserReason ?? 'Needs you')
+  }
+
+  if (agent?.isTerminalPaused || agent?.status === 'paused_terminal') {
+    parts.push('Terminal open · workflow paused')
+  }
+
+  if (agent?.contextPercent !== null && agent?.contextPercent !== undefined) {
+    parts.push(`context ${agent.contextPercent}%`)
+  }
+
+  const provider = resolveProvider(workflow?.codeProvider ?? agent?.provider)
   if (provider) {
     parts.push(`agent ${provider.label}`)
   }
@@ -238,6 +259,7 @@ export function buildCardTooltip(
   substate: Substate,
   reasonLabel: string | null,
   now = Date.now(),
+  agent?: AgentSummary | null,
 ): string {
   const versionSuffix = ticket.version > 1 ? ` (v${ticket.version})` : ''
   const lines: string[] = [`${ticket.issueKey} — ${ticket.title}${versionSuffix}`]
@@ -249,6 +271,18 @@ export function buildCardTooltip(
     lines.push(`Column: ${columnLabel(column)} (${statusText}${detailPart})`)
   } else {
     lines.push(`Column: ${columnLabel(column)}`)
+  }
+
+  if (agent?.isTerminalPaused || agent?.status === 'paused_terminal') {
+    lines.push('Terminal open · workflow paused')
+  }
+
+  if (agent?.lastLine) {
+    lines.push(`Agent: ${agent.lastLine}`)
+  }
+
+  if (agent?.contextPercent !== null && agent?.contextPercent !== undefined) {
+    lines.push(`Context: ${agent.contextPercent}%`)
   }
 
   const stepIndex = COLUMNS.findIndex((c) => c.id === column)

@@ -235,4 +235,58 @@ public sealed class AdditionalCliTest
         var paths = new KanbanShift.Infrastructure.AppPaths(@"C:\ks-home");
         Assert.Equal(@"C:\ks-home\providers\gemini", AdditionalCli.ProviderHome(ProviderKind.GeminiCli, paths));
     }
+
+    [Fact]
+    public void Gemini_models_parser_extracts_metadata_and_handles_missing_subcommand_without_hardcoding()
+    {
+        var (models, reason) = AdditionalCli.ParseGeminiModelsJson("""
+            [
+              {
+                "id": "models/gemini-2.5-pro",
+                "displayName": "Gemini 2.5 Pro",
+                "description": "Complex reasoning and coding",
+                "isDefault": true
+              },
+              {
+                "id": "gemini-2.5-flash",
+                "displayName": "Gemini 2.5 Flash",
+                "description": "Fast responses"
+              }
+            ]
+            """);
+        Assert.Null(reason);
+        Assert.Equal(2, models.Count);
+        Assert.Equal("gemini-2.5-pro", models[0].Id);
+        Assert.Equal("Gemini 2.5 Pro", models[0].DisplayName);
+        Assert.Equal("Complex reasoning and coding", models[0].Description);
+        Assert.True(models[0].IsDefault);
+        Assert.Empty(models[0].Efforts ?? []);
+
+        Assert.Equal("gemini-2.5-flash", models[1].Id);
+        Assert.False(models[1].IsDefault);
+
+        var (wrappedModels, wrappedReason) = AdditionalCli.ParseGeminiModelsJson("""
+            {"models":[{"id":"gemini-3.0-pro","displayName":"Gemini 3.0 Pro","description":"Next gen"}]}
+            """);
+        Assert.Null(wrappedReason);
+        Assert.Single(wrappedModels);
+        Assert.True(wrappedModels[0].IsDefault);
+
+        var (unsupported, unsupportedReason) = AdditionalCli.ParseGeminiModels(
+            new KanbanShift.Infrastructure.Processes.CommandOutput(1, "", "Unknown command: models", false));
+        Assert.Empty(unsupported);
+        Assert.NotNull(unsupportedReason);
+
+        var (timedOut, timeoutReason) = AdditionalCli.ParseGeminiModels(
+            new KanbanShift.Infrastructure.Processes.CommandOutput(-1, "", "", true));
+        Assert.Empty(timedOut);
+        Assert.NotNull(timeoutReason);
+
+        // Gemini CLI does not accept --effort; BuildAcpArguments and BuildArguments must never pass it.
+        var specWithEffort = Spec(AgentMode.Write) with { Effort = "high" };
+        var acpArgs = GeminiCliAgent.BuildAcpArguments(specWithEffort, @"C:\ks\policy.toml", strictMcp: true);
+        Assert.DoesNotContain("--effort", acpArgs);
+        var legacyArgs = GeminiCliAgent.BuildArguments(Spec(AgentMode.Ask) with { Effort = "high" }, "Explain", null, true, true);
+        Assert.DoesNotContain("--effort", legacyArgs);
+    }
 }

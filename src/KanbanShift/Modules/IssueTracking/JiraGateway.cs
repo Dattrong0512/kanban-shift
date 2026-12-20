@@ -408,8 +408,85 @@ internal sealed class JiraGateway : IAsyncDisposable
         }
         catch (JsonException)
         {
+            // Atlassian MCP may append a trailing note/warning TextContentBlock after the JSON payload.
+            if (TryParseLeadingJson(text, out var parsed))
+            {
+                return parsed;
+            }
+
             return JsonSerializer.SerializeToElement(text);
         }
+    }
+
+    private static bool TryParseLeadingJson(string text, out JsonElement element)
+    {
+        if (TryParseFencedJson(text, out element))
+        {
+            return true;
+        }
+
+        var searchFrom = 0;
+        var attempts = 0;
+        while (searchFrom < text.Length && attempts < 64)
+        {
+            var start = text.IndexOfAny(['{', '['], searchFrom);
+            if (start < 0)
+            {
+                break;
+            }
+
+            attempts++;
+            searchFrom = start + 1;
+            try
+            {
+                var bytes = Encoding.UTF8.GetBytes(text[start..]);
+                var reader = new Utf8JsonReader(bytes);
+                if (JsonElement.TryParseValue(ref reader, out var parsed)
+                    && parsed is { ValueKind: JsonValueKind.Object or JsonValueKind.Array })
+                {
+                    element = parsed.Value.Clone();
+                    return true;
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        element = default;
+        return false;
+    }
+
+    private static bool TryParseFencedJson(string text, out JsonElement element)
+    {
+        var fenceStart = text.IndexOf("```json", StringComparison.OrdinalIgnoreCase);
+        if (fenceStart >= 0)
+        {
+            var bodyStart = text.IndexOf('\n', fenceStart);
+            if (bodyStart >= 0)
+            {
+                var fenceEnd = text.IndexOf("```", bodyStart + 1, StringComparison.Ordinal);
+                if (fenceEnd > bodyStart)
+                {
+                    var candidate = text[(bodyStart + 1)..fenceEnd].Trim();
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(candidate);
+                        if (doc.RootElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                        {
+                            element = doc.RootElement.Clone();
+                            return true;
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                    }
+                }
+            }
+        }
+
+        element = default;
+        return false;
     }
 
     /// <summary>Tool errors look like {"error": "...", "message": "...", "statusCode": 404} (PoC #14).</summary>

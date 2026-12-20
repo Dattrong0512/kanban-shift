@@ -19,8 +19,7 @@ internal static class FakeCodex
 
         if (args.Length == 0 || args[0] != "app-server")
         {
-            Console.Error.WriteLine("fake codex: unsupported arguments");
-            return 2;
+            return await FakeTerminal.RunAsync("codex", args).ConfigureAwait(false);
         }
 
         await new Server().RunAsync().ConfigureAwait(false);
@@ -90,13 +89,19 @@ internal static class FakeCodex
                         : new JsonObject { ["account"] = null, ["requiresOpenaiAuth"] = true });
                     break;
                 case "model/list":
-                    Reply(id, new JsonObject
                     {
-                        ["data"] = new JsonArray(
-                            new JsonObject { ["id"] = "gpt-6.2-sol", ["displayName"] = "GPT-6.2 Sol", ["isDefault"] = true },
-                            new JsonObject { ["id"] = "gpt-6.2-mini", ["displayName"] = "GPT-6.2 Mini", ["isDefault"] = false }),
-                    });
-                    break;
+                        var customModels = FakeIo.Setting("modelsJson");
+                        var data = customModels is not null && JsonNode.Parse(customModels) is JsonArray customArray
+                            ? customArray
+                            : new JsonArray(
+                                new JsonObject { ["id"] = "gpt-6.2-sol", ["displayName"] = "GPT-6.2 Sol", ["isDefault"] = true },
+                                new JsonObject { ["id"] = "gpt-6.2-mini", ["displayName"] = "GPT-6.2 Mini", ["isDefault"] = false });
+                        Reply(id, new JsonObject
+                        {
+                            ["data"] = data,
+                        });
+                        break;
+                    }
                 case "windowsSandbox/readiness":
                     Reply(id, new JsonObject { ["status"] = FakeIo.Setting("sandbox") ?? "ready" });
                     break;

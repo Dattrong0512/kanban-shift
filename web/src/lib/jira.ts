@@ -166,6 +166,14 @@ export interface TicketDetail {
 const enc = encodeURIComponent
 
 export const getJiraConnection = () => api<JiraConnection>('/api/jira/connection')
+
+/** OAuth scopes KanbanShift asks Atlassian for (read-only by default). */
+export interface JiraPermissions {
+  scopes: string[]
+  readOnly: boolean
+}
+
+export const getJiraPermissions = () => api<JiraPermissions>('/api/jira/permissions')
 export const startJiraOAuth = () => api<JiraConnection>('/api/jira/connection/oauth', { method: 'POST' })
 export const cancelJiraConnect = () => api<JiraConnection>('/api/jira/connection/cancel', { method: 'POST' })
 export const connectJiraApiToken = (email: string, token: string, siteUrl: string | null) =>

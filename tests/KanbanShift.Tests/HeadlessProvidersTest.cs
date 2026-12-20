@@ -318,7 +318,10 @@ public sealed class HeadlessProvidersTest
     public async Task Rate_limit_and_auth_expired_stop_sessions_and_subscription_limit_queues_second_session()
     {
         const string Provider = "geminiCli";
-        await using var env = await SetupAsync(tickets: 2);
+        await using var env = await SetupAsync(tickets: 2, options: new SessionOptions
+        {
+            MaxPerSubscriptionProvider = 1,
+        });
 
         // [quota] reports usage and completes cleanly.
         var quotaId = (await StartAsync(env, Provider, "Check usage [quota]", ticket: 0)).GetProperty("id").GetString()!;

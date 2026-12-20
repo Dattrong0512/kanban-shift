@@ -98,7 +98,7 @@ internal sealed class RepositoryManifestService(
         var parsedHooks = await reader.ReadHooksAsync(repoRoot, ct).ConfigureAwait(false);
         var parsedMcp = await reader.ReadMcpAsync(repoRoot, ct).ConfigureAwait(false);
         var parsedVerification = await reader.ReadVerificationAsync(repoRoot, ct).ConfigureAwait(false);
-        var parsedPermissions = await reader.ReadPermissionsAsync(repoRoot, ct).ConfigureAwait(false);
+        var parsedPermissions = await reader.ReadPermissionsAsync(repoRoot, ct, projectId).ConfigureAwait(false);
 
         var skillItems = BuildSkillSuggestions(parsedSkills, automationRules);
         var hookItems = BuildHookSuggestions(parsedHooks, automationRules);
@@ -245,6 +245,7 @@ internal sealed class RepositoryManifestService(
             }
             else if (inspection.ReadableText is not null
                      && await IsExistingExportSemanticallyEqualAsync(
+                         projectId,
                          repoRoot,
                          proposedFile,
                          inspection.ReadableText,
@@ -471,7 +472,7 @@ internal sealed class RepositoryManifestService(
 
     private async Task<ManifestOperationResult> TrustPermissionAsync(string projectId, string repoRoot, string name, string sourceHash, CancellationToken ct)
     {
-        var parsed = await reader.ReadPermissionsAsync(repoRoot, ct).ConfigureAwait(false);
+        var parsed = await reader.ReadPermissionsAsync(repoRoot, ct, projectId).ConfigureAwait(false);
         var match = parsed.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
         if (match is null)
         {
@@ -838,6 +839,7 @@ internal sealed class RepositoryManifestService(
     }
 
     private async Task<bool> IsExistingExportSemanticallyEqualAsync(
+        string projectId,
         string repoRoot,
         ProposedExportFile proposed,
         string existingText,
@@ -940,7 +942,7 @@ internal sealed class RepositoryManifestService(
                 }
             case "permissions":
                 {
-                    var parsed = await reader.ReadPermissionsAsync(repoRoot, ct).ConfigureAwait(false);
+                    var parsed = await reader.ReadPermissionsAsync(repoRoot, ct, projectId).ConfigureAwait(false);
                     if (parsed.Count != activePermissions.Count || parsed.Any(p => p.ValidationError is not null || p.Content is null))
                     {
                         return false;
@@ -1091,7 +1093,7 @@ internal sealed class RepositoryManifestService(
                         break;
                     }
 
-                    var parsed = await reader.ReadPermissionsAsync(repoRoot, ct).ConfigureAwait(false);
+                    var parsed = await reader.ReadPermissionsAsync(repoRoot, ct, projectId).ConfigureAwait(false);
                     foreach (var rule in repoRules)
                     {
                         var decision = rule.Decision == PermissionRuleDecision.Allow ? "allow" : "deny";

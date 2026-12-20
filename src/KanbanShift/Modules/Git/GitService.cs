@@ -1,30 +1,109 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Git.Contracts;
 
 namespace KanbanShift.Modules.Git;
 
-/// <summary>Status, branches, fetch, switch, publish/push and commit for one working tree (D26).</summary>
-internal sealed class GitService(SecretRedactor redactor)
+/// <summary>Status, branches, fetch, switch, stage/unstage, publish/push, commit and merge for one working tree (D26).</summary>
+internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCache? cache = null)
 {
     private const int MaxSecretWarnings = 10;
 
+    private readonly WorkspaceGitCache _cache = cache ?? new WorkspaceGitCache();
+
     private sealed record PublishPlan(PublishPreview Preview, string[] PushArgs);
 
-    public async Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default)
+    public Task<WorkingTreeStatus> GetStatusAsync(string repo, CancellationToken ct = default) =>
+        _cache.CoalesceAsync(repo, "status", innerCt => ComputeStatusAsync(repo, innerCt), ct);
+
+    public async Task<string?> GetCurrentBranchAsync(string repo, CancellationToken ct = default)
     {
+        if (_cache.TryReadCurrentBranchFast(repo, out var branch))
+        {
+            return branch;
+        }
+
+        if (_cache.TryGetHead(repo, out var head))
+        {
+            return head.Branch;
+        }
+
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        return status.Branch;
+    }
+
+    private async Task<WorkingTreeStatus> ComputeStatusAsync(string repo, CancellationToken ct)
+    {
+        var generation = _cache.GetGeneration(repo);
         var output = await GitRunner
             .RunCheckedAsync(repo, ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"], "status_failed", readOnly: true, ct: ct)
             .ConfigureAwait(false);
 
         var lastFetch = await GetLastFetchTimeAsync(repo, ct).ConfigureAwait(false);
-        var hasRemote = await HasRemoteAsync(repo, ct).ConfigureAwait(false);
-        return GitStatusParser.Parse(output, lastFetch, hasRemote);
+        var hasRemote = await HasRemoteAsync(repo, generation, ct).ConfigureAwait(false);
+        var parsed = GitStatusParser.Parse(output, lastFetch, hasRemote);
+        var files = parsed.Files
+            .Select(f => GitRefs.IsNestedRepository(repo, f.Path) ? f with { IsNestedRepository = true } : f)
+            .ToList();
+        var status = parsed with { Files = files };
+        WarmCacheFromStatus(repo, generation, status);
+        return status;
     }
 
-    public async Task<BranchList> GetBranchesAsync(string repo, CancellationToken ct = default)
+    private void WarmCacheFromStatus(string repo, long generation, WorkingTreeStatus status)
+    {
+        _cache.SetHead(repo, generation, status.Branch, status.Detached, status.HeadSha, status.HasCommits);
+
+        var untracked = new HashSet<string>(StringComparer.Ordinal);
+        var renames = new Dictionary<string, string>(StringComparer.Ordinal);
+        var hasUnstagedDelete = false;
+        var hasStagedAdd = false;
+
+        foreach (var file in status.Files)
+        {
+            if (file.Kind == FileChangeKind.Untracked)
+            {
+                untracked.Add(file.Path);
+            }
+
+            if (file.IndexStatus == 'R' && file.OriginalPath is not null)
+            {
+                renames[file.Path] = file.OriginalPath;
+            }
+
+            if (file.WorktreeStatus == 'D')
+            {
+                hasUnstagedDelete = true;
+            }
+
+            if (file.IndexStatus == 'A')
+            {
+                hasStagedAdd = true;
+            }
+        }
+
+        _cache.SetUntrackedFiles(repo, generation, untracked);
+
+        if (!(hasUnstagedDelete && hasStagedAdd))
+        {
+            var baseRevision = status.HasCommits ? "HEAD" : GitDiffService.EmptyTree;
+            _cache.SetRenameMap(repo, generation, baseRevision, renames);
+        }
+    }
+
+    public Task<BranchList> GetBranchesAsync(string repo, CancellationToken ct = default) =>
+        GetBranchesAsync(repo, null, ct);
+
+    public Task<BranchList> GetBranchesAsync(string repo, string? preferredBase, CancellationToken ct = default)
+    {
+        var key = string.IsNullOrWhiteSpace(preferredBase) ? "branches" : "branches:" + preferredBase.Trim();
+        return _cache.CoalesceAsync(repo, key, innerCt => ComputeBranchesAsync(repo, preferredBase, innerCt), ct);
+    }
+
+    private static async Task<BranchList> ComputeBranchesAsync(string repo, string? preferredBase, CancellationToken ct)
     {
         const string format = "%(refname)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(HEAD)%00"
             + "%(worktreepath)%00%(committerdate:unix)%00%(symref)%00%(subject)";
@@ -90,15 +169,24 @@ internal sealed class GitService(SecretRedactor redactor)
             .Select(r => r with { HasLocal = tracked.Contains(r.Name) || localNames.Contains(r.ShortName) })
             .ToList();
 
-        return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags);
+        var defaultBase = await GitDiffService.DetectDefaultBaseAsync(repo, preferredBase, ct).ConfigureAwait(false);
+        return new BranchList(current, local.OrderByDescending(b => b.IsCurrent).ThenByDescending(b => b.CommittedAt).ToList(), remoteWithFlags,
+            defaultBase);
     }
 
     /// <summary>On-demand fetch of all remotes (never polled).</summary>
     public async Task FetchAsync(string repo, CancellationToken ct = default)
     {
-        await GitRunner
-            .RunCheckedAsync(repo, ["fetch", "--all", "--prune", "--quiet"], "fetch_failed", GitRunner.NetworkTimeout, ct: ct)
-            .ConfigureAwait(false);
+        try
+        {
+            await GitRunner
+                .RunCheckedAsync(repo, ["fetch", "--all", "--prune", "--quiet"], "fetch_failed", GitRunner.NetworkTimeout, ct: ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _cache.InvalidateRepository(repo);
+        }
     }
 
     /// <summary>
@@ -148,6 +236,7 @@ internal sealed class GitService(SecretRedactor redactor)
             await GitRunner.RunCheckedAsync(repo, ["switch", name], "switch_failed", ct: ct).ConfigureAwait(false);
         }
 
+        _cache.Invalidate(repo);
         return await GetStatusAsync(repo, ct).ConfigureAwait(false);
     }
 
@@ -282,6 +371,7 @@ internal sealed class GitService(SecretRedactor redactor)
         }
 
         var result = await GitRunner.RunAsync(repo, plan.PushArgs, GitRunner.NetworkTimeout, ct: ct).ConfigureAwait(false);
+        _cache.InvalidateRepository(repo);
 
         if (!result.Ok)
         {
@@ -318,27 +408,417 @@ internal sealed class GitService(SecretRedactor redactor)
         var (stagePaths, commitPaths) = await ExpandRenamePathsAsync(repo, relative, ct).ConfigureAwait(false);
 
         // Stage new/modified/deleted versions of paths present in the index or working tree, then commit only the selected paths.
+        try
+        {
+            if (stagePaths.Count > 0)
+            {
+                await GitRunner
+                    .RunCheckedAsync(repo, ["add", "--all", "--", .. stagePaths], "stage_failed", literalPathspecs: true, ct: ct)
+                    .ConfigureAwait(false);
+            }
+
+            var commit = await GitRunner
+                .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. commitPaths], GitRunner.HookTimeout, literalPathspecs: true, ct: ct)
+                .ConfigureAwait(false);
+
+            if (!commit.Ok)
+            {
+                var output = (commit.Stdout + "\n" + commit.Stderr).Trim();
+                throw new GitOperationException("commit_failed", "The commit did not go through (a pre-commit hook may have failed).", output);
+            }
+
+            var sha = await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "commit_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+            var summary = message.Trim().Split('\n')[0];
+            return new CommitResult(sha.Trim(), summary, (commit.Stdout + commit.Stderr).Trim());
+        }
+        finally
+        {
+            _cache.Invalidate(repo);
+        }
+    }
+
+    /// <summary>Stages explicit relative file or folder paths (<c>git add --</c>). Runs only on explicit user action (D26).</summary>
+    public async Task<WorkingTreeStatus> StageAsync(string repo, IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        if (paths.Count == 0)
+        {
+            throw new GitOperationException("nothing_selected", "Select at least one file or folder to stage.");
+        }
+
+        var relative = paths.Select(p => GitRefs.NormalizeRelativePath(repo, p)).Distinct(StringComparer.Ordinal).ToList();
+
+        foreach (var path in relative)
+        {
+            if (GitRefs.IsInsideNestedRepository(repo, path))
+            {
+                throw new GitOperationException(
+                    "nested_repository",
+                    $"'{path}' is a separate Git repository inside this workspace and cannot be staged.");
+            }
+        }
+
+        var (stagePaths, _) = await ExpandRenamePathsAsync(repo, relative, ct).ConfigureAwait(false);
+
         if (stagePaths.Count > 0)
         {
-            await GitRunner
-                .RunCheckedAsync(repo, ["add", "--all", "--", .. stagePaths], "stage_failed", literalPathspecs: true, ct: ct)
-                .ConfigureAwait(false);
+            try
+            {
+                await GitRunner
+                    .RunCheckedAsync(repo, ["add", "--", .. stagePaths], "stage_failed", literalPathspecs: true, ct: ct)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                _cache.Invalidate(repo);
+            }
         }
 
-        var commit = await GitRunner
-            .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim(), "--", .. commitPaths], GitRunner.HookTimeout, literalPathspecs: true, ct: ct)
-            .ConfigureAwait(false);
-
-        if (!commit.Ok)
-        {
-            var output = (commit.Stdout + "\n" + commit.Stderr).Trim();
-            throw new GitOperationException("commit_failed", "The commit did not go through (a pre-commit hook may have failed).", output);
-        }
-
-        var sha = await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "commit_failed", readOnly: true, ct: ct).ConfigureAwait(false);
-        var summary = message.Trim().Split('\n')[0];
-        return new CommitResult(sha.Trim(), summary, (commit.Stdout + commit.Stderr).Trim());
+        return await GetStatusAsync(repo, ct).ConfigureAwait(false);
     }
+
+    /// <summary>Unstages explicit relative file or folder paths (<c>git restore --staged --</c>). Runs only on explicit user action (D26).</summary>
+    public async Task<WorkingTreeStatus> UnstageAsync(string repo, IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        if (paths.Count == 0)
+        {
+            throw new GitOperationException("nothing_selected", "Select at least one file or folder to unstage.");
+        }
+
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        var relative = paths.Select(p => GitRefs.NormalizeRelativePath(repo, p)).Distinct(StringComparer.Ordinal).ToList();
+        var unstagePaths = ExpandUnstageRenamePaths(repo, status, relative);
+
+        try
+        {
+            if (status.HasCommits)
+            {
+                await GitRunner
+                    .RunCheckedAsync(repo, ["restore", "--staged", "--", .. unstagePaths], "unstage_failed", literalPathspecs: true, ct: ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await GitRunner
+                    .RunCheckedAsync(repo, ["rm", "--cached", "-r", "--quiet", "--", .. unstagePaths], "unstage_failed", literalPathspecs: true, ct: ct)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _cache.Invalidate(repo);
+        }
+
+        return await GetStatusAsync(repo, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Commits currently staged files. Repository hooks run (no --no-verify). Runs only on explicit user action (D26).</summary>
+    public async Task<CommitResult> CommitStagedAsync(string repo, string message, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            throw new GitOperationException("message_required", "Write a commit message.");
+        }
+
+        if (message.Length > 10_000)
+        {
+            throw new GitOperationException("message_too_long", "The commit message is too long.");
+        }
+
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (!status.Files.Any(f => f.Kind == FileChangeKind.Staged))
+        {
+            throw new GitOperationException("nothing_staged", "Stage at least one file before committing.");
+        }
+
+        try
+        {
+            var commit = await GitRunner
+                .RunAsync(repo, ["commit", "--quiet", "--message", message.Trim()], GitRunner.HookTimeout, ct: ct)
+                .ConfigureAwait(false);
+
+            if (!commit.Ok)
+            {
+                var output = (commit.Stdout + "\n" + commit.Stderr).Trim();
+                throw new GitOperationException("commit_failed", "The commit did not go through (a pre-commit hook may have failed).", output);
+            }
+
+            var sha = await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "commit_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+            var summary = message.Trim().Split('\n')[0];
+            return new CommitResult(sha.Trim(), summary, (commit.Stdout + commit.Stderr).Trim());
+        }
+        finally
+        {
+            _cache.Invalidate(repo);
+        }
+    }
+
+    /// <summary>
+    /// Generates a deterministic, concise commit message suggestion from staged changes (or current working tree changes
+    /// when nothing is staged yet) plus optional ticket key/title. Never commits (D26).
+    /// </summary>
+    public async Task<CommitMessageSuggestion> GenerateCommitMessageAsync(
+        string repo,
+        string? ticketKey = null,
+        string? ticketTitle = null,
+        string? planSummary = null,
+        CancellationToken ct = default)
+    {
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+        var staged = status.Files.Where(f => f.Kind == FileChangeKind.Staged).ToList();
+        var fromStaged = staged.Count > 0;
+        var sourceFiles = fromStaged ? staged : status.Files.ToList();
+        var uniquePaths = sourceFiles.Select(f => f.Path).Distinct(StringComparer.Ordinal).ToList();
+
+        if (uniquePaths.Count == 0)
+        {
+            throw new GitOperationException("nothing_to_summarize", "There are no staged or modified files to summarize.");
+        }
+
+        var resolvedKey = string.IsNullOrWhiteSpace(ticketKey) ? null : ticketKey.Trim();
+        var resolvedTitle = string.IsNullOrWhiteSpace(ticketTitle) ? null : ticketTitle.Trim();
+
+        if (resolvedKey is null && !string.IsNullOrWhiteSpace(status.Branch))
+        {
+            var match = BranchTicketRegex().Match(status.Branch);
+
+            if (match.Success)
+            {
+                resolvedKey = match.Groups[1].Value;
+
+                if (resolvedTitle is null && match.Groups[2].Success)
+                {
+                    var slug = match.Groups[2].Value.Replace('-', ' ').Replace('_', ' ').Trim();
+
+                    if (slug.Length > 0)
+                    {
+                        resolvedTitle = slug;
+                    }
+                }
+            }
+        }
+
+        var prefix = InferCommitPrefix(resolvedTitle, sourceFiles, uniquePaths);
+        var scope = resolvedKey is not null ? $"({resolvedKey})" : string.Empty;
+        var subjectBody = resolvedTitle is not null
+            ? FormatCommitSubject(resolvedTitle)
+            : DescribeChangedPaths(sourceFiles, uniquePaths);
+        var header = $"{prefix}{scope}: {subjectBody}";
+        var body = string.IsNullOrWhiteSpace(planSummary) ? null : planSummary.Trim();
+        var message = body is null ? header : header + "\n\n" + body;
+
+        return new CommitMessageSuggestion(redactor.Redact(message), uniquePaths.Count, fromStaged);
+    }
+
+    /// <summary>
+    /// Merges a local branch into the current branch of <paramref name="repo"/>. Refuses cleanly when the target working tree
+    /// has tracked changes or when merge conflicts occur (automatically aborting conflicted merges so the tree stays clean, D26).
+    /// </summary>
+    public async Task<MergeResult> MergeAsync(string repo, string sourceBranch, CancellationToken ct = default)
+    {
+        var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (status.Detached || status.Branch is null)
+        {
+            throw new GitOperationException("detached", "Check out a target branch before merging.");
+        }
+
+        if (status.HasTrackedChanges)
+        {
+            throw new GitOperationException("dirty", "Commit or discard tracked changes before merging.");
+        }
+
+        if (string.Equals(status.Branch, source, StringComparison.Ordinal))
+        {
+            throw new GitOperationException("same_branch", $"'{source}' is already the current branch.");
+        }
+
+        var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
+
+        if (!branches.Local.Any(b => string.Equals(b.Name, source, StringComparison.Ordinal)))
+        {
+            throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
+        }
+
+        try
+        {
+            var merge = await GitRunner
+                .RunAsync(repo, ["merge", "--no-edit", source], GitRunner.HookTimeout, ct: ct)
+                .ConfigureAwait(false);
+            var output = (merge.Stdout + "\n" + merge.Stderr).Trim();
+
+            if (!merge.Ok)
+            {
+                var mergeHead = await GitRunner
+                    .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], readOnly: true, ct: ct)
+                    .ConfigureAwait(false);
+                var conflicted = mergeHead.Ok
+                    || output.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase)
+                    || output.Contains("Automatic merge failed", StringComparison.OrdinalIgnoreCase);
+
+                if (mergeHead.Ok)
+                {
+                    _ = await GitRunner.RunAsync(repo, ["merge", "--abort"], ct: ct).ConfigureAwait(false);
+                }
+
+                if (conflicted)
+                {
+                    throw new GitOperationException(
+                        "merge_conflict",
+                        $"Merging '{source}' into '{status.Branch}' has conflicts. The merge was aborted so your working tree stays clean; resolve conflicts in your terminal.",
+                        string.IsNullOrWhiteSpace(output) ? null : redactor.Redact(output));
+                }
+
+                throw new GitOperationException(
+                    "merge_failed",
+                    $"Could not merge '{source}' into '{status.Branch}'.",
+                    string.IsNullOrWhiteSpace(output) ? null : redactor.Redact(output));
+            }
+
+            var sha = await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "merge_failed", readOnly: true, ct: ct).ConfigureAwait(false);
+            var alreadyUpToDate = output.Contains("Already up to date", StringComparison.OrdinalIgnoreCase);
+            return new MergeResult(source, status.Branch, sha.Trim(), alreadyUpToDate, redactor.Redact(output));
+        }
+        finally
+        {
+            _cache.InvalidateRepository(repo);
+        }
+    }
+
+    private static List<string> ExpandUnstageRenamePaths(string repo, WorkingTreeStatus status, List<string> relative)
+    {
+        var selectedSet = new HashSet<string>(relative, StringComparer.Ordinal);
+        var result = new List<string>(relative);
+        var seen = new HashSet<string>(relative, StringComparer.Ordinal);
+
+        foreach (var file in status.Files)
+        {
+            if (file.Kind != FileChangeKind.Staged || file.OriginalPath is null || file.IndexStatus != 'R')
+            {
+                continue;
+            }
+
+            var current = GitRefs.NormalizeRelativePath(repo, file.Path);
+            var original = GitRefs.NormalizeRelativePath(repo, file.OriginalPath);
+
+            if (selectedSet.Contains(current) && seen.Add(original))
+            {
+                result.Add(original);
+            }
+        }
+
+        return result;
+    }
+
+    private static string InferCommitPrefix(string? title, List<FileChange> files, List<string> uniquePaths)
+    {
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            var lower = title.ToLowerInvariant();
+
+            if (lower.StartsWith("fix", StringComparison.Ordinal)
+                || lower.Contains("bug", StringComparison.Ordinal)
+                || lower.Contains("crash", StringComparison.Ordinal)
+                || lower.Contains("timeout", StringComparison.Ordinal)
+                || lower.Contains("broken", StringComparison.Ordinal)
+                || lower.Contains("drops ", StringComparison.Ordinal))
+            {
+                return "fix";
+            }
+
+            if (lower.StartsWith("refactor", StringComparison.Ordinal))
+            {
+                return "refactor";
+            }
+
+            if (lower.StartsWith("doc", StringComparison.Ordinal))
+            {
+                return "docs";
+            }
+
+            if (lower.StartsWith("test", StringComparison.Ordinal))
+            {
+                return "test";
+            }
+        }
+
+        if (uniquePaths.All(IsTestPath))
+        {
+            return "test";
+        }
+
+        if (uniquePaths.All(IsDocPath))
+        {
+            return "docs";
+        }
+
+        if (!string.IsNullOrWhiteSpace(title) || files.Any(f => f.Kind == FileChangeKind.Untracked || f.IndexStatus == 'A'))
+        {
+            return "feat";
+        }
+
+        return "chore";
+    }
+
+    private static bool IsTestPath(string path)
+    {
+        var lower = path.ToLowerInvariant();
+        return lower.StartsWith("tests/", StringComparison.Ordinal)
+            || lower.Contains(".test.", StringComparison.Ordinal)
+            || lower.Contains(".spec.", StringComparison.Ordinal)
+            || lower.EndsWith("tests.cs", StringComparison.Ordinal)
+            || lower.EndsWith("test.cs", StringComparison.Ordinal);
+    }
+
+    private static bool IsDocPath(string path)
+    {
+        var lower = path.ToLowerInvariant();
+        return lower.StartsWith("docs/", StringComparison.Ordinal)
+            || lower.EndsWith(".md", StringComparison.Ordinal)
+            || lower.EndsWith(".txt", StringComparison.Ordinal);
+    }
+
+    private static string FormatCommitSubject(string title)
+    {
+        var cleaned = title.Replace('\r', ' ').Replace('\n', ' ').Trim();
+
+        if (cleaned.Length == 0)
+        {
+            return "update workspace changes";
+        }
+
+        if (cleaned.Length > 1 && char.IsUpper(cleaned[0]) && char.IsLower(cleaned[1]))
+        {
+            cleaned = char.ToLowerInvariant(cleaned[0]) + cleaned[1..];
+        }
+
+        return cleaned.Length > 72 ? cleaned[..72].TrimEnd() : cleaned;
+    }
+
+    private static string DescribeChangedPaths(List<FileChange> files, List<string> uniquePaths)
+    {
+        var allAdded = files.All(f => f.Kind == FileChangeKind.Untracked || f.IndexStatus == 'A');
+        var allDeleted = files.All(f => f.IndexStatus == 'D' || f.WorktreeStatus == 'D');
+        var verb = allAdded ? "add" : allDeleted ? "remove" : "update";
+        var names = uniquePaths.Select(Path.GetFileName).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal).ToList();
+
+        if (names.Count == 1)
+        {
+            return $"{verb} {names[0]}";
+        }
+
+        if (names.Count == 2)
+        {
+            return $"{verb} {names[0]} and {names[1]}";
+        }
+
+        var remaining = uniquePaths.Count - 1;
+        return $"{verb} {names[0]} and {remaining} other files";
+    }
+
+    [GeneratedRegex(@"^([A-Z][A-Z0-9]+-\d+)(?:[-/_](.+))?$")]
+    private static partial Regex BranchTicketRegex();
 
     /// <summary>
     /// Expands any selected rename destination path to also include its deleted source path so path-limited commits record
@@ -542,22 +1022,37 @@ internal sealed class GitService(SecretRedactor redactor)
         return (warnings, false);
     }
 
-    private static async Task<bool> HasRemoteAsync(string repo, CancellationToken ct)
+    private async Task<bool> HasRemoteAsync(string repo, long generation, CancellationToken ct)
     {
-        var remotes = await GitRunner.RunAsync(repo, ["remote"], readOnly: true, ct: ct).ConfigureAwait(false);
-
-        if (!remotes.Ok)
+        if (_cache.TryGetHasRemote(repo, out var cached))
         {
-            return false;
+            return cached;
         }
 
-        return remotes.Stdout
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Length > 0;
+        return await _cache.CoalesceAsync(repo, "meta:has-remote", async innerCt =>
+        {
+            var remotes = await GitRunner.RunAsync(repo, ["remote"], readOnly: true, ct: innerCt).ConfigureAwait(false);
+
+            if (!remotes.Ok)
+            {
+                return false;
+            }
+
+            var hasRemote = remotes.Stdout
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Length > 0;
+            _cache.SetHasRemote(repo, generation, hasRemote);
+            return hasRemote;
+        }, ct).ConfigureAwait(false);
     }
 
-    private static async Task<long?> GetLastFetchTimeAsync(string repo, CancellationToken ct)
+    private async Task<long?> GetLastFetchTimeAsync(string repo, CancellationToken ct)
     {
+        if (_cache.TryGetLastFetchedAt(repo, out var cached))
+        {
+            return cached;
+        }
+
         var commonDir = await GitRunner
             .RunAsync(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"], readOnly: true, ct: ct)
             .ConfigureAwait(false);
@@ -567,7 +1062,9 @@ internal sealed class GitService(SecretRedactor redactor)
             return null;
         }
 
-        var fetchHead = new FileInfo(Path.Combine(commonDir.Stdout.Trim(), "FETCH_HEAD"));
+        var trimmed = commonDir.Stdout.Trim();
+        _cache.SetGitCommonDir(repo, trimmed);
+        var fetchHead = new FileInfo(Path.Combine(trimmed, "FETCH_HEAD"));
         return fetchHead.Exists ? new DateTimeOffset(fetchHead.LastWriteTimeUtc).ToUnixTimeMilliseconds() : null;
     }
 

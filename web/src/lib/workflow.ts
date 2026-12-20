@@ -1,6 +1,7 @@
 import { api } from './api'
 import type { FileDiff } from './git'
 import type { ProviderKind } from './providers'
+import type { TerminalPermissionMode } from './terminals'
 
 export type Column = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type Substate = 'idle' | 'running' | 'awaitingUser' | 'blocked' | 'interrupted'
@@ -191,6 +192,13 @@ export interface Workflow {
   /** D17: why the running step has not started yet; null while it runs. */
   waiting?: WorkflowWaiting | null
   waitingDetail?: string | null
+  /** Persisted base branch and commit SHA resolved when the ticket started. */
+  baseBranch?: string | null
+  baseSha?: string | null
+  codeModel?: string | null
+  codeEffort?: string | null
+  reviewModel?: string | null
+  reviewEffort?: string | null
 }
 
 type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit' | 'agentSlot'
@@ -198,11 +206,20 @@ type WorkflowWaiting = 'verificationSlot' | 'workspaceBusy' | 'subscriptionLimit
 export interface StartTicketBody {
   workspaceMode: WorkspaceMode
   baseBranch?: string
+  branchName?: string
   reuseExisting: boolean
   codeProvider: ProviderKind
   codeProfileId?: string
   reviewProvider?: ProviderKind
   reviewProfileId?: string
+  /** Model and reasoning effort from the CLI's own list; missing = the CLI's default. */
+  codeModel?: string
+  codeEffort?: string
+  reviewModel?: string
+  reviewEffort?: string
+  openTerminal?: boolean
+  permissionMode?: TerminalPermissionMode
+  targetColumn?: Column
 }
 
 /** BeforeTicketStart preview: what Start would create and every reason it would be refused. Nothing is created. */
@@ -211,6 +228,7 @@ export interface StartPreview {
   path: string
   mode: WorkspaceMode
   baseBranch: string
+  baseSha?: string | null
   branchExists: boolean
   pathExists: boolean
   branchCheckedOutAt: string | null
@@ -222,8 +240,11 @@ export interface StartPreview {
 
 const base = (ticketId: string) => `/api/tickets/${encodeURIComponent(ticketId)}/workflow`
 
-export const previewStart = (ticketId: string, body: Pick<StartTicketBody, 'workspaceMode' | 'baseBranch' | 'reuseExisting'>, signal?: AbortSignal) =>
-  api<StartPreview>(`${base(ticketId)}/start/preview`, { method: 'POST', body, signal })
+export const previewStart = (
+  ticketId: string,
+  body: Pick<StartTicketBody, 'workspaceMode' | 'baseBranch' | 'branchName' | 'reuseExisting'>,
+  signal?: AbortSignal,
+) => api<StartPreview>(`${base(ticketId)}/start/preview`, { method: 'POST', body, signal })
 
 export const getWorkflow = (ticketId: string) => api<Workflow>(base(ticketId))
 
@@ -270,6 +291,11 @@ export interface WorkflowCard {
   revision: number
   branch: string | null
   codeProvider: ProviderKind | null
+  codeModel?: string | null
+  codeEffort?: string | null
+  reviewProvider?: ProviderKind | null
+  reviewModel?: string | null
+  reviewEffort?: string | null
   lastTest: TestResult['status'] | null
   lastCodeReview: ReviewResult['effective'] | null
   updatedAt: number
@@ -314,8 +340,11 @@ export interface DeliveryResult {
 
 export const getDelivery = (ticketId: string) => api<Delivery>(`${base(ticketId)}/delivery`)
 
-export const commitDelivery = (ticketId: string, message: string, paths: string[]) =>
-  api<DeliveryResult>(`${base(ticketId)}/delivery/commit`, { method: 'POST', body: { message, paths } })
+export const commitDelivery = (ticketId: string, message: string, paths?: string[] | null, stagedOnly = false) =>
+  api<DeliveryResult>(`${base(ticketId)}/delivery/commit`, {
+    method: 'POST',
+    body: stagedOnly ? { message, paths: null, stagedOnly: true } : { message, paths: paths ?? [] },
+  })
 
 export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, previewToken?: string | null) =>
   api<DeliveryResult>(`${base(ticketId)}/delivery/push`, {
@@ -342,5 +371,12 @@ export const markFinding = (ticketId: string, reviewId: string, findingId: strin
   })
 
 /** Uncommitted diff of one file in the ticket's workspace (not the project checkout). */
-export const workspaceDiff = (ticketId: string, path: string) =>
-  api<FileDiff>(`${base(ticketId)}/diff?${new URLSearchParams({ path }).toString()}`)
+export const workspaceDiff = (ticketId: string, path: string, options?: { force?: boolean; signal?: AbortSignal }) => {
+  const q = new URLSearchParams({ path })
+
+  if (options?.force) {
+    q.set('force', 'true')
+  }
+
+  return api<FileDiff>(`${base(ticketId)}/diff?${q.toString()}`, { signal: options?.signal })
+}

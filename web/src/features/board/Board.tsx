@@ -1,31 +1,67 @@
-import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { BookOpen, Bug, CheckSquare, Download, MoreHorizontal, Plug, Ticket, Zap } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Chip } from '../../components/Chip'
-import type { TicketCard } from '../../lib/jira'
-import { COLUMNS, columnLabel, moveTargets, type Column, type Substate, type WorkflowCard } from '../../lib/workflow'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  buildCardAriaLabel,
-  buildCardTooltip,
-  priorityIcon,
-  relativeTime,
-  resolveDeliveryChip,
-  resolveProvider,
-  resolveReason,
-  resolveStatusChip,
-  type ProviderMeta,
-} from './cardMeta'
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core'
+import { createPortal } from 'react-dom'
+import {
+  Bookmark,
+  CheckCircle2,
+  CheckSquare,
+  Circle,
+  Download,
+  MoreHorizontal,
+  Plug,
+  Search,
+  Terminal,
+  type LucideIcon,
+} from 'lucide-react'
+import { Button } from '../../components/Button'
+import type { AgentSummary } from '../../lib/agents'
+import type { TicketCard } from '../../lib/jira'
+import { COLUMNS, type Column, type WorkflowCard } from '../../lib/workflow'
+import { DraggableCard, DragOverlayCard, TicketCardView } from './BoardCard'
+import { relativeTime } from './cardMeta'
+import { useTicketColumnMap } from './useWorkflowCards'
 
-export { relativeTime }
+export { DraggableCard, relativeTime, TicketCardView }
+
+const SENSOR_OPTIONS = { activationConstraint: { distance: 6 } } as const
+const EMPTY_TICKETS: readonly TicketCard[] = []
+
+interface ColumnAccent {
+  borderClass: string
+  iconClass: string
+  icon: LucideIcon
+}
+
+/** 3px top accent borders and colored Lucide icons matching the agent-board mockup. */
+const COLUMN_ACCENTS: Record<Column, ColumnAccent> = {
+  backlog: { borderClass: 'border-t-subtle-foreground', iconClass: 'text-subtle-foreground', icon: Circle },
+  explain: { borderClass: 'border-t-running', iconClass: 'text-running', icon: Search },
+  plan: { borderClass: 'border-t-primary', iconClass: 'text-primary', icon: Bookmark },
+  planReview: { borderClass: 'border-t-warning', iconClass: 'text-warning', icon: CheckCircle2 },
+  implement: { borderClass: 'border-t-running', iconClass: 'text-running', icon: Terminal },
+  testing: { borderClass: 'border-t-success', iconClass: 'text-success', icon: CheckSquare },
+  codeReview: { borderClass: 'border-t-warning', iconClass: 'text-warning', icon: CheckCircle2 },
+  done: { borderClass: 'border-t-success', iconClass: 'text-success', icon: CheckCircle2 },
+}
 
 interface Props {
-  tickets?: TicketCard[]
+  projectId?: string | null
+  tickets?: readonly TicketCard[]
   workflows?: Map<string, WorkflowCard>
+  agentSummaries?: Map<string, AgentSummary>
   selectedId?: string | null
   onSelect?: (ticketId: string) => void
-  /** Enter on a focused card (UI guidelines): open the ticket's chat. */
-  onOpenChat?: (ticketId: string) => void
+  /** Enter on a focused card: open or focus the ticket terminal (or select the ticket). */
+  onOpenTerminal?: (ticketId: string) => void
   /** Drag-and-drop or "Move to…": the server decides; Backlog cards open the start form instead. */
   onMove?: (ticketId: string, target: Column) => void
   /** When true and Backlog is empty, show a quick action to load tickets from Jira. */
@@ -34,61 +70,64 @@ interface Props {
   onLoadFromJira?: () => void
   /** Invoked when the user clicks the empty-Backlog Connect Jira CTA while Jira is disconnected. */
   onConnectJira?: () => void
-}
-
-function TypeGlyph({ type }: { type: string | null }) {
-  const t = (type ?? '').toLowerCase()
-  const label = type ?? 'Ticket'
-  const cls = 'size-3.5 shrink-0'
-  if (t.includes('bug')) {
-    return <Bug aria-label={label} className={cls} />
-  }
-
-  if (t.includes('story')) {
-    return <BookOpen aria-label={label} className={cls} />
-  }
-
-  if (t.includes('epic')) {
-    return <Zap aria-label={label} className={cls} />
-  }
-
-  if (t.includes('task')) {
-    return <CheckSquare aria-label={label} className={cls} />
-  }
-
-  return <Ticket aria-label={label} className={cls} />
-}
-
-function ProviderGlyph({ meta }: { meta: ProviderMeta }) {
-  const Icon = meta.icon
-  return (
-    <span
-      role="img"
-      aria-label={`Agent ${meta.label}`}
-      title={`Agent: ${meta.label}`}
-      className="ml-auto inline-flex shrink-0 items-center text-muted-foreground"
-    >
-      <Icon aria-hidden="true" className="size-3.5" />
-    </span>
-  )
+  /** Optional column-level filter toggle invoked from a column's ⋯ overflow menu. */
+  focusedColumn?: Column | null
+  onFocusColumn?: (column: Column | null) => void
 }
 
 /** Kanban board (UI guidelines): drag cards between columns, or use "Move to…" / J, K, Enter from the keyboard. */
 export const Board = memo(function Board({
-  tickets = [],
+  projectId = null,
+  tickets = EMPTY_TICKETS,
   workflows,
+  agentSummaries,
   selectedId = null,
   onSelect,
-  onOpenChat,
+  onOpenTerminal,
   onMove,
   jiraConnected = false,
   onLoadFromJira,
   onConnectJira,
+  focusedColumn = null,
+  onFocusColumn,
 }: Props) {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const sensors = useSensors(useSensor(PointerSensor, SENSOR_OPTIONS))
   const boardRef = useRef<HTMLDivElement>(null)
-  const columnOf = (t: TicketCard): Column => (workflows?.get(t.id)?.column ?? t.column) as Column
-  const ordered = COLUMNS.flatMap((c) => tickets.filter((t) => columnOf(t) === c.id))
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const storeColumns = useTicketColumnMap(workflows === undefined ? projectId : null)
+
+  // Group all tickets into columns in a single O(N) pass rather than filtering per column.
+  const ticketsByColumn = useMemo(() => {
+    const grouped = new Map<Column, TicketCard[]>()
+
+    for (const col of COLUMNS) {
+      grouped.set(col.id, [])
+    }
+
+    for (const ticket of tickets) {
+      const col = (
+        workflows !== undefined
+          ? (workflows.get(ticket.id)?.column ?? ticket.column)
+          : (storeColumns.get(ticket.id) ?? ticket.column)
+      ) as Column
+      const bucket = grouped.get(col)
+
+      if (bucket) {
+        bucket.push(ticket)
+      }
+    }
+
+    return grouped
+  }, [tickets, workflows, storeColumns])
+
+  const activeTicket = useMemo(
+    () => (activeId ? (tickets.find((t) => t.id === activeId) ?? null) : null),
+    [activeId, tickets],
+  )
+  const visibleColumns = useMemo(
+    () => (focusedColumn ? COLUMNS.filter((c) => c.id === focusedColumn) : COLUMNS),
+    [focusedColumn],
+  )
 
   // UI guidelines: J / K move focus between cards in reading order (column by column).
   useEffect(() => {
@@ -98,11 +137,13 @@ export const Board = memo(function Board({
       }
 
       const target = e.target as HTMLElement | null
+
       if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) {
         return
       }
 
       const cards = Array.from(boardRef.current?.querySelectorAll<HTMLElement>('[data-card]') ?? [])
+
       if (cards.length === 0) {
         return
       }
@@ -117,90 +158,165 @@ export const Board = memo(function Board({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const onDragEnd = (e: DragEndEvent) => {
-    const ticketId = String(e.active.id)
-    const target = e.over?.id as Column | undefined
-    const ticket = tickets.find((t) => t.id === ticketId)
-    if (ticket && target && target !== columnOf(ticket)) {
-      onMove?.(ticketId, target)
-    }
-  }
+  const onDragStart = useCallback((e: DragStartEvent) => {
+    setActiveId(String(e.active.id))
+  }, [])
+
+  const onDragCancel = useCallback(() => {
+    setActiveId(null)
+  }, [])
+
+  const onDragEnd = useCallback(
+    (e: DragEndEvent) => {
+      setActiveId(null)
+      const ticketId = String(e.active.id)
+      const target = e.over?.id as Column | undefined
+      const ticket = tickets.find((t) => t.id === ticketId)
+
+      if (!ticket || !target) {
+        return
+      }
+
+      const currentColumn = (
+        workflows !== undefined
+          ? (workflows.get(ticket.id)?.column ?? ticket.column)
+          : (storeColumns.get(ticket.id) ?? ticket.column)
+      ) as Column
+
+      if (target !== currentColumn) {
+        onMove?.(ticketId, target)
+      }
+    },
+    [tickets, workflows, storeColumns, onMove],
+  )
 
   return (
-    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
-      <div ref={boardRef} className="flex h-full gap-3 overflow-x-auto p-3" aria-label="Kanban board" aria-describedby="board-help">
+    <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
+      <div ref={boardRef} className="flex h-full gap-3 overflow-x-auto p-3.5" aria-label="Kanban board" aria-describedby="board-help">
         <p id="board-help" className="sr-only">
-          J and K move between cards, Enter opens the ticket chat, and each card has a Move to menu.
+          J and K move between cards, Enter opens the ticket terminal, and each card has a Move to menu.
         </p>
-        {COLUMNS.map(({ id, label }) => (
-          <BoardColumn
-            key={id}
-            id={id}
-            label={label}
-            jiraConnected={jiraConnected}
-            onLoadFromJira={onLoadFromJira}
-            onConnectJira={onConnectJira}
-          >
-            {ordered
-              .filter((t) => columnOf(t) === id)
-              .map((t) => (
-                <li key={t.id}>
-                  <DraggableCard
-                    ticket={t}
-                    workflow={workflows?.get(t.id) ?? null}
-                    selected={t.id === selectedId}
-                    onSelect={onSelect}
-                    onOpenChat={onOpenChat}
-                    onMove={onMove}
-                  />
-                </li>
-              ))}
-          </BoardColumn>
-        ))}
+        {visibleColumns.map(({ id, label }) => {
+          const columnTickets = ticketsByColumn.get(id) ?? EMPTY_TICKETS
+          const columnSelectedId = selectedId && columnTickets.some((t) => t.id === selectedId) ? selectedId : null
+
+          return (
+            <BoardColumn
+              key={id}
+              id={id}
+              label={label}
+              projectId={projectId}
+              tickets={columnTickets}
+              workflows={workflows}
+              agentSummaries={agentSummaries}
+              selectedId={columnSelectedId}
+              jiraConnected={jiraConnected}
+              onLoadFromJira={onLoadFromJira}
+              onConnectJira={onConnectJira}
+              onSelect={onSelect}
+              onOpenTerminal={onOpenTerminal}
+              onMove={onMove}
+              focusedColumn={focusedColumn}
+              onFocusColumn={onFocusColumn}
+            />
+          )
+        })}
       </div>
+      {/* The dragged card floats above every column (a portal), so a column's scroll area never clips it. */}
+      {createPortal(
+        <DragOverlay zIndex={9999} dropAnimation={null}>
+          {activeTicket ? (
+            <DragOverlayCard
+              projectId={projectId}
+              ticket={activeTicket}
+              workflow={workflows !== undefined ? (workflows.get(activeTicket.id) ?? null) : undefined}
+              agentSummary={agentSummaries !== undefined ? (agentSummaries.get(activeTicket.id) ?? null) : undefined}
+              selected={activeTicket.id === selectedId}
+            />
+          ) : null}
+        </DragOverlay>,
+        document.body,
+      )}
     </DndContext>
   )
 })
 
-function BoardColumn({
-  id,
-  label,
-  jiraConnected,
-  onLoadFromJira,
-  onConnectJira,
-  children,
-}: {
+interface BoardColumnProps {
   id: Column
   label: string
+  projectId?: string | null
+  tickets: readonly TicketCard[]
+  workflows?: Map<string, WorkflowCard>
+  agentSummaries?: Map<string, AgentSummary>
+  selectedId: string | null
   jiraConnected: boolean
   onLoadFromJira?: () => void
   onConnectJira?: () => void
-  children: React.ReactNode[]
-}) {
+  onSelect?: (ticketId: string) => void
+  onOpenTerminal?: (ticketId: string) => void
+  onMove?: (ticketId: string, target: Column) => void
+  focusedColumn?: Column | null
+  onFocusColumn?: (column: Column | null) => void
+}
+
+export const BoardColumn = memo(function BoardColumn({
+  id,
+  label,
+  projectId = null,
+  tickets,
+  workflows,
+  agentSummaries,
+  selectedId,
+  jiraConnected,
+  onLoadFromJira,
+  onConnectJira,
+  onSelect,
+  onOpenTerminal,
+  onMove,
+  focusedColumn,
+  onFocusColumn,
+}: BoardColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id })
-  const countLabel = `${children.length} ${children.length === 1 ? 'ticket' : 'tickets'}`
+  const countLabel = `${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'}`
+  const firstTicketId = tickets[0]?.id ?? null
   const showLoadFromJira = id === 'backlog' && jiraConnected && !!onLoadFromJira
   const showConnectJira = id === 'backlog' && !jiraConnected && !!onConnectJira
+  const accent = COLUMN_ACCENTS[id]
+  const AccentIcon = accent.icon
 
   return (
     <section
       ref={setNodeRef}
       aria-labelledby={`col-${id}`}
-      className={`flex h-full w-[var(--layout-column)] shrink-0 flex-col rounded-[12px] bg-surface transition-[background-color,box-shadow] duration-150 ease-out ${
+      data-column={id}
+      className={`flex max-h-full w-[var(--layout-column)] shrink-0 flex-col rounded-[12px] border border-border border-t-[3px] bg-surface transition-[background-color,box-shadow] duration-150 ease-out ${accent.borderClass} ${
         isOver ? 'ring-2 ring-inset ring-primary/60' : ''
       }`}
     >
-      <header className="flex h-10 shrink-0 items-center justify-between px-3 pt-1">
-        <h2 id={`col-${id}`} className="text-[14px] font-semibold text-foreground">
+      <header className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-2.5">
+        <AccentIcon aria-hidden="true" className={`size-4 shrink-0 ${accent.iconClass}`} />
+        <h2 id={`col-${id}`} className="truncate text-[13.5px] font-semibold text-foreground">
           {label}
         </h2>
-        <span className="font-mono text-[12.5px] text-muted-foreground" aria-label={countLabel}>
-          {children.length}
+        <span
+          className="rounded-pill bg-muted px-2 py-0.5 font-mono text-[12px] leading-none text-muted-foreground"
+          aria-label={countLabel}
+        >
+          {tickets.length}
         </span>
+        <ColumnOverflowMenu
+          column={id}
+          label={label}
+          firstTicketId={firstTicketId}
+          focused={focusedColumn === id}
+          onFocusColumn={onFocusColumn}
+          onSelectFirst={onSelect}
+          onLoadFromJira={id === 'backlog' && jiraConnected ? onLoadFromJira : undefined}
+        />
       </header>
-      {children.length === 0 ? (
+      {tickets.length === 0 ? (
         showLoadFromJira ? (
-          <div className="flex flex-col items-start gap-2.5 px-3 py-3">
+          <div className="flex flex-col items-start gap-2.5 px-3 py-2.5">
             <p className="text-[13px] text-muted-foreground">No tickets</p>
             <Button variant="secondary" onClick={onLoadFromJira} className="px-3 text-[13px]">
               <Download aria-hidden="true" className="size-3.5 shrink-0" />
@@ -208,7 +324,7 @@ function BoardColumn({
             </Button>
           </div>
         ) : showConnectJira ? (
-          <div className="flex flex-col items-start gap-2.5 px-3 py-3">
+          <div className="flex flex-col items-start gap-2.5 px-3 py-2.5">
             <p className="text-[13px] text-muted-foreground">No tickets</p>
             <p className="text-[12px] text-muted-foreground">Connect Jira to import tickets into your Backlog.</p>
             <Button variant="secondary" onClick={onConnectJira} className="px-3 text-[13px]">
@@ -217,123 +333,58 @@ function BoardColumn({
             </Button>
           </div>
         ) : (
-          <p className="px-3 py-3 text-[13px] text-muted-foreground">No tickets</p>
+          <p className="px-3 pb-3 pt-1 text-[13px] text-muted-foreground">No tickets</p>
         )
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-2.5 pb-2.5 pt-1">{children}</ul>
+        <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5 pt-0.5">
+          {tickets.map((t) => (
+            <li key={t.id}>
+              <DraggableCard
+                projectId={projectId}
+                ticket={t}
+                workflow={workflows !== undefined ? (workflows.get(t.id) ?? null) : undefined}
+                agentSummary={agentSummaries !== undefined ? (agentSummaries.get(t.id) ?? null) : undefined}
+                selected={t.id === selectedId}
+                onSelect={onSelect}
+                onOpenTerminal={onOpenTerminal}
+                onMove={onMove}
+              />
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   )
-}
+})
 
-interface CardProps {
-  ticket: TicketCard
-  workflow: WorkflowCard | null
-  selected: boolean
-  onSelect?: (id: string) => void
-  onOpenChat?: (id: string) => void
-  onMove?: (id: string, target: Column) => void
-}
-
-function DraggableCard(props: CardProps) {
-  const { ticket } = props
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: ticket.id })
-  const style = transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined
-  return (
-    <div ref={setNodeRef} style={style} className={isDragging ? 'relative z-10' : undefined}>
-      <TicketCardView {...props} dragging={isDragging} dragProps={{ ...attributes, ...listeners }} />
-    </div>
-  )
-}
-
-function TicketCardView({
-  ticket,
-  workflow,
-  selected,
-  dragging = false,
-  onSelect,
-  onOpenChat,
-  onMove,
-  dragProps,
-}: CardProps & { dragging?: boolean; dragProps?: Record<string, unknown> }) {
-  const column = (workflow?.column ?? ticket.column) as Column
-  const substate = (workflow?.substate ?? ticket.substate ?? 'idle') as Substate
-  const priority = priorityIcon(ticket.priority)
-  const reasonLabel = resolveReason(workflow?.reason)
-  const statusChip = resolveStatusChip(column, substate, !!workflow?.waiting, reasonLabel)
-  const deliveryChip = resolveDeliveryChip(column, workflow?.delivery)
-  const providerMeta = resolveProvider(workflow?.codeProvider)
-  const showFooter = statusChip !== null || deliveryChip !== null || providerMeta !== null
-  const ariaLabel = buildCardAriaLabel(ticket, workflow, column, substate, reasonLabel)
-  const tooltip = buildCardTooltip(ticket, workflow, column, substate, reasonLabel)
-
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key === 'Enter' && onOpenChat) {
-      e.preventDefault()
-      onOpenChat(ticket.id)
-    }
-  }
-
-  return (
-    <div
-      className={`relative rounded-card bg-card text-left transition-[border-color,box-shadow] duration-150 ease-out ${
-        dragging ? 'shadow-card-drag' : 'shadow-card'
-      } ${selected ? 'border-[1.5px] border-primary' : 'border border-border hover:border-primary/60'}`}
-    >
-      <button
-        type="button"
-        data-card={ticket.id}
-        {...dragProps}
-        // dnd-kit's attributes give the button role="button"/aria-roledescription; keep ours readable.
-        aria-roledescription="draggable ticket"
-        onClick={() => onSelect?.(ticket.id)}
-        onKeyDown={onKeyDown}
-        aria-pressed={selected}
-        aria-label={ariaLabel}
-        title={tooltip}
-        className="flex w-full cursor-grab flex-col gap-2 rounded-card p-3 text-left active:cursor-grabbing"
-      >
-        <span className="flex w-full items-center gap-1.5 pr-7 text-muted-foreground">
-          <span className="font-mono text-[12.5px] leading-none">{ticket.issueKey}</span>
-          <TypeGlyph type={ticket.type} />
-          {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
-        </span>
-        <span className="line-clamp-2 text-[14px] font-medium leading-snug text-foreground">{ticket.title}</span>
-        {showFooter && (
-          <span className="flex w-full min-w-0 items-center gap-1.5">
-            {statusChip && (
-              <Chip tone={statusChip.tone} icon={statusChip.icon} spin={statusChip.spin} className="min-w-0 max-w-full [&_span]:truncate">
-                {statusChip.label}
-              </Chip>
-            )}
-            {deliveryChip && (
-              <Chip tone={deliveryChip.tone} icon={deliveryChip.icon} className="shrink-0">
-                {deliveryChip.label}
-              </Chip>
-            )}
-            {providerMeta && <ProviderGlyph meta={providerMeta} />}
-          </span>
-        )}
-      </button>
-      {onMove && <MoveMenu ticket={ticket} column={column} substate={substate} onMove={onMove} />}
-    </div>
-  )
-}
-
-/** WCAG 2.5.7: every drag has a click/keyboard alternative. */
-function MoveMenu({ ticket, column, substate, onMove }: { ticket: TicketCard; column: Column; substate: Substate; onMove: (id: string, c: Column) => void }) {
+const ColumnOverflowMenu = memo(function ColumnOverflowMenu({
+  column,
+  label,
+  firstTicketId,
+  focused,
+  onFocusColumn,
+  onSelectFirst,
+  onLoadFromJira,
+}: {
+  column: Column
+  label: string
+  firstTicketId: string | null
+  focused: boolean
+  onFocusColumn?: (column: Column | null) => void
+  onSelectFirst?: (ticketId: string) => void
+  onLoadFromJira?: () => void
+}) {
   const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const targets: Column[] = column === 'backlog' ? ['explain'] : moveTargets(column, substate)
 
   useEffect(() => {
     if (!open) {
-      return
+      return undefined
     }
 
     const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) {
+      if (!containerRef.current?.contains(e.target as Node)) {
         setOpen(false)
       }
     }
@@ -342,29 +393,25 @@ function MoveMenu({ ticket, column, substate, onMove }: { ticket: TicketCard; co
     return () => window.removeEventListener('mousedown', close)
   }, [open])
 
-  if (targets.length === 0) {
-    return null
-  }
-
   return (
-    <div ref={ref} className="absolute right-2 top-2">
+    <div ref={containerRef} className="relative ml-auto">
       <button
         ref={triggerRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Move ${ticket.issueKey} to…`}
-        title="Move to…"
+        aria-label={`${label} options`}
+        title={`${label} options`}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex size-6 items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
+        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
       >
         <MoreHorizontal aria-hidden="true" className="size-4" />
       </button>
       {open && (
         <ul
           role="menu"
-          aria-label={`Move ${ticket.issueKey} to`}
-          className="absolute right-0 z-20 mt-1 w-44 rounded-card border border-border bg-card p-1 text-[13px] shadow-card-drag"
+          aria-label={`${label} menu`}
+          className="absolute right-0 z-20 mt-1 w-48 rounded-card border border-border bg-card p-1 text-[13px] shadow-card-drag"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               setOpen(false)
@@ -372,24 +419,60 @@ function MoveMenu({ ticket, column, substate, onMove }: { ticket: TicketCard; co
             }
           }}
         >
-          {targets.map((c) => (
-            <li key={c} role="none">
+          {onFocusColumn && (
+            <li role="none">
               <button
                 type="button"
                 role="menuitem"
-                autoFocus={c === targets[0]}
+                autoFocus
                 onClick={() => {
                   setOpen(false)
-                  onMove(ticket.id, c)
+                  onFocusColumn(focused ? null : column)
                 }}
-                className="w-full rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
+                className="w-full cursor-pointer rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
               >
-                {column === 'backlog' ? 'Start…' : c === 'testing' && column !== 'implement' ? 'Testing (run tests)' : columnLabel(c)}
+                {focused ? 'Show all columns' : `Only show ${label}`}
               </button>
             </li>
-          ))}
+          )}
+          {firstTicketId && onSelectFirst && (
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                autoFocus={!onFocusColumn}
+                onClick={() => {
+                  setOpen(false)
+                  onSelectFirst(firstTicketId)
+                }}
+                className="w-full cursor-pointer rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
+              >
+                Select first ticket
+              </button>
+            </li>
+          )}
+          {onLoadFromJira && (
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false)
+                  onLoadFromJira()
+                }}
+                className="w-full cursor-pointer rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
+              >
+                Load from Jira…
+              </button>
+            </li>
+          )}
+          {!onFocusColumn && !firstTicketId && !onLoadFromJira && (
+            <li role="none" className="px-2.5 py-1.5 text-[12px] text-muted-foreground">
+              No column actions
+            </li>
+          )}
         </ul>
       )}
     </div>
   )
-}
+})

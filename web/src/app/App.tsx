@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
-import { Onboarding } from '../features/onboarding/Onboarding'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
 import { getOnboarding, listProjects, markProjectOpened, removeProject } from '../lib/projects'
-import { Realtime, useConnectionStatus, useSystemStatus } from '../lib/realtime'
+import { Realtime, RealtimeContext, useConnectionStatus } from '../lib/realtime'
 import type { OnboardingState, Project } from '../lib/types'
+
+const LazyOnboarding = lazy(() => import('../features/onboarding/Onboarding').then((m) => ({ default: m.Onboarding })))
 
 const CURRENT_KEY = 'kanbanshift.currentProject'
 
@@ -104,7 +105,6 @@ export function App() {
   }, [rt])
 
   const connection = useConnectionStatus(rt)
-  const system = useSystemStatus(rt)
 
   const loadInitial = useCallback(() => (initial ? Promise.resolve(initial) : getOnboarding()), [initial])
 
@@ -129,56 +129,61 @@ export function App() {
 
   if (screen === 'onboarding') {
     return (
-      <Onboarding
-        projects={projects ?? []}
-        realtime={rt}
-        fromWorkspace={addingFromWorkspace}
-        load={loadInitial}
-        onProjectAdded={(p) => {
-          setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
-          setCurrentId(p.id)
-        }}
-        onLaunch={() => {
-          setAddingFromWorkspace(false)
-          setScreen('workspace')
-        }}
-        onCancel={
-          addingFromWorkspace
-            ? () => {
-                setAddingFromWorkspace(false)
-                setScreen('workspace')
-              }
-            : undefined
-        }
-      />
+      <RealtimeContext.Provider value={rt}>
+        <Suspense fallback={<div className="flex h-full items-center justify-center text-muted-foreground">Loading…</div>}>
+          <LazyOnboarding
+            projects={projects ?? []}
+            realtime={rt}
+            fromWorkspace={addingFromWorkspace}
+            load={loadInitial}
+            onProjectAdded={(p) => {
+              setProjects((list) => [p, ...(list ?? []).filter((x) => x.id !== p.id)])
+              setCurrentId(p.id)
+            }}
+            onLaunch={() => {
+              setAddingFromWorkspace(false)
+              setScreen('workspace')
+            }}
+            onCancel={
+              addingFromWorkspace
+                ? () => {
+                    setAddingFromWorkspace(false)
+                    setScreen('workspace')
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      </RealtimeContext.Provider>
     )
   }
 
   return (
-    <AppShell
-      connection={connection}
-      system={system}
-      projects={projects ?? []}
-      currentProject={current}
-      onSelectProject={selectProject}
-      onAddProject={() => {
-        setInitial(null)
-        setAddingFromWorkspace(true)
-        setScreen('onboarding')
-      }}
-      onRemoveProject={async (id) => {
-        await removeProject(id)
-        setProjects((list) => (list ?? []).filter((p) => p.id !== id))
+    <RealtimeContext.Provider value={rt}>
+      <AppShell
+        connection={connection}
+        projects={projects ?? []}
+        currentProject={current}
+        onSelectProject={selectProject}
+        onAddProject={() => {
+          setInitial(null)
+          setAddingFromWorkspace(true)
+          setScreen('onboarding')
+        }}
+        onRemoveProject={async (id) => {
+          await removeProject(id)
+          setProjects((list) => (list ?? []).filter((p) => p.id !== id))
 
-        if (currentId === id) {
-          setCurrentId(null)
-        }
-      }}
-      onLogout={() => {
-        setAddingFromWorkspace(false)
-        void logout().finally(() => setAuth('unauthenticated'))
-      }}
-      realtime={rt}
-    />
+          if (currentId === id) {
+            setCurrentId(null)
+          }
+        }}
+        onLogout={() => {
+          setAddingFromWorkspace(false)
+          void logout().finally(() => setAuth('unauthenticated'))
+        }}
+        realtime={rt}
+      />
+    </RealtimeContext.Provider>
   )
 }

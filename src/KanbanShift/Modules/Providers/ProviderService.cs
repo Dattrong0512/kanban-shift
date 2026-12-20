@@ -32,16 +32,20 @@ internal sealed partial class ProviderService(
     ILogger<ProviderService> log) : IProviderRegistry, IDisposable
 {
     public const string ApiKeyKind = "provider-key";
+    internal const int CurrentProbeSchemaVersion = 2;
+    internal static readonly TimeSpan CacheMaxAge = TimeSpan.FromHours(24);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status, quota_json";
+    private const string ProviderColumns = "kind, executable_path, path_override, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail, auth_checked_at, models_json, sandbox_status, quota_json, cli_file_size, cli_mtime_ms, probe_schema_version";
     private const string ProfileColumns = "id, provider_kind, name, auth_mode, credential_ref, default_model, is_default";
 
-    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    // One gate per provider: probes of different CLIs run side by side, while a refresh and a path change for the same CLI never overlap.
+    private readonly Dictionary<ProviderKind, SemaphoreSlim> _gates = Enum.GetValues<ProviderKind>().ToDictionary(k => k, _ => new SemaphoreSlim(1, 1));
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _probeSync = new();
     private readonly Dictionary<ProviderKind, InFlightProbe> _inFlight = [];
+    private readonly HashSet<Task> _loginWatchers = [];
 
     private sealed class InFlightProbe(CancellationToken shutdownToken)
     {
@@ -67,7 +71,10 @@ internal sealed partial class ProviderService(
         long? Auth_Checked_At,
         string Models_Json,
         string? Sandbox_Status,
-        string? Quota_Json);
+        string? Quota_Json,
+        long? Cli_File_Size = null,
+        long? Cli_Mtime_Ms = null,
+        long Probe_Schema_Version = 0);
 
     private sealed record ProfileRow(string Id, string Provider_Kind, string Name, string Auth_Mode, string? Credential_Ref, string? Default_Model,
         long Is_Default);
@@ -81,18 +88,22 @@ internal sealed partial class ProviderService(
     {
         await EnsureProfilesAsync(ct).ConfigureAwait(false);
         var rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
-        var probedAny = false;
+        var pending = new List<Task>();
         foreach (var kind in ProviderCatalog.All)
         {
             if (!rows.TryGetValue(ProviderCatalog.Db(kind), out var existing) || existing.Detected_At is null)
             {
-                await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct).ConfigureAwait(false);
-                probedAny = true;
+                pending.Add(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct));
+            }
+            else if (IsCacheStale(existing))
+            {
+                TriggerBackgroundReprobe(kind);
             }
         }
 
-        if (probedAny)
+        if (pending.Count > 0)
         {
+            await AwaitImplicitProbesAsync(Task.WhenAll(pending), ct).ConfigureAwait(false);
             rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
         }
 
@@ -106,12 +117,36 @@ internal sealed partial class ProviderService(
         var row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
         if (row?.Detected_At is null)
         {
-            await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct).ConfigureAwait(false);
+            await AwaitImplicitProbesAsync(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: false, ct), ct).ConfigureAwait(false);
             row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
+        }
+        else if (IsCacheStale(row))
+        {
+            TriggerBackgroundReprobe(kind);
         }
 
         var profiles = await ReadAllProfilesAsync(ct).ConfigureAwait(false);
         return ToDto(kind, row, profiles);
+    }
+
+    /// <summary>
+    /// A read never fails because a first-time probe did: the caller gets what is stored, and the next read or Refresh retries
+    /// while detectedAt is still null. Detection errors themselves are saved as data by DetectAndSaveCoreAsync.
+    /// </summary>
+    private async Task AwaitImplicitProbesAsync(Task probes, CancellationToken ct)
+    {
+        try
+        {
+            await probes.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning("Provider detection did not complete: {Type}", ex.GetType().Name);
+        }
     }
 
     // ---------------------------------------------------------------- detection
@@ -120,13 +155,97 @@ internal sealed partial class ProviderService(
     {
         await EnsureProfilesAsync(ct).ConfigureAwait(false);
         var rows = await ReadAllRowsAsync(ct).ConfigureAwait(false);
+        var pending = new List<Task>();
         foreach (var kind in ProviderCatalog.All)
         {
             ct.ThrowIfCancellationRequested();
             if (!rows.TryGetValue(ProviderCatalog.Db(kind), out var existing) || existing.Detected_At is null)
             {
-                await StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: true, ct).ConfigureAwait(false);
+                pending.Add(StartOrJoinProbeAsync(kind, force: false, isBackgroundStartup: true, ct));
             }
+            else if (IsCacheStale(existing))
+            {
+                pending.Add(StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, ct));
+            }
+        }
+
+        await Task.WhenAll(pending).ConfigureAwait(false);
+    }
+
+    internal static (long? Size, long? MtimeMs) StatExecutable(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return (null, null);
+            }
+
+            return (info.Length, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return (null, null);
+        }
+    }
+
+    private bool IsCacheStale(ProviderRow row)
+    {
+        if (row.Detected_At is null)
+        {
+            return true;
+        }
+
+        if (row.Probe_Schema_Version < CurrentProbeSchemaVersion)
+        {
+            return true;
+        }
+
+        var ageMs = time.GetUtcNow().ToUnixTimeMilliseconds() - row.Detected_At.Value;
+        if (ageMs >= (long)CacheMaxAge.TotalMilliseconds)
+        {
+            return true;
+        }
+
+        if (row.Executable_Path is not null)
+        {
+            var (size, mtimeMs) = StatExecutable(row.Executable_Path);
+            if (size != row.Cli_File_Size || mtimeMs != row.Cli_Mtime_Ms)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void TriggerBackgroundReprobe(ProviderKind kind)
+    {
+        if (_shutdown.IsCancellationRequested)
+        {
+            return;
+        }
+
+        lock (_probeSync)
+        {
+            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded && !existing.Task.IsCompleted)
+            {
+                existing.Force = true;
+                return;
+            }
+
+            var probe = new InFlightProbe(_shutdown.Token)
+            {
+                Force = true,
+            };
+            _inFlight[kind] = probe;
+            probe.Task = Task.Run(() => RunProbeExclusiveAsync(kind, probe), CancellationToken.None);
         }
     }
 
@@ -135,7 +254,7 @@ internal sealed partial class ProviderService(
         Task[] activeTasks;
         lock (_probeSync)
         {
-            activeTasks = [.. _inFlight.Values.Select(p => p.Task)];
+            activeTasks = [.. _inFlight.Values.Select(p => p.Task), .. _loginWatchers];
         }
 
         try
@@ -152,11 +271,13 @@ internal sealed partial class ProviderService(
             {
                 await task.ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
             }
-            catch (ObjectDisposedException)
+            catch (Exception ex)
             {
+                // Shutdown must not fail because a probe did; its waiters already saw the error.
+                log.LogDebug("A provider probe failed while shutting down: {Type}", ex.GetType().Name);
             }
         }
     }
@@ -172,7 +293,7 @@ internal sealed partial class ProviderService(
         InFlightProbe probe;
         lock (_probeSync)
         {
-            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded)
+            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded && !existing.Task.IsCompleted)
             {
                 if (force)
                 {
@@ -187,8 +308,12 @@ internal sealed partial class ProviderService(
                 {
                     Force = force,
                 };
-                probe.Task = RunProbeExclusiveAsync(kind, probe);
+
+                // Register first, then run on the thread pool. SQLite calls complete inline, so a probe that finds nothing to run
+                // (CLI not installed, or already detected) can finish before this method returns. Started inline, it would unregister
+                // itself before being registered, leave a finished probe behind, and every later Refresh would join it and never probe.
                 _inFlight[kind] = probe;
+                probe.Task = Task.Run(() => RunProbeExclusiveAsync(kind, probe), CancellationToken.None);
             }
 
             if (!isBackgroundStartup)
@@ -216,9 +341,10 @@ internal sealed partial class ProviderService(
     private async Task RunProbeExclusiveAsync(ProviderKind kind, InFlightProbe probe)
     {
         var token = probe.Cts.Token;
+        var gate = _gates[kind];
         try
         {
-            await _refreshGate.WaitAsync(token).ConfigureAwait(false);
+            await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 var current = await ReadRowAsync(kind, token).ConfigureAwait(false);
@@ -241,12 +367,16 @@ internal sealed partial class ProviderService(
             }
             finally
             {
-                _refreshGate.Release();
+                gate.Release();
             }
         }
-        catch (OperationCanceledException) when (probe.Superseded && !_shutdown.IsCancellationRequested)
+        catch (OperationCanceledException) when (probe.Superseded || _shutdown.IsCancellationRequested)
         {
-            // Superseded by an explicit path override while only background startup was waiting.
+            // Superseded by an explicit path override or cancelled during host shutdown.
+        }
+        catch (ObjectDisposedException) when (_shutdown.IsCancellationRequested)
+        {
+            // Expected during rapid test host teardown.
         }
         finally
         {
@@ -265,12 +395,33 @@ internal sealed partial class ProviderService(
     private async Task DetectAndSaveCoreAsync(ProviderKind kind, string? pathOverride, CancellationToken ct)
     {
         var path = ProviderLocator.Find(kind, pathOverride, options);
-        var detection = path is null
-            ? new Detection(null, null, AuthState.Unknown, null, null, null,
-                pathOverride is null ? "Not installed." : "The configured executable does not exist.", [], null)
-            : kind == ProviderKind.ClaudeCode
-                ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
-                : await DetectCodexAsync(path, ct).ConfigureAwait(false);
+        Detection detection;
+        if (path is null)
+        {
+            detection = new Detection(null, null, AuthState.Unknown, null, null, null,
+                pathOverride is null ? "Not installed." : "The configured executable does not exist.", [], null);
+        }
+        else
+        {
+            try
+            {
+                detection = kind == ProviderKind.ClaudeCode
+                    ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
+                    : await DetectCodexAsync(path, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Save the failure as the result so the card shows why, instead of the providers list failing with a 500.
+                var reason = redactor.Redact(ex.Message);
+                log.LogWarning("{Kind} detection failed: {Reason}", ProviderCatalog.Db(kind), reason);
+                detection = new Detection(path, null, AuthState.Unknown, null, null, null, "Detection failed: " + reason, [], null);
+            }
+        }
+
         await SaveDetectionAsync(kind, detection, ct).ConfigureAwait(false);
     }
 
@@ -304,6 +455,418 @@ internal sealed partial class ProviderService(
         return new Detection(exe, ver, auth, method, plan, account, detail, models, null);
     }
 
+    /// <summary>Effort levels as the CLI reports them; only short lowercase words are kept (they become CLI arguments).</summary>
+    private static List<string> EffortList(JsonArray? values) =>
+        [.. (values ?? []).Select(EffortValue).OfType<string>().Distinct(StringComparer.Ordinal)];
+
+    private static string? EffortValue(JsonNode? value) =>
+        value?.GetValueKind() == JsonValueKind.String && value.GetValue<string>() is { } s && s.Trim() is { } trimmed && EffortLevels.IsValid(trimmed)
+            ? trimmed
+            : null;
+
+    private static string? StringNode(JsonObject obj, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (obj[key] is JsonValue value && value.GetValueKind() == JsonValueKind.String)
+            {
+                var text = value.GetValue<string>().Trim();
+                if (text.Length > 0)
+                {
+                    return text;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool? BoolNode(JsonObject obj, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (obj[key] is JsonValue value)
+            {
+                if (value.GetValueKind() == JsonValueKind.True)
+                {
+                    return true;
+                }
+
+                if (value.GetValueKind() == JsonValueKind.False)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static JsonArray? ArrayNode(JsonObject obj, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (obj[key] is JsonArray array)
+            {
+                return array;
+            }
+        }
+
+        return null;
+    }
+
+    internal static IReadOnlyList<ModelDto> ClaudeFallbackModels() =>
+    [
+        new ModelDto("claude-sonnet-4-6", "Claude Sonnet 4.6 (claude-sonnet-4-6)", true, ["low", "medium", "high"], "medium"),
+        new ModelDto("claude-opus-4-6", "Claude Opus 4.6 (claude-opus-4-6)", false, ["low", "medium", "high", "max"], "high"),
+        new ModelDto("claude-haiku-4-5", "Claude Haiku 4.5 (claude-haiku-4-5)", false, []),
+    ];
+
+    internal static List<ModelDto> ParseClaudeModels(JsonArray? rawModels)
+    {
+        var objects = (rawModels ?? []).OfType<JsonObject>().ToList();
+        if (objects.Count == 0)
+        {
+            return [.. ClaudeFallbackModels()];
+        }
+
+        string? defaultHint = null;
+        List<string> defaultHintEfforts = [];
+        foreach (var m in objects)
+        {
+            var rawId = StringNode(m, "value", "id", "model") ?? "";
+            var rawName = StringNode(m, "displayName", "display_name", "name") ?? "";
+            if (!IsClaudeDefaultPseudoModel(rawId, rawName))
+            {
+                continue;
+            }
+
+            defaultHint = StringNode(m, "resolvedModel", "resolved_model", "modelId", "model_id", "description", "displayName", "display_name");
+            var hintSupportsEffort = BoolNode(m, "supportsEffort", "supports_effort");
+            if (hintSupportsEffort != false)
+            {
+                defaultHintEfforts = EffortList(ArrayNode(m, "supportedEffortLevels", "supported_effort_levels", "effortLevels"));
+            }
+        }
+
+        var parsed = new List<(ModelDto Model, string? ResolvedId, string? Description)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in objects)
+        {
+            var id = StringNode(m, "value", "id", "model") ?? "";
+            var rawDisplay = StringNode(m, "displayName", "display_name", "name") ?? "";
+            if (id.Length == 0 || IsClaudeDefaultPseudoModel(id, rawDisplay) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var description = StringNode(m, "description");
+            var resolved = StringNode(m, "resolvedModel", "resolved_model", "modelId", "model_id");
+            if (string.Equals(resolved, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                resolved = null;
+            }
+
+            var displayName = FormatClaudeDisplayName(id, rawDisplay, resolved, description);
+            var supportsEffort = BoolNode(m, "supportsEffort", "supports_effort");
+            var efforts = ResolveClaudeEfforts(id, resolved, displayName, supportsEffort,
+                ArrayNode(m, "supportedEffortLevels", "supported_effort_levels", "effortLevels"));
+            var defaultEffort = EffortValue(m["defaultEffort"] ?? m["default_effort"] ?? m["defaultEffortLevel"]);
+            if (defaultEffort is not null && !efforts.Contains(defaultEffort, StringComparer.Ordinal))
+            {
+                defaultEffort = null;
+            }
+
+            var explicitDefault = BoolNode(m, "isDefault", "is_default") == true;
+            parsed.Add((new ModelDto(id, displayName, explicitDefault, efforts, defaultEffort, description), resolved, description));
+        }
+
+        if (parsed.Count == 0)
+        {
+            return [.. ClaudeFallbackModels()];
+        }
+
+        var defaultIndex = parsed.FindIndex(item => item.Model.IsDefault);
+        if (defaultIndex < 0 && !string.IsNullOrWhiteSpace(defaultHint))
+        {
+            defaultIndex = MatchClaudeDefaultIndex(parsed, defaultHint);
+        }
+
+        if (defaultIndex < 0)
+        {
+            defaultIndex = 0;
+        }
+
+        var result = new List<ModelDto>(parsed.Count);
+        for (var i = 0; i < parsed.Count; i++)
+        {
+            var item = parsed[i].Model;
+            var efforts = item.Efforts is { Count: > 0 }
+                ? item.Efforts
+                : i == defaultIndex && defaultHintEfforts.Count > 0
+                    ? defaultHintEfforts
+                    : item.Efforts;
+            result.Add(item with
+            {
+                IsDefault = i == defaultIndex,
+                Efforts = efforts,
+            });
+        }
+
+        return result;
+    }
+
+    internal static List<ModelDto> NormalizeCachedClaudeModels(IReadOnlyList<ModelDto> stored)
+    {
+        if (stored.Count == 0)
+        {
+            return [.. ClaudeFallbackModels()];
+        }
+
+        var result = new List<ModelDto>(stored.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in stored)
+        {
+            var id = (model.Id ?? "").Trim();
+            var rawDisplay = (model.DisplayName ?? "").Trim();
+            if (id.Length == 0 || IsClaudeDefaultPseudoModel(id, rawDisplay) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var displayName = FormatClaudeDisplayName(id, rawDisplay, null, null);
+            var efforts = model.Efforts is { Count: > 0 }
+                ? model.Efforts
+                : DefaultClaudeEfforts(id, null, displayName);
+            var defaultEffort = model.DefaultEffort is { } d && efforts.Contains(d, StringComparer.Ordinal) ? d : null;
+            result.Add(new ModelDto(id, displayName, model.IsDefault, efforts, defaultEffort, model.Description));
+        }
+
+        if (result.Count == 0)
+        {
+            return [.. ClaudeFallbackModels()];
+        }
+
+        if (!result.Any(m => m.IsDefault))
+        {
+            result[0] = result[0] with
+            {
+                IsDefault = true,
+            };
+        }
+
+        return result;
+    }
+
+    private static bool IsClaudeDefaultPseudoModel(string id, string displayName) =>
+        string.Equals(id, "default", StringComparison.OrdinalIgnoreCase)
+        || displayName.StartsWith("Default", StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatClaudeDisplayName(string id, string rawDisplay, string? resolvedModel, string? description)
+    {
+        var canonicalId = ResolveClaudeCanonicalId(id, resolvedModel, rawDisplay, description);
+        var versionedTitle = BuildClaudeVersionedTitle(canonicalId, rawDisplay, description);
+        var contextSuffix = ExtractClaudeContextSuffix(id, rawDisplay, description);
+        var label = string.IsNullOrEmpty(contextSuffix) ? versionedTitle : $"{versionedTitle} {contextSuffix}";
+        var badgeId = string.Equals(id, canonicalId, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(canonicalId)
+            ? id
+            : canonicalId;
+        if (label.Contains($"({badgeId})", StringComparison.OrdinalIgnoreCase))
+        {
+            return label;
+        }
+
+        if (!string.IsNullOrEmpty(badgeId) && !label.Contains(badgeId, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{label} ({badgeId})";
+        }
+
+        return label;
+    }
+
+    private static string ResolveClaudeCanonicalId(string id, string? resolvedModel, string rawDisplay, string? description)
+    {
+        if (!string.IsNullOrWhiteSpace(resolvedModel))
+        {
+            return resolvedModel.Trim();
+        }
+
+        if (id.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
+        {
+            return id;
+        }
+
+        foreach (var text in new[] { rawDisplay, description })
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                continue;
+            }
+
+            var explicitId = ClaudeModelIdRegex().Match(text);
+            if (explicitId.Success)
+            {
+                return explicitId.Value.ToLowerInvariant();
+            }
+
+            var familyVersion = ClaudeFamilyVersionRegex().Match(text);
+            if (familyVersion.Success)
+            {
+                var family = familyVersion.Groups[1].Value.ToLowerInvariant();
+                var version = familyVersion.Groups[2].Value.Replace('.', '-');
+                return $"claude-{family}-{version}";
+            }
+        }
+
+        var baseAlias = StripBracketSuffix(id).ToLowerInvariant();
+        return baseAlias switch
+        {
+            "opus" => "claude-opus-4-6",
+            "sonnet" => "claude-sonnet-4-6",
+            "haiku" => "claude-haiku-4-5",
+            _ => id,
+        };
+    }
+
+    private static string BuildClaudeVersionedTitle(string canonicalId, string rawDisplay, string? description)
+    {
+        var fromId = ClaudeIdVersionRegex().Match(canonicalId);
+        if (fromId.Success)
+        {
+            var family = CapitalizeWord(fromId.Groups[1].Value);
+            var version = fromId.Groups[2].Value.Replace('-', '.');
+            return $"Claude {family} {version}";
+        }
+
+        foreach (var text in new[] { rawDisplay, description })
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                continue;
+            }
+
+            var match = ClaudeFamilyVersionRegex().Match(text);
+            if (match.Success)
+            {
+                return $"Claude {CapitalizeWord(match.Groups[1].Value)} {match.Groups[2].Value}";
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(rawDisplay) ? canonicalId : rawDisplay;
+    }
+
+    private static string? ExtractClaudeContextSuffix(string id, string rawDisplay, string? description)
+    {
+        if (id.Contains("[1m]", StringComparison.OrdinalIgnoreCase)
+            || rawDisplay.Contains("1M", StringComparison.OrdinalIgnoreCase)
+            || (description is not null && description.Contains("1M context", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "1M";
+        }
+
+        return null;
+    }
+
+    private static List<string> ResolveClaudeEfforts(string id, string? resolvedModel, string displayName, bool? supportsEffort, JsonArray? rawEfforts)
+    {
+        if (supportsEffort == false)
+        {
+            return [];
+        }
+
+        var parsed = EffortList(rawEfforts);
+        if (parsed.Count > 0)
+        {
+            return parsed;
+        }
+
+        return DefaultClaudeEfforts(id, resolvedModel, displayName);
+    }
+
+    private static List<string> DefaultClaudeEfforts(string id, string? resolvedModel, string displayName)
+    {
+        var combined = $"{id} {resolvedModel} {displayName}";
+        if (combined.Contains("haiku", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        if (combined.Contains("opus", StringComparison.OrdinalIgnoreCase))
+        {
+            return ["low", "medium", "high", "max"];
+        }
+
+        if (combined.Contains("sonnet", StringComparison.OrdinalIgnoreCase))
+        {
+            return ["low", "medium", "high"];
+        }
+
+        return [];
+    }
+
+    private static int MatchClaudeDefaultIndex(List<(ModelDto Model, string? ResolvedId, string? Description)> items, string hint)
+    {
+        var hintId = ClaudeModelIdRegex().Match(hint);
+        if (hintId.Success)
+        {
+            var matched = items.FindIndex(item =>
+                string.Equals(item.Model.Id, hintId.Value, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.ResolvedId, hintId.Value, StringComparison.OrdinalIgnoreCase)
+                || item.Model.DisplayName.Contains(hintId.Value, StringComparison.OrdinalIgnoreCase));
+            if (matched >= 0)
+            {
+                return matched;
+            }
+        }
+
+        var hintFamily = ClaudeFamilyVersionRegex().Match(hint);
+        if (hintFamily.Success)
+        {
+            var family = hintFamily.Groups[1].Value;
+            var version = hintFamily.Groups[2].Value;
+            var exact = items.FindIndex(item =>
+                item.Model.DisplayName.Contains($"{family} {version}", StringComparison.OrdinalIgnoreCase)
+                && !item.Model.Id.Contains('[', StringComparison.Ordinal));
+            if (exact >= 0)
+            {
+                return exact;
+            }
+
+            var byFamily = items.FindIndex(item =>
+                string.Equals(StripBracketSuffix(item.Model.Id), family, StringComparison.OrdinalIgnoreCase)
+                && !item.Model.Id.Contains('[', StringComparison.Ordinal));
+            if (byFamily >= 0)
+            {
+                return byFamily;
+            }
+        }
+
+        foreach (var family in new[] { "opus", "sonnet", "haiku" })
+        {
+            if (hint.Contains(family, StringComparison.OrdinalIgnoreCase))
+            {
+                var idx = items.FindIndex(item =>
+                    item.Model.Id.Contains(family, StringComparison.OrdinalIgnoreCase)
+                    && !item.Model.Id.Contains('[', StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    return idx;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    private static string StripBracketSuffix(string value)
+    {
+        var idx = value.IndexOf('[');
+        return idx > 0 ? value[..idx] : value;
+    }
+
+    private static string CapitalizeWord(string value) =>
+        value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..].ToLowerInvariant();
+
     /// <summary>PoC-Claude F5: the initialize control request lists models without calling a model.</summary>
     private async Task<IReadOnlyList<ModelDto>> ClaudeModelsAsync(string exe, string cwd, CancellationToken ct)
     {
@@ -324,14 +887,13 @@ internal sealed partial class ProviderService(
                     continue;
                 }
 
-                var models = JsonNode.Parse(line)?["response"]?["response"]?["models"] as JsonArray ?? [];
-                var list = models.OfType<JsonObject>()
-                    .Select((m, i) => new ModelDto(m["value"]?.GetValue<string>() ?? "", m["displayName"]?.GetValue<string>() ?? m["value"]?.GetValue<string>() ?? "",
-                        i == 0))
-                    .Where(m => m.Id.Length > 0)
-                    .ToList();
+                var root = JsonNode.Parse(line);
+                var payload = root?["response"]?["response"] as JsonObject ?? root?["response"] as JsonObject;
+                var models = payload?["models"] as JsonArray
+                             ?? payload?["supported_models"] as JsonArray
+                             ?? payload?["supportedModels"] as JsonArray;
                 p.Process.StandardInput.Close();
-                return list;
+                return ParseClaudeModels(models);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -344,7 +906,155 @@ internal sealed partial class ProviderService(
             log.LogInformation("Claude Code initialize probe failed: {Type}", ex.GetType().Name);
         }
 
-        return [];
+        return ClaudeFallbackModels();
+    }
+
+    internal static List<ModelDto> ParseCodexModels(IEnumerable<JsonObject> rawModels)
+    {
+        var list = new List<ModelDto>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in rawModels)
+        {
+            var id = StringNode(m, "id", "model") ?? "";
+            if (id.Length == 0 || string.Equals(id, "default", StringComparison.OrdinalIgnoreCase) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var rawDisplay = StringNode(m, "displayName", "display_name", "name") ?? id;
+            var displayName = FormatCodexDisplayName(id, rawDisplay);
+            var description = StringNode(m, "description");
+            var isDefault = BoolNode(m, "isDefault", "is_default") == true;
+            var effortNodes = ArrayNode(
+                m,
+                "supportedReasoningEfforts",
+                "supported_reasoning_efforts",
+                "reasoningEfforts",
+                "reasoning_efforts",
+                "supportedEffortLevels",
+                "supported_effort_levels",
+                "efforts");
+            var efforts = ExtractCodexEfforts(effortNodes);
+            var defaultEffort = EffortValue(m["defaultReasoningEffort"] ?? m["default_reasoning_effort"] ?? m["defaultEffort"] ?? m["default_effort"]);
+            if (defaultEffort is not null && efforts.Count > 0 && !efforts.Contains(defaultEffort, StringComparer.Ordinal))
+            {
+                defaultEffort = null;
+            }
+
+            list.Add(new ModelDto(id, displayName, isDefault, efforts, defaultEffort, description));
+        }
+
+        if (list.Count > 0 && !list.Any(m => m.IsDefault))
+        {
+            list[0] = list[0] with
+            {
+                IsDefault = true,
+            };
+        }
+
+        return list;
+    }
+
+    private static List<string> ExtractCodexEfforts(JsonArray? values)
+    {
+        var efforts = new List<string>();
+        foreach (var item in values ?? [])
+        {
+            var value = item?.GetValueKind() == JsonValueKind.String
+                ? EffortValue(item)
+                : EffortValue(
+                    item?["reasoningEffort"]
+                    ?? item?["reasoning_effort"]
+                    ?? item?["effort"]
+                    ?? item?["value"]
+                    ?? item?["level"]
+                    ?? item?["id"]
+                    ?? item?["name"]);
+            if (value is not null && !efforts.Contains(value, StringComparer.Ordinal))
+            {
+                efforts.Add(value);
+            }
+        }
+
+        return efforts;
+    }
+
+    private static string FormatCodexDisplayName(string id, string rawDisplay)
+    {
+        var trimmed = rawDisplay.Trim();
+        if (trimmed.Length == 0 || string.Equals(trimmed, id, StringComparison.Ordinal))
+        {
+            return id;
+        }
+
+        if (trimmed.Contains($"({id})", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        return $"{trimmed} ({id})";
+    }
+
+    private static List<ModelDto> NormalizeCachedCodexModels(List<ModelDto> stored)
+    {
+        var list = new List<ModelDto>(stored.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in stored)
+        {
+            var id = (model.Id ?? "").Trim();
+            if (id.Length == 0 || string.Equals(id, "default", StringComparison.OrdinalIgnoreCase) || !seen.Add(id))
+            {
+                continue;
+            }
+
+            var displayName = FormatCodexDisplayName(id, model.DisplayName ?? id);
+            list.Add(model with
+            {
+                Id = id,
+                DisplayName = displayName,
+            });
+        }
+
+        if (list.Count > 0 && !list.Any(m => m.IsDefault))
+        {
+            list[0] = list[0] with
+            {
+                IsDefault = true,
+            };
+        }
+
+        return list;
+    }
+
+    private static async Task<IReadOnlyList<ModelDto>> ReadCodexModelsAsync(CodexRpc rpc, CancellationToken ct)
+    {
+        var collected = new List<JsonObject>();
+        string? cursor = null;
+        for (var page = 0; page < 10; page++)
+        {
+            var parameters = new JsonObject();
+            if (!string.IsNullOrEmpty(cursor))
+            {
+                parameters["cursor"] = cursor;
+            }
+
+            var response = await rpc.RequestAsync("model/list", parameters, ProbeTimeout, ct).ConfigureAwait(false);
+            var data = response?["data"] as JsonArray ?? response?["models"] as JsonArray;
+            if (data is not null)
+            {
+                collected.AddRange(data.OfType<JsonObject>());
+            }
+
+            var nextCursor = response is JsonObject obj ? StringNode(obj, "nextCursor", "next_cursor") : null;
+            if (string.IsNullOrWhiteSpace(nextCursor) || string.Equals(nextCursor, cursor, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            cursor = nextCursor;
+        }
+
+        return ParseCodexModels(collected);
     }
 
     private async Task<Detection> DetectCodexAsync(string exe, CancellationToken ct)
@@ -358,7 +1068,7 @@ internal sealed partial class ProviderService(
             await using var rpc = await CodexRpc.StartAsync(launcher, exe, home, cwd, null, null, ct).ConfigureAwait(false);
             await rpc.InitializeAsync(ct).ConfigureAwait(false);
             var account = await rpc.RequestAsync("account/read", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
-            var models = await rpc.RequestAsync("model/list", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
+            var list = await ReadCodexModelsAsync(rpc, ct).ConfigureAwait(false);
             string? sandbox = null;
             try
             {
@@ -371,11 +1081,6 @@ internal sealed partial class ProviderService(
             }
 
             var acc = account?["account"] as JsonObject;
-            var list = (models?["data"] as JsonArray ?? []).OfType<JsonObject>()
-                .Select(m => new ModelDto(m["id"]?.GetValue<string>() ?? m["model"]?.GetValue<string>() ?? "",
-                    m["displayName"]?.GetValue<string>() ?? m["id"]?.GetValue<string>() ?? "", m["isDefault"]?.GetValue<bool>() == true))
-                .Where(m => m.Id.Length > 0)
-                .ToList();
             return new Detection(exe, ver, acc is null ? AuthState.LoggedOut : AuthState.LoggedIn, acc?["type"]?.GetValue<string>(),
                 acc?["planType"]?.GetValue<string>(), acc?["email"]?.GetValue<string>(),
                 acc is null ? "Not signed in for KanbanShift's isolated Codex home." : null, list, sandbox);
@@ -421,17 +1126,19 @@ internal sealed partial class ProviderService(
     private async Task SaveDetectionAsync(ProviderKind kind, Detection d, CancellationToken ct)
     {
         var now = time.GetUtcNow();
+        var (cliFileSize, cliMtimeMs) = StatExecutable(d.Path);
         await db.WriteAsync(async (c, tx) =>
         {
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO providers(kind, executable_path, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail,
-                                      auth_checked_at, models_json, sandbox_status)
-                VALUES (@kind, @path, @version, @at, @state, @method, @plan, @account, @detail, @at, @models, @sandbox)
+                                      auth_checked_at, models_json, sandbox_status, cli_file_size, cli_mtime_ms, probe_schema_version)
+                VALUES (@kind, @path, @version, @at, @state, @method, @plan, @account, @detail, @at, @models, @sandbox, @cliFileSize, @cliMtimeMs, @probeSchemaVersion)
                 ON CONFLICT(kind) DO UPDATE SET executable_path = excluded.executable_path, version = excluded.version,
                     detected_at = excluded.detected_at, auth_state = excluded.auth_state, auth_method = excluded.auth_method,
                     auth_plan = excluded.auth_plan, auth_account = excluded.auth_account, auth_detail = excluded.auth_detail,
-                    auth_checked_at = excluded.auth_checked_at, models_json = excluded.models_json, sandbox_status = excluded.sandbox_status
+                    auth_checked_at = excluded.auth_checked_at, models_json = excluded.models_json, sandbox_status = excluded.sandbox_status,
+                    cli_file_size = excluded.cli_file_size, cli_mtime_ms = excluded.cli_mtime_ms, probe_schema_version = excluded.probe_schema_version
                 """, new
                 {
                     kind = ProviderCatalog.Db(kind),
@@ -445,6 +1152,9 @@ internal sealed partial class ProviderService(
                     detail = d.Detail,
                     models = JsonSerializer.Serialize(d.Models, Json),
                     sandbox = d.Sandbox,
+                    cliFileSize,
+                    cliMtimeMs,
+                    probeSchemaVersion = CurrentProbeSchemaVersion,
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
             await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
             {
@@ -554,7 +1264,7 @@ internal sealed partial class ProviderService(
             }
         }
 
-        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        await _gates[kind].WaitAsync(ct).ConfigureAwait(false);
         try
         {
             await db.WriteAsync(async (c, tx) => await c.ExecuteAsync(new CommandDefinition(
@@ -570,7 +1280,7 @@ internal sealed partial class ProviderService(
         }
         finally
         {
-            _refreshGate.Release();
+            _gates[kind].Release();
         }
 
         return await GetAsync(kind, ct).ConfigureAwait(false);
@@ -585,13 +1295,88 @@ internal sealed partial class ProviderService(
             throw new ProviderException("not_installed", $"{status.DisplayName} is not installed. {status.InstallHint}");
         }
 
+        Task exitTask;
         if (kind == ProviderKind.ClaudeCode)
         {
-            terminal.Open("Claude Code login", status.ExecutablePath, ["auth", "login"]);
+            exitTask = terminal.Open("Claude Code login", status.ExecutablePath, ["auth", "login"], ct: _shutdown.Token);
         }
         else
         {
-            terminal.Open("Codex login (KanbanShift)", status.ExecutablePath, ["login"], new Dictionary<string, string> { ["CODEX_HOME"] = EnsureCodexHome() });
+            exitTask = terminal.Open(
+                "Codex login (KanbanShift)",
+                status.ExecutablePath,
+                ["login"],
+                new Dictionary<string, string>
+                {
+                    ["CODEX_HOME"] = EnsureCodexHome(),
+                },
+                _shutdown.Token);
+        }
+
+        TrackLoginWatcher(kind, exitTask);
+    }
+
+    private void TrackLoginWatcher(ProviderKind kind, Task exitTask)
+    {
+        var watcher = Task.Run(() => RefreshAfterLoginExitAsync(kind, exitTask), CancellationToken.None);
+        lock (_probeSync)
+        {
+            _loginWatchers.Add(watcher);
+        }
+
+        _ = watcher.ContinueWith(t =>
+        {
+            lock (_probeSync)
+            {
+                _loginWatchers.Remove(t);
+            }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private async Task RefreshAfterLoginExitAsync(ProviderKind kind, Task exitTask)
+    {
+        try
+        {
+            await exitTask.ConfigureAwait(false);
+            if (_shutdown.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // Wait for any probe already running before login exited so the follow-up probe sees the new auth state.
+            Task? staleProbe = null;
+            lock (_probeSync)
+            {
+                if (_inFlight.TryGetValue(kind, out var existing) && existing.ProbingStarted && !existing.Task.IsCompleted)
+                {
+                    staleProbe = existing.Task;
+                }
+            }
+
+            if (staleProbe is not null)
+            {
+                try
+                {
+                    await staleProbe.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                }
+            }
+
+            await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, _shutdown.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            // Expected during host shutdown while a login console is still open.
+        }
+        catch (ObjectDisposedException) when (_shutdown.IsCancellationRequested)
+        {
+            // Expected during rapid test host teardown.
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning("Provider refresh after login exit did not complete for {Kind}: {Type}", ProviderCatalog.Db(kind), ex.GetType().Name);
         }
     }
 
@@ -758,7 +1543,10 @@ internal sealed partial class ProviderService(
         }
 
         _shutdown.Dispose();
-        _refreshGate.Dispose();
+        foreach (var gate in _gates.Values)
+        {
+            gate.Dispose();
+        }
     }
 
     // ---------------------------------------------------------------- internals
@@ -825,7 +1613,12 @@ internal sealed partial class ProviderService(
     private ProviderStatusDto ToDto(ProviderKind kind, ProviderRow? row, List<ProfileRow> profiles)
     {
         var verified = ProviderCatalog.VerifiedVersion(kind);
-        var models = row is null ? [] : JsonSerializer.Deserialize<List<ModelDto>>(row.Models_Json, Json) ?? [];
+        var storedModels = row is null ? [] : JsonSerializer.Deserialize<List<ModelDto>>(row.Models_Json, Json) ?? [];
+        IReadOnlyList<ModelDto> models = row?.Executable_Path is null
+            ? storedModels
+            : kind == ProviderKind.ClaudeCode
+                ? NormalizeCachedClaudeModels(storedModels)
+                : NormalizeCachedCodexModels(storedModels);
         return new ProviderStatusDto(
             kind,
             ProviderCatalog.DisplayName(kind),
@@ -873,4 +1666,13 @@ internal sealed partial class ProviderService(
 
     [GeneratedRegex(@"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")]
     private static partial Regex VersionRegex();
+
+    [GeneratedRegex(@"claude-(?:opus|sonnet|haiku)-[0-9]+(?:-[0-9]+)*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ClaudeModelIdRegex();
+
+    [GeneratedRegex(@"\b(opus|sonnet|haiku)\s+(\d+(?:\.\d+)?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ClaudeFamilyVersionRegex();
+
+    [GeneratedRegex(@"^claude-(opus|sonnet|haiku)-(\d+(?:-\d+)?)(?:-\d{8})?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ClaudeIdVersionRegex();
 }

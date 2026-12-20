@@ -75,6 +75,7 @@ public sealed class ProvidersModule : IAppModule
         services.TryAddSingleton<ITerminalLauncher, TerminalLauncher>();
         services.AddSingleton<ProviderService>();
         services.AddSingleton<IProviderRegistry>(sp => sp.GetRequiredService<ProviderService>());
+        services.AddSingleton<IProviderQuotaReader>(sp => sp.GetRequiredService<ProviderService>());
         services.AddSingleton<IAgentLauncher, Agents.AgentLauncher>();
         services.AddHostedService<ProviderStartupDetector>();
     }

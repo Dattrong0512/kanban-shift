@@ -6,6 +6,7 @@ using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Automation.Contracts;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Memory.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
@@ -17,11 +18,23 @@ internal sealed partial class WorkflowEngine
 {
     // ================================================================ session results (outbox)
 
+    internal const string SignedInRetryDetail = "You're signed in again. Retry to continue this step.";
+
     public bool CanHandle(string eventType) =>
-        eventType is SessionEventTypes.TurnCompleted or SessionEventTypes.Changed or TicketEvents.VersionCreated or TicketEvents.Removed;
+        eventType is SessionEventTypes.TurnCompleted
+            or SessionEventTypes.Changed
+            or TicketEvents.VersionCreated
+            or TicketEvents.Removed
+            or ProviderEvents.Changed;
 
     public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
     {
+        if (envelope.Type == ProviderEvents.Changed)
+        {
+            await OnProviderChangedAsync(envelope, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (envelope.Type == TicketEvents.Removed)
         {
             if (envelope.TicketId is { } removedTicketId)
@@ -48,12 +61,13 @@ internal sealed partial class WorkflowEngine
         {
             var status = StringProp(p, "status");
             var queueCode = StringProp(p, "code");
-            if ((status == "queued" && SessionWaiting(queueCode) is not null) || status is "starting" or "running")
+            var queueDetail = StringProp(p, "detail");
+            if ((status == "queued" && SessionWaiting(queueCode, queueDetail) is not null) || status is "starting" or "running")
             {
                 var waitingRun = await FindRunAsync(sessionId, envelope.TicketId, wait: status == "queued", ct).ConfigureAwait(false);
                 if (waitingRun is { Status: "running" } && envelope.At >= waitingRun.Started_At)
                 {
-                    var reason = status == "queued" ? SessionWaiting(queueCode) : null;
+                    var reason = status == "queued" ? SessionWaiting(queueCode, queueDetail) : null;
                     await SetWaitingAsync(waitingRun.Ticket_Id, (int)waitingRun.Revision, reason?.Waiting, reason?.Detail).ConfigureAwait(false);
                 }
 
@@ -64,16 +78,35 @@ internal sealed partial class WorkflowEngine
             {
                 var run = await FindRunAsync(sessionId, envelope.TicketId, wait: true, ct).ConfigureAwait(false);
 
-                // A resumed session (D24) ended its earlier run as "completed" before this one started: ignore that stale end.
-                // Same-millisecond startup failures/cancellations (>=) always belong to the current running attempt.
+                // A resumed session (D24/B08) ended its earlier run before this one started: ignore stale end events
+                // when the session has already been requeued or is active again.
                 var belongsToRun = run is not null && (status == "completed" ? envelope.At > run.Started_At : envelope.At >= run.Started_At);
                 if (run is { Status: "running" } && belongsToRun)
                 {
+                    var currentSession = await sessions.GetAsync(sessionId, ct).ConfigureAwait(false);
+                    if (currentSession is { Status: SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval or SessionStatus.Idle })
+                    {
+                        return;
+                    }
+
+                    var failedCode = status == "failed" ? StringProp(p, "code") : null;
                     var outcome = status == "failed"
-                        ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
-                            StringProp(p, "code") ?? "The agent session failed.")
+                        ? failedCode == "auth_expired"
+                            ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
+                                StringProp(p, "detail") ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry.")
+                            : new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
+                                failedCode ?? "The agent session failed.")
                         : new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The agent session ended before the step finished.");
+
+                    // Re-check the sign-in before closing the run, so the card keeps showing the step as running meanwhile.
+                    var retrySignIn = failedCode == "auth_expired"
+                                      && await ShouldAutoRetryAfterAuthFailureAsync(sessionId, run.Ticket_Id, (int)run.Revision, ColumnOf(run.Step))
+                                          .ConfigureAwait(false);
                     await CompleteAsync(run.Ticket_Id, ColumnOf(run.Step), (int)run.Revision, run.Id, outcome).ConfigureAwait(false);
+                    if (retrySignIn)
+                    {
+                        await AutoRetryAfterAuthFailureAsync(run.Ticket_Id).ConfigureAwait(false);
+                    }
                 }
             }
 
@@ -91,6 +124,7 @@ internal sealed partial class WorkflowEngine
         var isError = p.TryGetProperty("isError", out var ie) && ie.ValueKind == JsonValueKind.True;
         StepOutcome result;
         Learning[] learnings = [];
+        string? failureCode = null;
         if (turnStatus == "interrupted")
         {
             result = new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The step was interrupted.");
@@ -98,10 +132,12 @@ internal sealed partial class WorkflowEngine
         else if (isError || turnStatus is not ("completed" or "success" or null))
         {
             var code = StringProp(p, "code");
+            failureCode = code;
             var message = StringProp(p, "message");
             result = code switch
             {
-                "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable, message ?? "The provider sign-in expired."),
+                "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
+                    message ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry."),
                 "rate_limited" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.RateLimited,
                     "The provider's usage limit was reached. Retry the step after the limit resets (it is not retried automatically)."),
                 "provider_policy" => new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.ProviderPolicy,
@@ -120,10 +156,25 @@ internal sealed partial class WorkflowEngine
             }
         }
 
+        // Re-check the sign-in before closing the run, so the card keeps showing the step as running meanwhile.
+        var retryAuth = false;
+        if (failureCode == "auth_expired")
+        {
+            retryAuth = await ShouldAutoRetryAfterAuthFailureAsync(sessionId, stepRun.Ticket_Id, (int)stepRun.Revision, step).ConfigureAwait(false);
+        }
+        else
+        {
+            ResetAuthRetries(stepRun.Ticket_Id, (int)stepRun.Revision, step);
+        }
+
         // End the step's session first: the next step starts a new session on the same ticket (one active session per ticket, D17).
         // Its SessionChanged(completed) is handled after this event, when the run is already closed.
         await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
         await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result, learnings, (int)stepRun.Ticket_Version).ConfigureAwait(false);
+        if (retryAuth)
+        {
+            await AutoRetryAfterAuthFailureAsync(stepRun.Ticket_Id).ConfigureAwait(false);
+        }
     }
 
     private Learning[] ReadLearnings(JsonArray items)
@@ -151,6 +202,110 @@ internal sealed partial class WorkflowEngine
         }
 
         return result.ToArray();
+    }
+
+    /// <summary>
+    /// B07/Q4: when a provider becomes signed in again, update any ticket blocked on <see cref="WorkflowReasons.AuthExpired"/>
+    /// for that provider to surface an actionable retry prompt without auto-starting the step.
+    /// </summary>
+    private async Task OnProviderChangedAsync(EventEnvelope envelope, CancellationToken ct)
+    {
+        var kind = KindOf(StringProp(envelope.Payload, "kind"));
+        if (kind is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<ProviderStatusDto> all;
+        try
+        {
+            all = await providerRegistry.ListAsync(ct).ConfigureAwait(false);
+        }
+        catch (ProviderException)
+        {
+            return;
+        }
+
+        var provider = all.FirstOrDefault(p => p.Kind == kind.Value);
+        if (provider is null || provider.Auth.State != AuthState.LoggedIn)
+        {
+            return;
+        }
+
+        List<Row> blockedRows;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            blockedRows = [.. await c.QueryAsync<Row>(new CommandDefinition(
+                $"SELECT {Columns} FROM ticket_workflow WHERE substate = 'blocked' AND reason = @reason",
+                new
+                {
+                    reason = WorkflowReasons.AuthExpired,
+                }, cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        foreach (var row in blockedRows)
+        {
+            var col = ColumnOf(row.Col);
+            var stepProvider = col is Column.PlanReview or Column.CodeReview
+                ? KindOf(row.Review_Provider) ?? KindOf(row.Code_Provider)
+                : KindOf(row.Code_Provider);
+            if (stepProvider != kind.Value)
+            {
+                continue;
+            }
+
+            var ticketLock = _locks.GetOrAdd(row.Ticket_Id, _ => new SemaphoreSlim(1, 1));
+            await ticketLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var updated = await db.WriteAsync(async (c, tx) =>
+                {
+                    var current = await c.QueryFirstOrDefaultAsync<Row>(new CommandDefinition(
+                        $"SELECT {Columns} FROM ticket_workflow WHERE ticket_id = @ticketId",
+                        new
+                        {
+                            ticketId = row.Ticket_Id,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    if (current is null
+                        || current.Substate != "blocked"
+                        || current.Reason != WorkflowReasons.AuthExpired
+                        || string.Equals(current.Detail, SignedInRetryDetail, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+
+                    var now = Now();
+                    await c.ExecuteAsync(new CommandDefinition(
+                        "UPDATE ticket_workflow SET detail = @detail, updated_at = @now WHERE ticket_id = @ticketId",
+                        new
+                        {
+                            ticketId = current.Ticket_Id,
+                            detail = SignedInRetryDetail,
+                            now,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                    await EventStore.AppendAsync(c, tx, EventEnvelope.Create(WorkflowEvents.Changed, new
+                    {
+                        ticketId = current.Ticket_Id,
+                        column = current.Col,
+                        substate = current.Substate,
+                        reason = current.Reason,
+                        detail = SignedInRetryDetail,
+                        revision = (int)current.Revision,
+                    }, current.Project_Id, current.Ticket_Id, at: time.GetUtcNow()), ct).ConfigureAwait(false);
+                    return true;
+                }, ct).ConfigureAwait(false);
+
+                if (updated)
+                {
+                    ResetAuthRetries(row.Ticket_Id, (int)row.Revision, col);
+                    outbox.Notify();
+                }
+            }
+            finally
+            {
+                ticketLock.Release();
+            }
+        }
     }
 
     private async Task OnTicketVersionAsync(EventEnvelope envelope, CancellationToken ct)
@@ -633,6 +788,7 @@ internal sealed partial class WorkflowEngine
                             runId,
                             version,
                             revision,
+                            step = row.Col,
                             items = learnings,
                         }, row.Project_Id, ticketId, at: time.GetUtcNow())).ConfigureAwait(false);
                     }

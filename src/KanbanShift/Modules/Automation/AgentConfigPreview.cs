@@ -129,12 +129,13 @@ internal sealed class AgentConfigPreviewService(
 
         var projectDefaultApproval = await approvals.GetDefaultAsync(projectId, provider, ct).ConfigureAwait(false);
         var effectiveApproval = step.ReadOnlyStep ? ApprovalMode.ReadOnly : projectDefaultApproval;
+        var builtInTiers = await permissions.GetBuiltInTiersAsync(projectId, ct).ConfigureAwait(false);
         var projectRules = await permissions.ListProjectRulesAsync(projectId, ct).ConfigureAwait(false);
         var permissionsPreview = new AgentConfigPreviewPermissions(
             projectDefaultApproval,
             effectiveApproval,
             step.ReadOnlyStep,
-            permissions.BuiltInTiers,
+            builtInTiers,
             projectRules);
 
         var mcpCatalog = await mcpTools.ListForProjectAsync(projectId, step.Name, providerWire, ct).ConfigureAwait(false);

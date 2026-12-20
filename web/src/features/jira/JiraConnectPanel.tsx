@@ -23,7 +23,9 @@ import {
   type JiraConnection,
 } from '../../lib/jira'
 import type { Realtime } from '../../lib/realtime'
-import { useJiraConnection } from './JiraView'
+import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
+import { JiraPermissions } from './JiraPermissions'
+import { useJiraConnection } from './useJiraConnection'
 
 export interface JiraConnectPanelProps {
   realtime?: Realtime | null
@@ -55,6 +57,8 @@ export function JiraConnectPanel({
   const onConnectionChangeRef = useRef(onConnectionChange)
   const prevStatusRef = useRef<JiraConnection['status'] | null>(null)
   const lastRefreshTokenRef = useRef(refreshToken)
+
+  useTabReturnRefresh(reload, true)
 
   useEffect(() => {
     onConnectedRef.current = onConnected
@@ -348,6 +352,7 @@ export function JiraConnectPanel({
           <p className="text-[13px] text-muted-foreground">Read Jira issues through the official Atlassian Remote MCP server with read-only scopes.</p>
           {statusChip}
         </div>
+        <JiraPermissions />
         {body}
       </section>
     )
@@ -363,7 +368,10 @@ export function JiraConnectPanel({
         {statusChip}
       </CardHeader>
 
-      <div className="flex flex-col gap-3 p-4">{body}</div>
+      <div className="flex flex-col gap-3 p-4">
+        <JiraPermissions />
+        {body}
+      </div>
     </Card>
   )
 }

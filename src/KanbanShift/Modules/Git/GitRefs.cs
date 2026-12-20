@@ -58,4 +58,61 @@ internal static class GitRefs
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo));
         return Path.GetRelativePath(root, full).Replace('\\', '/');
     }
+
+    /// <summary>True when <paramref name="directoryPath"/> is an existing directory containing a <c>.git</c> directory or file.</summary>
+    public static bool HasGitMarker(string directoryPath)
+    {
+        if (!Directory.Exists(directoryPath))
+        {
+            return false;
+        }
+
+        var marker = Path.Combine(directoryPath, ".git");
+        return Directory.Exists(marker) || File.Exists(marker);
+    }
+
+    /// <summary>True when <paramref name="relativePath"/> resolves inside <paramref name="repo"/> to a nested Git repository.</summary>
+    public static bool IsNestedRepository(string repo, string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+        {
+            return false;
+        }
+
+        if (!PathContainment.TryResolveInsideRoot(repo, relativePath, out var full, allowRoot: false))
+        {
+            return false;
+        }
+
+        return HasGitMarker(full);
+    }
+
+    /// <summary>True when <paramref name="relativePath"/> is a nested Git repository or sits inside one below <paramref name="repo"/>.</summary>
+    public static bool IsInsideNestedRepository(string repo, string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+        {
+            return false;
+        }
+
+        if (!PathContainment.TryResolveInsideRoot(repo, relativePath, out var full, allowRoot: false))
+        {
+            return false;
+        }
+
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo));
+        var current = full;
+
+        while (!string.IsNullOrEmpty(current) && !string.Equals(current, root, StringComparison.OrdinalIgnoreCase))
+        {
+            if (HasGitMarker(current))
+            {
+                return true;
+            }
+
+            current = Path.GetDirectoryName(current);
+        }
+
+        return false;
+    }
 }

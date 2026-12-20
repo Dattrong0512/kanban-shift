@@ -32,4 +32,5 @@ export interface Project {
   inSyncedFolder: boolean
   createdAt: number
   lastOpenedAt: number | null
+  defaultBaseBranch?: string | null
 }

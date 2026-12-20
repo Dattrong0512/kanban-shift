@@ -142,7 +142,7 @@ describe('Board', () => {
 })
 
 describe('JiraView', () => {
-  it('offers Atlassian sign-in and API token when disconnected', async () => {
+  it('shows the connection state and sends the user to Settings -> Jira to connect', async () => {
     const calls: string[] = []
     vi.stubGlobal(
       'fetch',
@@ -160,12 +160,15 @@ describe('JiraView', () => {
         return Promise.resolve(json({ jiraProjectKey: null, acSource: { kind: 'heading', headings: ['AC'] } }))
       }),
     )
-    render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Use an API token/ }))
-    expect(screen.getByLabelText('API token')).toHaveAttribute('type', 'password')
-    fireEvent.click(screen.getByRole('button', { name: /Connect with Atlassian/ }))
-    expect(await screen.findByRole('link', { name: /Open sign-in page/ })).toHaveAttribute('rel', 'noreferrer noopener')
-    expect(calls).toContain('POST /api/jira/connection/oauth')
+    const onOpenJiraSettings = vi.fn()
+    render(<JiraView project={project} realtime={null} importedKeys={new Set()} onOpenJiraSettings={onOpenJiraSettings} />)
+    const region = await screen.findByRole('region', { name: 'Atlassian connection' })
+    expect(await within(region).findByText('Jira is not connected.')).toBeInTheDocument()
+    // The connection is managed in one place only: no sign-in forms here.
+    expect(screen.queryByRole('button', { name: /Use an API token/ })).not.toBeInTheDocument()
+    fireEvent.click(within(region).getByRole('button', { name: /Connect in Settings/ }))
+    expect(onOpenJiraSettings).toHaveBeenCalledTimes(1)
+    expect(calls).not.toContain('POST /api/jira/connection/oauth')
   })
 
   it('collapses JQL search by default, expands it to search with project JQL, and imports selected issues', async () => {
@@ -254,24 +257,22 @@ describe('JiraView', () => {
       }),
     )
 
-    render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
+    const onOpenJiraSettings = vi.fn()
+    render(<JiraView project={project} realtime={null} importedKeys={new Set()} onOpenJiraSettings={onOpenJiraSettings} />)
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Reconnect required')
     expect(alert).toHaveTextContent('Your Atlassian sign-in expired. Reconnect Jira to continue.')
     expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
     expect(screen.queryByLabelText('JQL')).not.toBeInTheDocument()
 
-    const reconnectButton = screen.getByRole('button', { name: /Reconnect with Atlassian/ })
+    const reconnectButton = screen.getByRole('button', { name: /Reconnect in Settings/ })
     expect(reconnectButton).toHaveAttribute('type', 'button')
-    expect(screen.getByRole('button', { name: /Test connection/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Forget connection/ })).toBeInTheDocument()
-
     fireEvent.click(reconnectButton)
-    expect(await screen.findByRole('link', { name: /Open sign-in page/ })).toBeInTheDocument()
-    expect(calls).toContain('POST /api/jira/connection/oauth')
+    expect(onOpenJiraSettings).toHaveBeenCalledTimes(1)
+    expect(calls).not.toContain('POST /api/jira/connection/oauth')
   })
 
-  it('shows Reconnect required with API token form and reloads on search reauth failure', async () => {
+  it('shows Reconnect required and reloads the connection on search reauth failure', async () => {
     let currentConnection: JiraConnection = connected
     const reconnectToken: JiraConnection = {
       ...connected,
@@ -307,7 +308,7 @@ describe('JiraView', () => {
       }),
     )
 
-    render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
+    render(<JiraView project={project} realtime={null} importedKeys={new Set()} onOpenJiraSettings={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Advanced: search with JQL' }))
     await screen.findByLabelText('JQL')
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
@@ -316,10 +317,52 @@ describe('JiraView', () => {
     expect(alert).toHaveTextContent('Reconnect required')
     expect(alert).toHaveTextContent('Atlassian rejected the API token.')
     expect(alert.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /Reconnect in Settings/ })).toBeInTheDocument()
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: /Reconnect with API token/ }))
-    expect(screen.getByLabelText('Atlassian email')).toHaveValue('dev@example.com')
-    expect(screen.getByLabelText('Site (optional)')).toHaveValue('https://acme.atlassian.net')
+  it('keeps the requirement rules in the Jira view and reloads the connection when Load fields needs a new sign-in', async () => {
+    let currentConnection: JiraConnection = connected
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/api/jira/connection') {
+          return Promise.resolve(json(currentConnection))
+        }
+
+        if (url === '/api/projects/p1/jira') {
+          return Promise.resolve(json({ jiraProjectKey: 'PROJ', acSource: { kind: 'field', fieldId: null, fieldName: null } }))
+        }
+
+        if (url === '/api/projects/p1/jira/projects') {
+          return Promise.resolve(json([{ key: 'PROJ', name: 'Core Project' }]))
+        }
+
+        if (url === '/api/projects/p1/jira/board-source') {
+          return Promise.resolve(json(null))
+        }
+
+        if (url.includes('/jira/issues/PROJ-1/fields')) {
+          currentConnection = {
+            ...connected,
+            status: 'reconnectRequired',
+            error: 'Your Atlassian sign-in expired. Reconnect Jira to continue.',
+          }
+          return Promise.resolve(json({ error: currentConnection.error, code: 'reauth_required' }, 424))
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    render(<JiraView project={project} realtime={null} importedKeys={new Set()} />)
+    const rules = await screen.findByRole('region', { name: 'Project Jira settings' })
+    expect(within(rules).queryByLabelText('Jira project key')).not.toBeInTheDocument()
+    fireEvent.change(within(rules).getByLabelText('Sample issue'), { target: { value: 'PROJ-1' } })
+    fireEvent.click(within(rules).getByRole('button', { name: 'Load fields' }))
+
+    const alert = await within(screen.getByRole('region', { name: 'Atlassian connection' })).findByRole('alert')
+    expect(alert).toHaveTextContent('Reconnect required')
+    expect(alert).toHaveTextContent('Your Atlassian sign-in expired. Reconnect Jira to continue.')
   })
 
   it('moves focus to the Board source heading when focusBoardSourceToken increments', async () => {

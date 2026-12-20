@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { CheckCircle2, XCircle } from 'lucide-react'
 import { InlineCodeText } from '../../../components/InlineCodeText'
 
@@ -15,7 +15,7 @@ export interface FormFeedbackProps {
 export function FormFeedback({ error = null, status = null, focusOnError = true }: FormFeedbackProps) {
   const alertRef = useRef<HTMLParagraphElement>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!error || !focusOnError) {
       return
     }

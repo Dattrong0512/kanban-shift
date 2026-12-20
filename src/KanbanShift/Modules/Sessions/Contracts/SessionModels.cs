@@ -30,6 +30,16 @@ public enum MessageDelivery
     Interrupt,
 }
 
+/// <summary>Pending host approval prompt for an Ask-mode tool call awaiting user decision (D15).</summary>
+public sealed record PendingApprovalDto(
+    string RequestId,
+    string? ToolName,
+    string? Description,
+    JsonElement? Input,
+    string? Reason,
+    bool CanRemember,
+    long CreatedAt);
+
 public sealed record SessionDto(
     string Id,
     string ProjectId,
@@ -49,9 +59,61 @@ public sealed record SessionDto(
     long? EndedAt,
     int? QueuePosition,
     ApprovalMode ApprovalMode = ApprovalMode.Ask,
-    ApprovalMode? PendingApprovalMode = null);
+    ApprovalMode? PendingApprovalMode = null,
+    string? Effort = null,
+    string? CliSessionId = null,
+    string? WorkflowStep = null,
+    PendingApprovalDto? PendingApproval = null);
+
+/// <summary>Structured session metadata needed by the Terminals module to resume a session interactively (D33).</summary>
+public sealed record SessionResumeInfo(
+    string SessionId,
+    string ProjectId,
+    string? TicketId,
+    ProviderKind Provider,
+    string? ProfileId,
+    string? Model,
+    string? Effort,
+    AgentMode Mode,
+    string? WorkflowStep,
+    string WorkspacePath,
+    string? CliSessionId,
+    SessionStatus Status);
+
+/// <summary>Structured session summary exposed via <see cref="ISessions"/> for the ticket resumable-sessions list (D21, D33).</summary>
+public sealed record ResumableWorkflowSessionInfo(
+    string SessionId,
+    string ProjectId,
+    string? TicketId,
+    ProviderKind Provider,
+    string? ProfileId,
+    string? Model,
+    string? Effort,
+    AgentMode Mode,
+    string? WorkflowStep,
+    string WorkspacePath,
+    string? CliSessionId,
+    SessionStatus Status,
+    long CreatedAt,
+    long? StartedAt,
+    long? EndedAt,
+    string? LastLine);
 
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
+
+/// <summary>Lightweight persisted session header exposed via <see cref="ISessions"/> for conversation indexing (D21).</summary>
+public sealed record SessionConversationRecord(
+    string SessionId,
+    string ProjectId,
+    string? TicketId,
+    ProviderKind Provider,
+    string? CliSessionId,
+    string? WorkflowStep,
+    string WorkspacePath,
+    SessionStatus Status,
+    long CreatedAt,
+    long? StartedAt,
+    long? EndedAt);
 
 /// <summary>One numbered session event. Types: userMessage, delta, message, started, toolStarted, toolCompleted,
 /// approvalRequested, approvalResolved, policyDenied, turnCompleted, usage, status, error.</summary>
@@ -79,18 +141,21 @@ public sealed record StartSessionRequest(
     public string? OutputJsonSchema { get; init; }
     public ApprovalMode? ApprovalMode { get; init; }
     public bool ConfirmFullAccess { get; init; }
+
+    /// <summary>Reasoning effort for the CLI (low … max); null = the CLI's default.</summary>
+    public string? Effort { get; init; }
 }
 
 /// <summary>D17: the status code of a queued session says why it has not launched yet.</summary>
 public static class SessionQueueCodes
 {
-    /// <summary>Another session of the same subscription provider is running (D5: one at a time by default).</summary>
+    /// <summary>The per-subscription concurrent agent limit for this provider is reached (D5: configurable 1–5, default 3).</summary>
     public const string SubscriptionLimit = "waiting_subscription";
 
     /// <summary>Another writer (session or verification run) holds the workspace's writer lease.</summary>
     public const string WorkspaceBusy = "waiting_workspace";
 
-    /// <summary>The global maximum of running sessions is reached.</summary>
+    /// <summary>The global maximum of running agents is reached (D17: default 3).</summary>
     public const string ConcurrencyLimit = "waiting_slot";
 }
 
@@ -112,6 +177,9 @@ public static class SessionEventTypes
 
     /// <summary>Per-project default approval levels changed (project group): {projectId, provider, approvalMode}.</summary>
     public const string ApprovalModesChanged = "ApprovalModesChanged";
+
+    /// <summary>Application-wide concurrency limits changed (global): {maxConcurrentAgents, maxPerSubscription, updatedAt}.</summary>
+    public const string ConcurrencyLimitsChanged = "ConcurrencyLimitsChanged";
 }
 
 /// <summary>Resolves a ticket's active workspace path (such as its dedicated worktree) for standalone ticket chat sessions.</summary>
@@ -144,4 +212,13 @@ public interface ISessions
 
     Task<SessionDto> ResolveApprovalAsync(string sessionId, string requestId, ApprovalDecision decision, ApprovalScope scope = ApprovalScope.Once,
         CancellationToken ct = default);
+
+    Task<SessionResumeInfo?> GetResumeInfoAsync(string sessionId, CancellationToken ct = default) =>
+        Task.FromResult<SessionResumeInfo?>(null);
+
+    Task<IReadOnlyList<ResumableWorkflowSessionInfo>> ListResumableForTicketAsync(string ticketId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ResumableWorkflowSessionInfo>>([]);
+
+    Task<IReadOnlyList<SessionConversationRecord>> ListRecentConversationsAsync(int limit = 100, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<SessionConversationRecord>>([]);
 }

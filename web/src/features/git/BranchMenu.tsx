@@ -8,6 +8,7 @@ import type { GitStatusState } from './useGitStatus'
 interface Props {
   projectId: string
   git: GitStatusState
+  compact?: boolean
 }
 
 function ago(ms: number | null): string {
@@ -28,8 +29,8 @@ function ago(ms: number | null): string {
   return `${Math.round(minutes / 60)} h ago`
 }
 
-/** Top-bar branch selector (UI guidelines): pill trigger with ahead/behind, on-demand fetch, and branch switching. */
-export function BranchMenu({ projectId, git }: Props) {
+/** Branch selector pill with ahead/behind, on-demand fetch, and branch switching (refuses dirty tracked trees). */
+export function BranchMenu({ projectId, git, compact = false }: Props) {
   const { status, setStatus } = git
   const [open, setOpen] = useState(false)
   const [branches, setBranches] = useState<BranchList | null>(null)
@@ -117,11 +118,13 @@ export function BranchMenu({ projectId, git }: Props) {
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        title="Branches"
-        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-input bg-card px-3.5 font-mono text-[12.5px] text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
+        title="Switch branch"
+        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-input bg-card font-mono text-[12.5px] text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted ${
+          compact ? 'h-8 max-w-[200px] px-2.5' : 'h-9 px-3.5'
+        }`}
       >
         <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="max-w-[180px] truncate">{label}</span>
+        <span className={compact ? 'min-w-0 truncate' : 'max-w-[180px] truncate'}>{label}</span>
         {status.hasTrackedChanges && <CircleDot aria-label="uncommitted changes" className="size-3 shrink-0 text-warning" />}
         {status.ahead > 0 && (
           <span className="inline-flex items-center" aria-label={`${status.ahead} to push`}>
@@ -165,6 +168,13 @@ export function BranchMenu({ projectId, git }: Props) {
               Fetch
             </button>
           </div>
+
+          {status.hasTrackedChanges && !error && (
+            <p className="flex items-start gap-1.5 pb-2 text-[12px] text-warning">
+              <CircleDot aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+              <span>Tracked files have uncommitted changes. Commit or discard them before switching branches.</span>
+            </p>
+          )}
 
           {error && (
             <p role="alert" className="flex items-start gap-1.5 pb-2 text-[12px] text-danger">

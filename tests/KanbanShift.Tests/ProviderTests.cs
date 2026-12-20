@@ -4,6 +4,7 @@ using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using static KanbanShift.Tests.IssueTrackingTests;
 
@@ -59,11 +60,37 @@ public sealed class ProviderTests
     {
         public List<(string Title, string Exe, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env)> Opened { get; } = [];
 
-        public void Open(string title, string executable, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null)
+        private readonly List<TaskCompletionSource> _exits = [];
+
+        public Task Open(string title, string executable, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null,
+            CancellationToken ct = default)
         {
+            var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (ct.CanBeCanceled)
+            {
+                ct.Register(() => exit.TrySetCanceled(ct));
+            }
+
             lock (Opened)
             {
                 Opened.Add((title, executable, arguments, environment));
+                _exits.Add(exit);
+            }
+
+            return exit.Task;
+        }
+
+        public void CompleteAllExits()
+        {
+            TaskCompletionSource[] pending;
+            lock (Opened)
+            {
+                pending = [.. _exits];
+            }
+
+            foreach (var tcs in pending)
+            {
+                tcs.TrySetResult();
             }
         }
     }
@@ -114,6 +141,8 @@ public sealed class ProviderTests
         Assert.Equal("loggedOut", status.GetProperty("auth").GetProperty("state").GetString());
         var models = status.GetProperty("models").EnumerateArray().Select(m => m.GetProperty("id").GetString()).ToList();
         Assert.Equal(["sonnet", "opus"], models);
+        var displayNames = status.GetProperty("models").EnumerateArray().Select(m => m.GetProperty("displayName").GetString()).ToList();
+        Assert.Equal(["Claude Sonnet 5.5 (claude-sonnet-5-5)", "Claude Opus 5.5 (claude-opus-5-5)"], displayNames);
 
         agent.SetState(new
         {
@@ -295,5 +324,351 @@ public sealed class ProviderTests
 
         var refreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
         Assert.Equal("loggedIn", refreshed.GetProperty("auth").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public void Terminal_launcher_uses_auto_closing_cmd_with_pause_on_failure()
+    {
+        var args = TerminalLauncher.BuildCommandArguments(
+            "Codex login (KanbanShift)",
+            @"C:\Program Files\Codex\codex.exe",
+            ["login"],
+            new Dictionary<string, string>
+            {
+                ["CODEX_HOME"] = @"C:\Users\dev\codex",
+            });
+
+        Assert.StartsWith("/c title Codex login (KanbanShift) && ", args, StringComparison.Ordinal);
+        Assert.Contains("set \"CODEX_HOME=C:\\Users\\dev\\codex\" && ", args, StringComparison.Ordinal);
+        Assert.Contains("\"C:\\Program Files\\Codex\\codex.exe\" login || pause", args, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Login_process_exit_automatically_reprobes_and_publishes_provider_changed()
+    {
+        var (ctx, terminal) = await SetupAsync();
+        await using var _ctx = ctx;
+        using var claude = FakeAgent.Create(ProviderKind.ClaudeCode, new
+        {
+            loggedIn = false,
+        });
+        using var codex = FakeAgent.Create(ProviderKind.Codex, new
+        {
+            loggedIn = false,
+        });
+
+        await SetPathAsync(ctx, "claudeCode", claude.Exe);
+        await SetPathAsync(ctx, "codex", codex.Exe);
+
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = ctx.Cookie;
+                o.Headers["Origin"] = ctx.F.Origin;
+            })
+            .Build();
+        var claudeChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var codexChanged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var watchingClaude = false;
+        var watchingCodex = false;
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            foreach (var e in batch)
+            {
+                if (e.GetProperty("type").GetString() != ProviderEvents.Changed)
+                {
+                    continue;
+                }
+
+                var kind = e.GetProperty("payload").GetProperty("kind").GetString();
+                if (Volatile.Read(ref watchingClaude) && kind == "claudeCode")
+                {
+                    claudeChanged.TrySetResult();
+                }
+
+                if (Volatile.Read(ref watchingCodex) && kind == "codex")
+                {
+                    codexChanged.TrySetResult();
+                }
+            }
+        });
+        await hub.StartAsync(TestContext.Current.CancellationToken);
+
+        // Start Claude login, simulate successful login in the CLI, then exit the console without pressing Refresh.
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/login");
+        claude.SetState(new
+        {
+            loggedIn = true,
+        });
+        Volatile.Write(ref watchingClaude, true);
+        terminal.CompleteAllExits();
+        await claudeChanged.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+        var afterClaude = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeDto = afterClaude.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("loggedIn", claudeDto.GetProperty("auth").GetProperty("state").GetString());
+
+        // Same for Codex login exit.
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/codex/login");
+        codex.SetState(new
+        {
+            loggedIn = true,
+        });
+        Volatile.Write(ref watchingCodex, true);
+        terminal.CompleteAllExits();
+        await codexChanged.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+        var afterCodex = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var codexDto = afterCodex.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+        Assert.Equal("loggedIn", codexDto.GetProperty("auth").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public void Claude_and_codex_model_parsing_strips_default_pseudo_row_and_keeps_versioned_names_and_efforts()
+    {
+        var rawClaude = System.Text.Json.Nodes.JsonNode.Parse("""
+            [
+              {
+                "value": "default",
+                "displayName": "Default (recommended)",
+                "description": "Opus 4.6 · Most capable for complex work",
+                "supportsEffort": true,
+                "supportedEffortLevels": ["low", "medium", "high", "max"]
+              },
+              {
+                "value": "sonnet",
+                "displayName": "Sonnet",
+                "description": "Sonnet 4.6 · Best for everyday tasks",
+                "supportsEffort": true,
+                "supportedEffortLevels": ["low", "medium", "high"]
+              },
+              {
+                "value": "haiku",
+                "displayName": "Haiku",
+                "description": "Haiku 4.5 · Fastest for quick answers",
+                "supportsEffort": false,
+                "supportedEffortLevels": []
+              },
+              {
+                "value": "opus",
+                "displayName": "Opus",
+                "description": "Opus 4.6 · Most capable for complex work",
+                "supportsEffort": true,
+                "supportedEffortLevels": ["low", "medium", "high", "max"]
+              }
+            ]
+            """) as System.Text.Json.Nodes.JsonArray;
+
+        var claudeModels = ProviderService.ParseClaudeModels(rawClaude);
+        Assert.Equal(3, claudeModels.Count);
+        Assert.DoesNotContain(claudeModels, m => string.Equals(m.Id, "default", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(claudeModels, m => m.DisplayName.Contains("Default (recommended)", StringComparison.OrdinalIgnoreCase));
+
+        var sonnet = claudeModels.Single(m => m.Id == "sonnet");
+        Assert.Equal("Claude Sonnet 4.6 (claude-sonnet-4-6)", sonnet.DisplayName);
+        Assert.False(sonnet.IsDefault);
+        Assert.Equal(["low", "medium", "high"], sonnet.Efforts);
+
+        var haiku = claudeModels.Single(m => m.Id == "haiku");
+        Assert.Equal("Claude Haiku 4.5 (claude-haiku-4-5)", haiku.DisplayName);
+        Assert.Empty(haiku.Efforts ?? []);
+
+        var opus = claudeModels.Single(m => m.Id == "opus");
+        Assert.Equal("Claude Opus 4.6 (claude-opus-4-6)", opus.DisplayName);
+        Assert.True(opus.IsDefault);
+        Assert.Equal(["low", "medium", "high", "max"], opus.Efforts);
+
+        // Fallback models when probe returns nothing carry explicit versioned IDs, names, and efforts.
+        var fallback = ProviderService.ParseClaudeModels(null);
+        Assert.Contains(fallback, m => m.Id == "claude-opus-4-6" && m.DisplayName == "Claude Opus 4.6 (claude-opus-4-6)");
+        Assert.Contains(fallback, m => m.Id == "claude-sonnet-4-6" && m.DisplayName == "Claude Sonnet 4.6 (claude-sonnet-4-6)" && m.IsDefault);
+        Assert.Contains(fallback, m => m.Id == "claude-haiku-4-5" && m.DisplayName == "Claude Haiku 4.5 (claude-haiku-4-5)");
+
+        // Cached SQLite normalization heals stale pre-v0.4.2 rows with bare aliases and "Default (recommended)".
+        var healed = ProviderService.NormalizeCachedClaudeModels(
+        [
+            new ModelDto("default", "Default (recommended)", true, ["low", "medium", "high"]),
+            new ModelDto("opus", "Opus", false, []),
+            new ModelDto("sonnet", "Sonnet", false, []),
+        ]);
+        Assert.Equal(2, healed.Count);
+        Assert.DoesNotContain(healed, m => m.Id == "default");
+        Assert.Equal("Claude Opus 4.6 (claude-opus-4-6)", healed[0].DisplayName);
+        Assert.Equal(["low", "medium", "high", "max"], healed[0].Efforts);
+        Assert.Equal("Claude Sonnet 4.6 (claude-sonnet-4-6)", healed[1].DisplayName);
+        Assert.Equal(["low", "medium", "high"], healed[1].Efforts);
+
+        // Codex models carry full IDs in displayName and all reasoning effort levels.
+        var rawCodex = (System.Text.Json.Nodes.JsonNode.Parse("""
+            [
+              {
+                "id": "gpt-5.4",
+                "displayName": "GPT-5.4",
+                "description": "Flagship coding and reasoning model",
+                "isDefault": true,
+                "defaultReasoningEffort": "high",
+                "supportedReasoningEfforts": [
+                  { "reasoningEffort": "minimal" },
+                  { "reasoningEffort": "low" },
+                  { "reasoningEffort": "medium" },
+                  { "reasoningEffort": "high" },
+                  { "reasoningEffort": "xhigh" },
+                  { "reasoningEffort": "max" },
+                  { "reasoningEffort": "ultra" },
+                  { "reasoningEffort": "persistent" }
+                ]
+              },
+              {
+                "id": "o3-mini",
+                "displayName": "o3 Mini",
+                "description": "Fast reasoning model",
+                "isDefault": false,
+                "supportedReasoningEfforts": ["low", "medium", "high"]
+              }
+            ]
+            """) as System.Text.Json.Nodes.JsonArray)!.OfType<System.Text.Json.Nodes.JsonObject>();
+
+        var codexModels = ProviderService.ParseCodexModels(rawCodex);
+        Assert.Equal(2, codexModels.Count);
+        Assert.Equal("GPT-5.4 (gpt-5.4)", codexModels[0].DisplayName);
+        Assert.Equal("Flagship coding and reasoning model", codexModels[0].Description);
+        Assert.Equal(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"], codexModels[0].Efforts);
+        Assert.Equal("high", codexModels[0].DefaultEffort);
+        Assert.Equal("o3 Mini (o3-mini)", codexModels[1].DisplayName);
+        Assert.Equal("Fast reasoning model", codexModels[1].Description);
+        Assert.Equal(["low", "medium", "high"], codexModels[1].Efforts);
+        Assert.Equal("Sonnet 4.6 · Best for everyday tasks", sonnet.Description);
+    }
+
+    [Fact]
+    public async Task Gemini_models_are_discovered_and_custom_path_persists_in_app_settings()
+    {
+        var (ctx, _) = await SetupAsync();
+        await using var owned = ctx;
+        using var gemini = FakeAgent.Create(ProviderKind.GeminiCli);
+
+        var updated = await ctx.JsonAsync(HttpMethod.Put, "/api/providers/additional/geminiCli/path", new
+        {
+            path = gemini.Exe,
+        });
+        Assert.True(updated.GetProperty("installed").GetBoolean());
+        Assert.True(updated.GetProperty("pathOverridden").GetBoolean());
+        var models = updated.GetProperty("models").EnumerateArray().ToList();
+        Assert.Equal(2, models.Count);
+        Assert.Equal("gemini-2.5-pro", models[0].GetProperty("id").GetString());
+        Assert.Equal("Best for complex coding and reasoning", models[0].GetProperty("description").GetString());
+        Assert.Equal(JsonValueKind.Null, updated.GetProperty("modelsUnavailableReason").ValueKind);
+
+        // Verify persisted custom path in app_settings survives a fresh AdditionalCli instance (B25).
+        var settings = ctx.F.App.Services.GetRequiredService<KanbanShift.Modules.Sessions.Contracts.IAppSettings>();
+        var storedPath = await settings.GetValueAsync(AdditionalCli.GeminiPathSettingKey, TestContext.Current.CancellationToken);
+        Assert.Equal(Path.GetFullPath(gemini.Exe), storedPath);
+
+        using var restarted = new AdditionalCli(
+            ctx.F.App.Services.GetRequiredService<ProcessLauncher>(),
+            ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Redaction.SecretRedactor>(),
+            ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Events.EventStore>(),
+            TimeProvider.System,
+            ctx.F.App.Services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>(),
+            ctx.F.App.Services.GetRequiredService<ProviderOptions>(),
+            settings);
+        var loadedAfterRestart = await restarted.ListAsync(TestContext.Current.CancellationToken);
+        var geminiAfterRestart = Assert.Single(loadedAfterRestart);
+        Assert.True(geminiAfterRestart.PathOverridden);
+        Assert.Equal(Path.GetFullPath(gemini.Exe), geminiAfterRestart.ExecutablePath);
+        Assert.Equal(2, geminiAfterRestart.Models!.Count);
+
+        // Older Gemini CLI lacking `models list`: gracefully returns empty models + reason.
+        gemini.SetState(new
+        {
+            modelsUnsupported = true,
+        });
+        var checkedOld = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/check-additional");
+        var oldEntry = checkedOld[0];
+        Assert.Empty(oldEntry.GetProperty("models").EnumerateArray());
+        Assert.False(string.IsNullOrWhiteSpace(oldEntry.GetProperty("modelsUnavailableReason").GetString()));
+    }
+
+    [Fact]
+    public async Task Stale_provider_cache_returns_immediately_and_reprobes_in_background()
+    {
+        var (ctx, _) = await SetupAsync();
+        await using var owned = ctx;
+        using var codex = FakeAgent.Create(ProviderKind.Codex);
+
+        await SetPathAsync(ctx, "codex", codex.Exe);
+
+        // Update FakeCodex to report a newer model with full effort levels and mark DB row schema stale.
+        codex.SetState(new
+        {
+            modelsJson = """
+                [
+                  {
+                    "id": "gpt-6.5-pro",
+                    "displayName": "GPT-6.5 Pro",
+                    "description": "Updated model after upgrade",
+                    "isDefault": true,
+                    "defaultReasoningEffort": "high",
+                    "supportedReasoningEfforts": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+                  }
+                ]
+                """,
+        });
+
+        var db = ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Sqlite.SqliteDatabase>();
+        await db.WriteAsync((c, tx) => Dapper.SqlMapper.ExecuteAsync(c,
+            "UPDATE providers SET probe_schema_version = 0 WHERE kind = 'codex'", transaction: tx), TestContext.Current.CancellationToken);
+
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = ctx.Cookie;
+                o.Headers["Origin"] = ctx.F.Origin;
+            })
+            .Build();
+        var codexChanges = System.Threading.Channels.Channel.CreateUnbounded<bool>();
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            foreach (var e in batch)
+            {
+                if (e.GetProperty("type").GetString() == ProviderEvents.Changed
+                    && e.GetProperty("payload").GetProperty("kind").GetString() == "codex")
+                {
+                    codexChanges.Writer.TryWrite(true);
+                }
+            }
+        });
+        await hub.StartAsync(TestContext.Current.CancellationToken);
+
+        // ListAsync returns cached data immediately while kicking off coalesced background re-probe.
+        var immediate = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var codexImmediate = immediate.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+        Assert.NotEmpty(codexImmediate.GetProperty("models").EnumerateArray());
+
+        // Drain any earlier ProviderChanged outbox event from SetPathAsync until the re-probe event updates models.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        JsonElement codexRefreshed = default;
+        var updated = false;
+
+        while (!updated)
+        {
+            await codexChanges.Reader.ReadAsync(deadline.Token);
+            var refreshed = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+            codexRefreshed = refreshed.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "codex");
+            var models = codexRefreshed.GetProperty("models").EnumerateArray().ToArray();
+
+            if (models.Length == 1 && models[0].GetProperty("id").GetString() == "gpt-6.5-pro")
+            {
+                updated = true;
+            }
+        }
+
+        var model = Assert.Single(codexRefreshed.GetProperty("models").EnumerateArray());
+        Assert.Equal("gpt-6.5-pro", model.GetProperty("id").GetString());
+        Assert.Equal("Updated model after upgrade", model.GetProperty("description").GetString());
+        Assert.Equal(
+            ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+            model.GetProperty("efforts").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
 }

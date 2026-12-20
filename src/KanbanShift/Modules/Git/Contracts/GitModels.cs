@@ -10,7 +10,8 @@ public enum FileChangeKind
 
 /// <param name="IndexStatus">Porcelain X (staged) status letter, '.' when unchanged.</param>
 /// <param name="WorktreeStatus">Porcelain Y (unstaged) status letter, '.' when unchanged.</param>
-public sealed record FileChange(string Path, string? OriginalPath, char IndexStatus, char WorktreeStatus, FileChangeKind Kind);
+public sealed record FileChange(string Path, string? OriginalPath, char IndexStatus, char WorktreeStatus, FileChangeKind Kind,
+    bool IsNestedRepository = false);
 
 public sealed record WorkingTreeStatus(
     string? Branch,
@@ -42,7 +43,11 @@ public sealed record BranchInfo(
 
 public sealed record RemoteBranchInfo(string Name, string Remote, string ShortName, bool HasLocal);
 
-public sealed record BranchList(string? Current, IReadOnlyList<BranchInfo> Local, IReadOnlyList<RemoteBranchInfo> Remote);
+public sealed record BranchList(
+    string? Current,
+    IReadOnlyList<BranchInfo> Local,
+    IReadOnlyList<RemoteBranchInfo> Remote,
+    string? DefaultBase = null);
 
 public sealed record PublishPreview(
     string Branch,
@@ -64,6 +69,10 @@ public sealed record PushResult(string Branch, string Remote, string Output);
 
 public sealed record CommitResult(string Sha, string Summary, string HookOutput);
 
+public sealed record CommitMessageSuggestion(string Message, int FileCount, bool FromStaged);
+
+public sealed record MergeResult(string SourceBranch, string TargetBranch, string HeadSha, bool AlreadyUpToDate, string Output);
+
 public enum DiffMode
 {
     Current,
@@ -74,7 +83,16 @@ public sealed record DiffFile(string Path, string? OldPath, char Status, int Add
 
 public sealed record DiffSummary(DiffMode Mode, string BaseRef, string? MergeBase, IReadOnlyList<DiffFile> Files, IReadOnlyList<string> Untracked);
 
-public sealed record FileDiff(string Path, string? OldPath, bool Binary, bool TooLarge, bool Untracked, string Patch, int Lines);
+public enum FileDiffKind
+{
+    File,
+    NestedRepository,
+    Directory,
+    Symlink,
+}
+
+public sealed record FileDiff(string Path, string? OldPath, bool Binary, bool TooLarge, bool Untracked, string Patch, int Lines,
+    FileDiffKind Kind = FileDiffKind.File);
 
 public sealed record LargeFile(string Path, long Bytes);
 
@@ -88,7 +106,14 @@ public enum WorkspaceMode
     LocalBranch,
 }
 
-public sealed record WorkspaceRequest(string IssueKey, string? Title, WorkspaceMode Mode, string? BaseBranch, bool ReuseExisting);
+public sealed record WorkspaceRequest(
+    string IssueKey,
+    string? Title,
+    WorkspaceMode Mode,
+    string? BaseBranch,
+    bool ReuseExisting,
+    string? BranchName = null,
+    string? DefaultBaseBranch = null);
 
 public sealed record WorkspacePreview(
     string Branch,
@@ -101,6 +126,13 @@ public sealed record WorkspacePreview(
     bool CanReuse,
     bool MainTreeDirty,
     IReadOnlyList<string> Commands,
-    IReadOnlyList<string> Problems);
+    IReadOnlyList<string> Problems,
+    string? BaseSha = null);
 
-public sealed record WorkspaceResult(string Branch, string Path, WorkspaceMode Mode, bool Reused);
+public sealed record WorkspaceResult(
+    string Branch,
+    string Path,
+    WorkspaceMode Mode,
+    bool Reused,
+    string? BaseBranch = null,
+    string? BaseSha = null);

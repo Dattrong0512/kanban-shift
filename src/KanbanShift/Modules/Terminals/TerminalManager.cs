@@ -1,0 +1,2252 @@
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Text;
+using System.Threading.Channels;
+using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Events;
+using KanbanShift.Infrastructure.Realtime;
+using KanbanShift.Infrastructure.Redaction;
+using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Windows;
+using KanbanShift.Modules.McpProxy.Contracts;
+using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Terminals.Contracts;
+using KanbanShift.Modules.Tickets.Contracts;
+using KanbanShift.Modules.Workflow.Contracts;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace KanbanShift.Modules.Terminals;
+
+public sealed class TerminalOptions
+{
+    /// <summary>D33: in-memory scrollback ring buffer size per terminal (~2 MB default).</summary>
+    public int ScrollbackCapacityBytes { get; set; } = 2 * 1024 * 1024;
+
+    /// <summary>Coalesce SignalR terminalOutput chunks over this window (~60 fps).</summary>
+    public TimeSpan OutputFlushInterval { get; set; } = TimeSpan.FromMilliseconds(16);
+
+    /// <summary>Maximum number of ended terminal descriptors kept in memory for inspection and usage aggregation.</summary>
+    public int MaxEndedHistory { get; set; } = 100;
+
+    /// <summary>Optional override for <c>%USERPROFILE%\.claude\projects</c> (used in automated tests).</summary>
+    public string? ClaudeProjectsRoot { get; set; }
+
+    /// <summary>Backoff delays for Codex rollout session ID discovery (B06).</summary>
+    public IReadOnlyList<TimeSpan> CodexDiscoveryDelays { get; set; } =
+    [
+        TimeSpan.FromMilliseconds(500),
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromSeconds(5),
+        TimeSpan.FromSeconds(5),
+        TimeSpan.FromSeconds(10),
+        TimeSpan.FromSeconds(15),
+        TimeSpan.FromSeconds(30),
+    ];
+}
+
+/// <summary>
+/// Manages durable interactive ConPTY terminal sessions: SQLite metadata persistence (D33), startup recovery,
+/// Codex rollout ID capture (B06), server-side resume assessment, atomic terminal replacement, 1 writable + 3 read-only
+/// terminals per ticket (B24), ~2 MB in-memory scrollback, scoped SignalR streaming, MCP grants, and D17/D33 leases.
+/// </summary>
+internal sealed class TerminalManager(
+    ConPtyLauncher conPtyLauncher,
+    TerminalStore store,
+    TerminalResumeAssessor resumeAssessor,
+    IProviderRegistry providers,
+    IAgentMcpProxy mcp,
+    ITickets tickets,
+    IProjectsFacade projects,
+    ISessions sessions,
+    ISessionLogReader logReader,
+    IWorkflow workflow,
+    IWorkspaceLeases leases,
+    IAgentSlotCoordinator slots,
+    IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
+    IHubContext<AppHub> hub,
+    RealtimeBatcher realtime,
+    SecretRedactor redactor,
+    AppPaths paths,
+    TerminalOptions options,
+    TimeProvider time,
+    ILogger<TerminalManager> log) : ITerminalsModule, ITerminalHubHandler, ITicketRemovalHook, IEventHandler, IHostedService, IDisposable
+{
+    private const int ImmediateFlushChars = 32 * 1024;
+    internal static readonly TimeSpan RecentInputWindow = TimeSpan.FromMilliseconds(250);
+    private static readonly Encoding Utf8Safe = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+    private const int MaxReadOnlyTerminalsPerTicket = TerminalResumeAssessor.MaxReadOnlyTerminalsPerTicket;
+
+    private readonly ConcurrentDictionary<string, LiveTerminal> _terminals = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _activeByTicket = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _ticketLocks = new(StringComparer.Ordinal);
+    private readonly Lock _stateLock = new();
+    private readonly SemaphoreSlim _queueLock = new(1, 1);
+    private Action? _onCapacityChanged;
+    private Action? _onLeaseReleased;
+    private volatile bool _stopping;
+    private int _disposed;
+    private long _lastOutputUtcMs;
+
+    public event Action<TerminalDescriptor>? Changed;
+
+    private sealed class LiveTerminal
+    {
+        public LiveTerminal(
+            string id,
+            string projectId,
+            string ticketId,
+            string ticketKey,
+            ResolvedProfile? profile,
+            ProviderKind provider,
+            string? profileId,
+            string? model,
+            string? effort,
+            TerminalRole role,
+            bool isReadOnly,
+            TerminalPermissionMode permissionMode,
+            string? cliSessionId,
+            string? resumedFromSessionId,
+            string? replacedTerminalId,
+            string workspacePath,
+            string? codexHomePath,
+            short cols,
+            short rows,
+            long createdAt,
+            int scrollbackCapacityBytes)
+        {
+            Id = id;
+            ProjectId = projectId;
+            TicketId = ticketId;
+            TicketKey = ticketKey;
+            Profile = profile;
+            Provider = provider;
+            ProfileId = profileId;
+            Model = model;
+            Effort = effort;
+            Role = role;
+            IsReadOnly = isReadOnly;
+            PermissionMode = permissionMode;
+            CliSessionId = cliSessionId;
+            ResumedFromSessionId = resumedFromSessionId;
+            ReplacedTerminalId = replacedTerminalId;
+            WorkspacePath = workspacePath;
+            CodexHomePath = codexHomePath;
+            Cols = cols;
+            Rows = rows;
+            CreatedAt = createdAt;
+            Scrollback = new ScrollbackRingBuffer(scrollbackCapacityBytes);
+        }
+
+        public static LiveTerminal FromPersisted(TerminalSessionRecord row, string ticketKey, int scrollbackCapacityBytes)
+        {
+            var isReadOnly = row.Role == TerminalRole.Review || row.PermissionMode == TerminalPermissionMode.ReadOnly;
+            var live = new LiveTerminal(
+                row.Id,
+                row.ProjectId,
+                row.TicketId,
+                ticketKey,
+                profile: null,
+                row.Provider,
+                row.ProfileId,
+                row.Model,
+                row.Effort,
+                row.Role,
+                isReadOnly,
+                row.PermissionMode,
+                row.CliSessionId,
+                row.ResumedFromSessionId,
+                row.ReplacedTerminalId,
+                row.WorkspacePath,
+                row.CodexHomePath,
+                cols: 120,
+                rows: 32,
+                row.CreatedAt,
+                scrollbackCapacityBytes)
+            {
+                StartedAt = row.StartedAt,
+                EndedAt = row.EndedAt,
+                HiddenAt = row.HiddenAt,
+                Status = row.Status,
+                ExitCode = row.ExitCode,
+                ErrorDetail = row.ErrorDetail,
+                FinishedFlag = 1,
+            };
+            live.Done.TrySetResult();
+            return live;
+        }
+
+        public string Id { get; }
+        public string ProjectId { get; }
+        public string TicketId { get; }
+        public string TicketKey { get; }
+        public ResolvedProfile? Profile { get; }
+        public ProviderKind Provider { get; }
+        public string? ProfileId { get; }
+        public bool IsSubscription => Profile?.AuthMode != ProfileAuthMode.ApiKey;
+        public string? Model { get; }
+        public string? Effort { get; }
+        public TerminalRole Role { get; }
+        public bool IsReadOnly { get; }
+        public TerminalPermissionMode PermissionMode { get; }
+        public string? CliSessionId { get; set; }
+        public string? ResumedFromSessionId { get; }
+        public string? ReplacedTerminalId { get; }
+        public string WorkspacePath { get; }
+        public string? CodexHomePath { get; }
+        public short Cols { get; set; }
+        public short Rows { get; set; }
+        public long CreatedAt { get; }
+        public long? StartedAt { get; set; }
+        public long? EndedAt { get; set; }
+        public long? HiddenAt { get; set; }
+        public TerminalStatus Status { get; set; } = TerminalStatus.Queued;
+        public string? WaitingCode { get; set; }
+        public string? WaitingDetail { get; set; }
+        public bool HoldsWorkspaceLease { get; set; }
+        public bool HoldsSlot { get; set; }
+        public int? ExitCode { get; set; }
+        public string? ErrorDetail { get; set; }
+        public string? StopReason { get; set; }
+        public string? McpConfigPath { get; set; }
+        public bool HasMcpGrant { get; set; }
+        public ConPtyProcess? Process { get; set; }
+        public ScrollbackRingBuffer Scrollback { get; }
+        public Lock OutputLock { get; } = new();
+        public StringBuilder PendingOutput { get; } = new();
+        public long PendingStartOffset { get; set; } = -1;
+        public long PendingEndOffset { get; set; }
+        private readonly byte[] _utf8Tail = new byte[3];
+        private int _utf8TailLength;
+        private long _lastRawEndOffset;
+        private long _lastInputUtcTicks;
+        public Channel<bool> OutputSignal { get; } = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropWrite,
+            SingleReader = true,
+        });
+        public Task? OutputFlushTask { get; set; }
+        public CancellationTokenSource? DiscoveryCts { get; set; }
+        public Task? DiscoveryTask { get; set; }
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int FinishedFlag;
+
+        public void RecordInput(DateTimeOffset utcNow) =>
+            Interlocked.Exchange(ref _lastInputUtcTicks, utcNow.UtcTicks);
+
+        public DateTimeOffset? LastInputUtc
+        {
+            get
+            {
+                var ticks = Interlocked.Read(ref _lastInputUtcTicks);
+                return ticks > 0 ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
+            }
+        }
+
+        public bool IsActive => Status is TerminalStatus.Queued or TerminalStatus.Starting or TerminalStatus.Running;
+
+        public TerminalSessionRecord ToRecord() => new(
+            Id,
+            ProjectId,
+            TicketId,
+            Provider,
+            ProfileId,
+            Model,
+            Effort,
+            Role,
+            PermissionMode,
+            CliSessionId,
+            ResumedFromSessionId,
+            ReplacedTerminalId,
+            WorkspacePath,
+            CodexHomePath,
+            Status,
+            ExitCode,
+            ErrorDetail,
+            CreatedAt,
+            StartedAt,
+            EndedAt,
+            HiddenAt);
+
+        public TerminalDescriptor ToDescriptor(ResumeInfo? resume) => new(
+            Id,
+            ProjectId,
+            TicketId,
+            TicketKey,
+            Provider,
+            ProfileId,
+            Model,
+            Effort,
+            Role,
+            IsReadOnly,
+            PermissionMode,
+            CliSessionId,
+            ResumedFromSessionId,
+            WorkspacePath,
+            CodexHomePath,
+            Status,
+            WaitingCode,
+            WaitingDetail,
+            HoldsWorkspaceLease,
+            ExitCode,
+            ErrorDetail,
+            Cols,
+            Rows,
+            CreatedAt,
+            StartedAt,
+            EndedAt)
+        {
+            ReplacedTerminalId = ReplacedTerminalId,
+            HiddenAt = HiddenAt,
+            Resume = resume,
+        };
+
+        public bool AppendUtf8Output(ReadOnlySpan<byte> bytes, long chunkStart, long chunkEnd)
+        {
+            lock (OutputLock)
+            {
+                _lastRawEndOffset = chunkEnd;
+                var prevTailLength = _utf8TailLength;
+                var totalLength = prevTailLength + bytes.Length;
+                byte[]? rentedBytes = null;
+                ReadOnlySpan<byte> combined;
+                if (prevTailLength == 0)
+                {
+                    combined = bytes;
+                }
+                else
+                {
+                    rentedBytes = ArrayPool<byte>.Shared.Rent(totalLength);
+                    _utf8Tail.AsSpan(0, prevTailLength).CopyTo(rentedBytes);
+                    bytes.CopyTo(rentedBytes.AsSpan(prevTailLength));
+                    combined = rentedBytes.AsSpan(0, totalLength);
+                }
+
+                try
+                {
+                    var newTailLength = ScrollbackRingBuffer.CountTrailingIncompleteUtf8Bytes(combined);
+                    var completeLength = combined.Length - newTailLength;
+                    if (newTailLength > 0)
+                    {
+                        combined[completeLength..].CopyTo(_utf8Tail);
+                    }
+
+                    _utf8TailLength = newTailLength;
+                    if (completeLength <= 0)
+                    {
+                        return false;
+                    }
+
+                    var completeBytes = combined[..completeLength];
+                    var maxChars = Utf8Safe.GetMaxCharCount(completeLength);
+                    var rentedChars = ArrayPool<char>.Shared.Rent(maxChars);
+                    try
+                    {
+                        var charCount = Utf8Safe.GetChars(completeBytes, rentedChars);
+                        if (charCount <= 0)
+                        {
+                            return false;
+                        }
+
+                        var validStart = chunkStart - prevTailLength;
+                        var validEnd = chunkEnd - newTailLength;
+                        if (PendingStartOffset < 0)
+                        {
+                            PendingStartOffset = validStart;
+                        }
+
+                        PendingOutput.Append(rentedChars, 0, charCount);
+                        PendingEndOffset = validEnd;
+                        return true;
+                    }
+                    finally
+                    {
+                        ArrayPool<char>.Shared.Return(rentedChars);
+                    }
+                }
+                finally
+                {
+                    if (rentedBytes is not null)
+                    {
+                        ArrayPool<byte>.Shared.Return(rentedBytes);
+                    }
+                }
+            }
+        }
+
+        public TerminalOutputChunk? DrainPendingOutput(bool flushDecoderTail)
+        {
+            lock (OutputLock)
+            {
+                if (flushDecoderTail && _utf8TailLength > 0)
+                {
+                    var tailText = Utf8Safe.GetString(_utf8Tail, 0, _utf8TailLength);
+                    if (tailText.Length > 0)
+                    {
+                        if (PendingStartOffset < 0)
+                        {
+                            PendingStartOffset = _lastRawEndOffset - _utf8TailLength;
+                        }
+
+                        PendingOutput.Append(tailText);
+                        PendingEndOffset = _lastRawEndOffset;
+                    }
+
+                    _utf8TailLength = 0;
+                }
+
+                if (PendingOutput.Length == 0)
+                {
+                    return null;
+                }
+
+                var data = PendingOutput.ToString();
+                var start = PendingStartOffset < 0 ? 0 : PendingStartOffset;
+                var end = PendingEndOffset;
+                PendingOutput.Clear();
+                PendingStartOffset = -1;
+                return new TerminalOutputChunk(Id, data, start, end);
+            }
+        }
+    }
+
+    // ================================================================ IEventHandler
+
+    public bool CanHandle(string eventType) => eventType == ProviderEvents.Changed;
+
+    public Task HandleAsync(EventEnvelope envelope, CancellationToken ct) =>
+        resumeAssessor.RefreshProvidersAsync(ct);
+
+    // ================================================================ hosted service
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        _onCapacityChanged = () => _ = Task.Run(PumpQueueAsync);
+        _onLeaseReleased = () => _ = Task.Run(PumpQueueAsync);
+        slots.CapacityChanged += _onCapacityChanged;
+        leases.Released += _onLeaseReleased;
+
+        var recovered = await store.MarkActiveInterruptedAsync(Now(), cancellationToken).ConfigureAwait(false);
+        if (recovered > 0)
+        {
+            log.LogInformation("Marked {Count} interactive terminal session(s) interrupted after restart.", recovered);
+        }
+
+        var visibleRows = await store.ListVisibleAsync(Math.Max(50, options.MaxEndedHistory), cancellationToken).ConfigureAwait(false);
+        if (visibleRows.Count == 0)
+        {
+            return;
+        }
+
+        var ticketKeys = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var row in visibleRows)
+        {
+            if (!ticketKeys.TryGetValue(row.TicketId, out var issueKey))
+            {
+                var ticket = await tickets.GetAsync(row.TicketId, cancellationToken).ConfigureAwait(false);
+                issueKey = ticket?.IssueKey;
+                ticketKeys[row.TicketId] = issueKey;
+            }
+
+            if (issueKey is null)
+            {
+                continue;
+            }
+
+            var hydrated = LiveTerminal.FromPersisted(row, issueKey, options.ScrollbackCapacityBytes);
+            _terminals.TryAdd(hydrated.Id, hydrated);
+        }
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        _stopping = true;
+        UnsubscribeEvents();
+
+        var active = _terminals.Values.Where(t => t.IsActive).ToList();
+        var tasks = active.Select(t => StopInternalAsync(t, "app_stopped", cancellationToken));
+        try
+        {
+            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            log.LogWarning("Some interactive terminals did not stop before shutdown.");
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
+        UnsubscribeEvents();
+        foreach (var live in _terminals.Values)
+        {
+            live.DiscoveryCts?.Cancel();
+            live.DiscoveryCts?.Dispose();
+        }
+
+        foreach (var ticketLock in _ticketLocks.Values)
+        {
+            ticketLock.Dispose();
+        }
+
+        _queueLock.Dispose();
+    }
+
+    private void UnsubscribeEvents()
+    {
+        if (_onCapacityChanged is not null)
+        {
+            slots.CapacityChanged -= _onCapacityChanged;
+            _onCapacityChanged = null;
+        }
+
+        if (_onLeaseReleased is not null)
+        {
+            leases.Released -= _onLeaseReleased;
+            _onLeaseReleased = null;
+        }
+    }
+
+    // ================================================================ ITicketRemovalHook
+
+    public async Task OnTicketRemovedAsync(string ticketId, CancellationToken ct = default)
+    {
+        List<LiveTerminal> activeForTicket;
+        lock (_stateLock)
+        {
+            activeForTicket = [];
+            if (_activeByTicket.TryGetValue(ticketId, out var ids))
+            {
+                foreach (var id in ids)
+                {
+                    if (_terminals.TryGetValue(id, out var live) && live.IsActive)
+                    {
+                        activeForTicket.Add(live);
+                    }
+                }
+            }
+        }
+
+        foreach (var live in activeForTicket)
+        {
+            await StopInternalAsync(live, "ticket_removed", ct).ConfigureAwait(false);
+        }
+
+        await store.HideAllForTicketAsync(ticketId, Now(), ct).ConfigureAwait(false);
+        lock (_stateLock)
+        {
+            _activeByTicket.Remove(ticketId);
+            foreach (var stale in _terminals.Values.Where(t => string.Equals(t.TicketId, ticketId, StringComparison.Ordinal)).ToList())
+            {
+                _terminals.TryRemove(stale.Id, out _);
+            }
+        }
+    }
+
+    // ================================================================ ITerminalsModule facade
+
+    public Task RefreshProviderCacheAsync(CancellationToken ct = default) =>
+        resumeAssessor.RefreshProvidersAsync(ct);
+
+    public async Task<TerminalDescriptor> StartAsync(string ticketId, StartTerminalRequest request, CancellationToken ct = default)
+    {
+        if (_stopping)
+        {
+            throw new TerminalException("shutting_down", "KanbanShift is shutting down.");
+        }
+
+        var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false)
+                     ?? throw new TerminalException("not_found", "Ticket not found.");
+
+        var ticketLock = _ticketLocks.GetOrAdd(ticket.Id, _ => new SemaphoreSlim(1, 1));
+        await ticketLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await StartUnderTicketLockAsync(ticket, request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ticketLock.Release();
+        }
+    }
+
+    private async Task<TerminalDescriptor> StartUnderTicketLockAsync(TicketDetailDto ticket, StartTerminalRequest request, CancellationToken ct)
+    {
+        SessionResumeInfo? resumeInfo = null;
+        if (!string.IsNullOrWhiteSpace(request.ResumeSessionId))
+        {
+            resumeInfo = await sessions.GetResumeInfoAsync(request.ResumeSessionId.Trim(), ct).ConfigureAwait(false)
+                         ?? throw new TerminalException("session_not_found", "Session to resume was not found.");
+            if (resumeInfo.TicketId is not null && !string.Equals(resumeInfo.TicketId, ticket.Id, StringComparison.Ordinal))
+            {
+                throw new TerminalException("invalid_request", "That session does not belong to this ticket.");
+            }
+
+            if (string.IsNullOrWhiteSpace(resumeInfo.CliSessionId))
+            {
+                throw new TerminalException("not_resumable", "This session does not have a resumable CLI session ID yet.");
+            }
+
+            if (request.Provider is { } requestedProvider && requestedProvider != resumeInfo.Provider)
+            {
+                throw new TerminalException("invalid_request", "Cannot resume a session with a different provider CLI.");
+            }
+        }
+
+        var isReviewResume = resumeInfo is not null
+                             && (resumeInfo.Mode == AgentMode.Review || resumeInfo.WorkflowStep is "planReview" or "codeReview");
+
+        if (resumeInfo is not null)
+        {
+            if (resumeInfo.Status == SessionStatus.Idle)
+            {
+                try
+                {
+                    await sessions.EndAsync(resumeInfo.SessionId, SessionStatus.Completed, "opened_in_terminal", ct).ConfigureAwait(false);
+                }
+                catch (SessionException ex)
+                {
+                    log.LogDebug("Ending idle session {Session} before terminal resume: {Code}", resumeInfo.SessionId, ex.Code);
+                }
+            }
+            else if (resumeInfo.Status is SessionStatus.Queued or SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval)
+            {
+                var busyMessage = isReviewResume
+                    ? "Wait for the active review step to finish before opening it in a terminal."
+                    : "Stop the active agent session before opening it in a terminal.";
+                throw new TerminalException("session_active", busyMessage);
+            }
+        }
+
+        var replaceId = string.IsNullOrWhiteSpace(request.ReplaceTerminalId) ? null : request.ReplaceTerminalId.Trim();
+        LiveTerminal? replaceLive = null;
+        if (replaceId is not null)
+        {
+            if (_terminals.TryGetValue(replaceId, out var existingLive))
+            {
+                if (!string.Equals(existingLive.TicketId, ticket.Id, StringComparison.Ordinal))
+                {
+                    throw new TerminalException("invalid_request", "Terminal to replace does not belong to this ticket.");
+                }
+
+                replaceLive = existingLive;
+            }
+            else
+            {
+                var persistedReplace = await store.GetAsync(replaceId, ct).ConfigureAwait(false)
+                                       ?? throw new TerminalException("not_found", "Terminal to replace was not found.");
+                if (!string.Equals(persistedReplace.TicketId, ticket.Id, StringComparison.Ordinal))
+                {
+                    throw new TerminalException("invalid_request", "Terminal to replace does not belong to this ticket.");
+                }
+            }
+        }
+
+        var workflowInfo = await workflow.GetAsync(ticket.Id, ct).ConfigureAwait(false);
+        var provider = resumeInfo?.Provider ?? request.Provider ?? workflowInfo?.CodeProvider ?? ProviderKind.ClaudeCode;
+        var profileId = request.ProfileId ?? resumeInfo?.ProfileId;
+        var model = string.IsNullOrWhiteSpace(request.Model) ? resumeInfo?.Model : request.Model.Trim();
+        var effort = string.IsNullOrWhiteSpace(request.Effort) ? resumeInfo?.Effort : request.Effort.Trim();
+        var cliSessionId = resumeInfo?.CliSessionId ?? (string.IsNullOrWhiteSpace(request.CliSessionId) ? null : request.CliSessionId.Trim());
+
+        TerminalRole role;
+        bool isReadOnly;
+        TerminalPermissionMode permissionMode;
+        if (isReviewResume || request.Role == TerminalRole.Review)
+        {
+            role = TerminalRole.Review;
+            isReadOnly = true;
+            permissionMode = TerminalPermissionMode.ReadOnly;
+        }
+        else if (request.PermissionMode == TerminalPermissionMode.ReadOnly)
+        {
+            role = request.Role ?? TerminalRole.Code;
+            isReadOnly = true;
+            permissionMode = TerminalPermissionMode.ReadOnly;
+        }
+        else
+        {
+            role = TerminalRole.Code;
+            isReadOnly = false;
+            permissionMode = request.PermissionMode ?? TerminalPermissionMode.Default;
+        }
+
+        TerminalCommandBuilder.ValidateOptions(provider, model, effort, permissionMode, isReadOnly, cliSessionId);
+
+        var workspacePath = await ResolveWorkspacePathAsync(ticket, resumeInfo, workflowInfo, ct).ConfigureAwait(false);
+        if (!Directory.Exists(workspacePath))
+        {
+            throw new TerminalException("workspace_missing", "The workspace folder does not exist: " + workspacePath);
+        }
+
+        ResolvedProfile profile;
+        try
+        {
+            profile = await providers.ResolveAsync(provider, profileId, ct).ConfigureAwait(false);
+        }
+        catch (ProviderException ex)
+        {
+            throw new TerminalException(ex.Code, ex.Message);
+        }
+
+        var providerSnapshot = await resumeAssessor.RefreshProvidersAsync(ct).ConfigureAwait(false);
+        var codexHomePath = provider == ProviderKind.Codex ? profile.CodexHome : null;
+
+        // Pre-launch resume verification: block missing transcripts or signed-out providers BEFORE stopping any replaced terminal
+        // and BEFORE launching Claude `--resume` (which would otherwise exit 1 immediately).
+        if (cliSessionId is not null)
+        {
+            string? activeWritableExcludingReplace;
+            int activeReadOnlyExcludingReplace;
+            lock (_stateLock)
+            {
+                (activeWritableExcludingReplace, activeReadOnlyExcludingReplace) = GetTicketActiveSummaryLocked(ticket.Id, excludeTerminalId: replaceId);
+            }
+
+            var assessment = resumeAssessor.AssessWithSnapshot(
+                new ResumeAssessmentInput(
+                    provider,
+                    profile.ProfileId,
+                    cliSessionId,
+                    workspacePath,
+                    codexHomePath,
+                    isReadOnly,
+                    SelfTerminalId: null,
+                    ActiveWritableTerminalId: activeWritableExcludingReplace,
+                    ActiveReadOnlyCount: activeReadOnlyExcludingReplace),
+                providerSnapshot);
+
+            if (assessment.State == ResumeStates.TranscriptMissing)
+            {
+                throw new TerminalException(ResumeStates.TranscriptMissing, assessment.Reason ?? TerminalResumeAssessor.TranscriptMissingReason);
+            }
+
+            if (assessment.State == ResumeStates.WorkspaceMissing)
+            {
+                throw new TerminalException(ResumeStates.WorkspaceMissing, assessment.Reason ?? "The workspace folder does not exist: " + workspacePath);
+            }
+
+            if (assessment.State == ResumeStates.SignedOut)
+            {
+                throw new TerminalException(ResumeStates.SignedOut, assessment.Reason ?? "Sign in to the provider before resuming.");
+            }
+
+            if (assessment.State == ResumeStates.Unsupported)
+            {
+                throw new TerminalException("unsupported_provider", assessment.Reason ?? "This provider does not support interactive terminal resume.");
+            }
+        }
+
+        if (profile.AuthMode == ProfileAuthMode.Subscription)
+        {
+            var quotaError = await CheckSubscriptionQuotaLimitAsync(provider, profile.ProfileId, ct).ConfigureAwait(false);
+            if (quotaError is not null)
+            {
+                throw new TerminalException("rate_limited", quotaError);
+            }
+        }
+
+        // Check per-ticket concurrency limits BEFORE stopping any replaced terminal so we never tear down a live terminal on conflict.
+        lock (_stateLock)
+        {
+            var (activeWritable, activeReadOnlyCount) = GetTicketActiveSummaryLocked(ticket.Id, excludeTerminalId: replaceId);
+            if (!isReadOnly && activeWritable is not null)
+            {
+                throw new TerminalException("terminal_already_open", "This ticket already has an active writable terminal.", activeWritable);
+            }
+
+            if (isReadOnly && activeReadOnlyCount >= MaxReadOnlyTerminalsPerTicket)
+            {
+                throw new TerminalException(
+                    "terminal_limit_reached",
+                    $"This ticket already has the maximum number of read-only terminals open ({MaxReadOnlyTerminalsPerTicket}).",
+                    activeWritable);
+            }
+        }
+
+        var cols = (short)Math.Clamp(request.Cols ?? 120, 20, 500);
+        var rows = (short)Math.Clamp(request.Rows ?? 32, 5, 200);
+        var effectiveModel = model ?? profile.Model;
+        var id = Ulid.NewUlid(time.GetUtcNow());
+        var live = new LiveTerminal(
+            id,
+            ticket.ProjectId,
+            ticket.Id,
+            ticket.IssueKey,
+            profile,
+            provider,
+            profile.ProfileId,
+            effectiveModel,
+            effort,
+            role,
+            isReadOnly,
+            permissionMode,
+            cliSessionId,
+            resumeInfo?.SessionId,
+            replaceId,
+            workspacePath,
+            codexHomePath,
+            cols,
+            rows,
+            Now(),
+            options.ScrollbackCapacityBytes);
+
+        // Atomic replacement: transfer workspace writer lease (and agent slot when eligible) BEFORE stopping the old
+        // terminal so the workflow queue NEVER sees a lease gap and cannot sneak in between stop and start.
+        if (replaceLive is not null)
+        {
+            bool oldHeldLease;
+            bool oldHeldSlot;
+            bool oldActive;
+            string oldWorkspace;
+            lock (_stateLock)
+            {
+                oldActive = replaceLive.IsActive;
+                oldHeldLease = replaceLive.HoldsWorkspaceLease;
+                oldHeldSlot = replaceLive.HoldsSlot;
+                oldWorkspace = replaceLive.WorkspacePath;
+            }
+
+            if (oldActive)
+            {
+                if (oldHeldLease && !live.IsReadOnly && PathsEqual(oldWorkspace, workspacePath))
+                {
+                    var transferred = await leases.TransferAsync(
+                        workspacePath,
+                        WorkspaceLeaseHolders.ForTerminal(replaceLive.Id),
+                        WorkspaceLeaseHolders.ForTerminal(live.Id),
+                        ticket.Id,
+                        ct).ConfigureAwait(false);
+                    if (transferred)
+                    {
+                        lock (_stateLock)
+                        {
+                            replaceLive.HoldsWorkspaceLease = false;
+                            live.HoldsWorkspaceLease = true;
+                        }
+                    }
+                }
+
+                if (oldHeldSlot)
+                {
+                    var slotTransferred = await slots.TryTransferAsync(
+                        replaceLive.Id,
+                        live.Id,
+                        AgentSlotSource.Terminal,
+                        live.Provider,
+                        live.IsSubscription,
+                        ct).ConfigureAwait(false);
+                    if (slotTransferred)
+                    {
+                        lock (_stateLock)
+                        {
+                            replaceLive.HoldsSlot = false;
+                            live.HoldsSlot = true;
+                        }
+                    }
+                }
+
+                await StopInternalAsync(replaceLive, "replaced", ct).ConfigureAwait(false);
+            }
+        }
+
+        try
+        {
+            lock (_stateLock)
+            {
+                var (activeWritable, activeReadOnlyCount) = GetTicketActiveSummaryLocked(ticket.Id);
+                if (!live.IsReadOnly && activeWritable is not null)
+                {
+                    throw new TerminalException("terminal_already_open", "This ticket already has an active writable terminal.", activeWritable);
+                }
+
+                if (live.IsReadOnly && activeReadOnlyCount >= MaxReadOnlyTerminalsPerTicket)
+                {
+                    throw new TerminalException(
+                        "terminal_limit_reached",
+                        $"This ticket already has the maximum number of read-only terminals open ({MaxReadOnlyTerminalsPerTicket}).",
+                        activeWritable);
+                }
+
+                _terminals[id] = live;
+                TrackActiveLocked(ticket.Id, id);
+            }
+
+            await store.InsertAsync(live.ToRecord(), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            bool releaseTransferredLease;
+            bool releaseTransferredSlot;
+            lock (_stateLock)
+            {
+                _terminals.TryRemove(id, out _);
+                UntrackActiveLocked(ticket.Id, id);
+                releaseTransferredLease = live.HoldsWorkspaceLease;
+                live.HoldsWorkspaceLease = false;
+                releaseTransferredSlot = live.HoldsSlot;
+                live.HoldsSlot = false;
+            }
+
+            if (releaseTransferredLease)
+            {
+                await leases.ReleaseAsync(WorkspaceLeaseHolders.ForTerminal(id), CancellationToken.None).ConfigureAwait(false);
+            }
+
+            if (releaseTransferredSlot)
+            {
+                slots.Release(id);
+            }
+
+            throw;
+        }
+
+        await PumpQueueAsync().ConfigureAwait(false);
+
+        TerminalDescriptor descriptor;
+        lock (_stateLock)
+        {
+            descriptor = ToDescriptorWithResumeLocked(live);
+        }
+
+        if (descriptor.Status == TerminalStatus.Failed)
+        {
+            throw new TerminalException("start_failed", descriptor.ErrorDetail ?? "Could not start the terminal.");
+        }
+
+        return descriptor;
+    }
+
+    public IReadOnlyList<TerminalDescriptor> ListAll(bool includeEnded = true) =>
+        ListInternal(projectId: null, ticketId: null, includeEnded, includeHidden: false);
+
+    public IReadOnlyList<TerminalDescriptor> ListForProject(string projectId, bool includeEnded = true) =>
+        ListInternal(projectId, ticketId: null, includeEnded, includeHidden: false);
+
+    public IReadOnlyList<TerminalDescriptor> ListForTicket(string ticketId, bool includeEnded = true) =>
+        ListInternal(projectId: null, ticketId, includeEnded, includeHidden: false);
+
+    internal IReadOnlyList<TerminalDescriptor> ListAllIncludingHiddenActive(bool includeEnded = true) =>
+        ListInternal(projectId: null, ticketId: null, includeEnded, includeHidden: true);
+
+    internal IReadOnlyList<TerminalDescriptor> ListForProjectIncludingHiddenActive(string projectId, bool includeEnded = true) =>
+        ListInternal(projectId, ticketId: null, includeEnded, includeHidden: true);
+
+    private IReadOnlyList<TerminalDescriptor> ListInternal(string? projectId, string? ticketId, bool includeEnded, bool includeHidden)
+    {
+        lock (_stateLock)
+        {
+            return [.. _terminals.Values
+                .Where(t => (projectId is null || string.Equals(t.ProjectId, projectId, StringComparison.Ordinal))
+                            && (ticketId is null || string.Equals(t.TicketId, ticketId, StringComparison.Ordinal))
+                            && (includeEnded || t.IsActive)
+                            && (includeHidden ? (t.HiddenAt is null || t.IsActive) : t.HiddenAt is null))
+                .OrderBy(t => t.IsActive ? 0 : 1)
+                .ThenByDescending(t => t.StartedAt ?? t.CreatedAt)
+                .ThenByDescending(t => t.Id, StringComparer.Ordinal)
+                .Select(ToDescriptorWithResumeLocked)];
+        }
+    }
+
+    public TerminalDescriptor? GetTerminal(string terminalId)
+    {
+        lock (_stateLock)
+        {
+            return _terminals.TryGetValue(terminalId, out var live) ? ToDescriptorWithResumeLocked(live) : null;
+        }
+    }
+
+    public TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null, int? tailBytes = null)
+    {
+        if (!_terminals.TryGetValue(terminalId, out var live))
+        {
+            return null;
+        }
+
+        TerminalDescriptor descriptor;
+        lock (_stateLock)
+        {
+            descriptor = ToDescriptorWithResumeLocked(live);
+        }
+
+        var effectiveTailBytes = tailBytes is > 0 ? tailBytes : null;
+        var (text, startOffset, endOffset, truncated) = live.Scrollback.ReadSince(afterOffset, effectiveTailBytes);
+        return new TerminalSnapshotDto(descriptor, text, startOffset, endOffset, truncated);
+    }
+
+    public async Task SendInputAsync(string terminalId, string data, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(data))
+        {
+            return;
+        }
+
+        if (data.Length > 256 * 1024)
+        {
+            throw new TerminalException("input_too_large", "Input payload is too large.");
+        }
+
+        if (!_terminals.TryGetValue(terminalId, out var live))
+        {
+            throw new TerminalException("not_found", "Terminal not found.");
+        }
+
+        ConPtyProcess? process;
+        TerminalStatus status;
+        lock (_stateLock)
+        {
+            process = live.Process;
+            status = live.Status;
+        }
+
+        if (status != TerminalStatus.Running || process is null)
+        {
+            throw new TerminalException("not_running", "Terminal is not running.");
+        }
+
+        live.RecordInput(time.GetUtcNow());
+
+        // D33: terminal input is never logged or stored.
+        await process.WriteInputAsync(data, ct).ConfigureAwait(false);
+    }
+
+    public Task ResizeAsync(string terminalId, int cols, int rows, CancellationToken ct = default)
+    {
+        if (!_terminals.TryGetValue(terminalId, out var live))
+        {
+            throw new TerminalException("not_found", "Terminal not found.");
+        }
+
+        var clampedCols = (short)Math.Clamp(cols, 20, 500);
+        var clampedRows = (short)Math.Clamp(rows, 5, 200);
+        ConPtyProcess? process;
+        lock (_stateLock)
+        {
+            live.Cols = clampedCols;
+            live.Rows = clampedRows;
+            process = live.Process;
+        }
+
+        if (process is not null && !process.HasExited)
+        {
+            try
+            {
+                process.Resize(clampedCols, clampedRows);
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                log.LogDebug("ResizePseudoConsole for terminal {Terminal}: {Message}", terminalId, ex.Message);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default)
+    {
+        if (!_terminals.TryGetValue(terminalId, out var live))
+        {
+            throw new TerminalException("not_found", "Terminal not found.");
+        }
+
+        return await StopInternalAsync(live, string.IsNullOrWhiteSpace(reason) ? "stopped_by_user" : reason.Trim(), ct).ConfigureAwait(false);
+    }
+
+    public async Task<TerminalDescriptor?> HideAsync(string terminalId, CancellationToken ct = default)
+    {
+        if (!_terminals.TryGetValue(terminalId, out var live))
+        {
+            return null;
+        }
+
+        var now = Now();
+        TerminalDescriptor descriptor;
+        bool wasActive;
+        lock (_stateLock)
+        {
+            live.HiddenAt = now;
+            wasActive = live.IsActive;
+            descriptor = ToDescriptorWithResumeLocked(live);
+        }
+
+        await store.SetHiddenAsync(terminalId, now, ct).ConfigureAwait(false);
+        EmitLifecycle(descriptor, "hidden", wasActive ? "Terminal hidden (still running)" : "Terminal hidden");
+        return descriptor;
+    }
+
+    public async Task<TerminalDescriptor?> DismissAsync(string terminalId, CancellationToken ct = default)
+    {
+        if (!_terminals.TryGetValue(terminalId, out var live))
+        {
+            return null;
+        }
+
+        if (live.IsActive)
+        {
+            await StopInternalAsync(live, "dismissed_by_user", ct).ConfigureAwait(false);
+        }
+
+        var now = Now();
+        TerminalDescriptor descriptor;
+        lock (_stateLock)
+        {
+            live.HiddenAt = now;
+            UntrackActiveLocked(live.TicketId, live.Id);
+            _terminals.TryRemove(terminalId, out _);
+            descriptor = ToDescriptorWithResumeLocked(live);
+        }
+
+        // Keep row in SQLite with hidden_at set so cli_session_id history stays resumable via resumable-sessions.
+        await store.SetHiddenAsync(terminalId, now, ct).ConfigureAwait(false);
+        EmitDismissed(descriptor);
+        return descriptor;
+    }
+
+    public async Task<IReadOnlyList<ResumableSessionDto>> ListResumableSessionsAsync(string ticketId, CancellationToken ct = default)
+    {
+        var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
+        if (ticket is null)
+        {
+            throw new TerminalException("not_found", "Ticket not found.");
+        }
+
+        var providerSnapshot = await resumeAssessor.RefreshProvidersAsync(ct).ConfigureAwait(false);
+        var terminalRows = await store.ListForTicketAsync(ticketId, includeHidden: true, ct).ConfigureAwait(false);
+        var workflowSessions = await sessions.ListResumableForTicketAsync(ticketId, ct).ConfigureAwait(false);
+
+        var merged = new List<(long SortAt, ResumableSessionDto Dto)>(terminalRows.Count + workflowSessions.Count);
+
+        foreach (var row in terminalRows)
+        {
+            var cliSessionId = row.CliSessionId;
+            if (_terminals.TryGetValue(row.Id, out var liveTerm))
+            {
+                lock (_stateLock)
+                {
+                    cliSessionId ??= liveTerm.CliSessionId;
+                }
+            }
+
+            var isReadOnly = row.Role == TerminalRole.Review || row.PermissionMode == TerminalPermissionMode.ReadOnly;
+            string? activeWritable;
+            int activeReadOnly;
+            lock (_stateLock)
+            {
+                (activeWritable, activeReadOnly) = GetTicketActiveSummaryLocked(ticketId, excludeTerminalId: row.Id);
+            }
+
+            var resume = resumeAssessor.AssessWithSnapshot(
+                new ResumeAssessmentInput(
+                    row.Provider,
+                    row.ProfileId,
+                    cliSessionId,
+                    row.WorkspacePath,
+                    row.CodexHomePath,
+                    isReadOnly,
+                    SelfTerminalId: row.Id,
+                    ActiveWritableTerminalId: activeWritable,
+                    ActiveReadOnlyCount: activeReadOnly),
+                providerSnapshot);
+
+            var lastLine = await TryReadTerminalLastLineAsync(row, cliSessionId, ct).ConfigureAwait(false);
+            var sortAt = row.EndedAt ?? row.StartedAt ?? row.CreatedAt;
+            var dto = new ResumableSessionDto(
+                row.Id,
+                "terminal",
+                row.Provider,
+                row.Model,
+                row.Effort,
+                row.Role == TerminalRole.Review ? "review" : "code",
+                WorkflowStep: null,
+                cliSessionId,
+                row.StartedAt ?? row.CreatedAt,
+                row.EndedAt,
+                lastLine,
+                resume);
+            merged.Add((sortAt, dto));
+        }
+
+        string? currentWritable;
+        int currentReadOnly;
+        lock (_stateLock)
+        {
+            (currentWritable, currentReadOnly) = GetTicketActiveSummaryLocked(ticketId);
+        }
+
+        foreach (var ws in workflowSessions)
+        {
+            var isReview = ws.Mode == AgentMode.Review || ws.WorkflowStep is "planReview" or "codeReview";
+            var resume = resumeAssessor.AssessWithSnapshot(
+                new ResumeAssessmentInput(
+                    ws.Provider,
+                    ws.ProfileId,
+                    ws.CliSessionId,
+                    ws.WorkspacePath,
+                    CodexHomePath: null,
+                    IsReadOnly: isReview,
+                    SelfTerminalId: null,
+                    ActiveWritableTerminalId: currentWritable,
+                    ActiveReadOnlyCount: currentReadOnly),
+                providerSnapshot);
+
+            var sortAt = ws.EndedAt ?? ws.StartedAt ?? ws.CreatedAt;
+            var dto = new ResumableSessionDto(
+                ws.SessionId,
+                "workflow",
+                ws.Provider,
+                ws.Model,
+                ws.Effort,
+                isReview ? "review" : "code",
+                ws.WorkflowStep,
+                ws.CliSessionId,
+                ws.StartedAt ?? ws.CreatedAt,
+                ws.EndedAt,
+                ws.LastLine,
+                resume);
+            merged.Add((sortAt, dto));
+        }
+
+        return [.. merged
+            .OrderByDescending(x => x.SortAt)
+            .ThenByDescending(x => x.Dto.Id, StringComparer.Ordinal)
+            .Select(x => x.Dto)];
+    }
+
+    public (int Active, int Queued) GetLiveCounts()
+    {
+        lock (_stateLock)
+        {
+            var active = 0;
+            var queued = 0;
+            foreach (var live in _terminals.Values)
+            {
+                if (live.Status is TerminalStatus.Starting or TerminalStatus.Running)
+                {
+                    active++;
+                }
+                else if (live.Status == TerminalStatus.Queued)
+                {
+                    queued++;
+                }
+            }
+
+            return (active, queued);
+        }
+    }
+
+    public bool HasActiveStreamingTerminal()
+    {
+        var active = GetLiveCounts().Active;
+        if (active == 0)
+        {
+            return false;
+        }
+
+        var lastOutput = Interlocked.Read(ref _lastOutputUtcMs);
+        return lastOutput > 0 && Now() - lastOutput < 2_000;
+    }
+
+    // ================================================================ queue & launch
+
+    private async Task PumpQueueAsync()
+    {
+        if (_stopping || Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _queueLock.WaitAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        try
+        {
+            while (!_stopping)
+            {
+                List<LiveTerminal> queued;
+                lock (_stateLock)
+                {
+                    queued = [.. _terminals.Values
+                        .Where(t => t.Status == TerminalStatus.Queued)
+                        .OrderBy(t => t.CreatedAt)
+                        .ThenBy(t => t.Id, StringComparer.Ordinal)];
+                }
+
+                if (queued.Count == 0)
+                {
+                    return;
+                }
+
+                var launchedAny = false;
+                foreach (var candidate in queued)
+                {
+                    if (_stopping)
+                    {
+                        return;
+                    }
+
+                    bool alreadyHoldsLease;
+                    bool alreadyHoldsSlot;
+                    lock (_stateLock)
+                    {
+                        alreadyHoldsLease = candidate.HoldsWorkspaceLease;
+                        alreadyHoldsSlot = candidate.HoldsSlot;
+                    }
+
+                    if (!candidate.IsReadOnly && !alreadyHoldsLease)
+                    {
+                        var leaseHolderId = WorkspaceLeaseHolders.ForTerminal(candidate.Id);
+                        var holder = await leases.TryAcquireAsync(candidate.WorkspacePath, "session", leaseHolderId, candidate.TicketId).ConfigureAwait(false);
+                        if (holder is not null)
+                        {
+                            var detail = holder.HolderKind == "verification"
+                                ? "Waiting for verification tests to finish."
+                                : "Waiting for the workspace: another run is writing in it.";
+                            UpdateWaiting(candidate, SessionQueueCodes.WorkspaceBusy, detail);
+                            continue;
+                        }
+
+                        lock (_stateLock)
+                        {
+                            candidate.HoldsWorkspaceLease = true;
+                        }
+                    }
+
+                    if (!alreadyHoldsSlot)
+                    {
+                        var slotResult = await slots.TryAcquireAsync(candidate.Id, AgentSlotSource.Terminal, candidate.Provider, candidate.IsSubscription)
+                            .ConfigureAwait(false);
+                        if (!slotResult.Acquired)
+                        {
+                            if (candidate.HoldsWorkspaceLease)
+                            {
+                                lock (_stateLock)
+                                {
+                                    candidate.HoldsWorkspaceLease = false;
+                                }
+
+                                await leases.ReleaseAsync(WorkspaceLeaseHolders.ForTerminal(candidate.Id)).ConfigureAwait(false);
+                            }
+
+                            var waitCode = slotResult.WaitCode ?? SessionQueueCodes.ConcurrencyLimit;
+                            var waitDetail = waitCode == SessionQueueCodes.SubscriptionLimit
+                                ? "Waiting for the provider's subscription limit: too many sessions of this provider are running."
+                                : "Waiting for a free agent slot: the maximum number of agents is running.";
+                            UpdateWaiting(candidate, waitCode, waitDetail);
+                            continue;
+                        }
+                    }
+
+                    lock (_stateLock)
+                    {
+                        if (candidate.Status != TerminalStatus.Queued)
+                        {
+                            slots.Release(candidate.Id);
+                            if (candidate.HoldsWorkspaceLease)
+                            {
+                                candidate.HoldsWorkspaceLease = false;
+                                _ = leases.ReleaseAsync(WorkspaceLeaseHolders.ForTerminal(candidate.Id));
+                            }
+
+                            continue;
+                        }
+
+                        candidate.HoldsSlot = true;
+                        candidate.Status = TerminalStatus.Starting;
+                        candidate.WaitingCode = null;
+                        candidate.WaitingDetail = null;
+                    }
+
+                    await LaunchTerminalAsync(candidate).ConfigureAwait(false);
+                    launchedAny = true;
+                }
+
+                if (!launchedAny)
+                {
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _queueLock.Release();
+            }
+        }
+    }
+
+    private async Task LaunchTerminalAsync(LiveTerminal live)
+    {
+        try
+        {
+            if (live.Profile is null)
+            {
+                throw new TerminalException("start_failed", "Resolved provider profile is missing.");
+            }
+
+            var providerWire = live.Provider == ProviderKind.Codex ? "codex" : "claudeCode";
+            var stepTag = live.Role == TerminalRole.Review ? "terminal_review" : "terminal";
+            var access = mcp.Grant(live.Id, live.ProjectId, live.TicketId, stepTag, providerWire);
+            lock (_stateLock)
+            {
+                live.HasMcpGrant = true;
+            }
+
+            var plan = TerminalCommandBuilder.Build(new TerminalCommandInput(
+                live.Id,
+                live.Profile,
+                live.Model,
+                live.Effort,
+                live.PermissionMode,
+                live.IsReadOnly,
+                live.CliSessionId,
+                access,
+                Path.Combine(paths.Runtime, "mcp")));
+
+            lock (_stateLock)
+            {
+                live.CliSessionId = plan.CliSessionId;
+                live.McpConfigPath = plan.McpConfigPath;
+            }
+
+            await TryPersistLifecycleAsync(live.Id, TerminalStatus.Starting, plan.CliSessionId, null, null, null, null).ConfigureAwait(false);
+
+            var spec = new ConPtySpec(
+                plan.ExecutablePath,
+                plan.Arguments,
+                live.WorkspacePath,
+                "terminal",
+                live.Cols,
+                live.Rows,
+                plan.Environment,
+                SessionId: live.Id,
+                WorkspaceId: live.TicketId);
+
+            live.OutputFlushTask = Task.Run(() => FlushOutputLoopAsync(live));
+
+            var process = await conPtyLauncher.StartAsync(
+                spec,
+                bytes => OnProcessOutput(live, bytes),
+                exitCode => _ = Task.Run(() => FinishTerminalAsync(live, exitCode, errorDetail: null)),
+                CancellationToken.None).ConfigureAwait(false);
+
+            TerminalDescriptor? startedDescriptor = null;
+            bool shouldWatchCodex = false;
+            lock (_stateLock)
+            {
+                live.StartedAt = Now();
+                if (Volatile.Read(ref live.FinishedFlag) == 0)
+                {
+                    live.Process = process;
+                    live.Status = TerminalStatus.Running;
+                    startedDescriptor = ToDescriptorWithResumeLocked(live);
+                    shouldWatchCodex = live.Provider == ProviderKind.Codex
+                                       && string.IsNullOrWhiteSpace(live.CliSessionId)
+                                       && !string.IsNullOrWhiteSpace(live.CodexHomePath);
+                }
+            }
+
+            if (startedDescriptor is null)
+            {
+                try
+                {
+                    await process.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+                {
+                    log.LogDebug("Disposing early-exited ConPTY process for terminal {Terminal}: {Type}", live.Id, ex.GetType().Name);
+                }
+
+                return;
+            }
+
+            await TryPersistLifecycleAsync(
+                live.Id,
+                TerminalStatus.Running,
+                startedDescriptor.CliSessionId,
+                startedDescriptor.StartedAt,
+                endedAt: null,
+                exitCode: null,
+                errorDetail: null).ConfigureAwait(false);
+
+            var providerLabel = live.Provider == ProviderKind.Codex ? "Codex" : "Claude Code";
+            var summary = live.Role == TerminalRole.Review
+                ? $"Opened {providerLabel} review terminal (read-only)"
+                : $"Opened {providerLabel} terminal";
+            EmitLifecycle(startedDescriptor, "started", summary);
+
+            if (shouldWatchCodex)
+            {
+                StartCodexSessionWatcher(live);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            var detail = redactor.Redact(ex.Message);
+            log.LogWarning("Terminal {Terminal} failed to start: {Detail}", live.Id, detail);
+            await FinishTerminalAsync(live, exitCode: null, errorDetail: detail).ConfigureAwait(false);
+        }
+    }
+
+    // ================================================================ B06 Codex session ID watcher
+
+    private void StartCodexSessionWatcher(LiveTerminal live)
+    {
+        var cts = new CancellationTokenSource();
+        lock (_stateLock)
+        {
+            if (Volatile.Read(ref live.FinishedFlag) != 0 || !string.IsNullOrWhiteSpace(live.CliSessionId))
+            {
+                cts.Dispose();
+                return;
+            }
+
+            live.DiscoveryCts = cts;
+            live.DiscoveryTask = Task.Run(() => WatchCodexSessionIdAsync(live, cts.Token), CancellationToken.None);
+        }
+    }
+
+    private async Task WatchCodexSessionIdAsync(LiveTerminal live, CancellationToken ct)
+    {
+        var delays = options.CodexDiscoveryDelays is { Count: > 0 } configured
+            ? configured
+            : [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
+
+        var step = 0;
+        try
+        {
+            while (!ct.IsCancellationRequested && Volatile.Read(ref live.FinishedFlag) == 0 && !_stopping)
+            {
+                var delay = delays[Math.Min(step, delays.Count - 1)];
+                step++;
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+                }
+
+                if (ct.IsCancellationRequested || Volatile.Read(ref live.FinishedFlag) != 0)
+                {
+                    return;
+                }
+
+                var captured = await TryCaptureCodexSessionIdAsync(live, emitEvent: true, ct).ConfigureAwait(false);
+                if (captured)
+                {
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Terminal exited or host shutting down.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            log.LogDebug(ex, "Codex rollout discovery loop stopped for terminal {Terminal}.", live.Id);
+        }
+    }
+
+    private async Task<bool> TryCaptureCodexSessionIdAsync(LiveTerminal live, bool emitEvent, CancellationToken ct)
+    {
+        if (live.Provider != ProviderKind.Codex || string.IsNullOrWhiteSpace(live.CodexHomePath))
+        {
+            return false;
+        }
+
+        lock (_stateLock)
+        {
+            if (!string.IsNullOrWhiteSpace(live.CliSessionId))
+            {
+                return true;
+            }
+        }
+
+        HashSet<string> ownedIds;
+        try
+        {
+            ownedIds = await store.GetOwnedCliSessionIdsAsync(ProviderKind.Codex, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SqliteException or ObjectDisposedException)
+        {
+            return false;
+        }
+
+        lock (_stateLock)
+        {
+            foreach (var other in _terminals.Values)
+            {
+                if (!string.Equals(other.Id, live.Id, StringComparison.Ordinal)
+                    && other.Provider == ProviderKind.Codex
+                    && !string.IsNullOrWhiteSpace(other.CliSessionId))
+                {
+                    ownedIds.Add(other.CliSessionId);
+                }
+            }
+        }
+
+        var discovered = SessionLogLocator.DiscoverCodexRolloutSession(
+            live.CodexHomePath,
+            live.WorkspacePath,
+            live.CreatedAt,
+            ownedIds);
+        if (discovered is null)
+        {
+            return false;
+        }
+
+        var discoveredId = discovered.Value.SessionId;
+        TerminalDescriptor? updatedDescriptor = null;
+        lock (_stateLock)
+        {
+            if (!string.IsNullOrWhiteSpace(live.CliSessionId))
+            {
+                return true;
+            }
+
+            // Re-check in-memory terminals under lock so two concurrent terminals never claim the same rollout ID.
+            foreach (var other in _terminals.Values)
+            {
+                if (!string.Equals(other.Id, live.Id, StringComparison.Ordinal)
+                    && string.Equals(other.CliSessionId, discoveredId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            live.CliSessionId = discoveredId;
+            updatedDescriptor = ToDescriptorWithResumeLocked(live);
+        }
+
+        try
+        {
+            await store.UpdateCliSessionIdAsync(live.Id, discoveredId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SqliteException or ObjectDisposedException)
+        {
+            log.LogDebug(ex, "Could not persist discovered Codex session ID for terminal {Terminal}.", live.Id);
+        }
+
+        if (emitEvent && updatedDescriptor is not null)
+        {
+            EmitLifecycle(updatedDescriptor, "session_discovered", "Captured Codex session ID");
+        }
+
+        return true;
+    }
+
+    // ================================================================ output streaming & stop
+
+    private void OnProcessOutput(LiveTerminal live, ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.IsEmpty)
+        {
+            return;
+        }
+
+        var (chunkStart, chunkEnd) = live.Scrollback.Append(bytes.Span);
+        Interlocked.Exchange(ref _lastOutputUtcMs, Now());
+        if (live.AppendUtf8Output(bytes.Span, chunkStart, chunkEnd))
+        {
+            live.OutputSignal.Writer.TryWrite(true);
+        }
+    }
+
+    internal static TimeSpan ComputeFlushDelay(
+        int pendingChars,
+        TimeSpan flushInterval,
+        DateTimeOffset nowUtc,
+        DateTimeOffset? lastFlushUtc,
+        DateTimeOffset? lastInputUtc)
+    {
+        if (pendingChars >= ImmediateFlushChars || flushInterval <= TimeSpan.Zero)
+        {
+            return TimeSpan.Zero;
+        }
+
+        if (lastFlushUtc is null)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var sinceLastFlush = nowUtc - lastFlushUtc.Value;
+        if (sinceLastFlush >= flushInterval)
+        {
+            return TimeSpan.Zero;
+        }
+
+        if (lastInputUtc is { } inputAt)
+        {
+            var sinceInput = nowUtc - inputAt;
+            if (sinceInput >= TimeSpan.Zero && sinceInput <= RecentInputWindow)
+            {
+                return TimeSpan.Zero;
+            }
+        }
+
+        if (sinceLastFlush < TimeSpan.Zero)
+        {
+            return flushInterval;
+        }
+
+        var remaining = flushInterval - sinceLastFlush;
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+    }
+
+    private async Task FlushOutputLoopAsync(LiveTerminal live)
+    {
+        DateTimeOffset? lastFlushUtc = null;
+        try
+        {
+            while (await live.OutputSignal.Reader.WaitToReadAsync().ConfigureAwait(false))
+            {
+                while (live.OutputSignal.Reader.TryRead(out _))
+                {
+                }
+
+                var pendingLength = 0;
+                lock (live.OutputLock)
+                {
+                    pendingLength = live.PendingOutput.Length;
+                }
+
+                var delay = ComputeFlushDelay(
+                    pendingLength,
+                    options.OutputFlushInterval,
+                    time.GetUtcNow(),
+                    lastFlushUtc,
+                    live.LastInputUtc);
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, time).ConfigureAwait(false);
+                }
+
+                var chunk = live.DrainPendingOutput(flushDecoderTail: false);
+                if (chunk is not null)
+                {
+                    lastFlushUtc = time.GetUtcNow();
+                    await SendOutputChunkAsync(chunk).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // Shutting down.
+        }
+
+        var finalChunk = live.DrainPendingOutput(flushDecoderTail: true);
+        if (finalChunk is not null)
+        {
+            await SendOutputChunkAsync(finalChunk).ConfigureAwait(false);
+        }
+    }
+
+    private async Task SendOutputChunkAsync(TerminalOutputChunk chunk)
+    {
+        try
+        {
+            await hub.Clients.Group(AppHub.TerminalGroup(chunk.TerminalId))
+                .SendAsync(TerminalEventTypes.OutputMethod, chunk, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            // Hub disposed during host shutdown.
+        }
+    }
+
+    private async Task<TerminalDescriptor> StopInternalAsync(LiveTerminal live, string reason, CancellationToken ct)
+    {
+        ConPtyProcess? process = null;
+        var wasQueued = false;
+        lock (_stateLock)
+        {
+            if (!live.IsActive)
+            {
+                return ToDescriptorWithResumeLocked(live);
+            }
+
+            live.StopReason ??= reason;
+            wasQueued = live.Status == TerminalStatus.Queued;
+            process = live.Process;
+        }
+
+        if (wasQueued)
+        {
+            await FinishTerminalAsync(live, exitCode: null, errorDetail: null).ConfigureAwait(false);
+        }
+        else if (process is not null)
+        {
+            await process.KillAsync().ConfigureAwait(false);
+        }
+
+        try
+        {
+            await live.Done.Task.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            await FinishTerminalAsync(live, exitCode: process?.ExitCode, errorDetail: null).ConfigureAwait(false);
+        }
+
+        lock (_stateLock)
+        {
+            return ToDescriptorWithResumeLocked(live);
+        }
+    }
+
+    private async Task FinishTerminalAsync(LiveTerminal live, int? exitCode, string? errorDetail)
+    {
+        if (Interlocked.Exchange(ref live.FinishedFlag, 1) == 1)
+        {
+            return;
+        }
+
+        CancellationTokenSource? discoveryCts;
+        Task? discoveryTask;
+        lock (_stateLock)
+        {
+            discoveryCts = live.DiscoveryCts;
+            live.DiscoveryCts = null;
+            discoveryTask = live.DiscoveryTask;
+            live.DiscoveryTask = null;
+        }
+
+        if (discoveryCts is not null)
+        {
+            try
+            {
+                await discoveryCts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        if (discoveryTask is not null)
+        {
+            try
+            {
+                await discoveryTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            {
+            }
+        }
+
+        discoveryCts?.Dispose();
+
+        // Final best-effort capture for short-lived Codex terminals that exited before the next backoff tick.
+        if (live.Provider == ProviderKind.Codex && string.IsNullOrWhiteSpace(live.CliSessionId) && !string.IsNullOrWhiteSpace(live.CodexHomePath))
+        {
+            await TryCaptureCodexSessionIdAsync(live, emitEvent: false, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        live.OutputSignal.Writer.TryComplete();
+        if (live.OutputFlushTask is { } flushTask)
+        {
+            try
+            {
+                await flushTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Best effort flush before closing.
+            }
+        }
+
+        ConPtyProcess? process;
+        string? mcpConfigPath;
+        bool hadGrant;
+        bool heldLease;
+        bool heldSlot;
+        string? stopReason;
+        TerminalDescriptor descriptor;
+
+        lock (_stateLock)
+        {
+            process = live.Process;
+            live.Process = null;
+            mcpConfigPath = live.McpConfigPath;
+            live.McpConfigPath = null;
+            hadGrant = live.HasMcpGrant;
+            live.HasMcpGrant = false;
+            heldLease = live.HoldsWorkspaceLease;
+            live.HoldsWorkspaceLease = false;
+            heldSlot = live.HoldsSlot;
+            live.HoldsSlot = false;
+            stopReason = live.StopReason;
+
+            live.ExitCode = exitCode;
+            live.ErrorDetail = errorDetail;
+            live.WaitingCode = null;
+            live.WaitingDetail = null;
+            live.EndedAt = Now();
+            live.Status = errorDetail is not null
+                ? TerminalStatus.Failed
+                : string.Equals(stopReason, "app_stopped", StringComparison.Ordinal)
+                    ? TerminalStatus.Interrupted
+                    : stopReason is not null
+                        ? TerminalStatus.Stopped
+                        : TerminalStatus.Exited;
+
+            UntrackActiveLocked(live.TicketId, live.Id);
+            descriptor = ToDescriptorWithResumeLocked(live);
+            TrimEndedHistoryLocked();
+        }
+
+        await TryPersistLifecycleAsync(
+            live.Id,
+            descriptor.Status,
+            descriptor.CliSessionId,
+            descriptor.StartedAt,
+            descriptor.EndedAt,
+            descriptor.ExitCode,
+            descriptor.ErrorDetail).ConfigureAwait(false);
+
+        if (process is not null)
+        {
+            try
+            {
+                await process.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+            {
+                log.LogDebug("Disposing ConPTY process for terminal {Terminal}: {Type}", live.Id, ex.GetType().Name);
+            }
+        }
+
+        PrivateFile.Delete(mcpConfigPath);
+        if (hadGrant)
+        {
+            mcp.Revoke(live.Id);
+        }
+
+        if (heldLease)
+        {
+            try
+            {
+                await leases.ReleaseAsync(WorkspaceLeaseHolders.ForTerminal(live.Id)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                log.LogWarning(ex, "Terminal {Terminal}: failed to release workspace lease.", live.Id);
+            }
+        }
+
+        if (heldSlot)
+        {
+            slots.Release(live.Id);
+        }
+
+        var (action, summary) = descriptor.Status switch
+        {
+            TerminalStatus.Failed => ("failed", $"Terminal failed to start: {descriptor.ErrorDetail ?? "unknown error"}"),
+            TerminalStatus.Interrupted => ("interrupted", "Terminal interrupted by app shutdown"),
+            TerminalStatus.Stopped when stopReason == "hand_back" => ("handed_back", "Handed back to workflow"),
+            TerminalStatus.Stopped when stopReason == "replaced" => ("replaced", "Terminal replaced"),
+            TerminalStatus.Stopped => ("stopped", "Terminal stopped"),
+            _ => ("exited", exitCode is { } code ? $"Terminal exited (code {code})" : "Terminal exited"),
+        };
+        EmitLifecycle(descriptor, action, summary);
+        live.Done.TrySetResult();
+
+        if (!_stopping)
+        {
+            _ = Task.Run(PumpQueueAsync);
+        }
+    }
+
+    // ================================================================ helpers
+
+    private void TrackActiveLocked(string ticketId, string terminalId)
+    {
+        if (!_activeByTicket.TryGetValue(ticketId, out var set))
+        {
+            set = new HashSet<string>(StringComparer.Ordinal);
+            _activeByTicket[ticketId] = set;
+        }
+
+        set.Add(terminalId);
+    }
+
+    private void UntrackActiveLocked(string ticketId, string terminalId)
+    {
+        if (!_activeByTicket.TryGetValue(ticketId, out var set))
+        {
+            return;
+        }
+
+        set.Remove(terminalId);
+        if (set.Count == 0)
+        {
+            _activeByTicket.Remove(ticketId);
+        }
+    }
+
+    private (string? ActiveWritableId, int ActiveReadOnlyCount) GetTicketActiveSummaryLocked(string ticketId, string? excludeTerminalId = null)
+    {
+        string? writableId = null;
+        var readOnlyCount = 0;
+        if (_activeByTicket.TryGetValue(ticketId, out var ids))
+        {
+            foreach (var id in ids)
+            {
+                if (excludeTerminalId is not null && string.Equals(id, excludeTerminalId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!_terminals.TryGetValue(id, out var live) || !live.IsActive)
+                {
+                    continue;
+                }
+
+                if (live.IsReadOnly)
+                {
+                    readOnlyCount++;
+                }
+                else
+                {
+                    writableId ??= live.Id;
+                }
+            }
+        }
+
+        return (writableId, readOnlyCount);
+    }
+
+    private TerminalDescriptor ToDescriptorWithResumeLocked(LiveTerminal live)
+    {
+        var (activeWritable, activeReadOnly) = GetTicketActiveSummaryLocked(live.TicketId, excludeTerminalId: live.Id);
+        var resume = resumeAssessor.AssessCached(new ResumeAssessmentInput(
+            live.Provider,
+            live.ProfileId,
+            live.CliSessionId,
+            live.WorkspacePath,
+            live.CodexHomePath,
+            live.IsReadOnly,
+            SelfTerminalId: live.Id,
+            ActiveWritableTerminalId: activeWritable,
+            ActiveReadOnlyCount: activeReadOnly));
+        return live.ToDescriptor(resume);
+    }
+
+    private async Task<string?> TryReadTerminalLastLineAsync(TerminalSessionRecord row, string? cliSessionId, CancellationToken ct)
+    {
+        var transcriptPath = resumeAssessor.FindTranscriptPath(row.Provider, row.WorkspacePath, cliSessionId, row.CodexHomePath);
+        if (transcriptPath is not null)
+        {
+            try
+            {
+                var tailer = logReader.CreateTailer(
+                    row.Provider,
+                    transcriptPath,
+                    TerminalStore.PermissionModeDb(row.PermissionMode),
+                    row.Model);
+                var snapshot = await tailer.PollAsync(ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(snapshot?.LastLine))
+                {
+                    return snapshot.LastLine;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best effort transcript preview.
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(row.ErrorDetail) ? null : redactor.Redact(row.ErrorDetail);
+    }
+
+    private async Task TryPersistLifecycleAsync(
+        string id,
+        TerminalStatus status,
+        string? cliSessionId,
+        long? startedAt,
+        long? endedAt,
+        int? exitCode,
+        string? errorDetail)
+    {
+        try
+        {
+            await store.UpdateLifecycleAsync(id, status, cliSessionId, startedAt, endedAt, exitCode, errorDetail, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SqliteException or ObjectDisposedException)
+        {
+            log.LogDebug(ex, "Could not persist lifecycle state {Status} for terminal {Terminal}.", status, id);
+        }
+    }
+
+    private void UpdateWaiting(LiveTerminal live, string code, string detail)
+    {
+        TerminalDescriptor? changed = null;
+        lock (_stateLock)
+        {
+            if (live.Status != TerminalStatus.Queued || (live.WaitingCode == code && live.WaitingDetail == detail))
+            {
+                return;
+            }
+
+            live.WaitingCode = code;
+            live.WaitingDetail = detail;
+            changed = ToDescriptorWithResumeLocked(live);
+        }
+
+        EmitLifecycle(changed, "queued", detail);
+    }
+
+    private void EmitLifecycle(TerminalDescriptor descriptor, string action, string summary)
+    {
+        realtime.Enqueue(EventEnvelope.Create(
+            TerminalEventTypes.Changed,
+            new
+            {
+                terminal = descriptor,
+                action,
+                summary,
+            },
+            descriptor.ProjectId,
+            descriptor.TicketId,
+            descriptor.TerminalId,
+            at: time.GetUtcNow()));
+        Changed?.Invoke(descriptor);
+    }
+
+    private void EmitDismissed(TerminalDescriptor descriptor)
+    {
+        const string summary = "Terminal closed";
+        var now = time.GetUtcNow();
+        realtime.Enqueue(EventEnvelope.Create(
+            TerminalEventTypes.Changed,
+            new
+            {
+                terminal = descriptor,
+                action = "dismissed",
+                summary,
+            },
+            descriptor.ProjectId,
+            descriptor.TicketId,
+            descriptor.TerminalId,
+            at: now));
+        realtime.Enqueue(EventEnvelope.Create(
+            TerminalEventTypes.Dismissed,
+            new
+            {
+                terminalId = descriptor.TerminalId,
+                ticketId = descriptor.TicketId,
+                terminal = descriptor,
+                action = "dismissed",
+                summary,
+            },
+            descriptor.ProjectId,
+            descriptor.TicketId,
+            descriptor.TerminalId,
+            at: now));
+        Changed?.Invoke(descriptor);
+    }
+
+    private void TrimEndedHistoryLocked()
+    {
+        var max = Math.Max(10, options.MaxEndedHistory);
+        var ended = _terminals.Values
+            .Where(t => !t.IsActive)
+            .OrderByDescending(t => t.EndedAt ?? t.CreatedAt)
+            .Skip(max)
+            .ToList();
+        foreach (var stale in ended)
+        {
+            _terminals.TryRemove(stale.Id, out _);
+        }
+    }
+
+    private async Task<string> ResolveWorkspacePathAsync(
+        TicketDetailDto ticket,
+        SessionResumeInfo? resumeInfo,
+        WorkflowDto? workflowInfo,
+        CancellationToken ct)
+    {
+        if (resumeInfo is not null && !string.IsNullOrWhiteSpace(resumeInfo.WorkspacePath))
+        {
+            return resumeInfo.WorkspacePath;
+        }
+
+        if (workflowInfo is not null && !string.IsNullOrWhiteSpace(workflowInfo.WorkspacePath))
+        {
+            return workflowInfo.WorkspacePath;
+        }
+
+        foreach (var lookup in workspaceLookups)
+        {
+            var resolved = await lookup.FindWorkspacePathAsync(ticket.Id, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
+        var project = await projects.GetAsync(ticket.ProjectId, ct).ConfigureAwait(false)
+                      ?? throw new TerminalException("not_found", "The ticket's project no longer exists.");
+        return project.RepoPath;
+    }
+
+    private async Task<string?> CheckSubscriptionQuotaLimitAsync(ProviderKind provider, string profileId, CancellationToken ct)
+    {
+        IReadOnlyList<ProviderStatusDto> all;
+        try
+        {
+            all = await providers.ListAsync(ct).ConfigureAwait(false);
+        }
+        catch (ProviderException)
+        {
+            return null;
+        }
+
+        var status = all.FirstOrDefault(p => p.Kind == provider);
+        if (status?.Quota is not { Limited: true, ResetsAt: { } resetsAt } || resetsAt <= Now())
+        {
+            return null;
+        }
+
+        var profile = status.Profiles.FirstOrDefault(p => p.Id == profileId) ?? status.Profiles.FirstOrDefault(p => p.IsDefault);
+        if (profile is null || profile.AuthMode != ProfileAuthMode.Subscription)
+        {
+            return null;
+        }
+
+        var at = DateTimeOffset.FromUnixTimeMilliseconds(resetsAt).ToLocalTime();
+        return $"The {status.DisplayName} usage limit is reached until {at:yyyy-MM-dd HH:mm}. Retry after the limit resets.";
+    }
+
+    private static bool PathsEqual(string a, string b)
+    {
+        try
+        {
+            var normA = Path.TrimEndingDirectorySeparator(Path.GetFullPath(a));
+            var normB = Path.TrimEndingDirectorySeparator(Path.GetFullPath(b));
+            return string.Equals(normA, normB, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private long Now() => time.GetUtcNow().ToUnixTimeMilliseconds();
+}

@@ -182,14 +182,15 @@ internal static partial class AcceptanceCriteriaParser
     private static List<string> Limit(List<string> items) => items.Count > MaxItems ? [.. items.Take(MaxItems)] : items;
 
     /// <summary>evidence view: customFields maps display name → {id, value}; it may sit at the root or under fields.</summary>
-    private static JsonElement? FindCustomField(JsonElement issue, string? fieldId)
+    private static JsonElement? FindCustomField(JsonElement rawIssue, string? fieldId)
     {
         if (string.IsNullOrEmpty(fieldId))
         {
             return null;
         }
 
-        foreach (var holder in new[] { issue, issue.ValueKind == JsonValueKind.Object && issue.TryGetProperty("fields", out var f) ? f : default })
+        var issue = JiraJson.UnwrapIssue(rawIssue);
+        foreach (var holder in new[] { issue, JiraJson.Fields(issue) })
         {
             if (holder.ValueKind != JsonValueKind.Object)
             {
@@ -222,10 +223,11 @@ internal static partial class AcceptanceCriteriaParser
     }
 
     /// <summary>Custom fields of an issue for the AC-source picker.</summary>
-    public static IReadOnlyList<JiraFieldDto> ListCustomFields(JsonElement issue)
+    public static IReadOnlyList<JiraFieldDto> ListCustomFields(JsonElement rawIssue)
     {
         var result = new List<JiraFieldDto>();
-        foreach (var holder in new[] { issue, issue.ValueKind == JsonValueKind.Object && issue.TryGetProperty("fields", out var f) ? f : default })
+        var issue = JiraJson.UnwrapIssue(rawIssue);
+        foreach (var holder in new[] { issue, JiraJson.Fields(issue) })
         {
             if (holder.ValueKind != JsonValueKind.Object || !holder.TryGetProperty("customFields", out var custom) || custom.ValueKind != JsonValueKind.Object)
             {
@@ -293,14 +295,45 @@ internal static partial class AcceptanceCriteriaParser
             sb.Append('\n');
         }
 
+        var hasAdfField = false;
         if (JiraJson.String(node, "text") is { } text)
         {
             sb.Append(text);
+            hasAdfField = true;
         }
 
         if (node.TryGetProperty("content", out var content))
         {
             AppendAdf(content, sb);
+            hasAdfField = true;
+        }
+
+        if (!hasAdfField)
+        {
+            if (JiraJson.String(node, "markdown") is { } markdown)
+            {
+                sb.Append(markdown);
+            }
+            else if (JiraJson.String(node, "value") is { } val)
+            {
+                sb.Append(val);
+            }
+            else if (JiraJson.String(node, "plain") is { } plain)
+            {
+                sb.Append(plain);
+            }
+            else if (JiraJson.String(node, "rendered") is { } rendered)
+            {
+                sb.Append(rendered);
+            }
+            else if (JiraJson.String(node, "raw") is { } raw)
+            {
+                sb.Append(raw);
+            }
+            else if (node.TryGetProperty("adf", out var adf))
+            {
+                AppendAdf(adf, sb);
+            }
         }
     }
 

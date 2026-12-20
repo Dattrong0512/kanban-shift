@@ -256,7 +256,7 @@ internal sealed class RepositoryManifestReader(
             return [];
         }
 
-        var parsed = await ReadPermissionsAsync(repoRoot, ct).ConfigureAwait(false);
+        var parsed = await ReadPermissionsAsync(repoRoot, ct, projectId).ConfigureAwait(false);
         return [.. parsed.Where(p => p.Valid is not null && p.ValidationError is null).Select(p => p.Valid!)];
     }
 
@@ -974,7 +974,7 @@ internal sealed class RepositoryManifestReader(
         }
     }
 
-    internal async Task<List<ParsedPermissionSuggestion>> ReadPermissionsAsync(string repoRoot, CancellationToken ct)
+    internal async Task<List<ParsedPermissionSuggestion>> ReadPermissionsAsync(string repoRoot, CancellationToken ct, string? projectId = null)
     {
         const string sourcePath = ".kanbanshift/permissions.json";
         var dir = InspectManifestDirectory(repoRoot);
@@ -1101,10 +1101,14 @@ internal sealed class RepositoryManifestReader(
 
                 if (decision == "allow" && kind == "command")
                 {
-                    if (hookPolicy.ForbiddenAllowRuleReason(normalized, repoRoot) is not null)
+                    var forbiddenReason = projectId is not null
+                        ? await hookPolicy.ForbiddenAllowRuleReasonAsync(projectId, normalized, repoRoot, ct).ConfigureAwait(false)
+                        : hookPolicy.ForbiddenAllowRuleReason(normalized, repoRoot);
+
+                    if (forbiddenReason is not null)
                     {
                         results.Add(new ParsedPermissionSuggestion(ruleName, sourcePath, string.Empty, null, null,
-                            "Built-in D15 always-denied commands cannot be overridden by a project allow rule."));
+                            "Built-in D15 denial rules cannot be overridden by a project allow rule while enabled."));
                         continue;
                     }
                 }

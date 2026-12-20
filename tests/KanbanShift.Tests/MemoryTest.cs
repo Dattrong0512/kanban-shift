@@ -76,14 +76,17 @@ public sealed class MemoryTest
             await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "add", body }, HttpStatusCode.NoContent);
         }
 
-        var items = await env.Ctx.JsonAsync(HttpMethod.Get, path);
+        var page = await env.Ctx.JsonAsync(HttpMethod.Get, path);
+        var items = page.GetProperty("items");
         Assert.Equal(2, items.GetArrayLength());
+        Assert.Equal(2, page.GetProperty("totalCount").GetInt32());
+        Assert.Equal(2, page.GetProperty("pendingCount").GetInt32());
         var id = items[0].GetProperty("id").GetString();
         var targetId = items[1].GetProperty("id").GetString();
         await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId = "other" }, HttpStatusCode.Conflict);
         await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId, targetRevision = 2 }, HttpStatusCode.Conflict);
         await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId, targetRevision = 1 }, HttpStatusCode.NoContent);
-        var list = await env.Ctx.JsonAsync(HttpMethod.Get, path);
+        var list = (await env.Ctx.JsonAsync(HttpMethod.Get, path)).GetProperty("items");
         Assert.Equal(targetId, Assert.Single(list.EnumerateArray()).GetProperty("id").GetString());
     }
 }

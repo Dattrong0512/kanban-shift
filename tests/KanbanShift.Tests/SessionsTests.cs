@@ -292,6 +292,35 @@ public sealed class SessionsTests
         Assert.Equal("unknown_approval", again.GetProperty("code").GetString());
     }
 
+    [Fact]
+    public async Task Session_dto_includes_pendingApproval_while_awaiting_approval_and_clears_after_resolution()
+    {
+        await using var env = await SetupAsync();
+        var id = (await StartAsync(env, "claudeCode", "Deploy [approval:make deploy]", mode: "write")).GetProperty("id").GetString()!;
+
+        var detail = await WaitStatusAsync(env, id, "awaitingApproval");
+        var sessionDto = detail.GetProperty("session");
+        var pending = sessionDto.GetProperty("pendingApproval");
+        var requestId = pending.GetProperty("requestId").GetString()!;
+        Assert.False(string.IsNullOrWhiteSpace(requestId));
+        Assert.False(string.IsNullOrWhiteSpace(pending.GetProperty("toolName").GetString()));
+        Assert.Contains("make deploy", pending.GetProperty("input").GetRawText(), StringComparison.Ordinal);
+        Assert.True(pending.GetProperty("canRemember").GetBoolean());
+
+        var listed = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/sessions");
+        var listedSession = Assert.Single(listed.EnumerateArray(), s => s.GetProperty("id").GetString() == id);
+        Assert.Equal(requestId, listedSession.GetProperty("pendingApproval").GetProperty("requestId").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{id}/approvals/{Uri.EscapeDataString(requestId)}", new
+        {
+            decision = "allow",
+        });
+
+        detail = await WaitAsync(env, id, d => Status(d) == "idle" && Assistant(d).Any(), "idle after approval");
+        var afterSession = detail.GetProperty("session");
+        Assert.True(!afterSession.TryGetProperty("pendingApproval", out var cleared) || cleared.ValueKind == JsonValueKind.Null);
+    }
+
     [Theory]
     [InlineData("claudeCode")]
     [InlineData("codex")]
@@ -511,7 +540,10 @@ public sealed class SessionsTests
     [Fact]
     public async Task Subscription_profiles_run_one_session_per_provider_and_the_rest_wait_in_order()
     {
-        await using var env = await SetupAsync(tickets: 3);
+        await using var env = await SetupAsync(new SessionOptions
+        {
+            MaxPerSubscriptionProvider = 1,
+        }, tickets: 3);
         var first = (await StartAsync(env, "claudeCode", "[slow] first", ticket: 0)).GetProperty("id").GetString()!;
         await WaitAsync(env, first, d => Status(d) == "running", "first running");
 
