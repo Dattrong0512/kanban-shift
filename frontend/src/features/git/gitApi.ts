@@ -229,3 +229,7 @@ export function expandCommitPaths(status: WorkingTreeStatus, selected: string[])
 
   return result
 }
+
+export function normalizeRepoPathKey(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '')
+}
