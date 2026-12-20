@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, GitMerge, Loader2 } from 'lucide-react'
-import { Button, FIELD_INPUT_CLASS, Field } from '../../components'
+import { Button, FIELD_INPUT_CLASS, Field } from '../../shared/ui'
 import { ApiError } from '../../lib/api'
-import { gitBranches, gitMerge, type BranchList, type MergeResult } from '../../lib/git'
-import { CalmError } from '../../components/CalmError'
+import { gitBranches, gitMerge, type BranchList, type MergeResult } from './gitApi'
+import { CalmError } from '../../shared/ui/CalmError'
 
 interface MergeBranchDialogProps {
   open: boolean

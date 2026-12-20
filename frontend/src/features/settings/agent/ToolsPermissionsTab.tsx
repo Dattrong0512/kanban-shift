@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Bot, CircleOff, Plus, RefreshCw, ShieldCheck, ShieldOff, ShieldX, Trash2, Wrench } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../../components'
-import { FullAccessConfirmDialog } from '../../../components/FullAccessConfirmDialog'
+import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../../shared/ui'
+import { FullAccessConfirmDialog } from '../../../shared/ui/FullAccessConfirmDialog'
 import { PROVIDER_OPTIONS } from '../../../lib/agentLabels'
 import { apiErrorMessage } from '../../../lib/api'
 import {
@@ -12,7 +12,7 @@ import {
   supportedApprovalModesFor,
   type ApprovalMode,
   type ProjectApprovalModes,
-} from '../../../lib/approvals'
+} from '../../agents/approvals'
 import {
   addPermissionRule,
   listPermissionRules,
@@ -22,13 +22,13 @@ import {
   type PermissionRuleDecision,
   type PermissionRuleKind,
   type PermissionRules,
-} from '../../../lib/permissions'
-import type { ProviderKind } from '../../../lib/providers'
+} from '../../workflow/permissionsApi'
+import type { ProviderKind } from '../../providers/providerApi'
 import { useRealtimeEvents, type Realtime } from '../../../lib/realtime'
 import { ProjectJsonEditor, ProjectSettingsSplit } from '../ProjectJsonEditor'
 import { AgentItemRow } from './AgentItemRow'
 import { DisableBuiltInRuleDialog } from './DisableBuiltInRuleDialog'
-import { FormFeedback } from './FormFeedback'
+import { FormFeedback } from '../../../shared/ui/FormFeedback'
 import { McpToolCatalogGroups } from './McpToolCatalogView'
 import { fetchMcpToolCatalog, type AgentConfigPreviewMcpTools } from './OverviewPreviewApi'
 import { RepositorySuggestionsSection } from './RepositorySuggestionsSection'

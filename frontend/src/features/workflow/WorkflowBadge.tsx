@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, CircleDot, Hand, Hourglass, Loader2, PauseCircle, type LucideIcon } from 'lucide-react'
-import type { ChipTone } from '../../components/Chip'
-import { columnLabel, type Column, type Substate } from '../../lib/workflow'
+import type { ChipTone } from '../../shared/ui/Chip'
+import { columnLabel, type Column, type Substate } from './workflowApi'
 
 export interface StatusMeta {
   icon: LucideIcon

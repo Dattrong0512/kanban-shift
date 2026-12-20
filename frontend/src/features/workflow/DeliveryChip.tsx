@@ -1,6 +1,6 @@
 import { CircleDot, CloudUpload, GitCommitHorizontal, type LucideIcon } from 'lucide-react'
-import { Chip, type ChipTone } from '../../components/Chip'
-import type { DeliveryStatus } from '../../lib/workflow'
+import { Chip, type ChipTone } from '../../shared/ui/Chip'
+import type { DeliveryStatus } from './workflowApi'
 
 const STATUS: Record<DeliveryStatus, { icon: LucideIcon; tone: ChipTone; label: string }> = {
   uncommitted: { icon: CircleDot, tone: 'warning', label: 'Uncommitted' },

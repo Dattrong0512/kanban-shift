@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Plus, ShieldCheck, ShieldX, Trash2 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
-import { FormFeedback } from '../settings/agent/FormFeedback'
+import { FormFeedback } from '../../shared/ui/FormFeedback'
 import {
   addPermissionRule,
   listPermissionRules,
@@ -9,7 +9,7 @@ import {
   type PermissionRuleDecision,
   type PermissionRuleKind,
   type PermissionRules,
-} from '../../lib/permissions'
+} from './permissionsApi'
 
 const button =
   'inline-flex h-7 items-center gap-1 rounded-card border border-border px-2 text-[12px] font-semibold hover:bg-muted disabled:opacity-50'

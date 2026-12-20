@@ -1,4 +1,4 @@
-import { ApiError, api } from './api'
+import { ApiError, api } from '../../lib/api'
 
 type JiraConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnectRequired' | 'error'
 

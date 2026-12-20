@@ -1,8 +1,8 @@
 import { AlertTriangle, CheckCircle2, LogIn, Plus, RotateCcw, X, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import type { ProviderKind, ProviderStatus } from '../../lib/providers'
+import { Button } from '../../shared/ui/Button'
+import type { ProviderKind, ProviderStatus } from '../providers/providerApi'
 import type { Realtime } from '../../lib/realtime'
-import type { TerminalDescriptor } from '../../lib/terminals'
+import type { TerminalDescriptor } from './terminalApi'
 import { useEffectiveResumeState } from './TerminalInfoStrip'
 
 export interface SessionEndedBarProps {

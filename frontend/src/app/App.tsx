@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { AppShell } from './AppShell'
 import { SignInRequired } from './SignInRequired'
 import { bootstrapAuth, logout, type AuthState } from '../lib/auth'
-import { getLaunch, listProjects, markProjectOpened, removeProject } from '../lib/projects'
+import { getLaunch, listProjects, markProjectOpened, removeProject } from '../features/projects/projectApi'
 import { Realtime, RealtimeContext, useConnectionStatus } from '../lib/realtime'
 import type { Project } from '../lib/types'
 

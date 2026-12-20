@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Bot, Plug, X } from 'lucide-react'
-import { Button } from '../../components'
-import type { JiraConnection } from '../../lib/jira'
+import { Button } from '../../shared/ui'
+import type { JiraConnection } from '../jira/jiraApi'
 import {
   isProviderChecking,
   isProviderReady,
@@ -9,7 +9,7 @@ import {
   listProviders,
   type AdditionalCliReadiness,
   type ProviderStatus,
-} from '../../lib/providers'
+} from '../providers/providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 
 export const SETUP_NOTICE_DISMISSED_KEY = 'kanbanshift.setupNoticeDismissed'

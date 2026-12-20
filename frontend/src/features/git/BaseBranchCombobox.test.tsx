@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { BranchList } from '../../lib/git'
+import type { BranchList } from './gitApi'
 import { BaseBranchCombobox, resolveRecommendedBase } from './BaseBranchCombobox'
 
 const SAMPLE_BRANCHES: BranchList = {

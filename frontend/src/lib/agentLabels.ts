@@ -1,4 +1,4 @@
-import type { ProviderKind } from './providers'
+import type { ProviderKind } from '../features/providers/providerApi'
 
 export type WorkflowStepKey = 'backlog' | 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview' | 'done'
 export type AgentWorkflowStepKey = 'explain' | 'plan' | 'planReview' | 'implement' | 'testing' | 'codeReview'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { apiErrorMessage } from '../../lib/api'
-import { gitStatus, type WorkingTreeStatus } from '../../lib/git'
+import { gitStatus, type WorkingTreeStatus } from './gitApi'
 import { useGitChanged, type Realtime } from '../../lib/realtime'
 import { createProjectStoreRegistry, preserveItem, useStore } from '../../lib/store'
 

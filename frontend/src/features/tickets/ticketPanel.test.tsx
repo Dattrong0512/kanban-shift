@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TicketDetail } from '../../lib/jira'
+import type { TicketDetail } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import type { TerminalDescriptor } from '../../lib/terminals'
-import type { Delivery, Workflow } from '../../lib/workflow'
+import type { TerminalDescriptor } from '../agents/terminalApi'
+import type { Delivery, Workflow } from '../workflow/workflowApi'
 import { TicketPanel } from './TicketPanel'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })

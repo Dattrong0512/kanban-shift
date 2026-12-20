@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { FileOutput, FolderGit2, Plus } from 'lucide-react'
-import { Button, Card, Chip } from '../../components'
+import { Button, Card, Chip } from '../../shared/ui'
 import type { Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { MemoryCard } from './ProjectMemoryCard'

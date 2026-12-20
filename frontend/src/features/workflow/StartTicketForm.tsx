@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, FolderGit2, GitBranch, Loader2, Play, RotateCcw, Terminal, XCircle } from 'lucide-react'
-import { Button } from '../../components/Button'
-import { Card } from '../../components/Card'
-import { Disclosure } from '../../components/Disclosure'
-import { FIELD_INPUT_CLASS } from '../../components/Field'
-import { InlineCodeText } from '../../components/InlineCodeText'
-import { gitBranches, gitFetch, type BranchList } from '../../lib/git'
+import { Button } from '../../shared/ui/Button'
+import { Card } from '../../shared/ui/Card'
+import { Disclosure } from '../../shared/ui/Disclosure'
+import { FIELD_INPUT_CLASS } from '../../shared/ui/Field'
+import { InlineCodeText } from '../../shared/ui/InlineCodeText'
+import { gitBranches, gitFetch, type BranchList } from '../git/gitApi'
 import {
   checkAdditionalProviders,
   isProviderReady,
@@ -14,10 +14,10 @@ import {
   refreshProvider,
   type ProviderKind,
   type ProviderModel,
-} from '../../lib/providers'
-import type { TerminalPermissionMode } from '../../lib/terminals'
-import { previewStart, type Column, type StartPreview, type StartTicketBody, type WorkspaceMode } from '../../lib/workflow'
-import { permissionModesForProvider } from '../agents/TerminalLaunchDialog'
+} from '../providers/providerApi'
+import type { TerminalPermissionMode } from '../agents/terminalApi'
+import { previewStart, type Column, type StartPreview, type StartTicketBody, type WorkspaceMode } from './workflowApi'
+import { permissionModesForProvider } from '../agents/terminalPermissions'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
 import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
 import { ProviderSignIn } from '../providers/ProviderSignIn'

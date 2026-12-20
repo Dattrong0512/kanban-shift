@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { AlertOctagon, AlertTriangle, FileCode2, HelpCircle, Info, Loader2, MessageSquareWarning, type LucideIcon } from 'lucide-react'
-import { Markdown } from '../../components/Markdown'
+import { Markdown } from '../../shared/ui/Markdown'
 import { apiErrorMessage } from '../../lib/api'
-import type { FileDiff } from '../../lib/git'
-import { workspaceDiff, type ReviewFinding, type ReviewResult } from '../../lib/workflow'
+import type { FileDiff } from '../git/gitApi'
+import { workspaceDiff, type ReviewFinding, type ReviewResult } from './workflowApi'
 import { DiffView } from '../git/DiffView'
 
 const SEVERITY: Record<ReviewFinding['severity'], { icon: LucideIcon; tone: string }> = {

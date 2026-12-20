@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react'
-import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../../lib/providers'
+import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../providers/providerApi'
 import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
 import { createStore, preserveArrayItems, useStore } from '../../lib/store'
 

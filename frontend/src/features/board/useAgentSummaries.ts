@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react'
-import { listAgentSummaries, type AgentSummary } from '../../lib/agents'
+import { listAgentSummaries, type AgentSummary } from '../agents/agentApi'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {
   createProjectStoreRegistry,

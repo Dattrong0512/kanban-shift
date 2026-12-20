@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProvidersSettings } from './ProvidersSettings'
-import type { ProviderStatus } from '../../lib/providers'
+import type { ProviderStatus } from './providerApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })

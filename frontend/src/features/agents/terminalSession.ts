@@ -14,7 +14,7 @@ import {
   type TerminalDescriptor,
   type TerminalOutputChunk,
   type TerminalSnapshot,
-} from '../../lib/terminals'
+} from './terminalApi'
 import {
   createCspDocumentOverride,
   ensureGlobalStyleNonce,

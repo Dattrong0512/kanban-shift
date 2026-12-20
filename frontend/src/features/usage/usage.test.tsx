@@ -7,7 +7,7 @@ import {
   formatDeltaPercent,
   formatUsd,
   type UsageResponse,
-} from '../../lib/usage'
+} from './usageApi'
 import { UsageView } from './UsageView'
 
 const GENERATED_AT = Date.UTC(2026, 11, 18, 12, 0, 0)

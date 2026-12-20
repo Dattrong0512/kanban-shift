@@ -10,7 +10,7 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
-import type { ReviewResult, StepRun, Workflow } from '../../lib/workflow'
+import type { ReviewResult, StepRun, Workflow } from './workflowApi'
 import { PlanSection } from './PlanSection'
 import { REVIEW_EFFECTIVE, REVIEW_NEEDS_ANSWER, ReviewRunList, TEST_STATUS, TestRunList } from './WorkflowResults'
 

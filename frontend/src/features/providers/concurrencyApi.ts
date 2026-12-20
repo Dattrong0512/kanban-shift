@@ -1,4 +1,4 @@
-import { api } from './api'
+import { api } from '../../lib/api'
 
 export const CONCURRENCY_BOUNDS = {
   minConcurrentAgents: 1,

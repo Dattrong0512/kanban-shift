@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { HubConnectionState, type HubConnection } from '@microsoft/signalr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Realtime } from '../../lib/realtime'
-import type { TerminalDescriptor, TerminalOutputChunk } from '../../lib/terminals'
+import type { TerminalDescriptor, TerminalOutputChunk } from './terminalApi'
 import { TerminalElapsedClock } from './TerminalElapsedClock'
 import { MAX_LIVE_TERMINALS, TerminalPool } from './terminalPool'
 import {

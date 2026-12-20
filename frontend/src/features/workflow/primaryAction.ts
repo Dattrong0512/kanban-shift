@@ -8,7 +8,7 @@ import {
   Upload,
   type LucideIcon,
 } from 'lucide-react'
-import { columnLabel, type Column, type Delivery, type Substate, type Workflow, type WorkflowAction } from '../../lib/workflow'
+import { columnLabel, type Column, type Delivery, type Substate, type Workflow, type WorkflowAction } from './workflowApi'
 
 export type PrimaryActionId = 'start' | 'confirmAc' | 'approve' | 'answer' | 'continue' | 'runStep' | 'runTests' | 'retry' | 'commit' | 'push'
 

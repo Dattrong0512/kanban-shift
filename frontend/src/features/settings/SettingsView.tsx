@@ -1,5 +1,5 @@
 import { Activity, Bot, Cpu, Globe, Plug, SlidersHorizontal } from 'lucide-react'
-import { Card, CardHeader, CardTitle } from '../../components'
+import { Card, CardHeader, CardTitle } from '../../shared/ui'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../../lib/realtime'
 import type { Theme } from '../../lib/theme'
 import type { Project } from '../../lib/types'

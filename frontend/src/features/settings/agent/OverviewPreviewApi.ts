@@ -7,9 +7,9 @@ import {
   type WorkflowStepKey,
 } from '../../../lib/agentLabels'
 import { api } from '../../../lib/api'
-import type { ApprovalMode } from '../../../lib/approvals'
-import type { BuiltInPermissionRule, PermissionRule } from '../../../lib/permissions'
-import type { ProviderKind } from '../../../lib/providers'
+import type { ApprovalMode } from '../../agents/approvals'
+import type { BuiltInPermissionRule, PermissionRule } from '../../workflow/permissionsApi'
+import type { ProviderKind } from '../../providers/providerApi'
 
 export type WorkflowStepId = WorkflowStepKey
 

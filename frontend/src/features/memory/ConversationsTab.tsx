@@ -12,11 +12,11 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { Button, CalmError, FIELD_INPUT_CLASS } from '../../components'
+import { Button, CalmError, FIELD_INPUT_CLASS } from '../../shared/ui'
 import { AGENT_WORKFLOW_STEP_OPTIONS, PROVIDER_OPTIONS, formatProviderScope, formatStepScope } from '../../lib/agentLabels'
 import { apiErrorMessage } from '../../lib/api'
-import type { ProviderKind } from '../../lib/providers'
-import { normalizeProviderKind, startTerminal } from '../../lib/terminals'
+import type { ProviderKind } from '../providers/providerApi'
+import { normalizeProviderKind, startTerminal } from '../agents/terminalApi'
 import {
   formatConversationMarkdown,
   getConversationDetail,

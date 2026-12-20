@@ -11,7 +11,7 @@ import {
   Unplug,
   XCircle,
 } from 'lucide-react'
-import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../components'
+import { Button, Card, CardHeader, CardTitle, Chip, FIELD_INPUT_CLASS, Field } from '../../shared/ui'
 import { apiErrorMessage } from '../../lib/api'
 import {
   cancelJiraConnect,
@@ -21,7 +21,7 @@ import {
   startJiraOAuth,
   testJiraConnection,
   type JiraConnection,
-} from '../../lib/jira'
+} from './jiraApi'
 import type { Realtime } from '../../lib/realtime'
 import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 import { JiraPermissions } from './JiraPermissions'

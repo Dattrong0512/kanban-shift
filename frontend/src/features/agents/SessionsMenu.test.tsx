@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import type { ResumableSession, TerminalDescriptor } from '../../lib/terminals'
+import type { ResumableSession, TerminalDescriptor } from './terminalApi'
 import { SessionsMenu } from './SessionsMenu'
 
 function fakeRealtime() {

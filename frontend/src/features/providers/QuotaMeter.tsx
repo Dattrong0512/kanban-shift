@@ -1,5 +1,5 @@
 import { AlertTriangle, Gauge } from 'lucide-react'
-import type { ProviderQuota } from '../lib/providers'
+import type { ProviderQuota } from './providerApi'
 
 const time = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })

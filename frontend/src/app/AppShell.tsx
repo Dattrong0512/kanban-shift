@@ -20,7 +20,7 @@ import {
   Ticket,
   Workflow as WorkflowIcon,
 } from 'lucide-react'
-import { CommandPalette, type Command } from '../components/CommandPalette'
+import { CommandPalette, type Command } from '../shared/ui/CommandPalette'
 import { ACTIVITY_TAB_ID } from '../features/agents/AgentDock'
 import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../features/agents/TerminalConflictDialog'
 import {
@@ -50,10 +50,10 @@ import {
 } from '../features/tickets/useTickets'
 import { apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
-import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../lib/terminals'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../features/agents/terminalApi'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
-import { dragTicket, type Column, type StartTicketBody, type Workflow } from '../lib/workflow'
+import { dragTicket, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
 import { BoardWorkspace, type MainTab } from './BoardWorkspace'
 import { DockContainer } from './DockContainer'
 import { ALL_NAV, IconRail, TOP_NAV, type View } from './IconRail'

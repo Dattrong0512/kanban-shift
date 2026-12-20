@@ -12,7 +12,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { Button, Chip } from '../../../components'
+import { Button, Chip } from '../../../shared/ui'
 import { ApiError, apiErrorMessage } from '../../../lib/api'
 import { exportAgentConfig, type ExportAgentConfigResponse, type ExportFileDiff } from './automationApi'
 import { ManifestDiffView } from './manifestDiff'
