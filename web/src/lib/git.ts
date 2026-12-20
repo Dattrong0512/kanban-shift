@@ -151,9 +151,6 @@ export const gitPush = (projectId: string, acknowledgeSecrets: boolean, previewT
     body: previewToken ? { remote: null, acknowledgeSecrets, previewToken } : { remote: null, acknowledgeSecrets },
   })
 
-export const gitCommit = (projectId: string, message: string, paths: string[]) =>
-  api<{ sha: string; summary: string; hookOutput: string }>(`${base(projectId)}/commit`, { method: 'POST', body: { message, paths } })
-
 export const gitCommitStaged = (projectId: string, message: string) =>
   api<{ sha: string; summary: string; hookOutput: string }>(`${base(projectId)}/commit`, {
     method: 'POST',

@@ -47,7 +47,7 @@ export function listAgentSummaries(projectId: string): Promise<AgentSummary[]> {
   return api<AgentSummary[]>(`/api/projects/${encodeURIComponent(projectId)}/agents`)
 }
 
-export function providerDisplayName(provider: ProviderKind | string | null | undefined): string | null {
+function providerDisplayName(provider: ProviderKind | string | null | undefined): string | null {
   if (!provider) {
     return null
   }
@@ -89,7 +89,7 @@ export function formatShortModel(model: string | null | undefined): string | nul
   return trimmed
 }
 
-export function formatEffortLabel(effort: string | null | undefined): string | null {
+function formatEffortLabel(effort: string | null | undefined): string | null {
   if (!effort) {
     return null
   }
