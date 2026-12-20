@@ -259,14 +259,12 @@ jobs:
           # Analyzers and style rules already gate the dotnet job; skipping them here roughly halves the compile.
           dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
       - name: Test (shard ${{ matrix.shard }})
-        env:
-          KANBANSHIFT_E2E: "1"
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $lists = @{ '1' = $env:SHARD_1; '2' = $env:SHARD_2; '3' = $env:SHARD_3 }
           $rest = $env:SHARD -eq 'rest'
-          $names = if ($rest) { $lists.Values -join ' ' } else { $lists[$env:SHARD] }
+          $names = if ($rest) { ($lists.Values -join ' ') + ' BrowserWorkflowTest' } else { $lists[$env:SHARD] }
           $option = if ($rest) { '--filter-not-class' } else { '--filter-class' }
           $filter = @()
           foreach ($name in $names.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
@@ -274,6 +272,11 @@ jobs:
             $filter += "KanbanShift.Tests.$name"
           }
           dotnet test --solution kanban-shift.slnx -c Release --no-build --show-slowest-tests 15 -- @filter --parallel all --report-xunit-xml --report-xunit-xml-filename test-timing.xml
+      - name: Test (browser workflow)
+        if: matrix.shard == 'rest'
+        env:
+          KANBANSHIFT_E2E: "1"
+        run: dotnet test --solution kanban-shift.slnx -c Release --no-build -- --filter-class "KanbanShift.Tests.BrowserWorkflowTest"
       - name: Upload test timing
         if: always()
         uses: actions/upload-artifact@v7
