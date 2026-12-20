@@ -11,6 +11,7 @@ using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Infrastructure.Security;
+using KanbanShift.Infrastructure.Windows;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -114,6 +115,7 @@ Console.WriteLine("Stop with Ctrl+C or `kanban-shift stop`.");
 if (!cli.NoBrowser)
 {
     app.Services.GetRequiredService<BrowserLauncher>().OpenNewSession();
+    DesktopShortcut.EnsureForCurrentUser();
 }
 else
 {
