@@ -25,21 +25,20 @@ import {
   gitCommitStaged,
   gitDiff,
   gitFetch,
-  gitFileDiff,
   gitGenerateCommitMessage,
   gitPublishPreview,
   gitPush,
   gitStage,
   gitUnstage,
+  normalizeRepoPathKey,
   type BranchList,
   type DiffMode,
   type DiffSummary,
   type FileChange,
-  type FileDiff,
   type MergeResult,
   type PublishPreview,
 } from './gitApi'
-import { useGitChanged, useRealtime, type Realtime } from '../../lib/realtime'
+import { useRealtime, type Realtime } from '../../lib/realtime'
 import { commitDelivery, pushDelivery } from '../workflow/workflowApi'
 import { CalmError } from '../../shared/ui/CalmError'
 import { BaseBranchCombobox } from './BaseBranchCombobox'
@@ -48,6 +47,7 @@ import { DiffView } from './DiffView'
 import { MergeBranchDialog } from './MergeBranchDialog'
 import { buildUntrackedTree, type UntrackedTreeNode } from './untrackedTree'
 import { useGitStatus, type GitStatusState } from './useGitStatus'
+import { useOpenFileDiff } from './useOpenFileDiff'
 
 interface Props {
   projectId: string
@@ -64,19 +64,7 @@ interface Failure {
   retry?: () => void
 }
 
-type DiffRequestState =
-  | { key: null; status: 'idle' }
-  | { key: string; status: 'loading' }
-  | { key: string; status: 'ready'; diff: FileDiff }
-  | { key: string; status: 'error'; message: string; detail?: string | null }
-
-const IDLE_DIFF_STATE: DiffRequestState = { key: null, status: 'idle' }
-const DIFF_SLOW_THRESHOLD_MS = 10_000
 const NESTED_REPO_STAGE_TOOLTIP = 'Cannot stage a nested Git repository from this workspace.'
-
-function normalizeRepoPathKey(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '')
-}
 
 function isNestedRepositoryEntry(file: FileChange, discoveredNested: ReadonlySet<string>): boolean {
   if (file.isNestedRepository) {
@@ -185,13 +173,6 @@ export function TicketChanges({
   return <ChangesPanel projectId={projectId} ticketId={ticketId} branch={branch} git={git} running={running} realtime={activeRealtime} />
 }
 
-/**
- * Changes view (D26):
- * - Left column (360px): branch switcher pill, Working tree / Branch vs base toggle,
- *   Staged changes / Changes / Untracked (expandable folder tree) with stage/unstage checkboxes,
- *   and Commit & Delivery footer (Generate commit message, monospace textarea, Commit N files, Push ↑n, Merge into current…).
- * - Right column: unified diff viewer (with Unified / Split toggle).
- */
 export function ChangesPanel({ projectId, git, ticketId, branch, running, realtime }: Props) {
   const contextRealtime = useRealtime()
   const activeRealtime = realtime !== undefined ? realtime : contextRealtime
@@ -204,13 +185,6 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
   const [summary, setSummary] = useState<DiffSummary | null>(null)
   // undefined = untouched (auto-select first changed file); null = explicitly unselected/cancelled; string = chosen path.
   const [selectedFile, setSelectedFile] = useState<string | null | undefined>(undefined)
-  const [diffState, setDiffState] = useState<DiffRequestState>(IDLE_DIFF_STATE)
-  const [slowDiffKey, setSlowDiffKey] = useState<string | null>(null)
-  const [diffRetryTick, setDiffRetryTick] = useState(0)
-  const [discoveredNested, setDiscoveredNested] = useState<Set<string>>(() => new Set())
-  const [forcedRequestKey, setForcedRequestKey] = useState<string | null>(null)
-  const [loadingAnyway, setLoadingAnyway] = useState(false)
-  const diffAbortRef = useRef<AbortController | null>(null)
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<'stage' | 'generate' | 'commit' | 'preview' | 'push' | null>(null)
@@ -298,21 +272,20 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
         ? selectedFile
         : (visibleFiles[0] ?? null)
 
-  // File contents can change even when their Git status stays identical.
-  const refreshOpenDiff = useCallback((paths: readonly string[] | null) => {
-    if (!openFile) {
-      return
-    }
+  const {
+    effectiveDiffState,
+    isDiffSlow,
+    retryDiff,
+    cancelDiff: cancelOpenFileDiff,
+    handleLoadAnyway,
+    loadingAnyway,
+    discoveredNested,
+  } = useOpenFileDiff({ projectId, ticketId, mode, committedBaseRef, openFile, version, retryTick, realtime: activeRealtime })
 
-    const selectedPath = normalizeRepoPathKey(openFile).toLowerCase()
-    if (paths === null || paths.some((path) => {
-      const changedPath = normalizeRepoPathKey(path).toLowerCase()
-      return selectedPath === changedPath || selectedPath.startsWith(`${changedPath}/`)
-    })) {
-      setDiffRetryTick((version) => version + 1)
-    }
-  }, [openFile])
-  useGitChanged(activeRealtime, projectId, refreshOpenDiff, ticketId)
+  function cancelDiff() {
+    cancelOpenFileDiff()
+    setSelectedFile(null)
+  }
 
   // Lazily load branch options when the user switches to Branch vs base mode.
   useEffect(() => {
@@ -401,114 +374,6 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
       controller.abort()
     }
   }, [projectId, ticketId, mode, committedBaseRef, version, retryTick])
-
-  const diffRequestKey = openFile ? `${projectId}|${ticketId ?? ''}|${mode}|${committedBaseRef}|${openFile}` : null
-  const forceScopeKey = `${diffRequestKey ?? ''}|${version}|${retryTick}|${diffRetryTick}`
-  const forceLoad = forcedRequestKey === forceScopeKey
-
-  const effectiveDiffState: DiffRequestState = !diffRequestKey
-    ? IDLE_DIFF_STATE
-    : diffState.key === diffRequestKey
-      ? diffState
-      : { key: diffRequestKey, status: 'loading' }
-
-  const isDiffSlow = effectiveDiffState.status === 'loading' && slowDiffKey === diffRequestKey
-
-  // Diff of the open file; keyed by request identity, aborts on rapid file switch/cancel, and supports Load anyway (force=true).
-  useEffect(() => {
-    if (!openFile || !diffRequestKey) {
-      diffAbortRef.current?.abort()
-      diffAbortRef.current = null
-      return undefined
-    }
-
-    let cancelled = false
-    const controller = new AbortController()
-    diffAbortRef.current = controller
-    const requestKey = diffRequestKey
-
-    const slowTimer = window.setTimeout(() => {
-      if (!cancelled) {
-        setSlowDiffKey(requestKey)
-      }
-    }, DIFF_SLOW_THRESHOLD_MS)
-
-    gitFileDiff(projectId, mode, openFile, committedBaseRef || undefined, ticketId, {
-      force: forceLoad,
-      signal: controller.signal,
-    })
-      .then((d) => {
-        if (cancelled || controller.signal.aborted) {
-          return
-        }
-
-        window.clearTimeout(slowTimer)
-        setSlowDiffKey((prev) => (prev === requestKey ? null : prev))
-        setLoadingAnyway(false)
-        setDiffState({ key: requestKey, status: 'ready', diff: d })
-
-        if (d.kind === 'nestedRepository') {
-          const normalized = normalizeRepoPathKey(openFile)
-          setDiscoveredNested((prev) => {
-            if (prev.has(normalized)) {
-              return prev
-            }
-
-            const next = new Set(prev)
-            next.add(normalized)
-            return next
-          })
-        }
-      })
-      .catch((e: unknown) => {
-        if (cancelled || controller.signal.aborted) {
-          return
-        }
-
-        window.clearTimeout(slowTimer)
-        setSlowDiffKey((prev) => (prev === requestKey ? null : prev))
-        setLoadingAnyway(false)
-        const err = toFailure(e, 'Could not read the file diff.')
-        setDiffState({ key: requestKey, status: 'error', message: err.message, detail: err.detail })
-      })
-
-    return () => {
-      cancelled = true
-      window.clearTimeout(slowTimer)
-      controller.abort()
-
-      if (diffAbortRef.current === controller) {
-        diffAbortRef.current = null
-      }
-    }
-  }, [projectId, ticketId, mode, committedBaseRef, openFile, diffRequestKey, version, retryTick, diffRetryTick, forceLoad])
-
-  const retryDiff = () => {
-    if (!diffRequestKey) {
-      return
-    }
-
-    setSlowDiffKey(null)
-    setDiffState({ key: diffRequestKey, status: 'loading' })
-    setDiffRetryTick((t) => t + 1)
-  }
-
-  const cancelDiff = () => {
-    diffAbortRef.current?.abort()
-    diffAbortRef.current = null
-    setSlowDiffKey(null)
-    setSelectedFile(null)
-    setDiffState(IDLE_DIFF_STATE)
-  }
-
-  const handleLoadAnyway = useCallback(() => {
-    if (!openFile) {
-      return
-    }
-
-    setLoadingAnyway(true)
-    setForcedRequestKey(forceScopeKey)
-  }, [openFile, forceScopeKey])
 
   const handlePanelKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
