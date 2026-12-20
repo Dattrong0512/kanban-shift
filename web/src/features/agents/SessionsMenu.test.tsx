@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import type { ResumableSession } from '../../lib/terminals'
+import type { ResumableSession, TerminalDescriptor } from '../../lib/terminals'
 import { SessionsMenu } from './SessionsMenu'
 
 function fakeRealtime() {
@@ -30,6 +30,29 @@ describe('SessionsMenu', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('opens a running conversation and shows background sessions without launching another process', async () => {
+    const live = { terminalId: 'live', provider: 'claudeCode', status: 'running', ticketId: 't1', cliSessionId: 'cli' }
+    const background = { ...live, terminalId: 'hidden', hiddenAt: 1, cliSessionId: 'other' }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([
+      { ...live, id: 'live', source: 'terminal', role: 'code', resume: { state: 'ready' } },
+      { ...background, id: 'hidden', source: 'terminal', role: 'code', resume: { state: 'ready' } },
+    ])))
+    const focus = vi.fn()
+    const launch = vi.fn()
+    render(<SessionsMenu ticketId="t1" ticketKey="PROJ-1" projectId="p1" realtime={null}
+      terminals={[live, background] as TerminalDescriptor[]}
+      onResumeSession={launch} onFocusTerminal={focus} onSignIn={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: 'Sessions for PROJ-1' })
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }))
+    expect(focus).toHaveBeenCalledWith('live')
+    fireEvent.click(trigger)
+    const group = screen.getByRole('region', { name: 'Running in background' })
+    fireEvent.click(within(group).getByRole('button', { name: 'Show' }))
+    expect(focus).toHaveBeenCalledWith('hidden')
+    expect(launch).not.toHaveBeenCalled()
   })
 
   it('fetches resumable sessions newest-first and handles ready, busy conflict dialog, signed_out with live ProviderChanged, and blocked reasons', async () => {

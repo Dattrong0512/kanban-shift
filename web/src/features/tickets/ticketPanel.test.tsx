@@ -106,6 +106,10 @@ function stub(routes: Routes = {}) {
         return Promise.resolve(routes.refresh?.() ?? json({ issueKey: 'PROJ-1', outcome: 'unchanged', ticketId: 't1', version: 2, error: null, errorCode: null }))
       }
 
+      if (url.endsWith('/workflow/runStep')) {
+        return Promise.resolve(json(workflow({ column: 'explain', substate: 'running', allowedActions: ['cancel'] })))
+      }
+
       if (url.endsWith('/workflow')) {
         return Promise.resolve(json(routes.workflow?.() ?? workflow()))
       }
@@ -158,6 +162,25 @@ function fakeRealtime() {
 }
 
 describe('TicketPanel', () => {
+  it('offers the review CLI login for expired auth and promotes the retry message when restored', async () => {
+    let restored = false
+    const retry = "You're signed in again. Retry to continue this step."
+    const calls = stub({ workflow: () => workflow({
+      column: 'planReview', substate: 'blocked', reason: 'authExpired', codeProvider: 'claudeCode',
+      reviewProvider: 'codex', allowedActions: ['retry'], signInRestored: restored, detail: restored ? retry : 'Expired',
+    }) })
+    const { unmount } = render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    expect(calls).toContain('POST /api/providers/codex/login')
+    expect(screen.queryByText('authExpired')).not.toBeInTheDocument()
+    unmount()
+    restored = true
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    expect(await screen.findByText(retry)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+  })
+
   it('has a sticky header with key, serif title, one status chip and Overview-only body with no tab bar', async () => {
     stub()
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
@@ -331,6 +354,21 @@ describe('TicketPanel', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('offers Run Explain after stopping the editing terminal', async () => {
+    const calls = stub({ workflow: () => workflow({ column: 'explain', allowedActions: ['runStep'] }) })
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run Explain' }))
+    await waitFor(() => expect(calls).toContain('POST /api/tickets/t1/workflow/runStep'))
+  })
+
+  it('explains how to unlock an idle Plan step', async () => {
+    stub({ workflow: () => workflow({ column: 'plan', allowedActions: [] }) })
+    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    const run = await screen.findByRole('button', { name: 'Run Plan' })
+    expect(run).toBeDisabled()
+    expect(run).toHaveAccessibleDescription('Confirm the acceptance criteria first.')
+  })
+
   it('shows Open terminal and Hand back to workflow for editing terminal leases without a right-panel Logs tab', async () => {
     const onOpenTerminal = vi.fn()
     const onResume = vi.fn(async () => undefined)
@@ -390,7 +428,13 @@ describe('TicketPanel', () => {
     const pausedCard = await screen.findByRole('region', { name: 'Workspace paused by terminal' })
     expect(pausedCard).toHaveTextContent('Terminal open · workflow paused')
     expect(screen.queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
-    fireEvent.click(within(pausedCard).getByRole('button', { name: 'Hand back to workflow' }))
+    expect(within(pausedCard).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open terminal' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Insert ticket brief' }))
+    await screen.findByText(/Brief inserted/)
+    const post = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/terminals/term-edit/input')
+    expect(JSON.parse(String(post?.[1]?.body)).data).toBe('PROJ-1 — Sign in with email | As a user I want to sign in. | AC-1: Email and password')
+    fireEvent.click(screen.getByRole('button', { name: 'Hand back to workflow' }))
     await waitFor(() => expect(onHandBack).toHaveBeenCalledWith('term-edit'))
   })
 

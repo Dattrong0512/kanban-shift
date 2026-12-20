@@ -25,6 +25,37 @@ Legend: `[x]` shipped · `[ ]` planned.
 
 ## Unreleased
 
+### v0.5.1 — local fixes
+
+- [x] Keep file selection and commit controls usable in Changes when the terminal dock is open in a short window.
+- [x] Refresh the open file diff when its contents change, even if its Git status does not.
+- [x] Load terminal panels and setup dialogs on demand and share the Jira connection request with the setup notice.
+
+- [x] Hand back starts the idle workflow step. After Stop or exit, use Run for the current step and see any missing prerequisites.
+- [x] Insert the ticket brief into a running CLI and review it before pressing Enter.
+- [x] Preserve multiline paste and other terminal modes across reloads, evictions and output resync.
+- [x] Restore a background terminal from its card, the ticket panel or Sessions without losing the writer lease.
+- [x] Open the Board without waiting for CLI environment checks.
+- [x] Read Git branch metadata directly from HEAD, including linked worktrees.
+- [x] Show sign-in recovery instructions and distinguish a restored login from an expired one.
+- [x] Keep Memory open when resume fails and offer to switch to or replace an existing terminal.
+- [x] Show Your turn while a new terminal waits for input.
+- [x] Restore the previous workspace mode when branch reuse is unchecked and omit irrelevant base information.
+- [x] Cache Gemini model discovery, retry timeouts and explain unavailable models.
+- [x] Group resumed conversations by provider and CLI session. Open an existing live conversation from Sessions.
+- [x] Size the dock to 45% of the window by default and preserve manual sizing.
+- [x] Keep replacement tabs in place, scroll overflowing tabs and close ended tabs together.
+- [x] Restore terminal dimensions when switching between windows.
+- [x] Explain rename-only diffs and empty files.
+- [x] Show signed-out providers and a sign-in action during setup.
+- [x] Improve tab accessibility and enlarge terminal close controls.
+- [x] Map truecolor output to the 256-color palette when WebGL is unavailable.
+- [x] Prefill model, effort and permissions for a new session.
+- [x] Show up to ten read-only transcript turns after a restart.
+- [x] Clean up unused Jira credentials with confirmed database ownership.
+- [x] Report slow requests with lock and database timing, without recording request content.
+- [x] Clean up abandoned CLI probe directories without following junctions.
+
 <!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
 
 ## v0.5.0

@@ -592,7 +592,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
         };
     }
 
-    private static string MapTerminalStatus(string terminalStatus, SessionLogSnapshot? snap, bool needsUser, bool isPausedWorkflow)
+    internal static string MapTerminalStatus(string terminalStatus, SessionLogSnapshot? snap, bool needsUser, bool isPausedWorkflow)
     {
         if (needsUser)
         {
@@ -602,6 +602,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
         return terminalStatus switch
         {
             "queued" => AgentSummaryStatuses.Waiting,
+            "starting" or "running" when snap is null => AgentSummaryStatuses.Waiting,
             "starting" or "running" => snap?.TurnCompleted == true
                 ? (isPausedWorkflow ? AgentSummaryStatuses.PausedTerminal : AgentSummaryStatuses.Waiting)
                 : AgentSummaryStatuses.Running,

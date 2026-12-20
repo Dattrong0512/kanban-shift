@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
 using KanbanShift.Infrastructure;
+using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Realtime;
 using KanbanShift.Infrastructure.Redaction;
@@ -477,7 +478,7 @@ internal sealed partial class SessionManager(
     public async Task<SessionDetailDto?> GetDetailAsync(string sessionId, CancellationToken ct = default)
     {
         var gate = Gate(sessionId);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false);
@@ -594,7 +595,7 @@ internal sealed partial class SessionManager(
         text = redactor.Redact(ValidateText(text));
         var pump = false;
         var gate = Gate(sessionId);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false) ?? throw new SessionException("not_found", "Session not found.");
@@ -637,7 +638,7 @@ internal sealed partial class SessionManager(
     public async Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default)
     {
         var gate = Gate(sessionId);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false)
@@ -814,7 +815,7 @@ internal sealed partial class SessionManager(
     public async Task InterruptAsync(string sessionId, CancellationToken ct = default)
     {
         var gate = Gate(sessionId);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
             if (_live.TryGetValue(sessionId, out var live) && live.Agent is { } agent && live.TurnActive)
@@ -844,7 +845,7 @@ internal sealed partial class SessionManager(
 
         Live? stopping = null;
         var gate = Gate(sessionId);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false) ?? throw new SessionException("not_found", "Session not found.");
@@ -897,7 +898,7 @@ internal sealed partial class SessionManager(
         }
 
         var gate = Gate(sessionId);
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
         {
             if (!_live.TryGetValue(sessionId, out var live) || live.Agent is not { } agent || live.Finished)

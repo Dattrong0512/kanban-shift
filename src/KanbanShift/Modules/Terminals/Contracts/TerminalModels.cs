@@ -1,4 +1,5 @@
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Terminals.Contracts;
 
@@ -105,7 +106,9 @@ public sealed record TerminalSnapshotDto(
     string Scrollback,
     long StartOffset,
     long EndOffset,
-    bool Truncated);
+    bool Truncated,
+    string? ModePrefix = null,
+    IReadOnlyList<SessionLogConversationTurn>? Transcript = null);
 
 /// <summary>Request to launch or resume an interactive provider CLI terminal in a ticket's workspace.</summary>
 public sealed record StartTerminalRequest(
@@ -174,7 +177,11 @@ public interface ITerminalsModule
 
     Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default);
 
+    Task<TerminalDescriptor> HandBackAsync(string terminalId, CancellationToken ct = default);
+
     Task<TerminalDescriptor?> DismissAsync(string terminalId, CancellationToken ct = default);
+
+    Task<TerminalDescriptor?> ShowAsync(string terminalId, CancellationToken ct = default);
 
     Task<TerminalDescriptor?> HideAsync(string terminalId, CancellationToken ct = default);
 

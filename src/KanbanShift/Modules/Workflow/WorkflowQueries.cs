@@ -119,6 +119,7 @@ internal sealed partial class WorkflowEngine
             WorkflowDecider.AllowedActions(state, hasConfirmedAc, hasApprovedPlan))
         {
             Tests = tests,
+            SignInRestored = state.Reason == WorkflowReasons.AuthExpired && state.Detail == SignedInRetryDetail,
             Waiting = waiting.Waiting,
             WaitingDetail = waiting.Detail,
             BaseBranch = row.Base_Branch,
@@ -160,7 +161,7 @@ internal sealed partial class WorkflowEngine
 
     private sealed record CardRow(string Ticket_Id, string Col, string Substate, string? Reason, long Revision, string? Branch, string? Code_Provider,
         string? Code_Model, string? Code_Effort, string? Review_Provider, string? Review_Model, string? Review_Effort, string? Last_Test,
-        string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail);
+        string? Last_Review, long Updated_At, string? Delivery, string? Waiting, string? Waiting_Detail, string? Detail);
 
     public async Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default)
     {
@@ -172,7 +173,7 @@ internal sealed partial class WorkflowEngine
                 (SELECT t.status FROM test_results t WHERE t.ticket_id = w.ticket_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS last_test,
                 (SELECT r.effective FROM review_results r WHERE r.ticket_id = w.ticket_id AND r.kind = 'code'
                  ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1) AS last_review,
-                w.updated_at, w.delivery, w.waiting, w.waiting_detail
+                w.updated_at, w.delivery, w.waiting, w.waiting_detail, w.detail
             FROM ticket_workflow w WHERE w.project_id = @projectId AND COALESCE(w.reason, '') <> 'ticketRemoved'
             """, new
             {
@@ -182,6 +183,7 @@ internal sealed partial class WorkflowEngine
             KindOf(r.Code_Provider), r.Last_Test, r.Last_Review, r.Updated_At)
         {
             Delivery = r.Delivery,
+            SignInRestored = r.Reason == WorkflowReasons.AuthExpired && r.Detail == SignedInRetryDetail,
             Waiting = r.Waiting,
             WaitingDetail = r.Waiting_Detail,
             CodeModel = r.Code_Model,

@@ -1122,6 +1122,7 @@ public sealed partial class TerminalsTests
                             logging.AddFilter("KanbanShift", LogLevel.Warning);
                         });
                         s.AddSingleton(creds);
+                        s.AddSingleton(HostFixture.IsolatedProviders);
                         s.AddSingleton(new KanbanShift.Modules.IssueTracking.JiraOptions
                         {
                             Endpoint = fakeJira.Endpoint,
@@ -1225,7 +1226,12 @@ public sealed partial class TerminalsTests
             // Write transcript file for the interrupted terminal so Resume is 'ready' after restart.
             var slugDir = Path.Combine(claudeRoot.Path, SessionLogLocator.ClaudeWorkspaceSlug(repo.Path));
             Directory.CreateDirectory(slugDir);
-            await File.WriteAllTextAsync(Path.Combine(slugDir, cliSessionId + ".jsonl"), "{\"type\":\"assistant\"}\n");
+            await File.WriteAllLinesAsync(Path.Combine(slugDir, cliSessionId + ".jsonl"),
+                Enumerable.Range(1, 12).Select(i => JsonSerializer.Serialize(new
+                {
+                    type = "assistant",
+                    message = new { content = $"Reply {i}" },
+                })));
 
             // Start a brand-new host over the SAME SQLite database (empty RAM).
             await using (var app2 = await StartHostAsync())
@@ -1240,6 +1246,12 @@ public sealed partial class TerminalsTests
                 Assert.Equal("interrupted", restoredGraceful.GetProperty("status").GetString());
                 Assert.Equal(cliSessionId, restoredGraceful.GetProperty("cliSessionId").GetString());
                 Assert.Equal(ResumeStates.Ready, restoredGraceful.GetProperty("resume").GetProperty("state").GetString());
+                var preview = await SendJsonAsync(http2, origin2, cookie2, csrf2, HttpMethod.Get, $"/api/terminals/{termId}");
+                Assert.Equal("", preview.GetProperty("scrollback").GetString());
+                var turns = preview.GetProperty("transcript");
+                Assert.Equal(10, turns.GetArrayLength());
+                Assert.Equal("Reply 3", turns[0].GetProperty("text").GetString());
+                Assert.Equal("Reply 12", turns[9].GetProperty("text").GetString());
 
                 var restoredCrashed = Assert.Single(list, t => t.GetProperty("terminalId").GetString() == crashedId);
                 Assert.Equal("interrupted", restoredCrashed.GetProperty("status").GetString());
@@ -1291,13 +1303,14 @@ public sealed partial class TerminalsTests
         Directory.CreateDirectory(slugDir);
         await File.WriteAllTextAsync(Path.Combine(slugDir, cliSessionId + ".jsonl"), "{\"type\":\"assistant\"}\n");
 
-        // Q2 "Keep running": POST /hide hides tab from listings WITHOUT killing the PTY.
+        // Q2 "Keep running": An active background PTY stays discoverable after a reload.
         var hidden = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/hide");
         Assert.Equal("running", hidden.GetProperty("status").GetString());
         Assert.True(hidden.GetProperty("hiddenAt").GetInt64() > 0);
 
         var visibleList = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/terminals");
-        Assert.DoesNotContain(visibleList.EnumerateArray(), t => t.GetProperty("terminalId").GetString() == terminalId);
+        var background = Assert.Single(visibleList.EnumerateArray(), t => t.GetProperty("terminalId").GetString() == terminalId);
+        Assert.True(background.GetProperty("hiddenAt").GetInt64() > 0);
 
         // PTY is still alive, accepts input, and still blocks a 2nd writable terminal.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new { data = "ECHO still-alive\r" }, HttpStatusCode.NoContent);
@@ -1309,6 +1322,11 @@ public sealed partial class TerminalsTests
             permissionMode = "default",
         }, HttpStatusCode.Conflict);
         Assert.Equal(terminalId, conflict.GetProperty("activeTerminalId").GetString());
+
+        var shown = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/show");
+        Assert.Equal(terminalId, shown.GetProperty("terminalId").GetString());
+        Assert.Equal(cliSessionId, shown.GetProperty("cliSessionId").GetString());
+        Assert.False(shown.TryGetProperty("hiddenAt", out var at) && at.ValueKind == JsonValueKind.Number);
 
         // DELETE stops the active terminal, hides/dismisses it, and keeps its cli_session_id resumable in resumable-sessions.
         await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/terminals/{terminalId}", expected: HttpStatusCode.NoContent);

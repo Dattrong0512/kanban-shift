@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { JiraConnection } from '../../lib/jira'
 import type { AdditionalCliReadiness, ProviderStatus } from '../../lib/providers'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { SETUP_NOTICE_DISMISSED_KEY, SetupNotice } from './SetupNotice'
@@ -54,20 +53,6 @@ function makeAdditionalProvider(over: Partial<AdditionalCliReadiness> = {}): Add
   }
 }
 
-function makeJira(status: JiraConnection['status'] = 'disconnected'): JiraConnection {
-  return {
-    status,
-    authKind: status === 'connected' ? 'oauth' : null,
-    accountEmail: status === 'connected' ? 'dev@example.com' : null,
-    cloudId: status === 'connected' ? 'cloud-1' : null,
-    siteUrl: status === 'connected' ? 'https://acme.atlassian.net' : null,
-    sites: [],
-    authorizeUrl: null,
-    error: null,
-    lastTestedAt: null,
-  }
-}
-
 function createFakeRealtime() {
   const listeners = new Set<(events: EventEnvelope[]) => void>()
   const realtime = {
@@ -104,33 +89,21 @@ describe('SetupNotice', () => {
 
   it('does not flash before initial state resolves, then shows both actions when neither provider nor Jira is ready', async () => {
     let resolveProviders: (list: ProviderStatus[]) => void = () => {}
-    let resolveJira: (conn: JiraConnection) => void = () => {}
-
     const onOpenProviders = vi.fn()
     const onOpenJira = vi.fn()
-
-    render(
-      <SetupNotice
-        onOpenProviders={onOpenProviders}
-        onOpenJira={onOpenJira}
-        loadProviders={() =>
-          new Promise<ProviderStatus[]>((resolve) => {
-            resolveProviders = resolve
-          })
-        }
-        loadAdditionalProviders={() => Promise.resolve([])}
-        loadJira={() =>
-          new Promise<JiraConnection>((resolve) => {
-            resolveJira = resolve
-          })
-        }
-      />,
-    )
-
+    const props = {
+      onOpenProviders,
+      onOpenJira,
+      loadProviders: () => new Promise<ProviderStatus[]>((resolve) => {
+        resolveProviders = resolve
+      }),
+      loadAdditionalProviders: () => Promise.resolve([]),
+    }
+    const { rerender } = render(<SetupNotice {...props} jiraStatus={undefined} />)
     expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument()
 
     resolveProviders([makeProvider()])
-    resolveJira(makeJira('disconnected'))
+    rerender(<SetupNotice {...props} jiraStatus="disconnected" />)
 
     const notice = await screen.findByRole('region', { name: 'Setup notice' })
     expect(notice).toHaveTextContent('Finish setup:')
@@ -157,7 +130,7 @@ describe('SetupNotice', () => {
         onOpenJira={vi.fn()}
         loadProviders={() => Promise.resolve([readyClaude])}
         loadAdditionalProviders={() => Promise.reject(new Error('endpoint unavailable'))}
-        loadJira={() => Promise.resolve(makeJira('disconnected'))}
+        jiraStatus="disconnected"
       />,
     )
 
@@ -173,7 +146,7 @@ describe('SetupNotice', () => {
         onOpenJira={vi.fn()}
         loadProviders={() => Promise.resolve([makeProvider()])}
         loadAdditionalProviders={() => Promise.resolve([makeAdditionalProvider({ readyForAsk: true })])}
-        loadJira={() => Promise.resolve(makeJira('disconnected'))}
+        jiraStatus="disconnected"
       />,
     )
 
@@ -189,7 +162,7 @@ describe('SetupNotice', () => {
         onOpenJira={vi.fn()}
         loadProviders={() => Promise.resolve([makeProvider()])}
         loadAdditionalProviders={() => Promise.resolve([])}
-        loadJira={() => Promise.resolve(makeJira('connected'))}
+        jiraStatus="connected"
       />,
     )
 
@@ -206,7 +179,6 @@ describe('SetupNotice', () => {
         }),
       ]),
     )
-    const loadJira = vi.fn(() => Promise.resolve(makeJira('connected')))
 
     render(
       <SetupNotice
@@ -214,13 +186,12 @@ describe('SetupNotice', () => {
         onOpenJira={vi.fn()}
         loadProviders={loadProviders}
         loadAdditionalProviders={() => Promise.resolve([])}
-        loadJira={loadJira}
+        jiraStatus="connected"
       />,
     )
 
     await waitFor(() => {
       expect(loadProviders).toHaveBeenCalledOnce()
-      expect(loadJira).toHaveBeenCalledOnce()
     })
 
     expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument()
@@ -232,7 +203,7 @@ describe('SetupNotice', () => {
       onOpenJira: vi.fn(),
       loadProviders: () => Promise.resolve([makeProvider()]),
       loadAdditionalProviders: () => Promise.resolve([]),
-      loadJira: () => Promise.resolve(makeJira('disconnected')),
+      jiraStatus: 'disconnected' as const,
     }
 
     const { unmount } = render(<SetupNotice {...props} />)
@@ -255,21 +226,17 @@ describe('SetupNotice', () => {
     expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument()
   })
 
-  it('updates live on ProviderChanged and JiraConnectionChanged and auto-hides once both are ready', async () => {
+  it('updates on ProviderChanged and shared Jira status updates', async () => {
     const { realtime, emit } = createFakeRealtime()
     let providers: ProviderStatus[] = [makeProvider()]
-    let jira: JiraConnection = makeJira('disconnected')
-
-    render(
-      <SetupNotice
-        realtime={realtime}
-        onOpenProviders={vi.fn()}
-        onOpenJira={vi.fn()}
-        loadProviders={() => Promise.resolve(providers)}
-        loadAdditionalProviders={() => Promise.resolve([])}
-        loadJira={() => Promise.resolve(jira)}
-      />,
-    )
+    const props = {
+      realtime,
+      onOpenProviders: vi.fn(),
+      onOpenJira: vi.fn(),
+      loadProviders: () => Promise.resolve(providers),
+      loadAdditionalProviders: () => Promise.resolve([]),
+    }
+    const { rerender } = render(<SetupNotice {...props} jiraStatus="disconnected" />)
 
     const notice = await screen.findByRole('region', { name: 'Setup notice' })
     expect(within(notice).getByRole('button', { name: 'Provider settings' })).toBeInTheDocument()
@@ -287,8 +254,7 @@ describe('SetupNotice', () => {
     })
     expect(screen.getByRole('button', { name: 'Connect Jira' })).toBeInTheDocument()
 
-    jira = makeJira('connected')
-    emit({ id: 'e2', type: 'JiraConnectionChanged', at: 3, payload: { status: 'connected' } })
+    rerender(<SetupNotice {...props} jiraStatus="connected" />)
 
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument()

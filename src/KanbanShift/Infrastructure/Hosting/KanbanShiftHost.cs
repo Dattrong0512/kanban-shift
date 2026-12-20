@@ -108,6 +108,7 @@ public static class KanbanShiftHost
             app.Services.GetRequiredService<LocalEndpoint>().SetPort(new Uri(address).Port);
         });
 
+        app.UseMiddleware<SlowRequestMiddleware>();
         app.UseMiddleware<LocalSecurityMiddleware>();
         app.UseWebSockets();
 

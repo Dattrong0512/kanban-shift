@@ -60,6 +60,7 @@ export function ProvidersSettings({
   const [providers, setProviders] = useState<ProviderStatus[] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const onProvidersChangeRef = useRef(onProvidersChange)
+  const requestId = useRef(0)
   const isEmbedded = embedded || compact
 
   useEffect(() => {
@@ -73,9 +74,19 @@ export function ProvidersSettings({
   }, [providers])
 
   const load = useCallback(() => {
+    const id = ++requestId.current
     listProviders()
-      .then(setProviders)
-      .catch((e: unknown) => setFailure(apiErrorMessage(e, 'Could not load providers.')))
+      .then((list) => {
+        if (requestId.current === id) {
+          setProviders(list)
+          setFailure(null)
+        }
+      })
+      .catch((e: unknown) => {
+        if (requestId.current === id) {
+          setFailure(apiErrorMessage(e, 'Could not load providers.'))
+        }
+      })
   }, [])
 
   useEffect(() => {
@@ -86,6 +97,8 @@ export function ProvidersSettings({
   useTabReturnRefresh(load, true)
 
   const replace = (next: ProviderStatus) => {
+    // A focus event also refreshes the list. Its older snapshot must not undo the CLI status check.
+    requestId.current++
     setProviders((list) => (list ?? []).map((p) => (p.kind === next.kind ? next : p)))
   }
 

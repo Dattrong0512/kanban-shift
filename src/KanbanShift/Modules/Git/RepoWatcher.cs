@@ -433,7 +433,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             };
 
             PathWatch? watch = null;
-            watch = new PathWatch(normalizedPath, watcher, _time, _debounce, _maxWait, () => Publish(watch!));
+            watch = new PathWatch(normalizedPath, watcher, _time, _debounce, _maxWait, paths => Publish(watch!, paths));
             watcher.Changed += (_, e) =>
             {
                 // Ignore directory-only Changed metadata notifications (NTFS/Windows fires these on reads);
@@ -477,10 +477,16 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         }
 
         _cache.Invalidate(watch.RootPath);
-        watch.Trigger();
+        var relativePath = Path.GetRelativePath(watch.RootPath, fullPath).Replace('\\', '/');
+        var name = Path.GetFileName(relativePath);
+        var affectsAllFiles = relativePath.Equals(".git", StringComparison.OrdinalIgnoreCase)
+            || relativePath.StartsWith(".git/", StringComparison.OrdinalIgnoreCase)
+            || name.Equals(".gitattributes", StringComparison.OrdinalIgnoreCase)
+            || name.Equals(".gitignore", StringComparison.OrdinalIgnoreCase);
+        watch.Trigger(affectsAllFiles ? null : relativePath);
     }
 
-    private void Publish(PathWatch watch)
+    private void Publish(PathWatch watch, string[]? paths)
     {
         List<(string ProjectId, string WorkspaceId)> targets;
 
@@ -505,6 +511,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
                 {
                     projectId,
                     workspaceId,
+                    paths,
                 },
                 projectId: projectId));
         }
@@ -540,7 +547,10 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         private readonly TimeProvider _time;
         private readonly TimeSpan _debounce;
         private readonly TimeSpan _maxWait;
-        private readonly Action _fire;
+        private const int MaxPathsPerBatch = 64;
+        private readonly Action<string[]?> _fire;
+        private readonly HashSet<string> _changedPaths = new(StringComparer.OrdinalIgnoreCase);
+        private bool _invalidateAll;
         private readonly ITimer _timer;
         private readonly Lock _gate = new();
         private bool _pending;
@@ -553,7 +563,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             TimeProvider time,
             TimeSpan debounce,
             TimeSpan maxWait,
-            Action fire)
+            Action<string[]?> fire)
         {
             RootPath = rootPath;
             _watcher = watcher;
@@ -568,9 +578,10 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
         public List<WorkspaceBinding> Bindings { get; } = [];
 
-        public void Trigger()
+        public void Trigger(string? path = null)
         {
             var fireNow = false;
+            string[]? paths = null;
 
             lock (_gate)
             {
@@ -579,8 +590,13 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
                     return;
                 }
 
-                var now = _time.GetTimestamp();
+                if (path is null || (!_invalidateAll && _changedPaths.Add(path) && _changedPaths.Count > MaxPathsPerBatch))
+                {
+                    _invalidateAll = true;
+                    _changedPaths.Clear();
+                }
 
+                var now = _time.GetTimestamp();
                 if (!_pending)
                 {
                     _pending = true;
@@ -596,6 +612,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
                 {
                     _pending = false;
                     _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                    paths = TakePaths();
                     fireNow = true;
                 }
                 else
@@ -607,7 +624,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
             if (fireNow)
             {
-                _fire();
+                _fire(paths);
             }
         }
 
@@ -629,22 +646,32 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             _timer.Dispose();
         }
 
+        private string[]? TakePaths()
+        {
+            var result = _invalidateAll ? null : _changedPaths.ToArray();
+            _invalidateAll = false;
+            _changedPaths.Clear();
+            return result;
+        }
+
         private void OnTimer()
         {
             var shouldFire = false;
+            string[]? paths = null;
 
             lock (_gate)
             {
                 if (!_disposed && _pending)
                 {
                     _pending = false;
+                    paths = TakePaths();
                     shouldFire = true;
                 }
             }
 
             if (shouldFire)
             {
-                _fire();
+                _fire(paths);
             }
         }
     }

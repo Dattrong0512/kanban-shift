@@ -307,45 +307,52 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         onResetFilters={handleResetFilters}
       />
 
-      {mainTab === 'board' ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {boardError && (
-            <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
-              <span>
-                <InlineCodeText text={boardError} />
-              </span>
-              <button
-                type="button"
-                onClick={onDismissBoardError}
-                className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground"
-              >
-                Dismiss
-              </button>
-            </p>
-          )}
-          <div className="min-h-0 flex-1">
-            <Board
-              projectId={projectId}
-              tickets={filteredTickets}
-              selectedId={selectedTicketId}
-              onSelect={onSelectTicket}
-              onOpenTerminal={onOpenTerminal}
-              onMove={onMoveTicket}
-              jiraConnected={jiraConnected}
-              onLoadFromJira={onLoadFromJira}
-              onConnectJira={jiraDisconnected ? onConnectJira : undefined}
-              focusedColumn={focusedColumn}
-              onFocusColumn={setFocusedColumn}
-            />
+      <div id="main-panel-board" role="tabpanel" aria-labelledby="main-tab-board" hidden={mainTab !== 'board'}
+        className={mainTab === 'board' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        {mainTab === 'board' && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {boardError && (
+              <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
+                <span>
+                  <InlineCodeText text={boardError} />
+                </span>
+                <button
+                  type="button"
+                  onClick={onDismissBoardError}
+                  className="ml-auto cursor-pointer text-muted-foreground hover:text-foreground"
+                >
+                  Dismiss
+                </button>
+              </p>
+            )}
+            <div className="min-h-0 flex-1">
+              <Board
+                projectId={projectId}
+                tickets={filteredTickets}
+                selectedId={selectedTicketId}
+                onSelect={onSelectTicket}
+                onOpenTerminal={onOpenTerminal}
+                onMove={onMoveTicket}
+                jiraConnected={jiraConnected}
+                onLoadFromJira={onLoadFromJira}
+                onConnectJira={jiraDisconnected ? onConnectJira : undefined}
+                focusedColumn={focusedColumn}
+                onFocusColumn={setFocusedColumn}
+              />
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading changes…</div>}>
-            <LazyChangesWorkspace currentProject={currentProject} selectedTicketId={selectedTicketId} onAddProject={onAddProject} />
-          </Suspense>
-        </div>
-      )}
+        )}
+      </div>
+      <div id="main-panel-changes" role="tabpanel" aria-labelledby="main-tab-changes" hidden={mainTab !== 'changes'}
+        className={mainTab === 'changes' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        {mainTab === 'changes' && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading changes…</div>}>
+              <LazyChangesWorkspace currentProject={currentProject} selectedTicketId={selectedTicketId} onAddProject={onAddProject} />
+            </Suspense>
+          </div>
+        )}
+      </div>
     </div>
   )
 })

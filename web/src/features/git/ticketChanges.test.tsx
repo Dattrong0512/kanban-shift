@@ -110,11 +110,12 @@ it('loads status, stages files, switches diff modes, and commits staged ticket f
   expect(calls.every((path) => path.startsWith(root + '/'))).toBe(true)
 })
 
-it('subscribes TicketChanges to realtime via context, filters by workspaceId, and skips reloading diff when status signature is unchanged', async () => {
+it('subscribes TicketChanges to realtime via context, reloads the open file on edits and filters out other files and workspaces', async () => {
   const fake = createFakeRealtime()
   let statusCalls = 0
   let diffCalls = 0
   let staged = false
+  let revised = false
 
   const makeStatus = () => ({
     branch: 'PROJ-1',
@@ -154,7 +155,7 @@ it('subscribes TicketChanges to realtime via context, filters by workspaceId, an
           tooLarge: false,
           untracked: !staged,
           lines: 2,
-          patch: staged ? '@@ -0,0 +1 @@\n+staged-version' : '@@ -0,0 +1 @@\n+initial-version',
+          patch: `@@ -0,0 +1 @@\n+${staged ? 'staged-version' : revised ? 'updated-content' : 'initial-version'}`,
         })
       }
 
@@ -182,21 +183,30 @@ it('subscribes TicketChanges to realtime via context, filters by workspaceId, an
   expect(statusCalls).toBe(1)
   expect(diffCalls).toBe(1)
 
-  // GitChanged for matching workspaceId with unchanged status signature skips reloading the open file diff.
+  // A different file with the same Git status leaves this diff alone.
   await act(async () => {
-    fake.emit([{ id: 'e2', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1' } }])
+    fake.emit([{ id: 'e2', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1', paths: ['other.txt'] } }])
     await Promise.resolve()
   })
   await waitFor(() => expect(statusCalls).toBe(2))
   expect(diffCalls).toBe(1)
 
+  // Editing the open file changes its diff even if its porcelain status stays the same.
+  revised = true
+  await act(async () => {
+    fake.emit([{ id: 'update', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1', paths: ['TICKET.txt'] } }])
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(screen.getByText('updated-content')).toBeInTheDocument())
+  expect(diffCalls).toBe(2)
+
   // GitChanged for matching workspaceId with changed status signature reloads the open file diff.
   staged = true
   await act(async () => {
-    fake.emit([{ id: 'e3', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1' } }])
+    fake.emit([{ id: 'e3', type: 'GitChanged', at: Date.now(), projectId: 'p1', payload: { projectId: 'p1', workspaceId: 't1', paths: ['other.txt'] } }])
     await Promise.resolve()
   })
   await waitFor(() => expect(screen.getByText('staged-version')).toBeInTheDocument())
-  expect(statusCalls).toBe(3)
-  expect(diffCalls).toBe(2)
+  expect(statusCalls).toBe(4)
+  expect(diffCalls).toBe(3)
 })

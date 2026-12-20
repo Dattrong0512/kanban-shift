@@ -6,12 +6,14 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { Realtime } from '../../lib/realtime'
+import { TerminalPalette } from './terminalPalette'
 import {
   DEFAULT_TERMINAL_TAIL_BYTES,
   getTerminalSnapshot,
   sendTerminalInput,
   type TerminalDescriptor,
   type TerminalOutputChunk,
+  type TerminalSnapshot,
 } from '../../lib/terminals'
 import {
   createCspDocumentOverride,
@@ -39,6 +41,7 @@ export interface TerminalSessionState {
   readonly rendererMode: TerminalRendererMode
   readonly isScrolledUp: boolean
   readonly snapshotError: string | null
+  readonly transcript: TerminalSnapshot['transcript']
   readonly diagnosticNote: string | null
 }
 
@@ -47,6 +50,7 @@ export const DEFAULT_TERMINAL_SESSION_STATE: TerminalSessionState = Object.freez
   rendererMode: 'webgl',
   isScrolledUp: false,
   snapshotError: null,
+  transcript: null,
   diagnosticNote: null,
 })
 
@@ -216,6 +220,7 @@ export class TerminalSession {
 
   private readonly hostElement: HTMLDivElement
   private readonly term: Terminal
+  private readonly palette = new TerminalPalette()
   private readonly fitAddon: FitAddon
   private readonly unicode11Addon: Unicode11Addon
   private readonly searchAddon: SearchAddon
@@ -417,6 +422,7 @@ export class TerminalSession {
 
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this.onWindowResize)
+      window.addEventListener('focus', this.onWindowFocus)
       window.addEventListener('kanbanshift:dock-resize-end', this.onWindowResize)
     }
 
@@ -426,6 +432,7 @@ export class TerminalSession {
   detach(): void {
     if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this.onWindowResize)
+      window.removeEventListener('focus', this.onWindowFocus)
       window.removeEventListener('kanbanshift:dock-resize-end', this.onWindowResize)
     }
 
@@ -623,6 +630,7 @@ export class TerminalSession {
       next.rendererMode === this.state.rendererMode &&
       next.isScrolledUp === this.state.isScrolledUp &&
       next.snapshotError === this.state.snapshotError &&
+      next.transcript === this.state.transcript &&
       next.diagnosticNote === this.state.diagnosticNote
     ) {
       return
@@ -754,7 +762,7 @@ export class TerminalSession {
         return
       }
 
-      this.updateState({ snapshotError: null })
+      this.updateState({ snapshotError: null, transcript: snapshot.transcript ?? null })
 
       if (snapshot.terminal) {
         this.onSnapshotTerminal?.(snapshot.terminal)
@@ -767,6 +775,7 @@ export class TerminalSession {
         this.outputFlushHandle = null
         this.queuedChunks = []
         this.queuedBytes = 0
+        this.palette.reset()
         this.term.reset()
         this.lastOffset = snapshot.endOffset
       } else {
@@ -789,8 +798,20 @@ export class TerminalSession {
         this.lastOffset = Math.max(prevLastOffset, snapshot.endOffset)
       }
 
+      if (snapshot.truncated && snapshot.modePrefix) {
+        scrollbackToWrite = snapshot.modePrefix + scrollbackToWrite
+      }
+
       if (scrollbackToWrite.length > 0) {
-        this.term.write(scrollbackToWrite)
+        this.writeOutput(scrollbackToWrite, () => {
+          // Only the parsed buffer tells us whether the retained tail left the alternate screen.
+          if (snapshot.truncated && token === this.hydrationToken && !this.disposed &&
+            this.active && this.canSendInput() && this.term.buffer.active.type === 'alternate') {
+            const { cols, rows } = this.term
+            this.onResize?.(this.terminalId, cols <= 20 ? 21 : cols - 1, rows)
+            this.onResize?.(this.terminalId, cols, rows)
+          }
+        })
       }
 
       this.hydrated = true
@@ -889,8 +910,15 @@ export class TerminalSession {
     const combined = this.queuedChunks.length === 1 ? this.queuedChunks[0]! : this.queuedChunks.join('')
     this.queuedChunks = []
     this.queuedBytes = 0
-    this.term.write(combined)
+    this.writeOutput(combined)
     this.updateScrollState()
+  }
+
+  private writeOutput(chunk: string, callback?: () => void): void {
+    const output = this.state.colorsLimited ? this.palette.convert(chunk) : chunk
+    if (output.length > 0) {
+      this.term.write(output, callback)
+    }
   }
 
   private isAncestorResizing(): boolean {
@@ -901,6 +929,14 @@ export class TerminalSession {
     }
 
     return container.closest('[data-dock-resizing="true"]') !== null
+  }
+
+  private readonly onWindowFocus = () => {
+    if (this.active && this.canSendInput()) {
+      // Another browser window may have resized the same PTY while this surface was unfocused.
+      this.lastSize = { cols: 0, rows: 0 }
+      this.scheduleFit()
+    }
   }
 
   private runFit(): void {

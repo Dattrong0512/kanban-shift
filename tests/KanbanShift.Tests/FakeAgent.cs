@@ -84,17 +84,23 @@ public sealed class FakeAgent : IDisposable
 
     public void Dispose()
     {
-        try
+        // Executables can remain mapped briefly after the Job Object has closed.
+        for (var attempt = 0; Directory.Exists(Dir); attempt++)
         {
-            Directory.Delete(Dir, true);
-        }
-        catch (IOException)
-        {
-            // A fake process may still be exiting; the temp folder is cleaned up by the OS later.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Same as above.
+            try
+            {
+                Directory.Delete(Dir, true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 8)
+                {
+                    return;
+                }
+
+                Thread.Sleep(25 * (attempt + 1));
+            }
         }
     }
 }

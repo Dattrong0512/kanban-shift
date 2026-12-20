@@ -13,7 +13,7 @@ export interface MemoryViewProps {
   realtime?: Realtime | null
   initialTab?: MemorySubTab
   onOpenTicket?: (ticketId: string) => void
-  onResumeInTerminal?: (request: ResumeConversationRequest) => Promise<void> | void
+  onResumeInTerminal?: (request: ResumeConversationRequest) => Promise<boolean | void> | void
   onPendingCountChange?: (count: number) => void
   onAddProject?: () => void
 }

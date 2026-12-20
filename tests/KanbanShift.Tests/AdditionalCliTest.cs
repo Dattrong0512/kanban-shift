@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Agents;
@@ -10,6 +11,58 @@ namespace KanbanShift.Tests;
 /// <summary>M11 unit tests: stream parsers, capability mapping, AdditionalCli.Evaluate, config isolation and policy rules.</summary>
 public sealed class AdditionalCliTest
 {
+    [Fact]
+    public async Task Gemini_retries_only_timeout_results_and_stops_after_two_retries()
+    {
+        var attempts = 0;
+        var timedOut = new KanbanShift.Infrastructure.Processes.CommandOutput(null, "", "", true);
+        var result = await AdditionalCli.RetryTimedOutAsync(() =>
+        {
+            attempts++;
+            return Task.FromResult(timedOut);
+        });
+        Assert.True(result.TimedOut);
+        Assert.Equal(3, attempts);
+        attempts = 0;
+        await AdditionalCli.RetryTimedOutAsync(() =>
+        {
+            attempts++;
+            return Task.FromResult(timedOut with { TimedOut = false, ExitCode = 1 });
+        });
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public async Task Probe_cleanup_only_deletes_old_probe_trees_without_following_junctions()
+    {
+        using var temp = new TempDir();
+        var old = Directory.CreateDirectory(Path.Combine(temp.Path, "ks-probe-01234567.abc"));
+        var fresh = Directory.CreateDirectory(Path.Combine(temp.Path, "ks-probe-12345678.def"));
+        var unrelated = Directory.CreateDirectory(Path.Combine(temp.Path, "ks-probe-owner"));
+        File.WriteAllText(Path.Combine(old.CreateSubdirectory("nested").FullName, "probe.txt"), "output");
+        var outside = Directory.CreateDirectory(Path.Combine(temp.Path, "outside"));
+        var retained = Path.Combine(outside.FullName, "retained.txt");
+        await File.WriteAllTextAsync(retained, "outside the probe");
+        var linkPath = Path.Combine(old.FullName, "junction");
+        using (var junction = Process.Start(new ProcessStartInfo("cmd.exe")
+        {
+            Arguments = $"/d /s /c \"mklink /J \"{linkPath}\" \"{outside.FullName}\"\"",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        })!)
+        {
+            await junction.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(0, junction.ExitCode);
+        }
+
+        old.LastWriteTimeUtc = unrelated.LastWriteTimeUtc = DateTime.UtcNow.AddDays(-2);
+        AdditionalCli.CleanupOldProbes(new DirectoryInfo(temp.Path), DateTime.UtcNow.AddDays(-1));
+        Assert.False(Directory.Exists(old.FullName));
+        Assert.True(Directory.Exists(fresh.FullName));
+        Assert.True(Directory.Exists(unrelated.FullName));
+        Assert.Equal("outside the probe", await File.ReadAllTextAsync(retained));
+    }
+
     private static AgentSessionSpec Spec(AgentMode mode = AgentMode.Ask, string? token = "tok-secret-123") =>
         new(
             "sess-1",
