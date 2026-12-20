@@ -229,22 +229,8 @@ internal sealed class UsageService(
                 continue;
             }
 
-            string? path = null;
-            if (term.Provider == ProviderKind.ClaudeCode)
-            {
-                path = TerminalLogReader.FindClaudeSessionLog(claudeProjectsDir, term.WorkspacePath, term.CliSessionId);
-            }
-            else if (term.Provider == ProviderKind.Codex)
-            {
-                var sessionsDir = !string.IsNullOrWhiteSpace(term.CodexHomePath)
-                    ? Path.Combine(term.CodexHomePath, "sessions")
-                    : defaultCodexSessionsDir;
-                path = TerminalLogReader.FindCodexRolloutLog(sessionsDir, term.CliSessionId);
-                if (path is null && !string.Equals(sessionsDir, defaultCodexSessionsDir, StringComparison.OrdinalIgnoreCase))
-                {
-                    path = TerminalLogReader.FindCodexRolloutLog(defaultCodexSessionsDir, term.CliSessionId);
-                }
-            }
+            var path = FindSessionLog(term.Provider, term.CliSessionId, term.WorkspacePath, term.CodexHomePath,
+                claudeProjectsDir, defaultCodexSessionsDir);
 
             if (path is not null)
             {
@@ -268,15 +254,8 @@ internal sealed class UsageService(
                 continue;
             }
 
-            string? path = null;
-            if (session.Provider == ProviderKind.ClaudeCode)
-            {
-                path = TerminalLogReader.FindClaudeSessionLog(claudeProjectsDir, session.WorkspacePath, session.CliSessionId);
-            }
-            else if (session.Provider == ProviderKind.Codex)
-            {
-                path = TerminalLogReader.FindCodexRolloutLog(defaultCodexSessionsDir, session.CliSessionId);
-            }
+            var path = FindSessionLog(session.Provider, session.CliSessionId, session.WorkspacePath, null,
+                claudeProjectsDir, defaultCodexSessionsDir);
 
             if (path is not null)
             {
@@ -345,6 +324,38 @@ internal sealed class UsageService(
         }
 
         return candidates;
+    }
+
+    private static string? FindSessionLog(
+        ProviderKind provider,
+        string sessionId,
+        string? workspacePath,
+        string? codexHome,
+        string claudeProjectsDirectory,
+        string defaultCodexSessionsDirectory)
+    {
+        if (provider == ProviderKind.ClaudeCode)
+        {
+            var id = sessionId.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) ? sessionId[..^6] : sessionId;
+            return SessionLogLocator.FindClaudeSessionLog(workspacePath, id, claudeProjectsDirectory);
+        }
+
+        if (provider != ProviderKind.Codex)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(codexHome))
+        {
+            var sessionsDirectory = Path.Combine(codexHome, "sessions");
+            if (!string.Equals(sessionsDirectory, defaultCodexSessionsDirectory, StringComparison.OrdinalIgnoreCase)
+                && SessionLogLocator.FindCodexRolloutLogInDirectory(sessionsDirectory, sessionId) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return SessionLogLocator.FindCodexRolloutLogInDirectory(defaultCodexSessionsDirectory, sessionId);
     }
 
     private static void EnumerateSiblingWorktrees(string repoPath, HashSet<string> target)

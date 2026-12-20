@@ -825,7 +825,7 @@ public sealed class RepositoryManifestsTests
         Assert.Equal(
             fileText.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n'),
             ManifestSchema.Json.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n'));
-        Assert.Equal(doc.RootElement.GetProperty("$id").GetString(), endpointSchema.GetProperty("$id").GetString());
+        Assert.True(JsonElement.DeepEquals(doc.RootElement, endpointSchema));
     }
 
     [Fact]

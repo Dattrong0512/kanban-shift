@@ -4,6 +4,7 @@ using Dapper;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Usage;
 using KanbanShift.Modules.Usage.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -375,7 +376,7 @@ public sealed class UsageTests
         var t2 = await env.InsertTicketAsync("t-term-2", "DSDR-3002", "Terminal Codex run");
 
         var claudeSessionId = "11111111-1111-1111-1111-111111111111";
-        var claudeSlugDir = Path.Combine(env.ClaudeProjectsDir.Path, TerminalLogReader.ClaudeWorkspaceSlug(env.WorkspaceDir.Path));
+        var claudeSlugDir = Path.Combine(env.ClaudeProjectsDir.Path, SessionLogLocator.ClaudeWorkspaceSlug(env.WorkspaceDir.Path));
         Directory.CreateDirectory(claudeSlugDir);
         var claudeLogPath = Path.Combine(claudeSlugDir, claudeSessionId + ".jsonl");
 
@@ -476,7 +477,7 @@ public sealed class UsageTests
             FixedNow.AddHours(-3));
 
         // User clicked "Open in terminal": CLI appended turn 2 to the SAME JSONL logs that already hold turn 1!
-        var claudeSlugDir = Path.Combine(env.ClaudeProjectsDir.Path, TerminalLogReader.ClaudeWorkspaceSlug(env.WorkspaceDir.Path));
+        var claudeSlugDir = Path.Combine(env.ClaudeProjectsDir.Path, SessionLogLocator.ClaudeWorkspaceSlug(env.WorkspaceDir.Path));
         Directory.CreateDirectory(claudeSlugDir);
         await File.WriteAllLinesAsync(Path.Combine(claudeSlugDir, claudeCliId + ".jsonl"),
         [
@@ -540,7 +541,7 @@ public sealed class UsageTests
         try
         {
             var sessionId = "55555555-5555-5555-5555-555555555555";
-            var claudeSlugDir = Path.Combine(env.ClaudeProjectsDir.Path, TerminalLogReader.ClaudeWorkspaceSlug(ticketWorktree));
+            var claudeSlugDir = Path.Combine(env.ClaudeProjectsDir.Path, SessionLogLocator.ClaudeWorkspaceSlug(ticketWorktree));
             Directory.CreateDirectory(claudeSlugDir);
             var logPath = Path.Combine(claudeSlugDir, sessionId + ".jsonl");
             await File.WriteAllLinesAsync(logPath,
@@ -574,7 +575,7 @@ public sealed class UsageTests
     [Fact]
     public void ClaudeWorkspaceSlug_encodes_windows_paths_consistently()
     {
-        var slug = TerminalLogReader.ClaudeWorkspaceSlug(@"C:\Users\dev\repo.worktrees\DSDR-2471\");
+        var slug = SessionLogLocator.ClaudeWorkspaceSlug(@"C:\Users\dev\repo.worktrees\DSDR-2471\");
         Assert.Equal("C--Users-dev-repo-worktrees-DSDR-2471", slug);
     }
 }
