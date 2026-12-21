@@ -64,7 +64,7 @@
     }
 
     a { color: var(--accent); text-underline-offset: .2em; }
-    button, summary { color: inherit; font: inherit; }
+    button { color: inherit; font: inherit; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     h1, h2 { font-family: "Source Serif 4", Georgia, serif; font-weight: 500; line-height: 1.12; }
     h1 { margin: .3rem 0; font-size: clamp(2.8rem, 7vw, 4.8rem); letter-spacing: -.045em; }
@@ -79,11 +79,11 @@
     .topbar .brand { margin-right: auto; color: var(--ink); text-decoration: none; }
     .hero, .section { padding-block: clamp(2rem, 5.5vw, 4rem); }
     .section, footer { border-top: 1px solid var(--line); }
-    .intro { max-width: 60ch; color: var(--muted); font-size: 1.04rem; }
+    .intro { max-width: 62ch; color: var(--muted); font-size: 1.04rem; }
     .launch { display: inline-block; margin-top: .45rem; padding: .42rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); }
     .eyebrow { color: var(--accent); font-size: .74rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin-bottom: .35rem; }
 
-    /* Shared exportable card frame */
+    /* Shared exportable diagram card */
     .diagram-card {
       margin-block: 1.35rem 1rem;
       padding: clamp(1rem, 2.4vw, 1.45rem);
@@ -113,43 +113,45 @@
       letter-spacing: -.02em;
     }
 
-    .card-sub {
-      margin: .2rem 0 0;
-      font-size: .85rem;
-      color: var(--muted);
-    }
+    .card-sub { margin: .2rem 0 0; font-size: .85rem; color: var(--muted); }
+    .head-right { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; }
 
     .legend {
       display: flex;
       flex-wrap: wrap;
-      gap: .4rem .85rem;
+      gap: .4rem .8rem;
       font-size: .76rem;
       color: var(--muted);
     }
-
-    .legend-item {
-      display: inline-flex;
-      align-items: center;
-      gap: .32rem;
-      white-space: nowrap;
-    }
-
+    .legend-item { display: inline-flex; align-items: center; gap: .32rem; white-space: nowrap; }
     .swatch-dot { width: .58rem; height: .58rem; border-radius: 999px; background: var(--warn); }
     .swatch-wait { width: .58rem; height: .58rem; border-radius: 999px; background: var(--wait); }
     .swatch-dash { width: 1rem; height: 0; border-top: 2px dashed var(--warn); }
     .swatch-solid { width: 1rem; height: 0; border-top: 2px solid var(--accent); }
     .swatch-human { width: .72rem; height: .55rem; border-radius: .2rem; border: 1.5px dashed var(--accent); background: var(--accent-soft); }
 
-    /* Interactive workflow map */
+    .mini-controls { display: inline-flex; align-items: center; gap: .35rem; }
+    .mini-btn {
+      padding: .22rem .6rem;
+      border: 1px solid var(--line-strong);
+      border-radius: .45rem;
+      background: var(--card);
+      color: var(--ink);
+      font-size: .76rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mini-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .mini-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent); }
+
+    /* Ticket workflow map */
     .workflow { display: flex; flex-direction: column; gap: 0; }
     .workflow[hidden] { display: none; }
-
     .flow-row {
       display: grid;
       grid-template-columns: minmax(0, 1fr) 1.4rem minmax(0, 1fr) 1.4rem minmax(0, 1fr) 1.4rem minmax(0, 1fr);
       align-items: stretch;
     }
-
     .stage-btn {
       display: flex;
       flex-direction: column;
@@ -166,7 +168,6 @@
       text-align: left;
       transition: border-color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
     }
-
     .stage-btn:hover { border-color: var(--accent); }
     .stage-btn[aria-pressed="true"] {
       border-color: var(--accent);
@@ -178,16 +179,7 @@
     .stage-btn[data-kind="gate"][aria-pressed="true"] { border-top-color: var(--accent); }
     .stage-btn[data-kind="done"] { border-top-color: var(--ok); }
     .stage-btn[data-kind="done"][aria-pressed="true"] { border-top-color: var(--accent); }
-
-    .stage-meta {
-      display: flex;
-      width: 100%;
-      min-height: 1.45rem;
-      align-items: center;
-      justify-content: space-between;
-      gap: .35rem;
-    }
-
+    .stage-meta { display: flex; width: 100%; min-height: 1.45rem; align-items: center; justify-content: space-between; gap: .35rem; }
     .stage-num { font: 600 .72rem/1 "JetBrains Mono", Consolas, monospace; color: var(--muted); }
     .stage-pill {
       padding: .1rem .4rem;
@@ -203,36 +195,18 @@
     .stage-pill.gate { color: var(--warn); background: var(--warn-fill); border-color: var(--warn-line); }
     .stage-pill.done { color: var(--ok); background: var(--ok-fill); border-color: var(--ok-line); }
     .stage-pill.edit { color: var(--accent); background: var(--accent-soft); }
-
     .stage-title { font-size: .96rem; font-weight: 650; line-height: 1.2; color: var(--ink); }
     .stage-btn[aria-pressed="true"] .stage-title { color: var(--accent); }
     .stage-hint { font-size: .75rem; line-height: 1.3; color: var(--muted); }
     .stage-mobile-note { display: none; font-size: .72rem; line-height: 1.3; padding: .15rem .45rem; border-radius: .35rem; margin-top: .15rem; }
     .stage-mobile-note.wait { color: var(--wait); background: var(--wait-fill); border: 1px solid var(--wait-line); }
     .stage-mobile-note.reject { color: var(--warn); background: var(--warn-fill); border: 1px solid var(--warn-line); }
-
-    .flow-arrow {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--muted);
-      user-select: none;
-    }
+    .flow-arrow { display: flex; align-items: center; justify-content: center; color: var(--muted); user-select: none; }
     .flow-arrow svg { width: 1.2rem; height: 1.2rem; min-width: 0; display: block; }
     .flow-arrow-v { display: none; }
 
-    /* Visual branch tracks under each row (desktop) */
-    .branch-band {
-      position: relative;
-      height: 3.65rem;
-      margin-bottom: .15rem;
-    }
-    .branch-band svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-      min-width: 0;
-    }
+    .branch-band { position: relative; height: 3.65rem; margin-bottom: .15rem; }
+    .branch-band svg { display: block; width: 100%; height: 100%; min-width: 0; }
     .branch-label {
       position: absolute;
       padding: .1rem .48rem;
@@ -243,42 +217,12 @@
       white-space: nowrap;
       transform: translateX(-50%);
     }
-    .branch-label.reject {
-      color: var(--warn);
-      background: var(--warn-fill);
-      border: 1px solid var(--warn-line);
-    }
-    .branch-label.wait {
-      color: var(--wait);
-      background: var(--wait-fill);
-      border: 1px solid var(--wait-line);
-    }
+    .branch-label.reject { color: var(--warn); background: var(--warn-fill); border: 1px solid var(--warn-line); }
+    .branch-label.wait { color: var(--wait); background: var(--wait-fill); border: 1px solid var(--wait-line); }
 
-    /* Forward connector between Row 1 (Plan Review) and Row 2 (Implement) */
-    .flow-bridge {
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      height: 2.3rem;
-    }
-    .flow-bridge-svg {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      min-width: 0;
-      display: block;
-    }
-    .flow-bridge-arrow {
-      position: absolute;
-      left: calc(11.6% - 6px);
-      bottom: -1px;
-      width: 12px;
-      height: 10px;
-      color: var(--accent);
-      display: block;
-    }
+    .flow-bridge { position: relative; display: flex; align-items: center; justify-content: center; height: 2.3rem; }
+    .flow-bridge-svg { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; display: block; }
+    .flow-bridge-arrow { position: absolute; left: calc(11.6% - 6px); bottom: -1px; width: 12px; height: 10px; color: var(--accent); display: block; }
     .flow-bridge-pill {
       position: relative;
       z-index: 1;
@@ -293,7 +237,6 @@
       white-space: nowrap;
     }
 
-    /* State distinction + post-Done explicit human action */
     .flow-footer {
       display: grid;
       grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
@@ -302,17 +245,8 @@
       padding-top: .8rem;
       border-top: 1px dashed var(--line-strong);
     }
-    .state-distinction {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: .55rem;
-    }
-    .state-box {
-      padding: .58rem .75rem;
-      border-radius: .65rem;
-      font-size: .75rem;
-      line-height: 1.38;
-    }
+    .state-distinction { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+    .state-box { padding: .58rem .75rem; border-radius: .65rem; font-size: .75rem; line-height: 1.38; }
     .state-box strong { display: block; font-size: .76rem; margin-bottom: .15rem; }
     .state-box.reject { background: var(--warn-fill); border: 1px solid var(--warn-line); color: var(--ink); }
     .state-box.reject strong { color: var(--warn); }
@@ -329,35 +263,16 @@
       border-radius: .65rem;
       background: var(--accent-soft);
     }
-    .delivery-kicker {
-      font-size: .68rem;
-      font-weight: 700;
-      letter-spacing: .09em;
-      text-transform: uppercase;
-      color: var(--accent);
-    }
+    .delivery-kicker { font-size: .68rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--accent); }
     .delivery-title { font-size: .9rem; font-weight: 650; color: var(--ink); line-height: 1.25; }
     .delivery-detail { font-size: .75rem; color: var(--muted); line-height: 1.32; }
 
-    /* Interactive example card */
-    .workflow-example, details {
-      border: 1px solid var(--line);
-      border-radius: .8rem;
-      background: var(--card);
-    }
-    .workflow-example { padding: clamp(1rem, 3vw, 1.65rem); }
+    .workflow-example { border: 1px solid var(--line); border-radius: .8rem; background: var(--card); padding: clamp(1rem, 3vw, 1.65rem); }
     .gate { color: var(--warn); background: var(--warn-fill); width: fit-content; padding: .15rem .48rem; border-radius: .35rem; font-size: .86rem; font-weight: 600; }
-    .step-note {
-      padding: .48rem .72rem;
-      border-radius: 0 .45rem .45rem 0;
-      font-size: .89rem;
-      margin-top: .65rem;
-      color: var(--ink);
-    }
+    .step-note { padding: .48rem .72rem; border-radius: 0 .45rem .45rem 0; font-size: .89rem; margin-top: .65rem; color: var(--ink); }
     .step-note.reject { border-left: 3px solid var(--warn); background: var(--warn-fill); }
     .step-note.wait { border-left: 3px solid var(--wait); background: var(--wait-fill); }
     .step-note.delivery { border-left: 3px solid var(--accent); background: var(--accent-soft); }
-
     .workflow-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
     .workflow-actions[hidden] { display: none; }
     .workflow-actions button {
@@ -371,325 +286,155 @@
     }
     .workflow-actions button:hover { background: var(--accent); color: var(--card); }
     .step h3 { margin: .45rem 0 .35rem; font-size: 1.32rem; }
-    .step p:last-child, details p:last-child { margin-bottom: 0; }
+    .step p:last-child { margin-bottom: 0; }
 
-    /* Split hierarchical architecture overview (pure HTML, generous spacing) */
-    .arch-boundary {
-      border: 1.5px solid var(--line-strong);
-      border-radius: .9rem;
-      background: var(--paper);
-      padding: .95rem;
-      display: flex;
-      flex-direction: column;
-      gap: .4rem;
-    }
-    .arch-boundary.external {
-      margin-top: .75rem;
-      border-style: dashed;
-      border-color: var(--accent);
-      background: var(--accent-soft);
-    }
-    .arch-zone-head {
+    /* Technical architecture map (single connected diagram with animated routes) */
+    .route-bar {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: .25rem .8rem;
-      font-size: .7rem;
-      font-weight: 700;
-      letter-spacing: .12em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: .25rem;
-    }
-    .arch-boundary.external .arch-zone-head { color: var(--accent); }
-    .arch-zone-note { font-weight: 500; letter-spacing: 0; text-transform: none; font-size: .76rem; }
-
-    .arch-row {
-      display: grid;
-      gap: .65rem;
-    }
-    .arch-row.cols-1 { grid-template-columns: minmax(0, 1fr); }
-    .arch-row.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .arch-row.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-
-    .arch-host-box {
-      border: 1.5px solid var(--accent);
-      border-radius: .85rem;
-      background: var(--surface);
-      padding: .8rem;
-      display: flex;
-      flex-direction: column;
-      gap: .65rem;
-    }
-
-    .arch-comp {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: .25rem;
-      width: 100%;
-      padding: .75rem .9rem;
-      border: 1.5px solid var(--line-strong);
-      border-radius: .7rem;
+      gap: .5rem .9rem;
+      margin-bottom: .75rem;
+      padding: .5rem .72rem;
+      border: 1px solid var(--line);
+      border-radius: .65rem;
       background: var(--card);
-      color: inherit;
-      cursor: pointer;
-      text-align: left;
-      scroll-margin-top: 1rem;
-      transition: border-color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
     }
-    .arch-comp:hover { border-color: var(--accent); }
-    .arch-comp.primary { background: var(--selected); border-color: var(--accent); }
-    .arch-comp.ext { border-style: dashed; border-color: var(--accent); }
-    .arch-comp[aria-expanded="true"] {
-      border-color: var(--accent);
-      border-style: solid;
-      background: var(--selected);
-      box-shadow: 0 0 0 1px var(--accent);
-    }
-
-    .arch-comp-head {
-      display: flex;
-      width: 100%;
-      align-items: center;
-      justify-content: space-between;
-      gap: .5rem;
-    }
-    .arch-comp-title { font-size: .96rem; font-weight: 650; line-height: 1.25; color: var(--ink); }
-    .arch-comp[aria-expanded="true"] .arch-comp-title { color: var(--accent); }
-    .arch-comp-state {
-      font-size: .68rem;
-      font-weight: 700;
-      letter-spacing: .04em;
-      text-transform: uppercase;
-      color: var(--muted);
-      padding: .1rem .42rem;
+    .route-pills { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+    .route-pill {
+      padding: .2rem .58rem;
+      border: 1px solid var(--line-strong);
       border-radius: 999px;
-      border: 1px solid var(--line);
       background: var(--surface);
-      white-space: nowrap;
-    }
-    .arch-comp[aria-expanded="true"] .arch-comp-state {
-      color: var(--accent);
-      border-color: var(--accent);
-      background: var(--card);
-    }
-    .arch-comp-sub { font-size: .78rem; line-height: 1.35; color: var(--muted); }
-
-    .arch-module-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: .5rem;
-      width: 100%;
-      margin-top: .35rem;
-    }
-    .arch-mod-group {
-      padding: .48rem .58rem;
-      border-radius: .5rem;
-      border: 1px solid var(--line);
-      background: var(--card);
-    }
-    .arch-mod-tag {
-      display: block;
-      font-size: .66rem;
-      font-weight: 700;
-      letter-spacing: .07em;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-bottom: .18rem;
-    }
-    .arch-mod-items { font-size: .75rem; line-height: 1.35; color: var(--ink); }
-
-    .arch-connector {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: center;
-      gap: .25rem .8rem;
-      padding: .22rem .5rem;
-      font-size: .75rem;
-      font-weight: 600;
       color: var(--muted);
-      text-align: center;
+      font-size: .74rem;
+      font-weight: 600;
+      cursor: pointer;
     }
-    .arch-connector.accent { color: var(--accent); }
-    .arch-connector-arrow { font-family: "JetBrains Mono", Consolas, monospace; font-weight: 700; }
+    .route-pill:hover { border-color: var(--accent); color: var(--accent); }
+    .route-pill[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: var(--selected);
+      color: var(--accent);
+    }
+    .route-caption {
+      margin: .6rem 0 0;
+      font-size: .82rem;
+      color: var(--muted);
+      min-height: 1.35em;
+    }
+    .route-caption strong { color: var(--ink); }
 
-    /* Local inline detail card rendered directly under its diagram row */
-    .arch-detail-slot[hidden] { display: none; }
+    .arch-scroll {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: .8rem;
+      background: var(--paper);
+    }
+    .arch-scroll-hint { display: none; font-size: .75rem; color: var(--muted); margin: 0 0 .4rem; }
+    .arch-svg { display: block; width: 100%; min-width: 56rem; height: auto; }
+
+    .arch-zone { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.5; }
+    .arch-zone-host { fill: var(--surface); stroke: var(--accent); stroke-width: 1.6; }
+    .arch-zone-storage { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.25; stroke-dasharray: 4 3; }
+    .arch-zone-ext { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .arch-zone-title { fill: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .11em; }
+    .arch-zone-title.accent { fill: var(--accent); }
+
+    .arch-node { cursor: pointer; outline: none; }
+    .arch-node rect {
+      fill: var(--card);
+      stroke: var(--line-strong);
+      stroke-width: 1.4;
+      transition: stroke 160ms ease-out, fill 160ms ease-out, stroke-width 160ms ease-out;
+    }
+    .arch-node.primary rect { fill: var(--selected); stroke: var(--accent); stroke-width: 1.45; }
+    .arch-node.ext rect { fill: var(--card); stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 5 3; }
+    .arch-node:hover rect { stroke: var(--accent); stroke-width: 2; }
+    .arch-node:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+    .arch-node[aria-expanded="true"] rect { stroke: var(--accent); stroke-width: 2.6; fill: var(--selected); stroke-dasharray: none; }
+    .arch-node.route-hit rect { stroke: var(--accent); stroke-width: 2.6; fill: var(--accent-soft); stroke-dasharray: none; }
+    .arch-node text { fill: var(--ink); font-size: 13.5px; font-weight: 650; }
+    .arch-node .sub { fill: var(--muted); font-size: 11px; font-weight: 500; }
+    .arch-node .gtag { fill: var(--accent); font-size: 9.8px; font-weight: 700; letter-spacing: .08em; }
+    .arch-node .chip-txt { fill: var(--muted); font-size: 9.5px; font-weight: 700; letter-spacing: .04em; }
+
+    .arch-edge {
+      fill: none;
+      stroke: var(--line-strong);
+      stroke-width: 1.65;
+      transition: stroke 160ms ease-out, stroke-width 160ms ease-out, opacity 160ms ease-out;
+    }
+    .arch-edge.ext { stroke: var(--accent); opacity: 0.72; stroke-dasharray: 5 4; }
+    .arch-edge.route-active {
+      stroke: var(--accent);
+      stroke-width: 2.8;
+      opacity: 1;
+      stroke-dasharray: 8 5;
+      animation: route-flow 0.9s linear infinite;
+    }
+    .arch-edge.route-active.rev { animation-direction: reverse; }
+    .arch-edge-bg { fill: var(--paper); }
+    .arch-edge-bg.host { fill: var(--surface); }
+    .arch-edge-label { fill: var(--muted); font-size: 10px; font-weight: 600; transition: fill 160ms ease-out; }
+    .arch-edge-label.route-active { fill: var(--accent); font-weight: 700; }
+
+    @keyframes route-flow {
+      from { stroke-dashoffset: 26; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    /* Dim non-active edges slightly while a route is actively playing */
+    .arch-svg.has-route .arch-edge:not(.route-active) { opacity: 0.35; }
+    .arch-svg.has-route .arch-node:not(.route-hit):not([aria-expanded="true"]) rect { opacity: 0.82; }
+
+    /* Single on-demand component detail card (directly above diagram) */
+    .arch-detail-panel[hidden] { display: none; }
     .arch-detail-card {
-      margin-top: .25rem;
-      padding: .9rem 1.05rem;
+      margin: 0 0 .75rem;
+      padding: .85rem 1.05rem;
       border: 1.5px solid var(--accent);
       border-radius: .75rem;
       background: var(--card);
       box-shadow: var(--shadow);
     }
-    .arch-detail-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: .75rem;
-      margin-bottom: .45rem;
-    }
+    .hop-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2.2; pointer-events: none; }
+    .hop-dot[hidden] { display: none; }
+    .arch-detail-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .4rem; }
     .arch-detail-head h4 {
       margin: 0;
       font-family: "Source Serif 4", Georgia, serif;
-      font-size: 1.18rem;
+      font-size: 1.2rem;
       font-weight: 500;
       color: var(--ink);
     }
     .arch-detail-close {
-      padding: .22rem .6rem;
+      padding: .24rem .65rem;
       border: 1px solid var(--line-strong);
       border-radius: .45rem;
       background: var(--surface);
-      color: var(--ink);
-      font-size: .78rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .arch-detail-close:hover { border-color: var(--accent); color: var(--accent); }
-    .arch-detail-card p { font-size: .9rem; color: var(--muted); margin: 0 0 .5rem; }
-    .arch-detail-card a { font-size: .86rem; font-weight: 600; }
-
-    .arch-caption {
-      margin-top: .7rem;
-      padding-top: .6rem;
-      border-top: 1px solid var(--line);
-      color: var(--muted);
-      font-size: .81rem;
-      display: flex;
-      flex-wrap: wrap;
-      gap: .3rem 1.2rem;
-      justify-content: space-between;
-    }
-
-    /* Separate Runtime Flow Scenarios subsection */
-    .flows-section { margin-top: 2rem; }
-    .flows-section h3 {
-      margin: 0 0 .3rem;
-      font-family: "Source Serif 4", Georgia, serif;
-      font-size: clamp(1.35rem, 3vw, 1.85rem);
-      font-weight: 500;
-    }
-    .flows-intro { margin: 0 0 1rem; color: var(--muted); font-size: .94rem; max-width: 62ch; }
-    .flows-stack { display: flex; flex-direction: column; gap: .9rem; }
-
-    .flow-scenario {
-      border: 1px solid var(--line);
-      border-radius: .85rem;
-      background: var(--surface);
-      padding: .9rem 1rem;
-    }
-    .flow-scenario-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: .5rem 1rem;
-      margin-bottom: .75rem;
-    }
-    .flow-scenario-title { margin: 0; font-size: 1rem; font-weight: 650; color: var(--ink); }
-    .flow-scenario-sub { font-size: .8rem; color: var(--muted); margin: .1rem 0 0; }
-    .flow-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-    .flow-ctrl-btn {
-      padding: .28rem .68rem;
-      border: 1px solid var(--line-strong);
-      border-radius: .45rem;
-      background: var(--card);
       color: var(--ink);
       font-size: .8rem;
       font-weight: 600;
       cursor: pointer;
     }
-    .flow-ctrl-btn:hover { border-color: var(--accent); color: var(--accent); }
-    .flow-ctrl-btn[aria-pressed="true"] {
-      border-color: var(--accent);
-      background: var(--selected);
-      color: var(--accent);
+    .arch-detail-close:hover { border-color: var(--accent); color: var(--accent); }
+    .arch-detail-card p { font-size: .92rem; color: var(--muted); margin: 0 0 .5rem; }
+    .arch-detail-card a { font-size: .88rem; font-weight: 600; }
+
+    .arch-caption {
+      margin-top: .65rem;
+      padding-top: .55rem;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: .8rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: .25rem 1.2rem;
+      justify-content: space-between;
     }
 
-    .flow-steps {
-      display: flex;
-      align-items: stretch;
-      gap: 0;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .flow-step {
-      flex: 1 1 0;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: .22rem;
-      padding: .58rem .66rem;
-      border: 1.5px solid var(--line);
-      border-radius: .6rem;
-      background: var(--card);
-      transition: border-color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
-    }
-    .flow-step[data-state="done"] {
-      border-color: var(--ok-line);
-      background: var(--ok-fill);
-    }
-    .flow-step[data-state="active"] {
-      border-color: var(--accent);
-      background: var(--selected);
-      box-shadow: 0 0 0 1px var(--accent);
-    }
-    .flow-step-meta {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: .3rem;
-      font: 600 .66rem/1 "JetBrains Mono", Consolas, monospace;
-      color: var(--muted);
-    }
-    .flow-step-badge {
-      padding: .08rem .35rem;
-      border-radius: 999px;
-      font: 700 .6rem/1.2 "IBM Plex Sans", system-ui, sans-serif;
-      letter-spacing: .04em;
-      text-transform: uppercase;
-      border: 1px solid transparent;
-    }
-    .flow-step[data-state="idle"] .flow-step-badge { display: none; }
-    .flow-step[data-state="active"] .flow-step-badge { color: var(--accent); background: var(--card); border-color: var(--accent); }
-    .flow-step[data-state="done"] .flow-step-badge { color: var(--ok); background: var(--card); border-color: var(--ok-line); }
-    .flow-step-label { font-size: .82rem; font-weight: 650; line-height: 1.25; color: var(--ink); }
-    .flow-step-detail { font-size: .72rem; line-height: 1.3; color: var(--muted); }
-    .flow-step-arrow {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding-inline: .28rem;
-      color: var(--muted);
-      font-size: .68rem;
-      font-weight: 600;
-      text-align: center;
-      white-space: nowrap;
-      flex: 0 0 auto;
-    }
-    .flow-step-arrow .arr { font: 700 .95rem/1 "JetBrains Mono", Consolas, monospace; }
-    .flow-step-arrow .arr-v { display: none; --flow-arrow-travel: 0 .3rem; }
-    .flow-step[aria-current="step"] + .flow-step-arrow { color: var(--accent); }
-    @media (prefers-reduced-motion: no-preference) {
-      .flow-scenario:has([data-action="play"][aria-pressed="true"]) .flow-step[aria-current="step"] + .flow-step-arrow .arr {
-        animation: flow-arrow-forward 720ms ease-in-out;
-      }
-      @keyframes flow-arrow-forward {
-        50% { translate: var(--flow-arrow-travel, .3rem 0); }
-      }
-    }
-    .flow-status {
-      margin: .55rem 0 0;
-      font-size: .78rem;
-      color: var(--muted);
-    }
     footer { color: var(--muted); padding-block: 1.35rem; }
 
     @media (max-width: 820px) {
@@ -701,17 +446,13 @@
       .flow-bridge { height: 1.7rem; }
       .flow-bridge::before { content: "↓  Approved plan → Implement"; font-size: .74rem; font-weight: 600; color: var(--accent); }
       .flow-footer, .state-distinction { grid-template-columns: minmax(0, 1fr); }
-
-      .arch-row.cols-4, .arch-row.cols-2, .arch-module-grid { grid-template-columns: minmax(0, 1fr); }
-      .flow-steps { flex-direction: column; }
-      .flow-step-arrow { flex-direction: row; gap: .35rem; padding: .22rem 0; }
-      .flow-step-arrow .arr-h { display: none; }
-      .flow-step-arrow .arr-v { display: inline; }
+      .arch-scroll-hint { display: block; }
     }
 
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
-      .stage-btn, .arch-comp, .flow-step { transition: none; }
+      .stage-btn, .arch-node rect, .arch-edge, .arch-edge-label { transition: none; }
+      .arch-edge.route-active { animation: none; }
     }
   </style>
 </head>
@@ -738,20 +479,26 @@
     <section class="section" id="workflow">
       <div class="container">
         <h2>Follow a ticket</h2>
-        <p class="intro">Select a stage to inspect its rules, or use the actions below the example to move the ticket and try a return path.</p>
+        <p class="intro">Watch a ticket step through all eight stages once automatically, or click any stage to pause and inspect its rules and return paths.</p>
 
         <div class="diagram-card" id="workflow-card">
           <div class="card-head">
             <div>
-              <h3 class="card-title">Ticket workflow</h3>
-              <p class="card-sub">Rejected steps retry within limits. Questions pause the workflow.</p>
+              <h3 class="card-title">Ticket workflow — plan, verify, then you deliver</h3>
+              <p class="card-sub">Grounded in <code>WorkflowDecider</code>: rejections retry within budget; waiting states pause for you.</p>
             </div>
-            <div class="legend" aria-label="Workflow legend">
-              <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Forward step</span>
-              <span class="legend-item"><span class="swatch-dot" aria-hidden="true"></span>Gate</span>
-              <span class="legend-item"><span class="swatch-dash" aria-hidden="true"></span>Rejection loop</span>
-              <span class="legend-item"><span class="swatch-wait" aria-hidden="true"></span>Waiting / paused</span>
-              <span class="legend-item"><span class="swatch-human" aria-hidden="true"></span>Human action</span>
+            <div class="head-right">
+              <div class="legend" aria-label="Workflow legend">
+                <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Forward step</span>
+                <span class="legend-item"><span class="swatch-dot" aria-hidden="true"></span>Gate</span>
+                <span class="legend-item"><span class="swatch-dash" aria-hidden="true"></span>Rejection loop</span>
+                <span class="legend-item"><span class="swatch-wait" aria-hidden="true"></span>Waiting / paused</span>
+                <span class="legend-item"><span class="swatch-human" aria-hidden="true"></span>Human action</span>
+              </div>
+              <div class="mini-controls" role="group" aria-label="Workflow autoplay">
+                <button type="button" class="mini-btn" id="wf-toggle" aria-pressed="false">Pause</button>
+                <button type="button" class="mini-btn" id="wf-replay">Replay</button>
+              </div>
             </div>
           </div>
 
@@ -800,15 +547,11 @@
               </button>
             </div>
 
-            <!-- Row 1 visual branches: Explain AC pause, Plan Review rejection -> Plan, Plan Review question pause -->
             <div class="branch-band" aria-hidden="true">
               <svg viewBox="0 0 1000 58" preserveAspectRatio="none" fill="none">
-                <!-- Explain waits for AC -->
                 <path d="M 368 0 V 24" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-                <!-- Plan Review rejection arc -> Plan -->
                 <path d="M 852 0 V 24 Q 852 34 842 34 H 644 Q 634 34 634 24 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
                 <path d="M 629 11 L 634 3 L 639 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-                <!-- Plan Review question pause -->
                 <path d="M 922 0 V 24" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
               </svg>
               <span class="branch-label wait" style="left: 36.8%; top: 18px;">Waits: confirm AC</span>
@@ -870,18 +613,13 @@
               </button>
             </div>
 
-            <!-- Row 2 visual branches: Testing/Code Review rejection -> Implement, Manual edit after Done -> Testing -->
             <div class="branch-band" style="height: 4.6rem;" aria-hidden="true">
               <svg viewBox="0 0 1000 74" preserveAspectRatio="none" fill="none">
-                <!-- Testing failed -> Implement (inner arc) -->
                 <path d="M 354 0 V 20 Q 354 26 344 26 H 152 Q 142 26 142 20 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
                 <path d="M 137 11 L 142 3 L 147 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-                <!-- Code Review rejected -> Implement (outer arc, left of x=590) -->
                 <path d="M 590 0 V 48 Q 590 55 580 55 H 100 Q 90 55 90 48 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
                 <path d="M 85 11 L 90 3 L 95 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-                <!-- Code Review question waits -->
                 <path d="M 668 0 V 20" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-                <!-- Manual edit after Done invalidates checks -> Testing (separate track right of x=430) -->
                 <path d="M 885 0 V 59 Q 885 66 875 66 H 440 Q 430 66 430 59 V 5" stroke="var(--wait)" stroke-width="1.7" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
                 <path d="M 425 11 L 430 3 L 435 11" stroke="var(--wait)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
               </svg>
@@ -912,7 +650,7 @@
           </div>
         </div>
 
-        <div class="workflow-example" aria-live="polite">
+        <div class="workflow-example">
           <p class="eyebrow">Example · APP-248 · Add CSV export to the activity report</p>
           <article class="step" id="backlog">
             <h3>Backlog</h3>
@@ -964,171 +702,217 @@
     <section class="section" id="architecture">
       <div class="container">
         <h2>Architecture</h2>
-        <p class="intro">Select a component to see its details, or jump to the <a href="#runtime-flows">runtime flows</a>.</p>
+        <p class="intro">One technical architecture map illustrating three real routes across local and external boundaries. Click any component to inspect its details and source.</p>
 
-        <!-- Static hierarchical system overview (exported to docs/media/architecture-preview.png) -->
         <div class="diagram-card" id="architecture-card">
           <div class="card-head">
             <div>
-              <h3 class="card-title">System overview</h3>
-              <p class="card-sub">The loopback host owns local storage. Agents receive scoped context through MCP.</p>
+              <h3 class="card-title">System architecture</h3>
+              <p class="card-sub">Grounded in <code>AppModules.cs</code>. Illustrative routes only — no live host traffic.</p>
             </div>
             <div class="legend" aria-label="Architecture legend">
-              <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Local Windows host</span>
-              <span class="legend-item"><span class="swatch-dash" style="border-top-color: var(--accent);" aria-hidden="true"></span>External HTTPS</span>
+              <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Local / active route</span>
+              <span class="legend-item"><span class="swatch-dash" style="border-top-color: var(--accent);" aria-hidden="true"></span>External HTTPS / MCP</span>
             </div>
           </div>
 
-          <div class="arch-boundary" aria-label="Local Windows x64 machine">
-            <div class="arch-zone-head">
-              <span>Local Windows x64 machine</span>
-              <span class="arch-zone-note">No cloud backend · single-instance desktop host</span>
+          <div class="route-bar">
+            <div class="route-pills" role="group" aria-label="Highlight architecture route">
+              <button type="button" class="route-pill" data-route="jira" aria-pressed="false">1. Jira import</button>
+              <button type="button" class="route-pill" data-route="agent" aria-pressed="false">2. Agent execution</button>
+              <button type="button" class="route-pill" data-route="terminal" aria-pressed="false">3. Terminal I/O</button>
             </div>
-
-            <!-- Row 1: Browser frontend -->
-            <div class="arch-row cols-1" data-arch-row="client">
-              <button type="button" class="arch-comp" id="react" data-component="react" aria-expanded="false" aria-controls="arch-slot-client">
-                <span class="arch-comp-head">
-                  <span class="arch-comp-title">Browser frontend · React 19 (embedded build)</span>
-                  <span class="arch-comp-state" aria-hidden="true">Details</span>
-                </span>
-                <span class="arch-comp-sub">Board · Changes · Memory · Usage · Settings · xterm.js terminal + metadata controls</span>
-              </button>
+            <div class="mini-controls" role="group" aria-label="Architecture playback">
+              <button type="button" class="mini-btn" id="arch-toggle" aria-pressed="false">Pause</button>
+              <button type="button" class="mini-btn" id="arch-replay">Replay</button>
             </div>
-            <div class="arch-detail-slot" id="arch-slot-client" hidden></div>
-
-            <div class="arch-connector accent" aria-hidden="true">
-              <span class="arch-connector-arrow">↕</span>
-              <span>HTTP + SignalR (<code>/hubs/app</code>) — xterm.js and ConPTY carry terminal I/O</span>
-            </div>
-
-            <!-- Row 2: ASP.NET Core loopback host + contained module groups -->
-            <div class="arch-host-box" aria-label="ASP.NET Core loopback host">
-              <div class="arch-zone-head" style="color: var(--accent);">
-                <span>ASP.NET Core loopback host · kanban-shift.exe (127.0.0.1)</span>
-                <span class="arch-zone-note">Session cookie · Origin/CSRF · /mcp/agent</span>
-              </div>
-
-              <div class="arch-row cols-1" data-arch-row="host">
-                <button type="button" class="arch-comp primary" id="host" data-component="host" aria-expanded="false" aria-controls="arch-slot-host">
-                  <span class="arch-comp-head">
-                    <span class="arch-comp-title">Local host and MCP boundary</span>
-                    <span class="arch-comp-state" aria-hidden="true">Details</span>
-                  </span>
-                  <span class="arch-comp-sub">Kestrel on 127.0.0.1 · session cookie · Origin/CSRF · REST API · SignalR · read-only <code>/mcp/agent</code></span>
-                </button>
-              </div>
-              <div class="arch-detail-slot" id="arch-slot-host" hidden></div>
-
-              <div class="arch-connector" aria-hidden="true">
-                <span class="arch-connector-arrow">↓</span>
-                <span>Small public contracts &amp; events · 13 internal modules</span>
-              </div>
-
-              <div class="arch-row cols-1" data-arch-row="modules">
-                <button type="button" class="arch-comp primary" id="modules" data-component="modules" aria-expanded="false" aria-controls="arch-slot-modules">
-                  <span class="arch-comp-head">
-                    <span class="arch-comp-title">Backend feature modules (AppModules.cs)</span>
-                    <span class="arch-comp-state" aria-hidden="true">Details</span>
-                  </span>
-                  <div class="arch-module-grid">
-                    <div class="arch-mod-group">
-                      <span class="arch-mod-tag">Orchestration</span>
-                      <span class="arch-mod-items">Workflow · Tickets · Projects · Onboarding</span>
-                    </div>
-                    <div class="arch-mod-group">
-                      <span class="arch-mod-tag">Agent runtime</span>
-                      <span class="arch-mod-items">Providers · Sessions · Terminals</span>
-                    </div>
-                    <div class="arch-mod-group">
-                      <span class="arch-mod-tag">Workspace &amp; data</span>
-                      <span class="arch-mod-items">Git · Automation · Memory · Usage</span>
-                    </div>
-                    <div class="arch-mod-group">
-                      <span class="arch-mod-tag">Gateways</span>
-                      <span class="arch-mod-items">IssueTracking · McpProxy</span>
-                    </div>
-                  </div>
-                </button>
-              </div>
-              <div class="arch-detail-slot" id="arch-slot-modules" hidden></div>
-            </div>
-
-            <div class="arch-connector" aria-hidden="true">
-              <span class="arch-connector-arrow">↓</span>
-              <span>Spawns CLIs (<code>stdio / --acp</code> · <code>ConPTY</code>) · Host-only SQL, Git &amp; Keys</span>
-            </div>
-
-            <!-- Row 3: Agent CLIs + grouped host-owned local infrastructure -->
-            <div class="arch-row cols-4" data-arch-row="local">
-              <button type="button" class="arch-comp" id="agents" data-component="agents" aria-expanded="false" aria-controls="arch-slot-local">
-                <span class="arch-comp-head">
-                  <span class="arch-comp-title">Agent CLIs &amp; ConPTY</span>
-                  <span class="arch-comp-state" aria-hidden="true">Details</span>
-                </span>
-                <span class="arch-comp-sub">Claude Code · Codex · Gemini CLI · Job Objects · isolated homes</span>
-              </button>
-
-              <button type="button" class="arch-comp" id="database" data-component="database" aria-expanded="false" aria-controls="arch-slot-local">
-                <span class="arch-comp-head">
-                  <span class="arch-comp-title">SQLite database</span>
-                  <span class="arch-comp-state" aria-hidden="true">Details</span>
-                </span>
-                <span class="arch-comp-sub">Single writer · migrations · FTS5 + sqlite-vec (host-only)</span>
-              </button>
-
-              <button type="button" class="arch-comp" id="workspace" data-component="workspace" aria-expanded="false" aria-controls="arch-slot-local">
-                <span class="arch-comp-head">
-                  <span class="arch-comp-title">Git workspace</span>
-                  <span class="arch-comp-state" aria-hidden="true">Details</span>
-                </span>
-                <span class="arch-comp-sub">Worktree or local branch · temp-index fingerprint</span>
-              </button>
-
-              <button type="button" class="arch-comp" id="credentials" data-component="credentials" aria-expanded="false" aria-controls="arch-slot-local">
-                <span class="arch-comp-head">
-                  <span class="arch-comp-title">Credential Manager</span>
-                  <span class="arch-comp-state" aria-hidden="true">Details</span>
-                </span>
-                <span class="arch-comp-sub">Jira tokens · provider API keys (host-only)</span>
-              </button>
-            </div>
-            <div class="arch-detail-slot" id="arch-slot-local" hidden></div>
           </div>
 
-          <!-- Separate External Integrations boundary -->
-          <div class="arch-boundary external" aria-label="External services over HTTPS">
-            <div class="arch-zone-head">
-              <span>External services (HTTPS across network boundary)</span>
-              <span class="arch-zone-note">Read-only Jira from host · official provider auth from CLIs</span>
-            </div>
-            <div class="arch-row cols-2" data-arch-row="external">
-              <button type="button" class="arch-comp ext" id="atlassian" data-component="atlassian" aria-expanded="false" aria-controls="arch-slot-external">
-                <span class="arch-comp-head">
-                  <span class="arch-comp-title">Atlassian Remote MCP</span>
-                  <span class="arch-comp-state" aria-hidden="true">Details</span>
-                </span>
-                <span class="arch-comp-sub">Jira &amp; Confluence · read-only via <code>IssueTracking</code> (D13)</span>
-              </button>
+          <!-- Single on-demand detail card shown directly above the map so mobile readers never hunt below it -->
+          <div class="arch-detail-panel" id="arch-detail-panel" hidden></div>
 
-              <button type="button" class="arch-comp ext" id="providers" data-component="providers" aria-expanded="false" aria-controls="arch-slot-external">
-                <span class="arch-comp-head">
-                  <span class="arch-comp-title">Model providers</span>
-                  <span class="arch-comp-state" aria-hidden="true">Details</span>
-                </span>
-                <span class="arch-comp-sub">Anthropic · OpenAI · Google · official CLI auth (D5)</span>
-              </button>
-            </div>
-            <div class="arch-detail-slot" id="arch-slot-external" hidden></div>
+          <p class="arch-scroll-hint">Scroll sideways inside the diagram to inspect all component groups.</p>
+          <div class="arch-scroll" tabindex="0" role="region" aria-label="Scrollable KanbanShift system architecture diagram">
+            <svg class="arch-svg" id="arch-svg" viewBox="0 0 1120 606" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+              <title id="architecture-title">KanbanShift technical architecture map</title>
+              <desc id="architecture-desc">Local Windows x64 machine contains the embedded React browser UI with xterm.js, the ASP.NET Core loopback host with all 13 feature modules, child CLI processes in Windows Job Objects, and local storage (SQLite single writer, Git workspace, Windows Credential Manager). External services over HTTPS are Atlassian Remote MCP and model providers.</desc>
+              <defs>
+                <marker id="m-muted" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse">
+                  <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--line-strong)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+                </marker>
+                <marker id="m-accent" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse">
+                  <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </marker>
+              </defs>
+
+              <!-- Deployment boundary: Local Windows x64 machine -->
+              <rect class="arch-zone" x="14" y="14" width="828" height="578" rx="14"/>
+              <text class="arch-zone-title" x="32" y="36">LOCAL WINDOWS X64 MACHINE</text>
+
+              <!-- Deployment boundary: External services -->
+              <rect class="arch-zone-ext" x="866" y="14" width="240" height="578" rx="14"/>
+              <text class="arch-zone-title accent" x="884" y="36">EXTERNAL SERVICES (HTTPS)</text>
+
+              <!-- Group: ASP.NET Core loopback host -->
+              <rect class="arch-zone-host" x="40" y="156" width="776" height="220" rx="12"/>
+              <text class="arch-zone-title accent" x="56" y="177">ASP.NET CORE LOOPBACK HOST · KANBAN-SHIFT.EXE (127.0.0.1)</text>
+
+              <!-- Group: Host-owned storage & local platform -->
+              <rect class="arch-zone-storage" x="276" y="438" width="540" height="116" rx="10"/>
+              <text class="arch-zone-title" x="290" y="547">LOCAL WORKSPACE &amp; HOST-ONLY STORAGE / CREDENTIALS</text>
+
+              <!-- Connections (drawn behind labels) -->
+              <path class="arch-edge" id="edge-browser-host" data-routes="jira terminal" d="M 518 118 V 188" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-cli-stdio" data-routes="agent terminal" d="M 304 358 V 394 Q 304 402 296 402 H 112 Q 104 402 104 410 V 448" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
+              <path class="arch-edge ext" id="edge-cli-mcp" data-routes="agent" d="M 192 450 V 420 Q 192 412 200 412 H 674 Q 682 412 682 404 V 360" marker-end="url(#m-accent)"/>
+              <path class="arch-edge" id="edge-cli-git" data-routes="agent" d="M 252 492 H 288" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-git" data-routes="agent" d="M 480 358 V 412 Q 480 420 472 420 H 374 Q 366 420 366 428 V 448" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-db" data-routes="jira agent" d="M 552 358 V 448" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-creds" data-routes="jira" d="M 738 358 V 448" marker-end="url(#m-muted)"/>
+              <path class="arch-edge ext" id="edge-jira-atlassian" data-routes="jira" d="M 798 309 H 882" marker-start="url(#m-accent)" marker-end="url(#m-accent)"/>
+              <path class="arch-edge ext" id="edge-cli-providers" data-routes="agent terminal" d="M 146 534 V 566 Q 146 574 154 574 H 974 Q 986 574 986 562 V 534" marker-start="url(#m-accent)" marker-end="url(#m-accent)"/>
+
+              <!-- Nodes (semantic clickable buttons opening detail card below) -->
+              <g class="arch-node" id="react" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="react" data-routes="jira terminal">
+                <rect x="174" y="48" width="508" height="68" rx="10"/>
+                <text x="192" y="75">Browser frontend · React 19 (embedded build)</text>
+                <text class="sub" x="192" y="96">Board · Changes · Memory · Usage · Settings  |  xterm.js terminal + metadata wrapper</text>
+              </g>
+
+              <g class="arch-node primary" id="host" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="host" data-routes="jira terminal">
+                <rect x="58" y="190" width="740" height="52" rx="8"/>
+                <text x="74" y="213">Local host and MCP boundary · Kestrel (127.0.0.1)</text>
+                <text class="sub" x="74" y="230">Session cookie · Origin/CSRF · REST API · SignalR (/hubs/app) · Read-only MCP (/mcp/agent)</text>
+              </g>
+
+              <!-- 4 Backend module groups (all 13 modules from AppModules.cs) -->
+              <g class="arch-node primary" id="modules" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="modules" data-routes="jira agent">
+                <rect x="58" y="260" width="174" height="98" rx="8"/>
+                <text class="gtag" x="70" y="279">ORCHESTRATION</text>
+                <text x="70" y="299">Workflow</text>
+                <text class="sub" x="70" y="317">Tickets · Projects</text>
+                <text class="sub" x="70" y="334">Onboarding · Revisions</text>
+                <text class="chip-txt" x="70" y="350">13 MODULES TOTAL</text>
+              </g>
+
+              <g class="arch-node primary" id="mod-runtime" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="agents" data-routes="agent terminal">
+                <rect x="246" y="260" width="174" height="98" rx="8"/>
+                <text class="gtag" x="258" y="279">AGENT RUNTIME</text>
+                <text x="258" y="299">Sessions · Terminals</text>
+                <text class="sub" x="258" y="317">Providers · sign-in</text>
+                <text class="sub" x="258" y="334">stdio / --acp · ConPTY</text>
+                <text class="chip-txt" x="258" y="350">JOB OBJECTS (D9)</text>
+              </g>
+
+              <g class="arch-node primary" id="mod-data" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="modules" data-routes="agent">
+                <rect x="434" y="260" width="174" height="98" rx="8"/>
+                <text class="gtag" x="446" y="279">WORKSPACE &amp; DATA</text>
+                <text x="446" y="299">Git · Automation</text>
+                <text class="sub" x="446" y="317">Memory (FTS5 / vec)</text>
+                <text class="sub" x="446" y="334">Usage · Hooks &amp; skills</text>
+                <text class="chip-txt" x="446" y="350">HOST-ONLY STORAGE</text>
+              </g>
+
+              <g class="arch-node primary" id="mod-gw" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="atlassian" data-routes="jira agent">
+                <rect x="622" y="260" width="176" height="98" rx="8"/>
+                <text class="gtag" x="634" y="279">GATEWAYS</text>
+                <text x="634" y="299">IssueTracking</text>
+                <text class="sub" x="634" y="317">Read-only Jira MCP</text>
+                <text class="sub" x="634" y="334">McpProxy (/mcp/agent)</text>
+                <text class="chip-txt" x="634" y="350">BEARER-SCOPED (D14)</text>
+              </g>
+
+              <!-- Child CLI processes (outside host, inside local machine) -->
+              <g class="arch-node" id="agents" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="agents" data-routes="agent terminal">
+                <rect x="40" y="450" width="212" height="86" rx="9"/>
+                <text x="54" y="476">Agent CLIs &amp; ConPTY</text>
+                <text class="sub" x="54" y="495">Claude Code · Codex</text>
+                <text class="sub" x="54" y="511">Gemini CLI · isolated homes</text>
+                <text class="chip-txt" x="54" y="527">NO DIRECT DB / KEYS</text>
+              </g>
+
+              <!-- Host-owned local storage & credentials -->
+              <g class="arch-node" id="workspace" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="workspace" data-routes="agent">
+                <rect x="290" y="450" width="160" height="82" rx="8"/>
+                <text x="303" y="475">Git workspace</text>
+                <text class="sub" x="303" y="494">Worktree / branch</text>
+                <text class="sub" x="303" y="510">Temp-index hash</text>
+                <text class="chip-txt" x="303" y="524">WRITER LEASE (D17)</text>
+              </g>
+
+              <g class="arch-node" id="database" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="database" data-routes="jira agent">
+                <rect x="468" y="450" width="160" height="82" rx="8"/>
+                <text x="481" y="475">SQLite database</text>
+                <text class="sub" x="481" y="494">Single writer</text>
+                <text class="sub" x="481" y="510">Migrations · FTS5</text>
+                <text class="chip-txt" x="481" y="524">HOST-ONLY · NO PTY</text>
+              </g>
+
+              <g class="arch-node" id="credentials" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="credentials" data-routes="jira">
+                <rect x="646" y="450" width="154" height="82" rx="8"/>
+                <text x="659" y="475">Credential Mgr</text>
+                <text class="sub" x="659" y="494">Jira OAuth / token</text>
+                <text class="sub" x="659" y="510">Optional API keys</text>
+                <text class="chip-txt" x="659" y="524">HOST-ONLY (D12)</text>
+              </g>
+
+              <!-- External services -->
+              <g class="arch-node ext" id="atlassian" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="atlassian" data-routes="jira">
+                <rect x="886" y="260" width="200" height="98" rx="10"/>
+                <text x="902" y="289">Atlassian</text>
+                <text x="902" y="308">Remote MCP</text>
+                <text class="sub" x="902" y="328">Jira &amp; Confluence</text>
+                <text class="sub" x="902" y="344">Read-only (D13)</text>
+              </g>
+
+              <g class="arch-node ext" id="providers" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="providers" data-routes="agent terminal">
+                <rect x="886" y="450" width="200" height="82" rx="10"/>
+                <text x="902" y="476">Model providers</text>
+                <text class="sub" x="902" y="496">Anthropic · OpenAI</text>
+                <text class="sub" x="902" y="512">Google · CLI auth (D5)</text>
+              </g>
+
+              <!-- Connection labels drawn last so edges never cut through text -->
+              <rect class="arch-edge-bg" x="528" y="128" width="150" height="17" rx="4"/>
+              <text class="arch-edge-label" data-routes="jira terminal" x="534" y="140">HTTP + SignalR (/hubs/app)</text>
+
+              <rect class="arch-edge-bg" x="46" y="388" width="128" height="16" rx="4"/>
+              <text class="arch-edge-label" data-routes="agent terminal" x="52" y="400">stdio / --acp · ConPTY</text>
+
+              <rect class="arch-edge-bg" x="298" y="404" width="180" height="16" rx="4"/>
+              <text class="arch-edge-label" data-routes="agent" x="304" y="416">/mcp/agent (read-only bearer)</text>
+
+              <rect class="arch-edge-bg" x="255" y="473" width="30" height="14" rx="3"/>
+              <text class="arch-edge-label" data-routes="agent" x="258" y="483">edits</text>
+
+              <rect class="arch-edge-bg" x="378" y="422" width="60" height="14" rx="3"/>
+              <text class="arch-edge-label" data-routes="agent" x="382" y="432">fingerprint</text>
+
+              <rect class="arch-edge-bg" x="558" y="388" width="70" height="15" rx="3"/>
+              <text class="arch-edge-label" data-routes="jira agent" x="562" y="399">Single writer</text>
+
+              <rect class="arch-edge-bg" x="744" y="388" width="46" height="15" rx="3"/>
+              <text class="arch-edge-label" data-routes="jira" x="748" y="399">Tokens</text>
+
+              <rect class="arch-edge-bg" x="802" y="290" width="80" height="16" rx="4"/>
+              <text class="arch-edge-label" data-routes="jira" x="806" y="302">HTTPS MCP</text>
+
+              <rect class="arch-edge-bg" x="458" y="565" width="194" height="16" rx="4"/>
+              <text class="arch-edge-label" data-routes="agent terminal" x="466" y="577">Official CLI HTTPS auth (D5)</text>
+
+              <!-- Moving marker dot along the active hop edge -->
+              <circle class="hop-dot" id="hop-dot" r="5.5" cx="0" cy="0" hidden/>
+            </svg>
           </div>
+
+          <p class="route-caption" id="route-caption">Overview — click any component box to inspect its details, or pick a route above.</p>
 
           <div class="arch-caption">
-            <span>Only the host opens SQLite and Credential Manager. Agents reach context via read-only <code>/mcp/agent</code> bearer tokens.</span>
+            <span>Only the host accesses SQLite and Credential Manager. Agents receive scoped read-only context via <code>/mcp/agent</code>.</span>
             <span>xterm.js and ConPTY carry terminal I/O. The wrapper displays metadata.</span>
           </div>
         </div>
 
-        <!-- Component details payload (rendered on demand under the clicked row) -->
         <template id="arch-detail-templates">
           <div data-detail="react">
             <p>React renders the board, ticket results, changes, memory, usage, terminal dock, and settings. HTTP loads snapshots and sends commands; SignalR pushes updates and terminal output via <code>/hubs/app</code>. The wrapper displays metadata without mutating terminal I/O.</p>
@@ -1167,134 +951,6 @@
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md#d5-subscription-authentication-and-safeguards">Subscription safeguards</a>
           </div>
         </template>
-
-        <!-- Separate interactive Runtime Flow Scenarios (excluded from architecture-preview.png) -->
-        <div class="flows-section" id="runtime-flows">
-          <h3>Runtime flow scenarios</h3>
-          <p class="flows-intro">Press <strong>Play</strong> to follow each example one step at a time.</p>
-
-          <div class="flows-stack">
-            <section class="flow-scenario" data-flow="jira" aria-labelledby="flow-jira-title">
-              <div class="flow-scenario-head">
-                <div>
-                  <h4 class="flow-scenario-title" id="flow-jira-title">1. Jira import</h4>
-                  <p class="flow-scenario-sub">Read-only fetch from Atlassian Remote MCP into Backlog</p>
-                </div>
-                <div class="flow-controls" role="group" aria-label="Jira import playback">
-                  <button type="button" class="flow-ctrl-btn" data-action="play" aria-pressed="false">Play</button>
-                  <button type="button" class="flow-ctrl-btn" data-action="pause" aria-pressed="false">Pause</button>
-                  <button type="button" class="flow-ctrl-btn" data-action="replay">Replay</button>
-                </div>
-              </div>
-              <ol class="flow-steps">
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>01</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Load / Import</span>
-                  <span class="flow-step-detail">User picks board view or JQL in Browser UI</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>POST</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>02</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">IssueTracking</span>
-                  <span class="flow-step-detail">Reads token from Credential Manager</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>HTTPS</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>03</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Atlassian MCP</span>
-                  <span class="flow-step-detail">Read-only issue &amp; AC response</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>Save</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>04</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Tickets + SQLite</span>
-                  <span class="flow-step-detail">Stable AC IDs stored; board updates</span>
-                </li>
-              </ol>
-              <p class="flow-status" role="status">Ready · Step 0 of 4</p>
-            </section>
-
-            <section class="flow-scenario" data-flow="agent" aria-labelledby="flow-agent-title">
-              <div class="flow-scenario-head">
-                <div>
-                  <h4 class="flow-scenario-title" id="flow-agent-title">2. Agent execution</h4>
-                  <p class="flow-scenario-sub">Structured workflow step with scoped context and fingerprint gate</p>
-                </div>
-                <div class="flow-controls" role="group" aria-label="Agent execution playback">
-                  <button type="button" class="flow-ctrl-btn" data-action="play" aria-pressed="false">Play</button>
-                  <button type="button" class="flow-ctrl-btn" data-action="pause" aria-pressed="false">Pause</button>
-                  <button type="button" class="flow-ctrl-btn" data-action="replay">Replay</button>
-                </div>
-              </div>
-              <ol class="flow-steps">
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>01</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Workflow</span>
-                  <span class="flow-step-detail">Acquires lease &amp; starts step revision</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>Launch</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>02</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">CLI (stdio / ACP)</span>
-                  <span class="flow-step-detail">Runs in Job Object with D15 rules</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>Bearer</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>03</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">McpProxy</span>
-                  <span class="flow-step-detail">Serves read-only ticket, plan &amp; memory</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>Verify</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>04</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Verification</span>
-                  <span class="flow-step-detail">Host ties checks and review to a Git tree fingerprint</span>
-                </li>
-              </ol>
-              <p class="flow-status" role="status">Ready · Step 0 of 4</p>
-            </section>
-
-            <section class="flow-scenario" data-flow="terminal" aria-labelledby="flow-terminal-title">
-              <div class="flow-scenario-head">
-                <div>
-                  <h4 class="flow-scenario-title" id="flow-terminal-title">3. Terminal input &amp; output</h4>
-                  <p class="flow-scenario-sub">Ordinary PTY stream owned by xterm.js &amp; ConPTY; wrappers display metadata only</p>
-                </div>
-                <div class="flow-controls" role="group" aria-label="Terminal input and output playback">
-                  <button type="button" class="flow-ctrl-btn" data-action="play" aria-pressed="false">Play</button>
-                  <button type="button" class="flow-ctrl-btn" data-action="pause" aria-pressed="false">Pause</button>
-                  <button type="button" class="flow-ctrl-btn" data-action="replay">Replay</button>
-                </div>
-              </div>
-              <ol class="flow-steps">
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>01</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">xterm.js surface</span>
-                  <span class="flow-step-detail">Keys, multiline paste, and viewport resize</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>SignalR</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>02</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Terminals module</span>
-                  <span class="flow-step-detail">Forwards bytes &amp; holds RAM ring buffer</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>ConPTY</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>03</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Interactive CLI</span>
-                  <span class="flow-step-detail">Claude Code / Codex handles own prompts</span>
-                </li>
-                <li class="flow-step-arrow" aria-hidden="true"><span class="arr arr-h">→</span><span class="arr arr-v">↓</span><span>Stream</span></li>
-                <li class="flow-step" data-state="idle">
-                  <span class="flow-step-meta"><span>04</span><span class="flow-step-badge"></span></span>
-                  <span class="flow-step-label">Live screen</span>
-                  <span class="flow-step-detail">Output rendered directly; never saved to DB</span>
-                </li>
-              </ol>
-              <p class="flow-status" role="status">Ready · Step 0 of 4</p>
-            </section>
-          </div>
-        </div>
       </div>
     </section>
   </main>
@@ -1304,11 +960,17 @@
   </footer>
 
   <script>
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // 1. Ticket workflow controller (autoplays Backlog -> Done once when visible; stops on manual interaction or Done)
+    const wfCard = document.getElementById('workflow-card');
+    const wfOrder = ['backlog', 'explain', 'plan', 'plan-review', 'implement', 'testing', 'code-review', 'done'];
     const controls = document.querySelector('.workflow');
     const buttons = [...controls.querySelectorAll('[data-stage]')];
     const steps = [...document.querySelectorAll('.step')];
-
     const actions = document.querySelector('.workflow-actions');
+    const wfToggle = document.getElementById('wf-toggle');
+    const wfReplay = document.getElementById('wf-replay');
     const nextActions = {
       backlog: [['Start ticket', 'explain']],
       explain: [['Confirm acceptance criteria', 'plan']],
@@ -1319,26 +981,31 @@
       'code-review': [['Approve reviewed changes', 'done'], ['Request code changes', 'implement']],
       done: [['Restart example', 'backlog']],
     };
+    let currentStage = 'backlog';
+    let wfTimer = null;
+    let wfStarted = false;
+    let wfDone = false;
 
     function showStage(id, moveFocus = false) {
+      currentStage = id;
       for (const button of buttons) {
         button.setAttribute('aria-pressed', String(button.dataset.stage === id));
       }
-
       for (const step of steps) {
         step.hidden = step.id !== id;
       }
-
       const choices = nextActions[id].map(([label, target]) => {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = label;
-        button.addEventListener('click', () => showStage(target, true));
+        button.addEventListener('click', () => {
+          stopWfAuto(true);
+          showStage(target, true);
+        });
         return button;
       });
       actions.replaceChildren(...choices);
       actions.hidden = false;
-
       if (moveFocus) {
         const heading = document.getElementById(id).querySelector('h3');
         heading.tabIndex = -1;
@@ -1346,184 +1013,359 @@
       }
     }
 
-    for (const button of buttons) {
-      button.addEventListener('click', () => showStage(button.dataset.stage));
+    function stopWfAuto(permanently = false) {
+      if (wfTimer !== null) {
+        clearInterval(wfTimer);
+        wfTimer = null;
+      }
+      if (permanently) {
+        wfDone = true;
+      }
+      wfToggle.textContent = 'Play';
+      wfToggle.setAttribute('aria-pressed', 'true');
     }
+
+    function startWfAuto(reset = false) {
+      if (wfTimer !== null) {
+        return;
+      }
+      if (reset) {
+        wfDone = false;
+        showStage('backlog');
+      }
+      if (currentStage === 'done') {
+        wfDone = true;
+        wfToggle.textContent = 'Play';
+        wfToggle.setAttribute('aria-pressed', 'false');
+        return;
+      }
+      wfToggle.textContent = 'Pause';
+      wfToggle.setAttribute('aria-pressed', 'false');
+      wfTimer = setInterval(() => {
+        const idx = wfOrder.indexOf(currentStage);
+        if (idx < 0 || idx >= wfOrder.length - 1) {
+          stopWfAuto(true);
+          return;
+        }
+        const next = wfOrder[idx + 1];
+        showStage(next, false);
+        if (next === 'done') {
+          stopWfAuto(true);
+        }
+      }, 900);
+    }
+
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        stopWfAuto(true);
+        showStage(button.dataset.stage);
+      });
+    }
+    wfToggle.addEventListener('click', () => {
+      if (wfTimer !== null) {
+        stopWfAuto(false);
+      } else {
+        startWfAuto(currentStage === 'done');
+      }
+    });
+    wfReplay.addEventListener('click', () => {
+      stopWfAuto(false);
+      startWfAuto(true);
+    });
 
     controls.hidden = false;
     showStage('backlog');
+    if (reducedMotion) {
+      wfToggle.textContent = 'Play';
+    }
 
-    // Local inline architecture detail cards (one open card at a time, placed under its row)
-    const archButtons = [...document.querySelectorAll('.arch-comp[data-component]')];
-    const archSlots = [...document.querySelectorAll('.arch-detail-slot')];
+    // 2. Architecture map: clickable inline detail panel + sequential hop-by-hop routes with moving marker
+    const archCard = document.getElementById('architecture-card');
+    const archSvg = document.getElementById('arch-svg');
+    const archNodes = [...document.querySelectorAll('.arch-node[data-component]')];
+    const archEdges = [...document.querySelectorAll('.arch-edge[data-routes]')];
+    const archEdgeLabels = [...document.querySelectorAll('.arch-edge-label[data-routes]')];
+    const archPanel = document.getElementById('arch-detail-panel');
     const archTemplates = document.getElementById('arch-detail-templates').content;
+    const routePills = [...document.querySelectorAll('.route-pill[data-route]')];
+    const routeCaption = document.getElementById('route-caption');
+    const archToggle = document.getElementById('arch-toggle');
+    const archReplay = document.getElementById('arch-replay');
+    const hopDot = document.getElementById('hop-dot');
+
+    const routeOrder = ['jira', 'agent', 'terminal'];
+    const routeHops = {
+      jira: [
+        { edge: 'edge-browser-host', dir: 1, nodes: ['react', 'host'], text: '1/5 · Browser sends Load / Import to host.' },
+        { edge: 'edge-host-creds', dir: 1, nodes: ['mod-gw', 'credentials'], text: '2/5 · IssueTracking reads Jira token from Credential Manager.' },
+        { edge: 'edge-jira-atlassian', dir: 1, nodes: ['mod-gw', 'atlassian'], text: '3/5 · IssueTracking calls Atlassian Remote MCP (read-only).' },
+        { edge: 'edge-jira-atlassian', dir: -1, nodes: ['atlassian', 'mod-gw'], text: '4/5 · Atlassian reply returns to host.' },
+        { edge: 'edge-host-db', dir: 1, nodes: ['modules', 'mod-gw', 'database'], text: '5/5 · Host saves ticket & AC IDs to SQLite.' },
+      ],
+      agent: [
+        { edge: 'edge-cli-stdio', dir: 1, nodes: ['modules', 'mod-runtime', 'agents'], text: '1/5 · Workflow launches structured CLI (stdio / --acp).' },
+        { edge: 'edge-cli-mcp', dir: 1, nodes: ['agents', 'mod-gw'], text: '2/5 · CLI fetches scoped context via /mcp/agent.' },
+        { edge: 'edge-cli-git', dir: 1, nodes: ['agents', 'workspace'], text: '3/5 · CLI edits files in the ticket Git workspace.' },
+        { edge: 'edge-host-git', dir: 1, nodes: ['mod-data', 'workspace'], text: '4/5 · Host computes workspace fingerprint.' },
+        { edge: 'edge-host-db', dir: 1, nodes: ['mod-data', 'database'], text: '5/5 · Host saves verification & verdict in SQLite.' },
+      ],
+      terminal: [
+        { edge: 'edge-browser-host', dir: 1, nodes: ['react', 'host'], text: '1/4 · xterm.js sends keys/paste/resize over SignalR.' },
+        { edge: 'edge-cli-stdio', dir: 1, nodes: ['mod-runtime', 'agents'], text: '2/4 · Terminals module forwards bytes to ConPTY.' },
+        { edge: 'edge-cli-stdio', dir: -1, nodes: ['agents', 'mod-runtime'], text: '3/4 · CLI returns ConPTY output to host.' },
+        { edge: 'edge-browser-host', dir: -1, nodes: ['host', 'react'], text: '4/4 · Host returns CLI output to browser (not saved to DB).' },
+      ],
+    };
+    const routeNames = { jira: 'Route 1 of 3 · Jira import', agent: 'Route 2 of 3 · Agent execution', terminal: 'Route 3 of 3 · Terminal I/O' };
+    const detailTitles = {
+      react: 'Browser frontend · React 19',
+      host: 'Local host and MCP boundary',
+      modules: 'Backend feature modules (AppModules.cs)',
+      agents: 'Agent CLIs & ConPTY',
+      database: 'SQLite database',
+      workspace: 'Git workspace',
+      credentials: 'Windows Credential Manager',
+      atlassian: 'Atlassian Remote MCP',
+      providers: 'Model providers',
+    };
+
     let openArchId = null;
+    let activeRouteIdx = -1;
+    let activeHopIdx = 0;
+    let archTimer = null;
+    let dotFrame = null;
+    let archStarted = false;
 
     function closeArchDetails() {
       openArchId = null;
-      for (const btn of archButtons) {
-        btn.setAttribute('aria-expanded', 'false');
-        const state = btn.querySelector('.arch-comp-state');
-        if (state) {
-          state.textContent = 'Details';
-        }
+      for (const node of archNodes) {
+        node.setAttribute('aria-expanded', 'false');
       }
-      for (const slot of archSlots) {
-        slot.hidden = true;
-        slot.replaceChildren();
-      }
+      archPanel.hidden = true;
+      archPanel.replaceChildren();
     }
 
-    function openArchComponent(id, moveFocus = false) {
-      const btn = archButtons.find((b) => b.dataset.component === id);
+    function openArchComponent(id, triggerEl = null, moveFocus = false) {
       const tpl = archTemplates.querySelector(`[data-detail="${id}"]`);
-      if (!btn || !tpl) {
+      if (!tpl) {
         return;
       }
-
       if (openArchId === id && !moveFocus) {
         closeArchDetails();
         return;
       }
-
       closeArchDetails();
       openArchId = id;
-      btn.setAttribute('aria-expanded', 'true');
-      const state = btn.querySelector('.arch-comp-state');
-      if (state) {
-        state.textContent = 'Open';
+      for (const node of archNodes) {
+        node.setAttribute('aria-expanded', String(node.dataset.component === id));
       }
-
-      const slot = document.getElementById(btn.getAttribute('aria-controls'));
       const card = document.createElement('div');
       card.className = 'arch-detail-card';
       card.id = `arch-detail-${id}`;
       card.setAttribute('role', 'region');
-      const titleText = btn.querySelector('.arch-comp-title').textContent;
-      card.setAttribute('aria-label', `${titleText} details`);
+      const title = detailTitles[id] || id;
+      card.setAttribute('aria-label', `${title} details`);
 
       const head = document.createElement('div');
       head.className = 'arch-detail-head';
       const heading = document.createElement('h4');
-      heading.textContent = titleText;
+      heading.textContent = title;
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'arch-detail-close';
       closeBtn.textContent = 'Close';
-      closeBtn.setAttribute('aria-label', `Close ${titleText} details`);
+      closeBtn.setAttribute('aria-label', `Close ${title} details`);
       closeBtn.addEventListener('click', () => {
         closeArchDetails();
-        btn.focus();
+        (triggerEl || document.getElementById(id))?.focus();
       });
       head.append(heading, closeBtn);
       card.append(head, tpl.cloneNode(true));
-      slot.replaceChildren(card);
-      slot.hidden = false;
-      slot.scrollIntoView({ block: 'nearest' });
-
+      archPanel.replaceChildren(card);
+      archPanel.hidden = false;
       if (moveFocus) {
         heading.tabIndex = -1;
         heading.focus({ preventScroll: true });
       }
     }
 
-    for (const btn of archButtons) {
-      btn.addEventListener('click', () => openArchComponent(btn.dataset.component));
-    }
-
-    function syncHashComponent() {
-      const target = location.hash.slice(1);
-      if (archButtons.some((b) => b.dataset.component === target)) {
-        openArchComponent(target, false);
-        document.getElementById(target)?.scrollIntoView({ block: 'nearest' });
-      }
-    }
-
-    window.addEventListener('hashchange', syncHashComponent);
-    syncHashComponent();
-
-    // Scoped Play / Pause / Replay controller for each runtime flow scenario
-    for (const scenario of document.querySelectorAll('.flow-scenario')) {
-      const flowSteps = [...scenario.querySelectorAll('.flow-step')];
-      const statusEl = scenario.querySelector('.flow-status');
-      const playBtn = scenario.querySelector('[data-action="play"]');
-      const pauseBtn = scenario.querySelector('[data-action="pause"]');
-      const replayBtn = scenario.querySelector('[data-action="replay"]');
-      let index = -1;
-      let timer = null;
-
-      function renderFlow(stateLabel) {
-        for (let i = 0; i < flowSteps.length; i++) {
-          const el = flowSteps[i];
-          const badge = el.querySelector('.flow-step-badge');
-          if (i < index) {
-            el.dataset.state = 'done';
-            el.removeAttribute('aria-current');
-            badge.textContent = 'Done';
-          } else if (i === index) {
-            el.dataset.state = 'active';
-            el.setAttribute('aria-current', 'step');
-            badge.textContent = 'Active';
-          } else {
-            el.dataset.state = 'idle';
-            el.removeAttribute('aria-current');
-            badge.textContent = '';
-          }
-        }
-        if (index >= flowSteps.length) {
-          statusEl.textContent = `Complete · All ${flowSteps.length} steps illustrated`;
-        } else if (index < 0) {
-          statusEl.textContent = `Ready · Step 0 of ${flowSteps.length}`;
-        } else {
-          const stepTitle = flowSteps[index].querySelector('.flow-step-label').textContent;
-          statusEl.textContent = `${stateLabel} · Step ${index + 1} of ${flowSteps.length}: ${stepTitle}`;
-        }
-      }
-
-      function stopTimer(paused) {
-        if (timer !== null) {
-          clearInterval(timer);
-          timer = null;
-        }
-        playBtn.setAttribute('aria-pressed', 'false');
-        pauseBtn.setAttribute('aria-pressed', String(paused && index >= 0 && index < flowSteps.length));
-      }
-
-      function advance() {
-        if (index >= flowSteps.length - 1) {
-          stopTimer(false);
-          index = flowSteps.length;
-          renderFlow('Complete');
-          return;
-        }
-        index += 1;
-        renderFlow('Playing');
-      }
-
-      function startPlay(reset) {
-        stopTimer(false);
-        if (reset || index < 0 || index >= flowSteps.length) {
-          index = -1;
-        }
-        playBtn.setAttribute('aria-pressed', 'true');
-        pauseBtn.setAttribute('aria-pressed', 'false');
-        if (index < 0) {
-          advance();
-        } else {
-          renderFlow('Playing');
-        }
-        timer = setInterval(advance, 950);
-      }
-
-      playBtn.addEventListener('click', () => startPlay(false));
-      pauseBtn.addEventListener('click', () => {
-        stopTimer(true);
-        if (index >= 0 && index < flowSteps.length) {
-          renderFlow('Paused');
+    for (const node of archNodes) {
+      node.addEventListener('click', () => openArchComponent(node.dataset.component, node));
+      node.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openArchComponent(node.dataset.component, node);
         }
       });
-      replayBtn.addEventListener('click', () => startPlay(true));
     }
+
+    function stopDot() {
+      if (dotFrame !== null) {
+        cancelAnimationFrame(dotFrame);
+        dotFrame = null;
+      }
+      hopDot.setAttribute('hidden', '');
+    }
+
+    function animateDot(edgeEl, dir, durationMs) {
+      stopDot();
+      if (reducedMotion || !edgeEl || typeof edgeEl.getTotalLength !== 'function') {
+        return;
+      }
+      const len = edgeEl.getTotalLength();
+      const start = performance.now();
+      const p0 = edgeEl.getPointAtLength(dir >= 0 ? 0 : len);
+      hopDot.setAttribute('cx', p0.x.toFixed(1));
+      hopDot.setAttribute('cy', p0.y.toFixed(1));
+      hopDot.removeAttribute('hidden');
+      function frame(now) {
+        const t = Math.min(1, (now - start) / durationMs);
+        const pt = edgeEl.getPointAtLength(dir >= 0 ? len * t : len * (1 - t));
+        hopDot.setAttribute('cx', pt.x.toFixed(1));
+        hopDot.setAttribute('cy', pt.y.toFixed(1));
+        if (t < 1) {
+          dotFrame = requestAnimationFrame(frame);
+        } else {
+          dotFrame = null;
+        }
+      }
+      dotFrame = requestAnimationFrame(frame);
+    }
+
+    function renderHop(routeId, hopIdx, animate = true) {
+      const hops = routeHops[routeId];
+      const hop = hops?.[hopIdx];
+      archSvg.classList.toggle('has-route', Boolean(hop));
+      for (const pill of routePills) {
+        pill.setAttribute('aria-pressed', String(pill.dataset.route === routeId));
+      }
+      for (const node of archNodes) {
+        node.classList.toggle('route-hit', Boolean(hop && hop.nodes.includes(node.id)));
+      }
+      for (const edge of archEdges) {
+        const isCurrent = Boolean(hop && edge.id === hop.edge);
+        edge.classList.toggle('route-active', isCurrent);
+        edge.classList.toggle('rev', Boolean(isCurrent && hop.dir < 0));
+        const useAccent = isCurrent || edge.classList.contains('ext');
+        edge.setAttribute('marker-end', useAccent ? 'url(#m-accent)' : 'url(#m-muted)');
+        if (edge.hasAttribute('marker-start')) {
+          edge.setAttribute('marker-start', useAccent ? 'url(#m-accent)' : 'url(#m-muted)');
+        }
+      }
+      for (const label of archEdgeLabels) {
+        label.classList.toggle('route-active', Boolean(hop && (label.dataset.routes || '').split(' ').includes(routeId)));
+      }
+      if (!hop) {
+        stopDot();
+        routeCaption.textContent = 'Overview — click any component box to inspect its details, or pick a route above.';
+        return;
+      }
+      routeCaption.textContent = `${routeNames[routeId]} · ${hop.text}`;
+      if (animate) {
+        animateDot(document.getElementById(hop.edge), hop.dir, 720);
+      } else {
+        stopDot();
+      }
+    }
+
+    function stopArchAuto(hideDot = true) {
+      if (archTimer !== null) {
+        clearInterval(archTimer);
+        archTimer = null;
+      }
+      if (hideDot) {
+        stopDot();
+      }
+      archToggle.textContent = 'Play';
+      archToggle.setAttribute('aria-pressed', 'true');
+    }
+
+    function advanceArch() {
+      const routeId = routeOrder[activeRouteIdx];
+      const hops = routeHops[routeId];
+      if (activeHopIdx < hops.length - 1) {
+        activeHopIdx += 1;
+        renderHop(routeId, activeHopIdx, true);
+        return;
+      }
+      if (activeRouteIdx < routeOrder.length - 1) {
+        activeRouteIdx += 1;
+        activeHopIdx = 0;
+        renderHop(routeOrder[activeRouteIdx], activeHopIdx, true);
+        return;
+      }
+      stopArchAuto(true);
+    }
+
+    function startArchAuto(reset = false) {
+      if (archTimer !== null) {
+        return;
+      }
+      if (reset || activeRouteIdx < 0 || (activeRouteIdx >= routeOrder.length - 1 && activeHopIdx >= routeHops[routeOrder[activeRouteIdx]].length - 1)) {
+        activeRouteIdx = 0;
+        activeHopIdx = 0;
+      }
+      archToggle.textContent = 'Pause';
+      archToggle.setAttribute('aria-pressed', 'false');
+      renderHop(routeOrder[activeRouteIdx], activeHopIdx, true);
+      archTimer = setInterval(advanceArch, 820);
+    }
+
+    for (const pill of routePills) {
+      pill.addEventListener('click', () => {
+        stopArchAuto(false);
+        activeRouteIdx = routeOrder.indexOf(pill.dataset.route);
+        activeHopIdx = 0;
+        renderHop(pill.dataset.route, 0, !reducedMotion);
+      });
+    }
+    archToggle.addEventListener('click', () => {
+      if (archTimer !== null) {
+        stopArchAuto(false);
+      } else {
+        startArchAuto(false);
+      }
+    });
+    archReplay.addEventListener('click', () => {
+      stopArchAuto(true);
+      startArchAuto(true);
+    });
+    if (reducedMotion) {
+      archToggle.textContent = 'Play';
+    }
+
+    // 3. Single IntersectionObserver starting each diagram's autoplay once when viewed (no offscreen autoplay)
+    if (!reducedMotion && typeof IntersectionObserver !== 'undefined') {
+      const io = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) {
+            continue;
+          }
+          if (entry.target === wfCard && !wfStarted && !wfDone) {
+            wfStarted = true;
+            startWfAuto(false);
+          } else if (entry.target === archCard && !archStarted) {
+            archStarted = true;
+            startArchAuto(false);
+          }
+        }
+      }, { threshold: 0.2 });
+      io.observe(wfCard);
+      io.observe(archCard);
+    }
+
+    // Direct hash support for component details and #architecture
+    function syncHash() {
+      const target = location.hash.slice(1);
+      if (detailTitles[target]) {
+        openArchComponent(target, document.getElementById(target), false);
+      } else if (target === 'architecture' && !reducedMotion && !archStarted) {
+        archStarted = true;
+        startArchAuto(false);
+      }
+    }
+    window.addEventListener('hashchange', syncHash);
+    syncHash();
   </script>
 </body>
 </html>
