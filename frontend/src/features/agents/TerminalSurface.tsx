@@ -28,6 +28,54 @@ import {
 import { defaultTerminalPool, type TerminalPool } from './terminalPool'
 import type { TerminalSession, TerminalSessionState } from './terminalSession'
 
+const UNMOUNT_GRACE_MS = 50
+
+interface PendingDeactivate {
+  timer: ReturnType<typeof setTimeout>
+  token: number
+}
+
+const pendingDeactivates = new WeakMap<TerminalPool, Map<string, PendingDeactivate>>()
+let attachSequence = 0
+
+function getPendingMap(pool: TerminalPool): Map<string, PendingDeactivate> {
+  let map = pendingDeactivates.get(pool)
+
+  if (!map) {
+    map = new Map<string, PendingDeactivate>()
+    pendingDeactivates.set(pool, map)
+  }
+
+  return map
+}
+
+function cancelPendingDeactivate(pool: TerminalPool, terminalId: string): void {
+  const map = pendingDeactivates.get(pool)
+  const pending = map?.get(terminalId)
+
+  if (pending) {
+    clearTimeout(pending.timer)
+    map?.delete(terminalId)
+  }
+}
+
+const activeAttachTokens = new WeakMap<TerminalPool, Map<string, number>>()
+
+function setAttachToken(pool: TerminalPool, terminalId: string, token: number): void {
+  let map = activeAttachTokens.get(pool)
+
+  if (!map) {
+    map = new Map<string, number>()
+    activeAttachTokens.set(pool, map)
+  }
+
+  map.set(terminalId, token)
+}
+
+function getAttachToken(pool: TerminalPool, terminalId: string): number | undefined {
+  return activeAttachTokens.get(pool)?.get(terminalId)
+}
+
 export interface TerminalSurfaceActions {
   focus: () => void
   clear: () => void
@@ -86,6 +134,7 @@ export function TerminalSurface({
   const hostRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const sessionRef = useRef<TerminalSession | null>(null)
+  const mountedRef = useRef(true)
   const initialSizeRef = useRef({ cols: terminal.cols, rows: terminal.rows })
   const onInputRef = useRef(onInput)
   const onResizeRef = useRef(onResize)
@@ -152,6 +201,15 @@ export function TerminalSurface({
     }
   }, [])
 
+  // Declared BEFORE the attach effect so React sets mountedRef.current = false before attach cleanup runs on unmount,
+  // distinguishing unmount reparenting (50ms grace) from an in-place active={false} tab switch (immediate deactivate).
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   useEffect(() => {
     if (!active) {
       sessionRef.current = null
@@ -163,6 +221,10 @@ export function TerminalSurface({
     if (!container) {
       return undefined
     }
+
+    cancelPendingDeactivate(pool, terminal.terminalId)
+    const token = ++attachSequence
+    setAttachToken(pool, terminal.terminalId, token)
 
     const session = pool.acquire({
       terminalId: terminal.terminalId,
@@ -181,12 +243,35 @@ export function TerminalSurface({
     session.setActive(true)
 
     return () => {
-      session.setActive(false)
-      session.detach()
-
       if (sessionRef.current === session) {
         sessionRef.current = null
       }
+
+      if (mountedRef.current) {
+        // Mounted prop transition (active: true -> false or terminalId switch): deactivate immediately.
+        cancelPendingDeactivate(pool, terminal.terminalId)
+
+        if (getAttachToken(pool, terminal.terminalId) === token) {
+          session.setActive(false)
+          session.detach()
+        }
+
+        return
+      }
+
+      // Unmount (e.g. expanding/collapsing terminal between Right Sidebar and Center-Right):
+      // wait 50ms before deactivating so a remounting TerminalSurface reparents the live xterm DOM node with zero flicker or PTY drop.
+      const pendingMap = getPendingMap(pool)
+      cancelPendingDeactivate(pool, terminal.terminalId)
+      const timer = setTimeout(() => {
+        pendingMap.delete(terminal.terminalId)
+
+        if (getAttachToken(pool, terminal.terminalId) === token) {
+          session.setActive(false)
+          session.detach()
+        }
+      }, UNMOUNT_GRACE_MS)
+      pendingMap.set(terminal.terminalId, { timer, token })
     }
   }, [active, terminal.terminalId, realtime, pool, applySnapshotDescriptor])
 

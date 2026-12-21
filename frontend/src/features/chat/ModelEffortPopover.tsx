@@ -93,21 +93,17 @@ export function ModelEffortPopover({
     [activeProviderStatus?.models],
   )
 
-  const activeModelObj = useMemo(() => {
+  const exactModelObj = useMemo(() => {
     const trimmed = model?.trim()
 
-    if (trimmed) {
-      const exact = visibleModels.find(
-        (m) => m.id === trimmed || m.id.toLowerCase() === trimmed.toLowerCase(),
-      )
-
-      if (exact) {
-        return exact
-      }
+    if (!trimmed) {
+      return null
     }
 
-    return visibleModels.find((m) => m.isDefault) ?? visibleModels[0]
+    return visibleModels.find((m) => m.id === trimmed || m.id.toLowerCase() === trimmed.toLowerCase()) ?? null
   }, [visibleModels, model])
+
+  const activeModelObj = exactModelObj ?? visibleModels.find((m) => m.isDefault) ?? visibleModels[0]
 
   const effortOptions = useMemo(() => {
     if (activeModelObj?.efforts && activeModelObj.efforts.length > 0) {
@@ -136,6 +132,7 @@ export function ModelEffortPopover({
   }, [effort, activeModelObj, effortOptions])
 
   const modelDisplayName =
+    (exactModelObj ? (formatShortModel(exactModelObj.displayName) ?? exactModelObj.displayName) : null) ??
     formatShortModel(model) ??
     (activeModelObj ? (formatShortModel(activeModelObj.displayName) ?? activeModelObj.displayName) : null) ??
     terminalProviderLabel(provider)

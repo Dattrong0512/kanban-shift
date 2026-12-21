@@ -31,9 +31,11 @@ import {
   type Workflow,
 } from '../workflow/workflowApi'
 import {
+  cancelQueuedMessage,
   getSession,
   getSessionEvents,
   interruptSession,
+  listSessionQueue,
   listTicketSessions,
   resolveApproval,
   sendChatMessage,
@@ -42,6 +44,7 @@ import {
   updateSessionApprovalMode,
   updateSessionSettings,
   type ChatIntent,
+  type QueuedFollowUpMessage,
 } from './chatApi'
 import { buildChatTimeline, type ChatTimelineEntry } from './chatStreamModel'
 
@@ -88,6 +91,7 @@ export interface UseTicketChatResult {
   approvalDefaults: ProjectApprovalModes | null
   session: Session | null
   timeline: ChatTimelineEntry[]
+  queuedMessages: QueuedFollowUpMessage[]
   pendingApprovals: Array<{ sessionId: string; approval: PendingApproval }>
   provider: ProviderKind
   model: string | null
@@ -103,6 +107,7 @@ export interface UseTicketChatResult {
   fullAccessDialogOpen: boolean
   setIntent: (intent: ChatIntent) => void
   sendMessage: (text: string) => Promise<void>
+  cancelQueuedFollowUp: (messageId: string) => Promise<string | null>
   stopStreaming: () => Promise<void>
   updateModelEffort: (next: { provider: ProviderKind; model: string; effort: string }) => Promise<void>
   requestApprovalMode: (next: ApprovalMode) => Promise<void>
@@ -130,6 +135,7 @@ export function useTicketChat(
   const [session, setSession] = useState<Session | null>(null)
   const [messages, setMessages] = useState<SessionMessage[]>([])
   const [events, setEvents] = useState<SessionEvent[]>([])
+  const [queuedMessages, setQueuedMessages] = useState<QueuedFollowUpMessage[]>([])
   const [pendingApprovals, setPendingApprovals] = useState<Array<{ sessionId: string; approval: PendingApproval }>>([])
 
   const [selectedProvider, setSelectedProvider] = useState<ProviderKind | null>(null)
@@ -196,6 +202,16 @@ export function useTicketChat(
       .catch(() => undefined)
   }, [projectId])
 
+  const loadSessionQueue = useCallback(async (sessionId: string) => {
+    const items = await listSessionQueue(sessionId)
+
+    if (activeSessionIdRef.current !== sessionId) {
+      return
+    }
+
+    setQueuedMessages(items)
+  }, [])
+
   const loadSessionSnapshot = useCallback(async (sessionId: string) => {
     try {
       const detail = await getSession(sessionId)
@@ -207,10 +223,16 @@ export function useTicketChat(
       setSession(detail.session)
       setMessages(Array.isArray(detail.messages) ? detail.messages : [])
       setEvents((prev) => mergeEventsBySeq(prev, Array.isArray(detail.events) ? detail.events : []))
+
+      if (isActive(detail.session.status)) {
+        void loadSessionQueue(sessionId)
+      } else {
+        setQueuedMessages([])
+      }
     } catch {
       // Keep current stream visible if snapshot refresh fails transiently.
     }
-  }, [])
+  }, [loadSessionQueue])
 
   const loadSessionsAndApprovals = useCallback(() => {
     listTicketSessions(ticketId)
@@ -273,6 +295,7 @@ export function useTicketChat(
     setSession(null)
     setMessages([])
     setEvents([])
+    setQueuedMessages([])
     setPendingApprovals([])
     setStreamError(null)
     setSelectedProvider(null)
@@ -358,7 +381,9 @@ export function useTicketChat(
           evType === 'turnCompleted' ||
           evType === 'approvalRequested' ||
           evType === 'approvalResolved' ||
-          evType === 'error'
+          evType === 'error' ||
+          evType === 'userMessage' ||
+          evType === 'userMessageCancelled'
         ) {
           shouldReloadSession = true
         }
@@ -525,6 +550,9 @@ export function useTicketChat(
         setSession(updated)
         activeSessionIdRef.current = updated.id
         await loadSessionSnapshot(updated.id)
+        if (isActive(updated.status)) {
+          await loadSessionQueue(updated.id)
+        }
       } catch (error: unknown) {
         if (error instanceof ApiError && error.code === 'full_access_confirmation_required') {
           setFullAccessDialogOpen(true)
@@ -547,7 +575,30 @@ export function useTicketChat(
       effectiveEffort,
       fullAccessConfirmed,
       loadSessionSnapshot,
+      loadSessionQueue,
     ],
+  )
+
+  const cancelQueuedFollowUp = useCallback(
+    async (messageId: string): Promise<string | null> => {
+      const activeId = session?.id ?? activeSessionIdRef.current
+
+      if (!activeId) {
+        return null
+      }
+
+      const fallbackText = queuedMessages.find((item) => item.id === messageId)?.text ?? null
+
+      try {
+        const res = await cancelQueuedMessage(activeId, messageId)
+        setQueuedMessages((prev) => prev.filter((item) => item.id !== messageId))
+        return res?.text ?? fallbackText
+      } catch (error: unknown) {
+        setStreamError(apiErrorMessage(error, 'Could not cancel the queued message.'))
+        return null
+      }
+    },
+    [session?.id, queuedMessages],
   )
 
   const stopStreaming = useCallback(async () => {
@@ -787,6 +838,7 @@ export function useTicketChat(
     approvalDefaults,
     session,
     timeline,
+    queuedMessages,
     pendingApprovals,
     provider: effectiveProvider,
     model: effectiveModel,
@@ -802,6 +854,7 @@ export function useTicketChat(
     fullAccessDialogOpen,
     setIntent,
     sendMessage,
+    cancelQueuedFollowUp,
     stopStreaming,
     updateModelEffort,
     requestApprovalMode,

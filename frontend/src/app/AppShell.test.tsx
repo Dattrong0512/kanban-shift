@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { TerminalDescriptor } from '../features/agents/terminalApi'
 import type { Project } from '../lib/types'
 import { loadTheme } from '../lib/theme'
+import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { COLUMNS } from '../features/workflow/workflowApi'
 import { AppShell, PANEL } from './AppShell'
 
@@ -185,11 +186,15 @@ function stubEmptyApiFetch(opts: StubOptions = {}) {
 describe('AppShell', () => {
   beforeAll(async () => {
     await Promise.all([
+      import('../features/agents/TerminalLaunchDialog'),
+      import('../features/agents/TerminalTabPanel'),
+      import('../features/chat/TicketChatPane'),
       import('../features/jira/JiraView'),
       import('../features/memory/MemoryView'),
       import('../features/settings/SettingsView'),
       import('../features/tickets/TicketPanel'),
       import('../features/usage/UsageView'),
+      import('../features/workflow/StartTicketModal'),
       import('./ChangesWorkspace'),
     ])
   }, 15000)
@@ -197,6 +202,8 @@ describe('AppShell', () => {
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    resetWorkspaceLayoutForTests()
     document.documentElement.classList.remove('dark')
     delete document.documentElement.dataset.theme
   })
@@ -393,8 +400,9 @@ describe('AppShell', () => {
     fireEvent.click(cardBtn)
 
     const overlay = await screen.findByRole('dialog')
-    const termTab = within(overlay).getByRole('tab', { name: /PROJ-42 · Claude Code/ })
-    await waitFor(() => expect(termTab).toHaveAttribute('aria-selected', 'true'))
+    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
+    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
 
     // Board toolbar still has no duplicate Model control, and Board right sidebar stays closed.
     expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
@@ -905,7 +913,8 @@ describe('AppShell', () => {
     expect((bodies['POST /api/tickets/t1/workflow/start'] as { openTerminal?: boolean }).openTerminal).not.toBe(true)
     expect(calls.some((c) => c.endsWith('/tickets/t1/terminals'))).toBe(false)
     const workspace = await screen.findByRole('dialog')
-    expect(within(workspace).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(workspace).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    expect(within(workspace).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
   })
 
   it('does not re-open setup for a configured ticket returned to Backlog on click, Enter, or Move menu', async () => {
@@ -1033,14 +1042,19 @@ describe('AppShell', () => {
 
     fireEvent.click(runningPill)
     const overlay = await screen.findByRole('dialog')
-    const termTab = within(overlay).getByRole('tab', { name: /PROJ-42 · Claude Code/ })
-    await waitFor(() => expect(termTab).toHaveAttribute('aria-selected', 'true'))
+    // Default right-main pane is ALWAYS Changes; expanding Terminal accordion shows strictly this ticket's terminal!
+    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    fireEvent.click(within(overlay).getByRole('button', { name: /^Terminal/ }))
+    const termTab = await within(overlay).findByRole('tab', { name: /PROJ-42 · Claude Code/ })
+    expect(termTab).toHaveAttribute('aria-selected', 'true')
+    expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
+    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
 
-    // Info drawer is collapsed by default; opening it shows Overview-only TicketPanel without tabs.
-    expect(within(overlay).queryByRole('complementary', { name: 'Ticket info drawer' })).not.toBeInTheDocument()
-    fireEvent.click(within(overlay).getByRole('button', { name: 'Open ticket info' }))
-    const infoDrawer = within(overlay).getByRole('complementary', { name: 'Ticket info drawer' })
-    expect(within(infoDrawer).queryAllByRole('tab')).toHaveLength(0)
+    // Ticket accordion in right sidebar is collapsed by default; opening it shows Overview-only TicketPanel without tabs.
+    expect(within(overlay).queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+    fireEvent.click(within(overlay).getByRole('button', { name: /^Ticket/ }))
+    const ticketAside = within(overlay).getByRole('complementary', { name: 'Ticket panel' })
+    expect(within(ticketAside).queryAllByRole('tab')).toHaveLength(0)
 
     // Closing overlay returns to unobstructed Board with right sidebar closed and floating pill intact.
     fireEvent.click(within(overlay).getByRole('button', { name: 'Back to board' }))
@@ -1330,11 +1344,12 @@ describe('AppShell', () => {
     const overlay = await screen.findByRole('dialog')
     expect(overlay).toHaveAttribute('aria-modal', 'true')
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
-    // Info drawer is collapsed by default; Chat + Workspace split is clean with zero duplicate sidebar.
-    expect(within(overlay).queryByRole('complementary', { name: 'Ticket info drawer' })).not.toBeInTheDocument()
+    // Right sidebar Ticket accordion is collapsed by default; Workspace changes is primary right-main pane with zero Activity/Logs tabs.
+    expect(within(overlay).queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
     expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
-    expect(screen.getAllByRole('region', { name: 'Agent terminals' })).toHaveLength(1)
-    expect(within(overlay).getByRole('tab', { name: /PROJ-42 · Claude Code/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
+    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Agent terminals' })).not.toBeInTheDocument()
 
     // Demoted Custom launch… inside ⋯ overflow menu opens TerminalLaunchDialog when explicitly requested.
     fireEvent.click(within(overlay).getByRole('button', { name: 'More actions' }))
@@ -1354,9 +1369,38 @@ describe('AppShell', () => {
     expect(calls.some((c) => c.includes('/stop') || c.startsWith('DELETE '))).toBe(false)
   })
 
-  it('auto-launches a read-only terminal once with configured model/effort on eligible Done cards', async () => {
+  it('never auto-launches terminals on card click, isolates other tickets terminals, toggles theme inside workspace, and launches a workspace shell on demand', async () => {
     const project: Project = { ...sampleProjects[0]!, id: 'p-ws-auto' }
     const startBodies: unknown[] = []
+    const otherTicketTerminal: TerminalDescriptor = {
+      terminalId: 'term-other-2468',
+      projectId: project.id,
+      ticketId: 't-other',
+      ticketKey: 'DSDR-2468',
+      provider: 'codex',
+      kind: 'agent',
+      profileId: null,
+      model: 'gpt-5.3-codex',
+      effort: 'high',
+      role: 'review',
+      isReadOnly: true,
+      permissionMode: 'readOnly',
+      cliSessionId: 'cli-other',
+      resumedFromSessionId: null,
+      workspacePath: 'C:/wt/DSDR-2468',
+      codexHomePath: null,
+      status: 'running',
+      waitingCode: null,
+      waitingDetail: null,
+      holdsWorkspaceLease: false,
+      exitCode: null,
+      errorDetail: null,
+      cols: 80,
+      rows: 24,
+      createdAt: 900,
+      startedAt: 901,
+      endedAt: null,
+    }
     const workflowRow = {
       ticketId: 't1',
       column: 'done',
@@ -1407,21 +1451,23 @@ describe('AppShell', () => {
         }
 
         if (method === 'POST' && url.endsWith('/tickets/t1/terminals')) {
-          startBodies.push(JSON.parse(String(init?.body ?? '{}')))
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          startBodies.push(body)
           return Promise.resolve(
             Response.json({
-              terminalId: 'term-ro-auto',
+              terminalId: 'term-shell-1',
               projectId: project.id,
               ticketId: 't1',
               ticketKey: 'PROJ-42',
               provider: 'claudeCode',
+              kind: 'shell',
               profileId: null,
-              model: 'sonnet',
-              effort: 'high',
-              role: 'code',
-              isReadOnly: true,
-              permissionMode: 'readOnly',
-              cliSessionId: 'cli-ro-auto',
+              model: null,
+              effort: null,
+              role: 'shell',
+              isReadOnly: false,
+              permissionMode: 'default',
+              cliSessionId: null,
               resumedFromSessionId: null,
               workspacePath: 'C:/wt/PROJ-42',
               codexHomePath: null,
@@ -1445,7 +1491,7 @@ describe('AppShell', () => {
         }
 
         if (url.includes('/terminals')) {
-          return Promise.resolve(Response.json([]))
+          return Promise.resolve(Response.json([otherTicketTerminal]))
         }
 
         if (url.includes('/projects/') && url.endsWith('/tickets')) {
@@ -1524,21 +1570,32 @@ describe('AppShell', () => {
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
     fireEvent.click(cardBtn)
-    fireEvent.click(cardBtn)
 
-    await waitFor(() => expect(startBodies).toHaveLength(1))
-    expect(startBodies[0]).toEqual({
-      provider: 'claudeCode',
-      model: 'sonnet',
-      effort: 'high',
-      permissionMode: 'readOnly',
-      role: 'code',
-    })
-    expect(await screen.findByText('Read-only terminal')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
+    const overlay = await screen.findByRole('dialog')
+    // Card click NEVER auto-launches terminals and ALWAYS defaults Right-Main to Changes (even with 0 changes).
+    expect(startBodies).toHaveLength(0)
+    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toHaveTextContent('No changes yet')
+
+    // Zero other-ticket terminal leakage (DSDR-2468 MUST NOT appear inside PROJ-42 workspace!).
+    expect(within(overlay).queryByText(/DSDR-2468/)).not.toBeInTheDocument()
+    expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
+    expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
+
+    // Light/Dark theme toggle works directly inside workspace navbar.
+    expect(document.documentElement).not.toHaveClass('dark')
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Switch to dark theme' }))
+    expect(document.documentElement).toHaveClass('dark')
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Switch to light theme' }))
+    expect(document.documentElement).not.toHaveClass('dark')
+
+    // Clicking '+' on Right Sidebar Terminal accordion launches a per-ticket Workspace Shell PTY (kind: 'shell').
+    fireEvent.click(within(overlay).getByRole('button', { name: 'New workspace shell' }))
+    await waitFor(() => expect(startBodies).toEqual([{ kind: 'shell' }]))
+    expect(await within(overlay).findByRole('tab', { name: 'PROJ-42 · Shell' })).toBeInTheDocument()
+    expect(within(overlay).queryByText(/DSDR-2468/)).not.toBeInTheDocument()
   })
 
-  it('instantly attaches/launches a terminal on configured cards in any substate (awaitingUser, blocked, running, idle) with zero blocking dialogs or false workflow paused banners', async () => {
+  it('opens workspace cleanly on configured cards in awaitingUser without auto-launching terminals or false workflow paused banners', async () => {
     const planProject: Project = { ...sampleProjects[0]!, id: 'p-ws-plan' }
     const startBodies: unknown[] = []
 
@@ -1549,38 +1606,8 @@ describe('AppShell', () => {
         const method = (init?.method ?? 'GET').toUpperCase()
 
         if (method === 'POST' && url.endsWith('/tickets/t1/terminals')) {
-          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-          startBodies.push(body)
-          return Promise.resolve(
-            Response.json({
-              terminalId: 'term-plan-live',
-              projectId: planProject.id,
-              ticketId: 't1',
-              ticketKey: 'PROJ-42',
-              provider: 'claudeCode',
-              profileId: null,
-              model: 'sonnet',
-              effort: 'high',
-              role: 'code',
-              isReadOnly: body.permissionMode === 'readOnly',
-              permissionMode: body.permissionMode ?? 'readOnly',
-              cliSessionId: 'cli-plan-live',
-              resumedFromSessionId: null,
-              workspacePath: 'C:/wt/PROJ-42',
-              codexHomePath: null,
-              status: 'running',
-              waitingCode: null,
-              waitingDetail: null,
-              holdsWorkspaceLease: false,
-              exitCode: null,
-              errorDetail: null,
-              cols: 80,
-              rows: 24,
-              createdAt: 1000,
-              startedAt: 1001,
-              endedAt: null,
-            }),
-          )
+          startBodies.push(JSON.parse(String(init?.body ?? '{}')))
+          return Promise.resolve(Response.json({}))
         }
 
         if (url.includes('/workflows')) {
@@ -1684,14 +1711,9 @@ describe('AppShell', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
     fireEvent.click(planCard)
 
-    await waitFor(() => expect(startBodies).toHaveLength(1))
-    expect(startBodies[0]).toEqual({
-      provider: 'claudeCode',
-      model: 'sonnet',
-      effort: 'high',
-      permissionMode: 'readOnly',
-      role: 'code',
-    })
+    const overlay = await screen.findByRole('dialog')
+    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    expect(startBodies).toHaveLength(0)
     expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/Workflow paused/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Ticket needs workflow attention/i)).not.toBeInTheDocument()
