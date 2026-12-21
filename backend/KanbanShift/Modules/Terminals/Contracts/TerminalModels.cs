@@ -3,6 +3,13 @@ using KanbanShift.Modules.Sessions.Contracts;
 
 namespace KanbanShift.Modules.Terminals.Contracts;
 
+/// <summary>Whether an interactive terminal runs an AI provider CLI (<see cref="Agent"/>) or a local workspace shell (<see cref="Shell"/>).</summary>
+public enum TerminalKind
+{
+    Agent,
+    Shell,
+}
+
 /// <summary>Whether an interactive terminal is working on code or inspecting a read-only review (D33).</summary>
 public enum TerminalRole
 {
@@ -93,6 +100,8 @@ public sealed record TerminalDescriptor(
     long? StartedAt,
     long? EndedAt)
 {
+    public TerminalKind Kind { get; init; } = TerminalKind.Agent;
+
     public string? ReplacedTerminalId { get; init; }
 
     public long? HiddenAt { get; init; }
@@ -110,7 +119,7 @@ public sealed record TerminalSnapshotDto(
     string? ModePrefix = null,
     IReadOnlyList<SessionLogConversationTurn>? Transcript = null);
 
-/// <summary>Request to launch or resume an interactive provider CLI terminal in a ticket's workspace.</summary>
+/// <summary>Request to launch or resume an interactive provider CLI terminal or workspace shell in a ticket's workspace.</summary>
 public sealed record StartTerminalRequest(
     ProviderKind? Provider = null,
     string? ProfileId = null,
@@ -122,7 +131,8 @@ public sealed record StartTerminalRequest(
     string? CliSessionId = null,
     int? Cols = null,
     int? Rows = null,
-    string? ReplaceTerminalId = null);
+    string? ReplaceTerminalId = null,
+    TerminalKind? Kind = null);
 
 public sealed record TerminalInputRequest(string Data);
 
