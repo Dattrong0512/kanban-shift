@@ -1,174 +1,89 @@
 # Features
 
-KanbanShift feature history and upcoming work.
+KanbanShift feature history and roadmap.
 
-Legend: `[x]` shipped · `[ ]` planned.
+## v0.5.1 — 2026-12-21
 
-## Releases
+- Improved terminal recovery, resume, and workspace switching.
+- Improved terminal input, clipboard, tabs, sizing, and accessibility.
+- Faster Board startup and Git metadata retrieval.
+- Improved Changes layout, diff refresh, and file handling.
+- Improved provider authentication and Gemini model discovery.
+- Improved conversation management and transcript recovery.
+- Improved diagnostics, credential cleanup, and temporary file cleanup.
+- Added a Windows desktop shortcut and [interactive guide](https://dattrong0512.github.io/kanban-shift/guide.html).
 
-| Release | Date | Highlights |
-| --- | --- | --- |
-| `v0.5.0` | 2026-12-18 | Reliability fixes B01–B26 (nested repo diff/staging safety, inline `ApprovalCard`, single bracketed paste, active-tab close guard), WebGL terminal engine with zero CSP errors and active-tab-only streaming (LRU=3), sub-600 KB initial bundle with external-store render isolation, durable `terminal_sessions` metadata with server-side `TerminalResumeAssessor`, atomic `replaceTerminalId`, 1 writable + 3 read-only terminals per ticket, and context-preserving `authExpired` Retry, Gemini `models list` + stale probe cache invalidation + all 8 Codex reasoning efforts + unified `BaseBranchCombobox`, fast `WorkspaceGitCache` + worktree-aware `RepoWatcher` + virtualized diffs, redesigned Terminal Dock with `28px` quota/model info strip and `Sessions ▾`, dedicated `Memory` view (Knowledge + redacted Conversations FTS5 + `kanbanshift_search_conversations`), and `frontend/e2e/perf.mjs` benchmark harness. |
-| `v0.4.2` | 2026-12-18 | Warm Charcoal dark theme as the primary default, rich terminal dock context header bar (status chip, model/effort, permission badge, copyable workspace/branch, live elapsed timer, context %, Restart, Clear, Jump to bottom, Maximize/Restore, Windows Terminal clipboard ergonomics) with working per-tab `×` close and `DELETE /api/terminals/{id}` dismiss, SignalR camelCase enum serialization + ConPTY `.cmd` shim reliability, full versioned Claude/Codex model dropdowns without doubled defaults, visible `Create new worktree` / `Use current folder` workspace options with editable Title-Case `Branch name` and current-branch (`main`) reuse, interactive ConPTY live terminal auto-open on ticket start, and automatic Jira `title == issueKey` healing. |
-| `v0.4.1` | 2026-12-18 | Ticket Setup Gate Modal for Backlog cards, Overview-only right ticket panel with `Logs` moved to the bottom terminal dock, floating `zIndex={9999}` drag overlay, full Title-Case branch names up to 120 chars with redundant key-prefix stripping, Jira OAuth loopback auto-redirect home, hardened Jira MCP summary/description extraction, automatic provider and Jira refresh on login exit and browser tab return, and green release CI/E2E gates. |
-| `v0.4.0` | 2026-12-18 | Fixed `64px` icon rail, `Board · Changes` toolbar with search and filters, 8 accented workflow columns, resizable Windows ConPTY interactive terminal dock (`Open terminal`, `Open in terminal`, `Hand back to workflow`, `Ctrl+click` broadcast input), live agent board cards from JSONL log tailing, configurable parallel agent limits, `Usage` dashboard, two-column Changes view with real Git staging/merge and untracked tree, switchable built-in D15 rules, MCP tools catalog, model/effort pickers, sibling worktrees, and automatic auth-expiry retry. |
-| `v0.3.0` | 2026-12-18 | Automatic CLI detection on first load with reliable Refresh, trust-preserving `.kanbanshift/` export, clean skill bodies with step and provider arrays, specific validation errors and D15 allow-rule checks, a Board-only right panel, inline form feedback with live JSON sync, remote-aware Publish, and an npm download progress bar. |
-| `v0.2.0` | 2026-12-17 | Two-step onboarding wizard with inline provider and Jira setup, workspace setup notice, Jira board-source views and link resolver, unified AI agent settings with effective-config preview, `.kanbanshift/` repository manifests and export, Global defaults with usage tracking, live JSON settings editors with bundled font fixes, and unified `.artifacts/` build hygiene. |
-| `v0.1.0` | 2026-12-17 | Full 7-step Kanban workflow, Claude Code, Codex, and Gemini CLI (ACP) support with three approval levels, read-only Jira/Confluence MCP integration, Git worktrees and delivery tracking, project memory, Ticket Watcher, automation rules, Warm Paper UI, single-file `kanban-shift.exe`, and `npx kanban-shift` launcher. |
-| `v0.1.0-rc.1` | 2026-12-15 | First pre-release candidate covering the core workflow, Git delivery, Jira MCP import, Claude Code and Codex sessions, and single-file packaging. |
+## v0.5.0 — 2026-12-18
 
-## Planned
+- WebGL terminal rendering and optimized streaming.
+- Persistent terminal sessions, resume, and sign-in recovery.
+- Redesigned Terminal Dock with model, quota, and session controls.
+- Dedicated Memory view with searchable knowledge and conversations.
+- Faster Git operations, worktree watching, and virtualized diffs.
+- Dynamic model and reasoning-effort discovery.
+- Smaller initial bundle, isolated rendering, and performance benchmarks.
+- Workflow reliability fixes.
 
-- [ ] **Import skills from a Git repository**: browse and import reviewed `SKILL.md` snapshots directly from a Git URL.
-- [ ] **Dedicated "Reopened by Jira change" badge**: distinguish Done tickets reopened by a Jira requirement update from other requirement changes (currently shown as "Requirement changed").
-- [ ] **Additional platforms**: Linux, macOS, and Windows ARM64 are deferred while the app focuses on Windows x64 ([D2](docs/decisions.md#d2-windows-x64-only)).
+## v0.4.2 — 2026-12-18
 
-## Unreleased
+- Warm Charcoal default dark theme.
+- Improved terminal controls, clipboard, ConPTY, and SignalR.
+- Versioned model selection and flexible workspace setup.
+- Automatic terminal launch and Jira title recovery.
 
-### v0.5.1 — local fixes
+## v0.4.1 — 2026-12-18
 
-- [x] Keep file selection and commit controls usable in Changes when the terminal dock is open in a short window.
-- [x] Refresh the open file diff when its contents change, even if its Git status does not.
-- [x] Load terminal panels and setup dialogs on demand and share the Jira connection request with the setup notice.
+- Ticket Setup Modal before work starts.
+- Simplified ticket Overview and docked Logs.
+- Improved drag-and-drop and branch naming.
+- Automatic Jira and provider authentication refresh.
+- Improved Jira issue parsing and release tests.
 
-- [x] Hand back starts the idle workflow step. After Stop or exit, use Run for the current step and see any missing prerequisites.
-- [x] Insert the ticket brief into a running CLI and review it before pressing Enter.
-- [x] Preserve multiline paste and other terminal modes across reloads, evictions and output resync.
-- [x] Restore a background terminal from its card, the ticket panel or Sessions without losing the writer lease.
-- [x] Open the Board without waiting for CLI environment checks.
-- [x] Read Git branch metadata directly from HEAD, including linked worktrees.
-- [x] Show sign-in recovery instructions and distinguish a restored login from an expired one.
-- [x] Keep Memory open when resume fails and offer to switch to or replace an existing terminal.
-- [x] Show Your turn while a new terminal waits for input.
-- [x] Restore the previous workspace mode when branch reuse is unchecked and omit irrelevant base information.
-- [x] Cache Gemini model discovery, retry timeouts and explain unavailable models.
-- [x] Group resumed conversations by provider and CLI session. Open an existing live conversation from Sessions.
-- [x] Size the dock to 45% of the window by default and preserve manual sizing.
-- [x] Keep replacement tabs in place, scroll overflowing tabs and close ended tabs together.
-- [x] Restore terminal dimensions when switching between windows.
-- [x] Explain rename-only diffs and empty files.
-- [x] Show signed-out providers and a sign-in action during setup.
-- [x] Improve tab accessibility and enlarge terminal close controls.
-- [x] Map truecolor output to the 256-color palette when WebGL is unavailable.
-- [x] Prefill model, effort and permissions for a new session.
-- [x] Show up to ten read-only transcript turns after a restart.
-- [x] Clean up unused Jira credentials with confirmed database ownership.
-- [x] Report slow requests with lock and database timing, without recording request content.
-- [x] Clean up abandoned CLI probe directories without following junctions.
+## v0.4.0 — 2026-12-18
 
-<!-- New PRs add user-visible entries here as `- [x] ...` (or `- [ ] ...` for partial work). -->
+- Redesigned workspace with an interactive terminal dock.
+- Live agent activity and context usage.
+- Parallel agents and broadcast input.
+- Usage dashboard and quota tracking.
+- Git staging, commit, merge, and diff management.
+- Permission rules, MCP catalog, model selection, and sign-in recovery.
 
-## v0.5.0
+## v0.3.0 — 2026-12-18
 
-- [x] **Reliability & workflow bug fixes (B01–B26)**: replaces fragile path equality in `ChangesPanel` with request-keyed diff state (idle, loading with 10s slow warning and Cancel, error with Retry, ready), detects nested Git repositories (`kind: 'nestedRepository'`) and blocks staging them as gitlinks (`nested_repository`), restores inline `ApprovalCard` controls for `Ask every time` host prompts in Overview and Logs, routes `Ctrl+V`, `Ctrl+Shift+V`, and right-click through xterm bracketed paste once without double-pasting, adds `Keep running` / `Stop agent` confirmation before closing an active terminal tab, persists custom Gemini CLI paths in `app_settings`, and saves dock height, collapse state, and active tab per project.
-- [x] **WebGL zero-CSP terminal engine**: upgrades xterm.js with `@xterm/addon-webgl`, `@xterm/addon-unicode11`, `@xterm/addon-search`, and `@xterm/addon-web-links` (with one-retry recovery and DOM fallback noting `"Colors are limited"` in Diagnostics and `⋯`) while keeping strict per-request style nonce CSP and zero `unsafe-inline`, adds UTF-8 byte-boundary scrollback slicing and gap resync, restricts SignalR `SubscribeTerminal` streaming to the active visible tab with an LRU=3 xterm pool, coalesces writes per `requestAnimationFrame` with 512 KB backpressure snapshot resync, microtask-batches 16 KB keystrokes, and flushes ConPTY output immediately on recent keystrokes ([D33](docs/decisions.md#d33-interactive-terminal-sessions)).
-- [x] **Sub-600 KB initial bundle & store isolation**: introduces lightweight `useSyncExternalStore` project stores (`tickets`, `workflows`, `agentSummaries`, `terminals`, `gitStatus`), decomposes `AppShell` into memoized workspace containers (`TopBar`, `IconRail`, `BoardWorkspace`, `ChangesWorkspace`, `DockContainer`, `TicketPanelContainer`), lazy-loads secondary routes and xterm via `React.lazy`, scopes 5-second `SystemStatus` updates to Settings → Diagnostics, and updates dock height directly via DOM during drag with zero Board re-renders.
-- [x] **Durable terminal sessions, resume authority & auth recovery**: persists terminal metadata in SQLite `terminal_sessions` (output and keystrokes remain unstored in RAM) so restarts recover tabs as `interrupted` with Resume, discovers Codex rollout-log session IDs, computes authoritative `resume.state` (`ready`, `busy`, `signed_out`, `transcript_missing`, `workspace_missing`, `unsupported`) in `TerminalResumeAssessor` and `GET /api/tickets/{id}/resumable-sessions`, supports atomic `replaceTerminalId` swaps that hold the workspace writer lease continuously, allows 1 writable + up to 3 read-only terminals per ticket, separates `authExpired` from `providerUnavailable` with a `ProviderChanged` re-login notification (without auto-running), and reuses failed `auth_expired` transcripts on Retry ([D5](docs/decisions.md#d5-subscription-authentication-and-safeguards), [D17](docs/decisions.md#d17-concurrency-and-workspace-locking), [D33](docs/decisions.md#d33-interactive-terminal-sessions)).
-- [x] **Gemini models, 8 Codex reasoning efforts, stale probe invalidation & Base combobox**: discovers Gemini models dynamically via `gemini models list -o json`, invalidates stale provider caches automatically when `cli_file_size`, `cli_mtime_ms`, `probe_schema_version`, or the 24-hour TTL changes, supports all 8 Codex reasoning efforts (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`), keeps `ModelEffortPicker` visible with inline Refresh or disabled state (`Set by Gemini CLI` / `Not adjustable for this model`), enables independent review model/effort even when sharing the code provider, exposes CLI permission mode in Ticket Setup, replaces duplicate base inputs with a searchable `BaseBranchCombobox` backed by `projects.default_base_branch` and persisted `ticket_workflow.base_branch`/`base_sha`, and adds one-click `Use a worktree instead` conflict recovery ([cli-compatibility](docs/cli-compatibility.md)).
-- [x] **Fast Git cache, worktree watcher & virtualized diffs**: adds `WorkspaceGitCache` with in-flight request deduplication and `AbortSignal` cancellation (1 git process per tracked file and 0 for untracked files on warm cache), extends `RepoWatcher` to active ticket worktrees with 500 ms debounce / 2 s max throttle and build-output exclusions, virtualizes diffs over 400 lines with `@tanstack/react-virtual` (preserving multi-line copy and adding `Load anyway` for oversized files), auto-selects the first file in Changes, and supports `↑`/`↓` keyboard file navigation.
-- [x] **Redesigned Terminal Dock**: derives tab states from `AgentSummary` (`Working`, `Needs you`, `Your turn`, `Resumable`, `Failed`), replaces the top button bar with a compact `28px` bottom info strip (interactive model/effort pickers, permission badge, copyable workspace/branch, context meter, cached `5h`/`7d` quota windows, elapsed timer, state-driven primary action, and `⋯` overflow menu), adds the `Sessions ▾` resume popover and `Session ended` bar, and wires `Ctrl+Shift+F`, `Alt+1..9`, and ``Alt+` `` shortcuts ([D3](docs/decisions.md#d3-uiux-and-visual-identity)).
-- [x] **Dedicated Memory view & redacted Conversations FTS5**: adds `Memory` to the left icon rail (between `Jira` and `Usage`, with a pending-review badge and `Go to Memory` palette command) containing paginated **Knowledge** review (`V`/`E`/`A` shortcuts, ticket/step provenance, `memory_recalls` usage counters) and **Conversations** full-text search (SQLite FTS5 + `VietFold`, pre-DB `SecretRedactor` scrubbing, per-project toggle and clear-index action in Settings, highlight-to-save memory, and `Resume in terminal`), adds an optional `query` argument to `kanbanshift_search_memory`, and adds read-only MCP tool `kanbanshift_search_conversations(query, ticketKey?)` ([D22](docs/decisions.md#d22-project-memory-and-optional-local-embeddings)).
-- [x] **Playwright performance benchmark harness**: adds self-contained `frontend/e2e/perf.mjs` with strict nonce CSP and mock API/SignalR server measuring 4-terminal truecolor streaming (CSP errors & main-thread busy ratio), 100-ticket board `AgentSummaryChanged` component commits (`__REACT_DEVTOOLS_GLOBAL_HOOK__`), idle 4-tab commits/sec, dock height drag `ResizeTerminal` counts, 4,900-line diff DOM node counts, and initial JS bundle size.
+- Automatic CLI detection and refresh.
+- Trust-preserving configuration export.
+- Improved skills, hooks, and permission validation.
+- Responsive settings and live JSON synchronization.
+- Remote-aware Git publishing and improved npm installation.
 
-## v0.4.2
+## v0.2.0 — 2026-12-17
 
-- [x] **Warm Charcoal dark theme as primary default**: defaults new sessions and initial HTML paint (`<html lang="en" class="dark">`) to Warm Charcoal (`#1B1A17`) with zero white flash under strict CSP while keeping Warm Paper light and System options ([D3](docs/decisions.md#d3-uiux-and-visual-identity)).
-- [x] **Rich interactive terminal dock & reliable per-tab close**: upgrades every terminal tab with a clickable `×` close button backed by `DELETE /api/terminals/{terminalId}` (stopping active PTYs and removing tabs cleanly), adds a `+` quick-launch button, active `Broadcast · N tabs` indicator, double-click maximize/restore grip, crisp 16-color Warm Charcoal/Warm Paper ANSI palettes, Windows Terminal clipboard shortcuts (`Ctrl+Shift+C`/`V`, smart `Ctrl+C`, right-click copy/paste), and a rich context header bar (status chip, provider/model/effort, permission badge, copyable workspace/branch badge, live `mm:ss` elapsed timer, context %, `Restart`, `Clear`, `Jump to bottom`, `Hand back to workflow`, `Maximize/Restore`, and `Stop`/`Close`) ([D33](docs/decisions.md#d33-interactive-terminal-sessions)).
-- [x] **SignalR camelCase enum serialization & ConPTY reliability**: serializes `ProviderKind`, `TerminalStatus`, `TerminalRole`, and `TerminalPermissionMode` consistently as camelCase strings across HTTP and SignalR (with defensive frontend normalization), wraps `.cmd`/`.bat` CLI shims safely in ConPTY, captures exit codes reliably, and fixes startup-vs-early-exit races.
-- [x] **Full versioned model pickers**: resolves explicit versioned model names and IDs (`Claude Opus 4.6 (claude-opus-4-6)`, `GPT-5.4 (gpt-5.4)`) with full reasoning effort lists, filters out synthetic `"default"` pseudo-models so pickers render `Default · <versioned model name>`, and widens selects so versioned labels remain legible.
-- [x] **Visible workspace options, editable Title-Case branch name & current-branch reuse**: displays `Create new worktree` and `Use current folder` clearly in the Setup Modal with an editable `Branch name` pre-filled from the ticket title for both modes, plus a `Reuse existing branch (code on current branch)` toggle and local branch picker that immediately targets `main` without requiring a clean working tree or `git switch`.
-- [x] **Live interactive terminal auto-open on ticket start & single auth retry**: dragging a Backlog card to `Explain` (or finishing Setup with live terminal enabled) creates the workspace/branch cleanly (`openTerminal: true`, `targetColumn`) without spawning duplicate headless Explain retries and immediately opens and focuses a live ConPTY terminal tab; caps `WorkflowAuthRetry` to at most one retry when subscription sign-in is explicitly active ([D5](docs/decisions.md#d5-subscription-authentication-and-safeguards)).
-- [x] **Automatic Jira `title == issueKey` healing**: hardens Jira MCP `evidence`/wrapper JSON parsing and automatically refreshes legacy Backlog tickets whose stored title still equals their issue key when opening Setup or Overview so real Jira titles and Title-Case branch recommendations appear immediately.
+- Two-step onboarding and environment setup.
+- Jira board integration and link-based import.
+- Unified AI agent settings.
+- Repository configuration through `.kanbanshift/`.
+- Global skills and hooks.
+- Live JSON editors.
 
-## v0.4.1
+## v0.1.0 — 2026-12-17
 
-- [x] **Ticket Setup Gate Modal for Backlog tickets**: dragging, clicking `Move to…`, clicking `Start`, or trying to open a terminal (`Open terminal` / `Enter`) on an unconfigured Backlog ticket opens a centered accessible modal dialog containing agent/model/effort pickers, live Title-Case branch preview, workspace options, and base branch selection before moving or starting work.
-- [x] **Overview-only right panel & docked Logs**: clicking a card shows only its uncluttered `Overview` on the right panel while moving workflow step and agent session `Logs` (with `Open in terminal` resume) into the bottom terminal dock alongside `Activity` and interactive CLI tabs; clicking a configured card auto-expands and focuses its terminal tab ([D3](docs/decisions.md#d3-uiux-and-visual-identity), [D33](docs/decisions.md#d33-interactive-terminal-sessions)).
-- [x] **Floating card drag overlay**: renders dragged cards in a `document.body` portal `DragOverlay` with `zIndex={9999}` and `pointer-events-none` so columns and scroll containers never clip cards dragged across the board.
-- [x] **Full Title-Case branch names**: preserves Title-Case ASCII casing up to 120 characters (folding Vietnamese diacritics while keeping case) and strips redundant leading ticket-key prefixes so tickets generate clean branches like `DSDR-2210-Karza-Pan-India-Update-TruMatch-Scenario-1-Score-Normalization-Input-Field-Transparency` ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
-- [x] **Automatic OAuth and CLI sign-in refresh**: Jira OAuth loopback callbacks render a styled Warm Paper confirmation card that refreshes `window.opener` and redirects straight back to KanbanShift; provider login windows automatically re-probe and publish `ProviderChanged` on exit; and returning to the browser tab (`focus` / `visibilitychange`) automatically refreshes Jira and provider status in Onboarding and Settings.
-- [x] **Hardened Jira MCP issue extraction**: unwraps nested MCP issue envelopes (`issue`, `data`, `result`), reads `summary`/`title` (including ADF text) and description/acceptance criteria reliably, and strips trailing non-JSON warning text from Atlassian MCP responses.
-- [x] **Release CI and Playwright E2E greening**: fixes the synchronous `FormFeedback` focus effect race in Vitest (`ReviewFindingsV020Web.test.tsx > B5`) and aligns `frontend/e2e/workflow.mjs` (`BrowserWorkflowTest`) with the Setup Gate Modal, Overview-only panel, `Board · Changes` toolbar, and docked `Logs` tab.
+- Kanban workflow with review and verification gates.
+- Claude Code, Codex, and Gemini CLI integration.
+- Agent permissions, approval modes, and concurrency controls.
+- Read-only Jira and Confluence integration via MCP.
+- Git worktrees, branches, and user-controlled delivery.
+- Project memory, skills, hooks, and automation.
+- Ticket Watcher and requirement version history.
+- Local SQLite storage.
+- Single Windows x64 executable and npm launcher.
+- Accessible light and dark themes.
 
-## v0.4.0
+## v0.1.0-rc.1 — 2026-12-15
 
-- [x] **Automatic retry after a false "sign-in expired"**: when a step fails with an expired sign-in but the CLI still reports a subscription sign-in, the step is retried automatically (at most twice); you are asked to sign in only when the sign-in is really gone ([D5](docs/decisions.md#d5-subscription-authentication-and-safeguards)).
-- [x] **Right-panel Overview & Logs**: the right ticket panel keeps the ticket's `Overview` and adds a `Logs` tab (step results plus every agent session's tool calls, approvals, and errors) while diffs move to the full-width `Changes` view.
-- [x] **Smooth card dragging**: the dragged card follows the pointer above all columns instead of being clipped by its column.
-- [x] **Simpler Start**: choose the agent and start; workspace options (worktree or branch, base branch, reuse) are folded into `Workspace options`.
-- [x] **One place per setting**: the Atlassian connection and its read-only permission list live only in Settings → Jira; the project's requirement rules live only in the Jira view (the Jira project is picked in Board source); verification commands live only in Settings → AI agent → Verification.
-- [x] **Steadier layout**: the page itself no longer scrolls away leaving a blank area, the Settings section list stays in one place, and the KanbanShift logo returns to the board.
-- [x] **Model and reasoning-effort pickers**: choose each agent's model and reasoning effort from what the CLI reports when starting a ticket (separately for Code and Review agents) or launching an interactive terminal, wired to Claude Code `--effort` and Codex reasoning effort.
-- [x] **New worktrees next to the project**: new ticket worktrees live in `<parent>\<repo>.worktrees\<TICKET-ID>` beside your repository while earlier tickets keep their existing worktree under app data, and Start shows the default base branch as a faded `(recommended)` placeholder ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
-- [x] **Shell refresh and interactive terminal dock**: adds a fixed `64px` icon rail (`Board`, `Jira`, `Usage`, `Settings`), a `Board · Changes` toolbar with search and filters, 8 accented workflow columns, and a resizable bottom terminal dock backed by native Windows ConPTY (`Open terminal`, `Open in terminal` for workflow and read-only review sessions, and `Hand back to workflow`) ([D3](docs/decisions.md#d3-uiux-and-visual-identity), [D33](docs/decisions.md#d33-interactive-terminal-sessions)).
-- [x] **Live agent cards on the board**: tails Claude Code and Codex terminal JSONL logs alongside structured sessions to show a live running spinner, 2-line activity preview, dual code/review agent footer, context-usage meter (highlighting >70%), `Needs you` highlight, and `Terminal open · workflow paused` state on board cards.
-- [x] **Parallel agent limits and terminal broadcast input**: configures live global (`Agents at once`, default 3) and per-subscription (`Per subscription`, 1–5 default 3) concurrency limits across both structured sessions and interactive terminals in Settings → Providers, and adds `Ctrl+click` tab grouping with a Broadcast toggle in the terminal dock to send typed input to every grouped terminal ([D5](docs/decisions.md#d5-subscription-authentication-and-safeguards), [D17](docs/decisions.md#d17-concurrency-and-workspace-locking)).
-- [x] **Usage dashboard**: adds a `Usage` view in the left rail (`GET /api/usage`) combining structured sessions and deduplicated terminal JSONL logs into 4 summary tiles (tokens today, 7-day trend, Claude-reported cost, live running/waiting agents), a stacked daily bar chart (`7d`/`14d`/`30d`), cached subscription quota meters, and a clickable per-ticket breakdown.
-- [x] **Upgraded Changes view, switchable built-in D15 rules, and MCP tools catalog**: adds a two-column Changes view with real Git staging/unstaging, an expandable untracked folder tree, deterministic commit-message generation, and explicit branch merge (with conflict auto-abort); makes built-in D15 permission rules switchable per project with a risk dialog before disabling any denial; and documents every KanbanShift, Jira/Confluence, and project MCP read tool in Settings ([D14](docs/decisions.md#d14-read-only-kanbanshift-mcp-proxy-for-agents), [D15](docs/decisions.md#d15-two-layer-agent-permission-policy-and-approval-modes), [D26](docs/decisions.md#d26-done-means-verified-git-delivery-is-always-user-initiated)).
+- First pre-release with workflow, agents, Git, Jira, and single-file packaging.
 
-## v0.3.0
+## Roadmap
 
-- [x] **Automatic provider CLI detection on startup and first load**: detects Claude Code, Codex, and Gemini CLI automatically on a fresh data directory with coalesced single-flight probes and shared `ProviderLocator` resolution across Settings and onboarding environment checks ([D4](docs/decisions.md#d4-official-agent-cli-integration-over-structured-stdio)).
-- [x] **Trust-preserving semantic repository manifest export and round-trip**: compares `.kanbanshift/` skills, hooks, verification commands, permission rules, and MCP tools semantically before writing, round-trips skill Markdown byte-identically, and re-pins trusted repository hashes on export writes so exporting never revokes your own trust ([D32](docs/decisions.md#d32-repository-configuration-manifests-and-global-default-trust-rules)).
-- [x] **Clean skill instruction bodies and array scope metadata**: strips YAML front matter from stored and served skill bodies (including `kanbanshift_get_skill`) while preserving raw file provenance hashes, and exposes `steps` and `providers` arrays across automation, global defaults, and preview APIs ([D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
-- [x] **Specific agent configuration and D15 permission validation errors**: returns distinct machine codes and specific error messages per failed skill, hook, or MCP validation rule (naming rejected hook commands and listing allowed inline commands), and rejects ineffective `allow` permission rules that are always denied by KanbanShift's built-in D15 safety policy ([D15](docs/decisions.md#d15-two-layer-agent-permission-policy-and-approval-modes), [D25](docs/decisions.md#d25-provider-agnostic-hook-engine)).
-- [x] **Board-scoped right panel and responsive AI agent settings layout**: starts the right ticket panel collapsed on first launch with `localStorage` persistence, auto-opens it on ticket selection, hides it on Jira and Settings so Settings uses the full width, and stacks live JSON editors cleanly below AI agent forms at `1280px` viewports ([D3](docs/decisions.md#d3-uiux-and-visual-identity)).
-- [x] **Inline form validation feedback, live JSON editor sync, and canonical agent labels**: renders save status and validation alerts directly next to the submitted form button with automatic focus, refreshes project JSON editors immediately after every form or repository-suggestion mutation, formats step and provider scopes in workflow order across forms, item rows, dialogs, and Overview, excludes disconnected Jira MCP tools from available counts with an `Unavailable` badge, and clarifies D15 permission rule precedence.
-- [x] **Consistent provider Checking state, empty-Backlog Connect Jira shortcut, and remote-aware Git publish**: displays `Checking…` across Onboarding, the workspace setup notice, and Settings → Providers while detection is in flight, adds a `Connect Jira` action to an empty Backlog when Jira is disconnected, disables `Publish` with an inline hint when a Git repository has no remote (`hasRemote: false`), and renders backtick-wrapped commands in errors as `<code>` elements ([D26](docs/decisions.md#d26-done-means-verified-git-delivery-is-always-user-initiated)).
-- [x] **Reliable provider Refresh and detection errors**: Refresh finds a CLI installed after it was first reported missing, Claude Code and Codex are probed in parallel, and a failed probe shows its reason on the card instead of failing the providers list.
-- [x] **Clearer npm first run**: a one-line download progress bar, the folder the exe is kept in, `Verifying` and `Starting` steps after the download, and a hint for `npx kanban-shift @latest` typed with a space.
-
-## v0.2.0
-
-- [x] **Onboarding environment checks for all CLIs and PowerShell long-paths fix**: detects Claude Code, Codex, and Gemini CLI with per-provider install hints and provides a copy-pasteable elevated PowerShell command when Windows long paths are disabled ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
-- [x] **Workspace setup notice**: displays a dismissible Warm Paper setup bar at the top of the workspace when no agent CLI is ready or Jira is disconnected, with quick links to Settings → Providers and Settings → Jira and automatic live dismissal once setup completes.
-- [x] **Two-step onboarding wizard with inline tool setup**: adds repositories directly from the folder picker into an optional Connect your tools step with inline Agent CLI and Atlassian Jira accordions, live readiness badges, and one-click copy buttons for environment install and fix commands.
-- [x] **Self-hosted font weight fixes and Project Settings live JSON editor**: bundles all required IBM Plex Sans, Source Serif 4, and JetBrains Mono weights with emitted CSS font variables, aligns the Permissions rule form, and adds a side-by-side live JSON preview and direct editor for Verification, Permissions, Memory, and Automation settings.
-- [x] **Jira board source views and link resolver**: pick a Jira project from a searchable list (with automatic fallback to key entry) or paste a Jira board/issue link to preview and import from Active sprint, Backlog, or Open issues views, with a collapsed Advanced JQL search disclosure and an empty Backlog shortcut to load tickets from Jira ([docs](docs/jira.md)).
-- [x] **Unified AI agent settings & effective-config Overview**: replaces project sub-sections with **Overview**, **Skills**, **Hooks**, **Tools & permissions** (including per-project approval defaults), **Verification**, and **Memory** tabs, with a step/provider effective-config preview and skill catalog budget meter ([docs](docs/automation.md)).
-- [x] **Repository configuration manifests & export (`.kanbanshift/`)**: reviews and trusts skills, hooks, verification commands, permission rules, and MCP read tools from the project repository root with SHA-256 hash revocation, JSON Schema validation ([schema](docs/schema/kanbanshift.schema.json)), and diff-previewed export without auto-committing ([D32](docs/decisions.md#d32-repository-configuration-manifests-and-global-default-trust-rules)).
-- [x] **Global agent defaults with usage tracking, copy, and promote**: manages global skills and hooks under **Settings → Global defaults** with per-project usage and override counts, plus untrusted copy-to-project and promote-to-global actions ([docs](docs/automation.md)).
-
-## v0.1.0
-
-### Board & workflow
-- [x] **7-step Kanban pipeline**: Backlog → Explain → Plan → Plan Review → Implement → Testing → Code Review → Done, advancing automatically through review and verification gates and pausing when human input is needed.
-- [x] **Review and verification gates**: required user-approved verification commands and structured Plan/Code Review gates must pass on the exact current workspace fingerprint before Done ([D10](docs/decisions.md#d10-verification-testing), [D11](docs/decisions.md#d11-structured-review-output-and-approval-gates)).
-- [x] **Structured review dialogue**: tracks stable finding IDs (`F-n`), producer responses, reviewer re-checks, and user review questions without burning retry budgets.
-- [x] **Plan artifacts and editor**: stores versioned, immutable approved plans in SQLite with inline editing, acceptance criteria mapping, and optional manual export to the repository ([D16](docs/decisions.md#d16-explain-and-plan-as-sqlite-artifacts)).
-- [x] **Clear waiting reasons and durable queue**: queues excess sessions and verification runs in SQLite with "Run next" and explicit waiting badges for verification slot, busy workspace, subscription limit, or agent slot ([D17](docs/decisions.md#d17-concurrency-and-workspace-locking)).
-- [x] **Delta resume on reruns**: compatible reruns within the same revision continue the prior agent session and send only the brief sections that changed ([D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
-- [x] **Manual edit detection**: workspace edits outside an active agent run invalidate stale test and review results, pause at Testing for confirmation, and restore prior evidence if reverted ([D7](docs/decisions.md#d7-manual-user-edits)).
-- [x] **Keyboard and drag-and-drop board control**: drag cards through the workflow engine or use `J`/`K`, `Enter`, and the `"Move to…"` menu.
-
-### Agents
-- [x] **Claude Code, Codex, and Gemini CLI (ACP)**: supports Ask, Write, and full workflow steps across Claude Code, Codex, and Gemini CLI `0.74.0+` over `--acp`, with legacy Gemini CLI builds falling back safely to Read only ([docs](docs/cli-compatibility.md)).
-- [x] **Ticket streaming chat**: live token streaming, collapsible tool calls, ANSI output, safe Markdown rendering, scroll-position memory, and three explicit composer modes — Ask, Change code, and Change scope ([D8](docs/decisions.md#d8-explicit-chat-intent-modes)).
-- [x] **Three workspace approval levels**: choose Ask every time (default), Auto-approve edits, or Full access (with a first-time per-project risk confirmation) per project or mid-session without restarting an active turn ([D15](docs/decisions.md#d15-two-layer-agent-permission-policy-and-approval-modes)).
-- [x] **Two-layer Git and credential guardrails**: blocks `git commit`, `git push`, `git merge`, `git rebase`, `git reset --hard`, branch/worktree mutations, credential access, and out-of-workspace writes at both the CLI rule layer and the host permission policy ([docs](docs/cli-compatibility.md#approval-modes-and-d15-two-layer-enforcement)).
-- [x] **Subscription safeguards and quota tracking**: runs your locally installed CLIs via official login commands, shows subscription quota meters, limits subscription concurrency, and stops on rate limits instead of auto-retrying or falling back to API billing ([D5](docs/decisions.md#d5-subscription-authentication-and-safeguards)).
-- [x] **Isolated provider homes and environment scrubbing**: spawns agents with a strict environment allowlist and isolated homes for Codex and Gemini CLI so user-global MCP servers, hooks, or ambient API keys never leak into sessions ([D4](docs/decisions.md#d4-official-agent-cli-integration-over-structured-stdio)).
-- [x] **Read-only KanbanShift MCP Proxy**: gives agents per-session bearer-authenticated read access to ticket context, plans, findings, test output, verified memory, allowlisted Jira/Confluence tools, and approved project read tools ([D14](docs/decisions.md#d14-read-only-kanbanshift-mcp-proxy-for-agents)).
-
-### Jira
-- [x] **Atlassian Remote MCP connection**: connects via OAuth 2.1 (with automatic token refresh) or an API token stored in Windows Credential Manager, with clear reconnect prompts when credentials expire ([D13](docs/decisions.md#d13-jira-and-confluence-via-atlassian-remote-mcp)).
-- [x] **JQL import and read-only enforcement**: imports tickets with pagination and `evidence` views, reads linked issues, comments, and Confluence pages, and never comments on, transitions, or edits Jira.
-- [x] **Acceptance criteria tracking**: extracts acceptance criteria from a configured custom field or heading with stable `AC-<n>` IDs across versions, or lets Explain propose criteria for local confirmation ([D30](docs/decisions.md#d30-deterministic-acceptance-criteria-extraction-and-stable-ids)).
-- [x] **Ticket Watcher**: opt-in per-ticket polling (`Notify Only` or `Auto Update`) that classifies changes by field, debounces updates, enforces daily limits, and stops after Plan Review for explicit human approval ([D23](docs/decisions.md#d23-ticket-watcher-and-auto-update-guardrails)).
-
-### Git
-- [x] **Multi-project Git workspaces**: add, switch, and remove local Git repositories with OneDrive/Dropbox sync warnings and per-ticket worktree or local branch creation from local or remote bases ([D29](docs/decisions.md#d29-windows-paths-branch-slugs-and-onedrive-warnings)).
-- [x] **Changes diff and user-controlled delivery**: inspect staged, unstaged, untracked, and base-branch diffs, pick files to commit (honoring pre-commit hooks), copy a Markdown PR summary, push without force, and safely remove worktrees ([D26](docs/decisions.md#d26-done-means-verified-git-delivery-is-always-user-initiated)).
-- [x] **Live delivery status badges**: Done cards track Uncommitted, Committed, and Pushed state even when you commit or push from an external terminal.
-- [x] **Fast workspace fingerprinting**: tracks workspace content via a temporary Git index copy to detect modifications across testing, review, and manual edits ([D6](docs/decisions.md#d6-workspace-content-fingerprint)).
-
-### Project knowledge
-- [x] **Verified project memory**: captures step learnings without extra LLM calls, checks for duplicates, and supports offline keyword search across English and Vietnamese (with or without diacritics) plus opt-in local Model2Vec or OpenAI-compatible hybrid search ([D22](docs/decisions.md#d22-project-memory-and-optional-local-embeddings)).
-- [x] **Project skills, hooks, and MCP read tools**: review and trust project or global skills, 14-event lifecycle hooks (including repository `.kanbanshift/hooks.json` suggestions), and read-only project MCP tools before they run ([docs](docs/automation.md)).
-- [x] **Ticket version history**: compares requirements, acceptance criteria, plans, and reviewed code/doc diffs across ticket versions.
-- [x] **On-demand `kanbanshift_get_skill` MCP tool and skill catalog brief**: step briefs carry only a bounded skill catalog (name, version, and single-line description within 1,500 characters) and agents fetch full trusted skill bodies via `kanbanshift_get_skill`, scoped to project, provider, and workflow step ([automation](docs/automation.md), [D24](docs/decisions.md#d24-two-channel-context-injection-without-workspace-files)).
-
-### App
-- [x] **Single `kanban-shift.exe` and `npx kanban-shift` launcher**: self-contained Windows x64 binary with embedded React UI, self-hosted fonts, SQLite on disk (~77 MB idle RAM), SHA-256 verification, and CLI commands (`doctor`, `status`, `stop`, `update`, `.`) ([install](docs/release/INSTALL.md), [performance](docs/release/performance.md)).
-- [x] **Warm Paper UI and accessibility**: light and dark themes with WCAG AA contrast checks, `Ctrl+K` command palette, Settings hub with Diagnostics, and full keyboard navigation ([guidelines](docs/ui-guidelines.md)).
-- [x] **Local-only security and crash recovery**: loopback-only `127.0.0.1` server, single-use auth cookie, single-instance lock, Windows Job Objects for zero orphan child processes, and safe crash recovery ([security](SECURITY.md), [D9](docs/decisions.md#d9-process-management-and-crash-recovery)).
+- [ ] Import skills from Git repositories.
+- [ ] Show a badge for tickets reopened by Jira changes.
+- [ ] Linux, macOS, and Windows ARM64 support (deferred).
