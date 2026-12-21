@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
+using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Contracts;
@@ -289,13 +290,15 @@ public sealed class ProviderTests
     }
 
     [Fact]
-    public async Task Auth_expired_is_preserved_across_cached_refresh_until_login_or_confirmed_turn()
+    public async Task Auth_expired_is_preserved_across_background_probes_and_cleared_by_refresh_login_or_confirmed_turn()
     {
         var (ctx, terminal) = await SetupAsync();
         await using var _ctx = ctx;
         using var agent = FakeAgent.Create(ProviderKind.ClaudeCode);
         await SetPathAsync(ctx, "claudeCode", agent.Exe);
         var registry = ctx.F.App.Services.GetRequiredService<IProviderRegistry>();
+        var service = ctx.F.App.Services.GetRequiredService<ProviderService>();
+        var db = ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Sqlite.SqliteDatabase>();
 
         var modelProbesBefore = agent.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "stream-json"));
         await registry.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "OAuth token has expired", TestContext.Current.CancellationToken);
@@ -304,9 +307,14 @@ public sealed class ProviderTests
         var claude = list.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
         Assert.Equal("expired", claude.GetProperty("auth").GetProperty("state").GetString());
 
-        // Cached `claude auth status` still returns loggedIn=true, so a plain refresh must NOT overwrite runtime auth_state='expired'.
-        var refreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
-        Assert.Equal("expired", refreshed.GetProperty("auth").GetProperty("state").GetString());
+        // Background startup reprobe (allowClearExpired: false) must NOT overwrite runtime auth_state='expired'.
+        await db.WriteAsync((c, tx) => Dapper.SqlMapper.ExecuteAsync(c,
+            "UPDATE providers SET probe_schema_version = 0 WHERE kind = 'claudeCode'", transaction: tx), TestContext.Current.CancellationToken);
+        await service.DetectOnStartupAsync(TestContext.Current.CancellationToken);
+
+        var afterBackground = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeAfterBackground = afterBackground.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("expired", claudeAfterBackground.GetProperty("auth").GetProperty("state").GetString());
 
         // Lightweight CheckAuthAsync does NOT spawn a heavy stream-json model discovery probe, keeps DB 'expired',
         // and reports the live CLI auth status to the caller.
@@ -321,7 +329,12 @@ public sealed class ProviderTests
         var claudeStillExpired = stillExpired.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
         Assert.Equal("expired", claudeStillExpired.GetProperty("auth").GetProperty("state").GetString());
 
-        // Completing a real login via RefreshAfterLoginExitAsync DOES clear 'expired' -> 'loggedIn'.
+        // Explicit user Refresh verifies live CLI auth and clears 'expired' -> 'loggedIn' (e.g., after external re-login).
+        var refreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
+        Assert.Equal("loggedIn", refreshed.GetProperty("auth").GetProperty("state").GetString());
+
+        // Completing a real login via RefreshAfterLoginExitAsync also clears 'expired' -> 'loggedIn'.
+        await registry.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "OAuth token has expired", TestContext.Current.CancellationToken);
         await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/login");
         terminal.CompleteAllExits();
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
@@ -347,6 +360,84 @@ public sealed class ProviderTests
         var afterTurn = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
         var claudeAfterTurn = afterTurn.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
         Assert.Equal("loggedIn", claudeAfterTurn.GetProperty("auth").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task AllowClearExpired_probe_never_joins_already_started_background_probe_and_clears_expired()
+    {
+        var (ctx, _) = await SetupAsync();
+        await using var _ctx = ctx;
+        using var agent = FakeAgent.Create(ProviderKind.ClaudeCode);
+        await SetPathAsync(ctx, "claudeCode", agent.Exe);
+        var service = ctx.F.App.Services.GetRequiredService<ProviderService>();
+        var db = ctx.F.App.Services.GetRequiredService<KanbanShift.Infrastructure.Sqlite.SqliteDatabase>();
+
+        await service.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "OAuth token has expired", TestContext.Current.CancellationToken);
+        await db.WriteAsync((c, tx) => Dapper.SqlMapper.ExecuteAsync(c,
+            "UPDATE providers SET probe_schema_version = 0 WHERE kind = 'claudeCode'", transaction: tx), TestContext.Current.CancellationToken);
+
+        var firstProbeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeCount = 0;
+
+        service.OnBeforeDetectForTest = async (kind, ct) =>
+        {
+            if (kind != ProviderKind.ClaudeCode)
+            {
+                return;
+            }
+
+            if (Interlocked.Increment(ref probeCount) == 1)
+            {
+                firstProbeStarted.TrySetResult();
+                await releaseFirstProbe.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+        };
+
+        try
+        {
+            var backgroundProbeTask = service.DetectOnStartupAsync(TestContext.Current.CancellationToken);
+            await firstProbeStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+            // Launch an explicit refresh (allowClearExpired: true) while the background probe has ProbingStarted == true.
+            var refreshTask = service.RefreshAsync(ProviderKind.ClaudeCode, TestContext.Current.CancellationToken);
+
+            // Give RefreshAsync time to reach StartOrJoinProbeAsync and observe ProbingStarted == true.
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            Assert.False(refreshTask.IsCompleted);
+
+            releaseFirstProbe.TrySetResult();
+            await backgroundProbeTask.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+            var refreshed = await refreshTask.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, Volatile.Read(ref probeCount));
+            Assert.Equal(AuthState.LoggedIn, refreshed.Auth.State);
+        }
+        finally
+        {
+            releaseFirstProbe.TrySetResult();
+            service.OnBeforeDetectForTest = null;
+        }
+    }
+
+    [Fact]
+    public void Claude_stderr_strips_ansi_before_redacting_and_truncates_oversized_single_line()
+    {
+        var redactor = new SecretRedactor();
+        redactor.RegisterScope("test", "sk-ant-secret-token-999");
+
+        var sanitized = ClaudeCodeAgent.SanitizeStderrLine(
+            "Error: \u001b[31msk-ant-\u001b[1msecret-token-999\u001b[0m failed",
+            redactor);
+        Assert.Contains("[REDACTED]", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-ant-secret-token-999", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-token-999", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', sanitized);
+
+        var giant = new string('E', ClaudeCodeAgent.MaxStderrChars + 5000);
+        var truncated = ClaudeCodeAgent.TruncateStderrLine(giant);
+        Assert.Equal(ClaudeCodeAgent.MaxStderrChars, truncated.Length);
+        Assert.EndsWith("…", truncated, StringComparison.Ordinal);
     }
 
     [Fact]

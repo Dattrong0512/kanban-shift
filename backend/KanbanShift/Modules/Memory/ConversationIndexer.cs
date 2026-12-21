@@ -260,6 +260,11 @@ internal sealed class ConversationIndexer(
 
     internal async Task<bool> IndexTerminalAsync(TerminalDescriptor terminal, CancellationToken ct = default)
     {
+        if (terminal.Kind != TerminalKind.Agent)
+        {
+            return false;
+        }
+
         if (!await store.IsIndexingEnabledAsync(terminal.ProjectId, ct).ConfigureAwait(false))
         {
             return false;
@@ -362,6 +367,11 @@ internal sealed class ConversationIndexer(
                 break;
             }
 
+            if (terminal.Kind != TerminalKind.Agent)
+            {
+                continue;
+            }
+
             if (terminal.Status is TerminalStatus.Exited or TerminalStatus.Stopped or TerminalStatus.Failed or TerminalStatus.Running)
             {
                 if (await IndexTerminalAsync(terminal, ct).ConfigureAwait(false))
@@ -433,6 +443,11 @@ internal sealed class ConversationIndexer(
 
     private void OnTerminalChanged(TerminalDescriptor descriptor)
     {
+        if (descriptor.Kind != TerminalKind.Agent)
+        {
+            return;
+        }
+
         if (descriptor.Status is TerminalStatus.Exited or TerminalStatus.Stopped or TerminalStatus.Failed)
         {
             _pendingTerminals.Enqueue(descriptor);

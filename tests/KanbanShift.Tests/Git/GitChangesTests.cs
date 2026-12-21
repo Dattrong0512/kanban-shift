@@ -545,4 +545,60 @@ public sealed class GitChangesTests
         var legacyTicketFile = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}/workflow/diff?path=ticket-untracked.txt");
         Assert.True(legacyTicketFile.GetProperty("untracked").GetBoolean());
     }
+
+    [Fact]
+    public async Task CatFileBatch_wraps_truncated_stream_io_exception_as_diff_failed()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        var cmdExe = Environment.GetEnvironmentVariable("ComSpec") ?? @"C:\Windows\System32\cmd.exe";
+        var fakeHeader = new string('a', 40) + " blob 100";
+
+        var ex = await Assert.ThrowsAsync<GitOperationException>(() => GitRunner.CatFileBatchCoreAsync(
+            cmdExe,
+            ["/c", "echo " + fakeHeader],
+            observerArgs: null,
+            repo.Path,
+            ["HEAD:README.md"],
+            ct: TestContext.Current.CancellationToken));
+
+        Assert.Equal("diff_failed", ex.Code);
+    }
+
+    [Fact]
+    public async Task GetChanges_enforces_aggregate_untracked_stats_byte_budget()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+
+        // 6 untracked files of 2,000,000 bytes each (12 MB total > 8 MB MaxUntrackedStatsBudgetBytes).
+        var line100 = new string('x', 99) + "\n";
+        var body2Mb = string.Concat(Enumerable.Repeat(line100, 20_000));
+        for (var i = 0; i < 6; i++)
+        {
+            repo.Write($"logs/untracked-{i:D2}.log", body2Mb);
+        }
+
+        var diff = new GitDiffService();
+        var statsOnly = await diff.GetChangesAsync(
+            repo.Path,
+            DiffMode.Current,
+            null,
+            includeContent: false,
+            ct: TestContext.Current.CancellationToken);
+
+        Assert.Equal(6, statsOnly.TotalFiles);
+        Assert.Equal(0, statsOnly.ContentUsedBytes);
+        Assert.All(statsOnly.Files, f =>
+        {
+            Assert.True(f.Untracked);
+            Assert.True(f.TooLarge);
+            Assert.True(f.ContentOmitted);
+            Assert.Null(f.NewContent);
+        });
+
+        // First 4 files (8,000,000 <= 8,388,608 bytes) are line-counted; remaining 2 files stop at the budget (0 disk reads).
+        var counted = statsOnly.Files.Where(f => f.Additions == 20_000).ToList();
+        var skipped = statsOnly.Files.Where(f => f.Additions == 0).ToList();
+        Assert.Equal(4, counted.Count);
+        Assert.Equal(2, skipped.Count);
+    }
 }

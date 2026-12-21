@@ -17,6 +17,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
     public const long MaxInlineFileBytes = 512 * 1024;
     public const long ForcedMaxInlineFileBytes = 2L * 1024 * 1024;
     public const long MaxBatchContentBytes = 8L * 1024 * 1024;
+    internal const long MaxUntrackedStatsBudgetBytes = MaxBatchContentBytes;
     public const int MaxPatchLines = 5000;
     internal const int MaxUntrackedFilesForLineCount = 50;
     internal const long MaxUntrackedFileBytesForLineCount = 256 * 1024;
@@ -293,6 +294,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         var maxFileBytes = allowForcedLimit ? ForcedMaxInlineFileBytes : MaxInlineFileBytes;
         const long batchBudgetBytes = MaxBatchContentBytes;
         long tentativeNewBytes = 0;
+        long untrackedStatsBytesRead = 0;
 
         foreach (var candidate in targetCandidates)
         {
@@ -344,15 +346,16 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             {
                 if (candidate.Untracked)
                 {
-                    var (isBinary, lineCount) = await InspectUntrackedStatsAsync(safePath, ct).ConfigureAwait(false);
-                    if (isBinary)
+                    untrackedStatsBytesRead = await PopulateUntrackedStatsAsync(
+                        candidate,
+                        safePath,
+                        info.Length,
+                        untrackedStatsBytesRead,
+                        ct).ConfigureAwait(false);
+                    if (candidate.Binary)
                     {
-                        candidate.Binary = true;
-                        candidate.Additions = 0;
                         continue;
                     }
-
-                    candidate.Additions = lineCount;
                 }
 
                 if (info.Length > maxFileBytes)
@@ -368,15 +371,16 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             {
                 if (candidate.Untracked)
                 {
-                    var (isBinary, lineCount) = await InspectUntrackedStatsAsync(safePath, ct).ConfigureAwait(false);
-                    if (isBinary)
+                    untrackedStatsBytesRead = await PopulateUntrackedStatsAsync(
+                        candidate,
+                        safePath,
+                        info.Length,
+                        untrackedStatsBytesRead,
+                        ct).ConfigureAwait(false);
+                    if (candidate.Binary)
                     {
-                        candidate.Binary = true;
-                        candidate.Additions = 0;
                         continue;
                     }
-
-                    candidate.Additions = lineCount;
                 }
 
                 candidate.TooLarge = true;
@@ -388,15 +392,16 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             {
                 if (candidate.Untracked)
                 {
-                    var (isBinary, lineCount) = await InspectUntrackedStatsAsync(safePath, ct).ConfigureAwait(false);
-                    if (isBinary)
+                    untrackedStatsBytesRead = await PopulateUntrackedStatsAsync(
+                        candidate,
+                        safePath,
+                        info.Length,
+                        untrackedStatsBytesRead,
+                        ct).ConfigureAwait(false);
+                    if (candidate.Binary)
                     {
-                        candidate.Binary = true;
-                        candidate.Additions = 0;
                         continue;
                     }
-
-                    candidate.Additions = lineCount;
                 }
 
                 candidate.ContentOmitted = true;
@@ -924,8 +929,45 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         }
     }
 
-    private static async Task<(bool IsBinary, int LineCount)> InspectUntrackedStatsAsync(string safePath, CancellationToken ct)
+    private static async Task<long> PopulateUntrackedStatsAsync(
+        ChangeCandidate candidate,
+        string safePath,
+        long fileLength,
+        long untrackedStatsBytesRead,
+        CancellationToken ct)
     {
+        var remaining = MaxUntrackedStatsBudgetBytes - untrackedStatsBytesRead;
+        if (remaining <= 0 || fileLength > remaining)
+        {
+            return untrackedStatsBytesRead;
+        }
+
+        var (isBinary, lineCount, bytesRead) = await InspectUntrackedStatsAsync(safePath, remaining, ct).ConfigureAwait(false);
+        untrackedStatsBytesRead += bytesRead;
+        if (isBinary)
+        {
+            candidate.Binary = true;
+            candidate.Additions = 0;
+        }
+        else
+        {
+            candidate.Additions = lineCount;
+        }
+
+        return untrackedStatsBytesRead;
+    }
+
+    private static async Task<(bool IsBinary, int LineCount, long BytesRead)> InspectUntrackedStatsAsync(
+        string safePath,
+        long maxBytesToRead,
+        CancellationToken ct)
+    {
+        var readLimit = Math.Min(ForcedMaxFileBytes, maxBytesToRead);
+        if (readLimit <= 0)
+        {
+            return (false, 0, 0);
+        }
+
         try
         {
             await using var stream = new FileStream(safePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, useAsync: true);
@@ -934,9 +976,9 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             var lines = 0;
             byte lastByte = 0;
 
-            while (totalRead < ForcedMaxFileBytes)
+            while (totalRead < readLimit)
             {
-                var toRead = (int)Math.Min(buffer.Length, ForcedMaxFileBytes - totalRead);
+                var toRead = (int)Math.Min(buffer.Length, readLimit - totalRead);
                 var read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
 
                 if (read == 0)
@@ -949,7 +991,7 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
                     var checkLen = (int)Math.Min(read, 8000 - totalRead);
                     if (buffer.AsSpan(0, checkLen).IndexOf((byte)0) >= 0)
                     {
-                        return (true, 0);
+                        return (true, 0, totalRead + read);
                     }
                 }
 
@@ -970,11 +1012,11 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
                 lines++;
             }
 
-            return (false, lines);
+            return (false, lines, totalRead);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return (false, 0);
+            return (false, 0, 0);
         }
     }
 

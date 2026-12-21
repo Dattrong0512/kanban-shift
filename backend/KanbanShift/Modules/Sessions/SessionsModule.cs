@@ -260,7 +260,7 @@ public sealed class SessionsModule : IAppModule
         {
             "not_found" or "unknown_rule" => StatusCodes.Status404NotFound,
             "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "already_dispatched"
-                or "full_access_confirmation_required" or "confirmation_required" => StatusCodes.Status409Conflict,
+                or "not_cancellable" or "full_access_confirmation_required" or "confirmation_required" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
         return Results.Json(new

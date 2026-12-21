@@ -118,7 +118,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
     private static readonly TimeSpan ControlTimeout = TimeSpan.FromSeconds(15);
     private const int MaxStderrLines = 20;
-    private const int MaxStderrChars = 2000;
+    internal const int MaxStderrChars = 2000;
     private const int MaxReportedStderrChars = 1000;
 
     /// <summary>Read-only steps (D8, D11): only reading tools, never a permission prompt.</summary>
@@ -137,13 +137,13 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private readonly Task _stderrTask;
     private int _stderrChars;
     private volatile bool _disposing;
-    private bool _turnResultSeen;
+    private volatile bool _turnResultSeen;
     private string? _messageId;
     private string? _turnAssistantError;
     private string? _turnApiErrorType;
     private int? _turnApiErrorStatus;
     private bool _turnRateLimitRejected;
-    private bool _interruptRequested;
+    private volatile bool _interruptRequested;
     private int _controlId;
     private readonly string? _mcpConfigPath;
     private readonly string? _settingsPath;
@@ -895,7 +895,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                     continue;
                 }
 
-                var cleaned = CleanStderrLine(_redactor.Redact(line));
+                var cleaned = SanitizeStderrLine(line, _redactor);
                 if (string.IsNullOrEmpty(cleaned))
                 {
                     continue;
@@ -919,12 +919,27 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         }
     }
 
+    internal static string SanitizeStderrLine(string? line, SecretRedactor redactor)
+    {
+        var stripped = CleanStderrLine(line);
+        if (string.IsNullOrEmpty(stripped))
+        {
+            return string.Empty;
+        }
+
+        return redactor.Redact(stripped);
+    }
+
+    internal static string TruncateStderrLine(string line) =>
+        line.Length <= MaxStderrChars ? line : line[..(MaxStderrChars - 1)] + "…";
+
     private void CaptureStderrLine(string line)
     {
+        var bounded = TruncateStderrLine(line);
         lock (_stderrLock)
         {
-            _stderrLines.Enqueue(line);
-            _stderrChars += line.Length;
+            _stderrLines.Enqueue(bounded);
+            _stderrChars += bounded.Length;
             while (_stderrLines.Count > MaxStderrLines || (_stderrChars > MaxStderrChars && _stderrLines.Count > 1))
             {
                 _stderrChars -= _stderrLines.Dequeue().Length;

@@ -1334,12 +1334,17 @@ internal sealed partial class SessionManager(
                 return null;
             }
 
+            if (row.Workflow_Step is not null)
+            {
+                return [];
+            }
+
             await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
             var queued = await c.QueryAsync<MessageRow>(new CommandDefinition(
                 """
                 SELECT id, seq_first, seq_last, role, content, status, created_at, completed_at
                 FROM session_messages
-                WHERE session_id = @sessionId AND role = 'user' AND status = 'queued'
+                WHERE session_id = @sessionId AND role = 'user' AND status = 'queued' AND seq_first > 1
                 ORDER BY seq_first, created_at
                 """, new
                 {
@@ -1365,7 +1370,6 @@ internal sealed partial class SessionManager(
         {
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false)
                       ?? throw new SessionException("not_found", "Session not found.");
-            _ = row;
 
             var cancelledText = await db.WriteAsync(async (c, tx) =>
             {
@@ -1389,6 +1393,11 @@ internal sealed partial class SessionManager(
                     throw new SessionException("already_dispatched", "That message has already been sent and can no longer be cancelled.");
                 }
 
+                if (row.Workflow_Step is not null || target.Seq_First <= 1)
+                {
+                    throw new SessionException("not_cancellable", "The opening prompt or workflow step prompt cannot be cancelled; stop the session instead.");
+                }
+
                 var deleted = await c.ExecuteAsync(new CommandDefinition(
                     "DELETE FROM session_messages WHERE id = @messageId AND session_id = @sessionId AND status = 'queued'", new
                     {
@@ -1409,6 +1418,11 @@ internal sealed partial class SessionManager(
                 {
                     messageId,
                 }, persist: false, ct).ConfigureAwait(false);
+
+                if (live.WaitingForLease && !await HasQueuedMessagesAsync(sessionId).ConfigureAwait(false))
+                {
+                    await DispatchNextAsync(live, ct).ConfigureAwait(false);
+                }
             }
 
             return new CancelledQueuedMessageDto(messageId, cancelledText);

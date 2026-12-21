@@ -535,13 +535,32 @@ public class GitPerfAndWatcherTests
         Assert.True(WorkspaceGitCache.TryResolveGitDirs(worktreePath, out var gitDir, out _));
         Assert.True(Directory.Exists(gitDir));
 
-        // Unit check filter rules for gitDir watcher.
+        // Unit check filter rules for gitDir watcher (both 1-arg and gitDir-relative 2-arg overloads).
         Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "HEAD")));
         Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "index")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "ORIG_HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "MERGE_HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "REBASE_HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "logs", "HEAD")));
         Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "index.lock")));
         Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "HEAD.lock")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "logs", "HEAD.lock")));
         Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "ks-fp-123456")));
         Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "COMMIT_EDITMSG")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "objects", "HEAD")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "objects", "ab", "HEAD")));
+
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "index")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "ORIG_HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "MERGE_HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "REBASE_HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "logs", "HEAD")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "logs", "refs", "heads", "main")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "logs", "HEAD.lock")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "objects", "HEAD")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "objects", "ab", "cd1234")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(gitDir, Path.Combine(gitDir, "ks-fp-123456")));
 
         var hub = new RecordingHubContext();
         using var batcher = new RealtimeBatcher(hub);
@@ -628,6 +647,81 @@ public class GitPerfAndWatcherTests
         }
         finally
         {
+            await batcher.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task RepoWatcher_external_worktree_catches_post_racy_commit_and_soft_reset_and_cleans_up_on_dispose()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        using var worktreeParent = new TempDir();
+        var worktreePath = Path.Combine(worktreeParent.Path, "PROJ-89");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "PROJ-89-racy", worktreePath, "main");
+
+        var hub = new RecordingHubContext();
+        using var batcher = new RealtimeBatcher(hub);
+        var cache = new WorkspaceGitCache();
+        var watcher = new RepoWatcher(
+            new EmptyProjectsFacade(),
+            batcher,
+            cache,
+            TimeProvider.System,
+            NullLogger<RepoWatcher>.Instance,
+            debounce: TimeSpan.FromMilliseconds(60),
+            maxWait: TimeSpan.FromMilliseconds(200));
+
+        await batcher.StartAsync(CancellationToken.None);
+
+        try
+        {
+            var handle = watcher.WatchWorkspace("proj-1", "ticket-89", worktreePath);
+            Assert.True(watcher.HasGitDirWatcherForTest(worktreePath));
+
+            // Stage a new file, then wait >1.1s so the index entry is past Git's 1s racy-git window.
+            File.WriteAllText(Path.Combine(worktreePath, "racy.txt"), "staged before sleep\n");
+            await GitTestRepo.RunAsync(worktreePath, "add", "racy.txt");
+            await WaitUntilAsync(
+                () => hub.Events.Any(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-89"),
+                TimeSpan.FromSeconds(5));
+
+            await Task.Delay(1200);
+
+            var git = new GitService(new SecretRedactor(), cache);
+            _ = await git.GetStatusAsync(worktreePath);
+            Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
+            var countBeforeCommit = hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-89");
+
+            // Post-racy-git commit touches logs/HEAD inside external gitDir without touching gitDir/HEAD or gitDir/index.
+            await GitTestRepo.RunAsync(worktreePath, "commit", "-q", "-m", "post-racy commit");
+
+            await WaitUntilAsync(
+                () => hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-89") > countBeforeCommit,
+                TimeSpan.FromSeconds(5));
+            Assert.False(cache.TryGetUntrackedFiles(worktreePath, out _));
+
+            // git reset --soft HEAD~1 touches ORIG_HEAD and logs/HEAD inside external gitDir without touching index or HEAD.
+            await Task.Delay(250);
+            _ = await git.GetStatusAsync(worktreePath);
+            Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
+            var countBeforeSoftReset = hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-89");
+
+            await GitTestRepo.RunAsync(worktreePath, "reset", "--soft", "HEAD~1");
+
+            await WaitUntilAsync(
+                () => hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-89") > countBeforeSoftReset,
+                TimeSpan.FromSeconds(5));
+            Assert.False(cache.TryGetUntrackedFiles(worktreePath, out _));
+
+            // Calling Dispose() directly without StopAsync() must clean up all watches even while handles remain open.
+            Assert.True(watcher.IsWatchingWorkspace("proj-1", "ticket-89"));
+            watcher.Dispose();
+            Assert.False(watcher.IsWatchingWorkspace("proj-1", "ticket-89"));
+            handle.Dispose();
+        }
+        finally
+        {
+            watcher.Dispose();
             await batcher.StopAsync(CancellationToken.None);
         }
     }

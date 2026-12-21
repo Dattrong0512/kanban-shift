@@ -10,6 +10,12 @@ public sealed class SystemTrayIconTests
     [InlineData(false, true, null, null, true)]
     [InlineData(false, true, "", "", true)]
     [InlineData(false, true, "   ", "   ", true)]
+    [InlineData(false, true, "false", null, true)]
+    [InlineData(false, true, "FALSE", null, true)]
+    [InlineData(false, true, "0", null, true)]
+    [InlineData(false, true, null, "false", true)]
+    [InlineData(false, true, null, "0", true)]
+    [InlineData(false, true, "no", "off", true)]
     [InlineData(true, true, null, null, false)]
     [InlineData(false, false, null, null, false)]
     [InlineData(false, true, "true", null, false)]
@@ -174,5 +180,42 @@ public sealed class SystemTrayIconTests
 
         sw.Stop();
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Tray start+dispose took {sw.Elapsed.TotalMilliseconds:F0} ms");
+    }
+
+    [Fact]
+    public void TryStartCore_startup_timeout_before_hwnd_publication_aborts_cleanly_without_leaking_thread()
+    {
+        using var enteredHook = new ManualResetEventSlim(false);
+        using var releaseHook = new ManualResetEventSlim(false);
+        Thread? trayThread = null;
+
+        try
+        {
+            var tray = SystemTrayIcon.TryStartCore(
+                "0.8.0",
+                "http://127.0.0.1:54321",
+                onOpenBrowser: static () => { },
+                onExit: static () => { },
+                logger: NullLogger.Instance,
+                startupTimeout: TimeSpan.FromMilliseconds(150),
+                beforePublishWindowForTest: () =>
+                {
+                    enteredHook.Set();
+                    releaseHook.Wait(TimeSpan.FromSeconds(5));
+                },
+                onThreadCreatedForTest: t => trayThread = t);
+
+            Assert.Null(tray);
+            Assert.NotNull(trayThread);
+            Assert.True(enteredHook.Wait(TimeSpan.FromSeconds(5)), "Expected tray thread to reach window publication barrier.");
+
+            releaseHook.Set();
+            Assert.True(trayThread!.Join(TimeSpan.FromSeconds(5)), "Tray thread leaked instead of exiting after early Dispose.");
+            Assert.False(trayThread.IsAlive);
+        }
+        finally
+        {
+            releaseHook.Set();
+        }
     }
 }

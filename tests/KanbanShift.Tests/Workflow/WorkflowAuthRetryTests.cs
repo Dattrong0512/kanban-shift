@@ -127,14 +127,45 @@ public sealed class WorkflowAuthRetryTests
         var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Single(explainRuns);
 
-        // Cached `claude auth status` refresh must NOT overwrite runtime auth_state='expired' back to 'loggedIn' or flip signInRestored.
-        var refreshed = await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
-        Assert.Equal("expired", refreshed.GetProperty("auth").GetProperty("state").GetString());
+        // Background/automatic auth checks (CheckAuthAsync & DetectOnStartupAsync) must NOT overwrite runtime
+        // auth_state='expired' back to 'loggedIn' or flip signInRestored.
+        var registry = env.Ctx.F.App.Services.GetRequiredService<IProviderRegistry>();
+        var service = env.Ctx.F.App.Services.GetRequiredService<ProviderService>();
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        _ = await registry.CheckAuthAsync(ProviderKind.ClaudeCode, TestContext.Current.CancellationToken);
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(
+            "UPDATE providers SET probe_schema_version = 0 WHERE kind = 'claudeCode'", transaction: tx), TestContext.Current.CancellationToken);
+        await service.DetectOnStartupAsync(TestContext.Current.CancellationToken);
+
+        var afterBackground = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeAfterBackground = afterBackground.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("expired", claudeAfterBackground.GetProperty("auth").GetProperty("state").GetString());
 
         await Task.Delay(250);
         wf = await WorkflowTests.GetAsync(env);
         Assert.False(wf.GetProperty("signInRestored").GetBoolean());
         Assert.NotEqual(WorkflowEngine.SignedInRetryDetail, wf.GetProperty("detail").GetString());
+
+        // Explicit user-triggered refresh verifies live CLI auth and clears 'expired' -> 'loggedIn', surfacing
+        // signInRestored without auto-running the blocked step.
+        var refreshed = await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
+        Assert.Equal("loggedIn", refreshed.GetProperty("auth").GetProperty("state").GetString());
+
+        var deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            wf = await WorkflowTests.GetAsync(env);
+            if (wf.GetProperty("signInRestored").GetBoolean())
+            {
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.True(wf.GetProperty("signInRestored").GetBoolean());
+        Assert.Equal(WorkflowEngine.SignedInRetryDetail, wf.GetProperty("detail").GetString());
+        Assert.Single(wf.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "explain");
     }
 
     private sealed class InterceptingProviderRegistry(ProviderService inner, Action onCheckAuth) : IProviderRegistry
@@ -506,5 +537,22 @@ public sealed class WorkflowAuthRetryTests
         var sessionIds = explainRuns.Select(r => r.GetProperty("sessionId").GetString()).ToList();
         Assert.Contains(originalSessionId, sessionIds);
         Assert.Equal(2, sessionIds.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public async Task Crash_with_stderr_propagates_redacted_detail_through_session_changed_to_blocked_banner()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        WorkflowTests.Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            stderr = "\u001b[31mFailed to connect to MCP server: ECONNREFUSED\u001b[0m",
+            exitCode = 1,
+        });
+
+        await WorkflowTests.StartAsync(env);
+        var blocked = await WorkflowTests.WaitAsync(env, "explain/blocked");
+        Assert.Equal(WorkflowReasons.ProviderUnavailable, blocked.GetProperty("reason").GetString());
+        Assert.Contains("Failed to connect to MCP server: ECONNREFUSED", blocked.GetProperty("detail").GetString() ?? string.Empty, StringComparison.Ordinal);
     }
 }

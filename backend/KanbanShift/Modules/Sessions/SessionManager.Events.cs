@@ -140,7 +140,10 @@ internal sealed partial class SessionManager
                 }
                 else if (e.Code is "auth_expired")
                 {
-                    await providers.MarkAuthExpiredAsync(live.Kind, redactedError ?? "Sign-in expired.").ConfigureAwait(false);
+                    if (live.Subscription)
+                    {
+                        await providers.MarkAuthExpiredAsync(live.Kind, redactedError ?? "Sign-in expired.").ConfigureAwait(false);
+                    }
                 }
 
                 break;
@@ -539,7 +542,11 @@ internal sealed partial class SessionManager
         {
             // D5: stop this session. Mark the provider first: the workflow then re-checks the sign-in with the provider's own
             // status command and retries the step only if the CLI still reports signed in; otherwise the user signs in again.
-            await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
+            if (live.Subscription)
+            {
+                await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
+            }
+
             await PublishTurnCompletedAsync(live, e, message, structured, telemetry).ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
@@ -560,7 +567,7 @@ internal sealed partial class SessionManager
             return;
         }
 
-        if (outcomeStatus == "ok")
+        if (outcomeStatus == "ok" && live.Subscription)
         {
             // A real turn succeeded: clear any previously observed runtime auth expiry for this provider.
             await providers.MarkAuthConfirmedAsync(live.Kind).ConfigureAwait(false);
@@ -685,6 +692,7 @@ internal sealed partial class SessionManager
         if (live.PendingApprovalMode is not null
             && !await ApplyPendingApprovalModeAsync(live, ct).ConfigureAwait(false))
         {
+            live.WaitingForLease = false;
             await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
                 "Could not apply the requested approval mode; queued turns were held back.", ct).ConfigureAwait(false);
             await ReleaseIdleChatLeaseAsync(live).ConfigureAwait(false);

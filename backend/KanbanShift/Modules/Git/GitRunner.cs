@@ -235,9 +235,45 @@ internal static class GitRunner
         }
 
         var git = GitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
-        string[] argList = ["cat-file", "--batch"];
+        string[] observerArgs = ["cat-file", "--batch"];
+        string[] processArgs =
+        [
+            "--no-optional-locks",
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "color.ui=never",
+            "-c",
+            "core.longpaths=true",
+            "cat-file",
+            "--batch",
+        ];
 
-        var psi = new ProcessStartInfo(git)
+        return await CatFileBatchCoreAsync(
+            git,
+            processArgs,
+            observerArgs,
+            workingDirectory,
+            uniqueSpecs,
+            maxBlobBytes,
+            maxTotalBytes,
+            timeout,
+            ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<Dictionary<string, BatchBlobResult>> CatFileBatchCoreAsync(
+        string executable,
+        IReadOnlyList<string> processArgs,
+        IReadOnlyList<string>? observerArgs,
+        string workingDirectory,
+        List<string> uniqueSpecs,
+        long maxBlobBytes = long.MaxValue,
+        long maxTotalBytes = long.MaxValue,
+        TimeSpan? timeout = null,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<string, BatchBlobResult>(StringComparer.Ordinal);
+        var psi = new ProcessStartInfo(executable)
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -248,15 +284,7 @@ internal static class GitRunner
             StandardErrorEncoding = new UTF8Encoding(false),
         };
 
-        psi.ArgumentList.Add("--no-optional-locks");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("core.quotepath=false");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("color.ui=never");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("core.longpaths=true");
-
-        foreach (var arg in argList)
+        foreach (var arg in processArgs)
         {
             psi.ArgumentList.Add(arg);
         }
@@ -270,7 +298,10 @@ internal static class GitRunner
         ct.ThrowIfCancellationRequested();
 
         using var process = Process.Start(psi) ?? throw new GitOperationException("git_failed", "Could not start git.");
-        SpawnObserver.Value?.Invoke(workingDirectory, argList);
+        if (observerArgs is not null)
+        {
+            SpawnObserver.Value?.Invoke(workingDirectory, observerArgs);
+        }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout ?? DefaultTimeout);
@@ -298,6 +329,19 @@ internal static class GitRunner
             }
 
             throw new GitOperationException("git_timeout", "Git did not finish in time.");
+        }
+        catch (IOException ex)
+        {
+            TryKill(process);
+            ObserveCancelledTask(writeTask);
+            ObserveCancelledTask(readTask);
+            ObserveCancelledRead(stderrTask);
+
+            var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : null;
+            var message = !string.IsNullOrWhiteSpace(stderr)
+                ? stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? ex.Message
+                : ex.Message;
+            throw new GitOperationException("diff_failed", message, stderr);
         }
 
         if (process.ExitCode != 0)

@@ -96,7 +96,7 @@ internal sealed partial class WorkflowEngine
                             ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
                                 failedDetail ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry.")
                             : new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
-                                failedCode ?? "The agent session failed.")
+                                failedDetail ?? failedCode ?? "The agent session failed.")
                         : new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The agent session ended before the step finished.");
 
                     // Re-check the sign-in before closing the run, and retry in-place (staying Running) on a transient auth flake

@@ -48,6 +48,8 @@ internal sealed partial class ProviderService(
     private readonly Dictionary<ProviderKind, InFlightProbe> _inFlight = [];
     private readonly HashSet<Task> _loginWatchers = [];
 
+    internal Func<ProviderKind, CancellationToken, Task>? OnBeforeDetectForTest { get; set; }
+
     private sealed class InFlightProbe(CancellationToken shutdownToken)
     {
         public CancellationTokenSource Cts { get; } = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
@@ -288,7 +290,8 @@ internal sealed partial class ProviderService(
 
     public async Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default)
     {
-        await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: false, ct).ConfigureAwait(false);
+        // Explicit user-triggered refresh verifies live CLI auth and may clear a runtime 'expired' state once confirmed loggedIn.
+        await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: false, ct, allowClearExpired: true).ConfigureAwait(false);
         return await GetAsync(kind, ct).ConfigureAwait(false);
     }
 
@@ -365,57 +368,94 @@ internal sealed partial class ProviderService(
     private async Task StartOrJoinProbeAsync(ProviderKind kind, bool force, bool isBackgroundStartup, CancellationToken ct,
         bool allowClearExpired = false)
     {
-        InFlightProbe probe;
-        lock (_probeSync)
+        while (true)
         {
-            if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded && !existing.Task.IsCompleted)
+            ct.ThrowIfCancellationRequested();
+            if (_shutdown.IsCancellationRequested)
             {
-                if (force)
+                throw new OperationCanceledException(_shutdown.Token);
+            }
+
+            Task? waitBeforeStarting = null;
+            InFlightProbe? probe = null;
+            lock (_probeSync)
+            {
+                if (_inFlight.TryGetValue(kind, out var existing) && !existing.Superseded && !existing.Task.IsCompleted)
                 {
-                    existing.Force = true;
+                    if (allowClearExpired && existing.ProbingStarted)
+                    {
+                        waitBeforeStarting = existing.Task;
+                    }
+                    else
+                    {
+                        if (force)
+                        {
+                            existing.Force = true;
+                        }
+
+                        if (allowClearExpired)
+                        {
+                            existing.AllowClearExpired = true;
+                        }
+
+                        probe = existing;
+                    }
+                }
+                else
+                {
+                    probe = new InFlightProbe(_shutdown.Token)
+                    {
+                        Force = force,
+                        AllowClearExpired = allowClearExpired,
+                    };
+
+                    // Register first, then run on the thread pool. SQLite calls complete inline, so a probe that finds nothing to run
+                    // (CLI not installed, or already detected) can finish before this method returns. Started inline, it would unregister
+                    // itself before being registered, leave a finished probe behind, and every later Refresh would join it and never probe.
+                    _inFlight[kind] = probe;
+                    probe.Task = Task.Run(() => RunProbeExclusiveAsync(kind, probe), CancellationToken.None);
                 }
 
-                if (allowClearExpired)
+                if (probe is not null && !isBackgroundStartup)
                 {
-                    existing.AllowClearExpired = true;
-                }
-
-                probe = existing;
-            }
-            else
-            {
-                probe = new InFlightProbe(_shutdown.Token)
-                {
-                    Force = force,
-                    AllowClearExpired = allowClearExpired,
-                };
-
-                // Register first, then run on the thread pool. SQLite calls complete inline, so a probe that finds nothing to run
-                // (CLI not installed, or already detected) can finish before this method returns. Started inline, it would unregister
-                // itself before being registered, leave a finished probe behind, and every later Refresh would join it and never probe.
-                _inFlight[kind] = probe;
-                probe.Task = Task.Run(() => RunProbeExclusiveAsync(kind, probe), CancellationToken.None);
-            }
-
-            if (!isBackgroundStartup)
-            {
-                probe.ExplicitWaiters++;
-            }
-        }
-
-        try
-        {
-            await probe.Task.WaitAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (!isBackgroundStartup)
-            {
-                lock (_probeSync)
-                {
-                    probe.ExplicitWaiters--;
+                    probe.ExplicitWaiters++;
                 }
             }
+
+            if (waitBeforeStarting is not null)
+            {
+                try
+                {
+                    await waitBeforeStarting.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    // Stale in-flight probe did not succeed; continue and start a fresh probe.
+                }
+
+                continue;
+            }
+
+            try
+            {
+                await probe!.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (!isBackgroundStartup)
+                {
+                    lock (_probeSync)
+                    {
+                        probe!.ExplicitWaiters--;
+                    }
+                }
+            }
+
+            return;
         }
     }
 
@@ -429,7 +469,6 @@ internal sealed partial class ProviderService(
             try
             {
                 var current = await ReadRowAsync(kind, token).ConfigureAwait(false);
-                bool allowClearExpired;
                 lock (_probeSync)
                 {
                     if (!probe.Force && current?.Detected_At is not null)
@@ -443,10 +482,21 @@ internal sealed partial class ProviderService(
                     }
 
                     probe.ProbingStarted = true;
+                }
+
+                if (OnBeforeDetectForTest is { } hook)
+                {
+                    await hook(kind, token).ConfigureAwait(false);
+                }
+
+                var detection = await DetectCoreAsync(kind, current?.Path_Override, token).ConfigureAwait(false);
+                bool allowClearExpired;
+                lock (_probeSync)
+                {
                     allowClearExpired = probe.AllowClearExpired;
                 }
 
-                await DetectAndSaveCoreAsync(kind, current?.Path_Override, token, allowClearExpired).ConfigureAwait(false);
+                await SaveDetectionAsync(kind, detection, token, allowClearExpired).ConfigureAwait(false);
             }
             finally
             {
@@ -477,35 +527,36 @@ internal sealed partial class ProviderService(
 
     private async Task DetectAndSaveCoreAsync(ProviderKind kind, string? pathOverride, CancellationToken ct, bool allowClearExpired = false)
     {
+        var detection = await DetectCoreAsync(kind, pathOverride, ct).ConfigureAwait(false);
+        await SaveDetectionAsync(kind, detection, ct, allowClearExpired).ConfigureAwait(false);
+    }
+
+    private async Task<Detection> DetectCoreAsync(ProviderKind kind, string? pathOverride, CancellationToken ct)
+    {
         var path = ProviderLocator.Find(kind, pathOverride, options);
-        Detection detection;
         if (path is null)
         {
-            detection = new Detection(null, null, AuthState.Unknown, null, null, null,
+            return new Detection(null, null, AuthState.Unknown, null, null, null,
                 pathOverride is null ? "Not installed." : "The configured executable does not exist.", [], null);
         }
-        else
-        {
-            try
-            {
-                detection = kind == ProviderKind.ClaudeCode
-                    ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
-                    : await DetectCodexAsync(path, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // Save the failure as the result so the card shows why, instead of the providers list failing with a 500.
-                var reason = redactor.Redact(ex.Message);
-                log.LogWarning("{Kind} detection failed: {Reason}", ProviderCatalog.Db(kind), reason);
-                detection = new Detection(path, null, AuthState.Unknown, null, null, null, "Detection failed: " + reason, [], null);
-            }
-        }
 
-        await SaveDetectionAsync(kind, detection, ct, allowClearExpired).ConfigureAwait(false);
+        try
+        {
+            return kind == ProviderKind.ClaudeCode
+                ? await DetectClaudeAsync(path, ct).ConfigureAwait(false)
+                : await DetectCodexAsync(path, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Save the failure as the result so the card shows why, instead of the providers list failing with a 500.
+            var reason = redactor.Redact(ex.Message);
+            log.LogWarning("{Kind} detection failed: {Reason}", ProviderCatalog.Db(kind), reason);
+            return new Detection(path, null, AuthState.Unknown, null, null, null, "Detection failed: " + reason, [], null);
+        }
     }
 
     private async Task<Detection> DetectClaudeAsync(string exe, CancellationToken ct)
@@ -1103,27 +1154,8 @@ internal sealed partial class ProviderService(
                 return;
             }
 
-            // Wait for any probe already running before login exited so the follow-up probe sees the new auth state.
-            Task? staleProbe = null;
-            lock (_probeSync)
-            {
-                if (_inFlight.TryGetValue(kind, out var existing) && existing.ProbingStarted && !existing.Task.IsCompleted)
-                {
-                    staleProbe = existing.Task;
-                }
-            }
-
-            if (staleProbe is not null)
-            {
-                try
-                {
-                    await staleProbe.WaitAsync(_shutdown.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                }
-            }
-
+            // StartOrJoinProbeAsync with allowClearExpired: true awaits any probe that already began probing
+            // before launching a fresh probe, ensuring the post-login check observes the updated credentials.
             await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, _shutdown.Token, allowClearExpired: true).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
@@ -1270,7 +1302,8 @@ internal sealed partial class ProviderService(
         var status = await GetAsync(kind, ct).ConfigureAwait(false);
         if (status.ExecutablePath is null)
         {
-            status = await RefreshAsync(kind, ct).ConfigureAwait(false);
+            await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: false, ct, allowClearExpired: false).ConfigureAwait(false);
+            status = await GetAsync(kind, ct).ConfigureAwait(false);
         }
 
         if (!status.Installed || status.ExecutablePath is null)

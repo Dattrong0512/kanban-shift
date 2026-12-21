@@ -1821,6 +1821,15 @@ public sealed partial class TerminalsTests
         var missingRoot = Path.Combine(tmp.Path, "missing-windows");
         var ex = Assert.Throws<TerminalException>(() => TerminalCommandBuilder.BuildShell(pathVariable: emptyPathDir, systemRoot: missingRoot));
         Assert.Equal("shell_unavailable", ex.Code);
+
+        // Relative PATH entries (., .\sub, .., \rel) must be ignored so CWD binaries cannot hijack shell resolution.
+        var relativeWithValidLater = string.Join(Path.PathSeparator, [".", ".\\pwsh-bin", "..", "\\pwsh-bin", pwshDir]);
+        var resolved = TerminalCommandBuilder.ResolveShellExecutable(pathVariable: relativeWithValidLater, systemRoot: fakeWinRoot);
+        Assert.Equal(fakePwsh, resolved);
+
+        var relativeOnly = string.Join(Path.PathSeparator, [".", ".\\pwsh-bin", "..", "\\pwsh-bin"]);
+        var relativeFallback = TerminalCommandBuilder.ResolveShellExecutable(pathVariable: relativeOnly, systemRoot: fakeWinRoot);
+        Assert.Equal(fakePowerShell, relativeFallback);
     }
 
     [Fact]

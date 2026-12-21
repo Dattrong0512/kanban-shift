@@ -32,13 +32,15 @@ internal sealed partial class SystemTrayIcon : IDisposable
     private readonly Action _onExit;
     private readonly ILogger? _logger;
     private readonly Thread _thread;
+    private readonly Action? _beforePublishWindowForTest;
     private readonly object _iconGate = new();
+    private readonly Lock _stateLock = new();
     private nint _hwnd;
     private nint _hIcon;
     private uint _taskbarCreatedMessage;
     private bool _iconAdded;
     private bool _menuOpen;
-    private int _disposed;
+    private bool _disposed;
     private int _exitTriggered;
 
     private SystemTrayIcon(
@@ -47,13 +49,15 @@ internal sealed partial class SystemTrayIcon : IDisposable
         Action onOpenBrowser,
         Action onExit,
         ILogger? logger,
-        TaskCompletionSource<bool> ready)
+        TaskCompletionSource<bool> ready,
+        Action? beforePublishWindowForTest = null)
     {
         _displayVersion = version.Trim().TrimStart('v', 'V');
         _tooltip = FormatTooltip(version, endpointOrigin);
         _onOpenBrowser = onOpenBrowser;
         _onExit = onExit;
         _logger = logger;
+        _beforePublishWindowForTest = beforePublishWindowForTest;
         _thread = new Thread(() => RunMessageLoop(ready))
         {
             IsBackground = true,
@@ -73,17 +77,31 @@ internal sealed partial class SystemTrayIcon : IDisposable
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(getEnvironmentVariable("CI")))
+        if (IsEnvTruthy(getEnvironmentVariable("CI")))
         {
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(getEnvironmentVariable("KANBANSHIFT_NO_TRAY")))
+        if (IsEnvTruthy(getEnvironmentVariable("KANBANSHIFT_NO_TRAY")))
         {
             return false;
         }
 
         return true;
+    }
+
+    private static bool IsEnvTruthy(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        return !trimmed.Equals("0", StringComparison.OrdinalIgnoreCase)
+            && !trimmed.Equals("false", StringComparison.OrdinalIgnoreCase)
+            && !trimmed.Equals("no", StringComparison.OrdinalIgnoreCase)
+            && !trimmed.Equals("off", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string FormatTooltip(string version, string endpointOrigin)
@@ -118,7 +136,18 @@ internal sealed partial class SystemTrayIcon : IDisposable
         string endpointOrigin,
         Action onOpenBrowser,
         Action onExit,
-        ILogger? logger = null)
+        ILogger? logger = null) =>
+        TryStartCore(version, endpointOrigin, onOpenBrowser, onExit, logger, StartupTimeout, null, null);
+
+    internal static SystemTrayIcon? TryStartCore(
+        string version,
+        string endpointOrigin,
+        Action onOpenBrowser,
+        Action onExit,
+        ILogger? logger,
+        TimeSpan startupTimeout,
+        Action? beforePublishWindowForTest,
+        Action<Thread>? onThreadCreatedForTest)
     {
         ArgumentNullException.ThrowIfNull(onOpenBrowser);
         ArgumentNullException.ThrowIfNull(onExit);
@@ -129,11 +158,12 @@ internal sealed partial class SystemTrayIcon : IDisposable
         }
 
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var tray = new SystemTrayIcon(version, endpointOrigin, onOpenBrowser, onExit, logger, ready);
+        var tray = new SystemTrayIcon(version, endpointOrigin, onOpenBrowser, onExit, logger, ready, beforePublishWindowForTest);
+        onThreadCreatedForTest?.Invoke(tray._thread);
         try
         {
             tray._thread.Start();
-            var started = ready.Task.Wait(StartupTimeout) && ready.Task.Result;
+            var started = ready.Task.Wait(startupTimeout) && ready.Task.Result;
             if (!started)
             {
                 tray.Dispose();
@@ -263,7 +293,24 @@ internal sealed partial class SystemTrayIcon : IDisposable
 
     internal static unsafe int WindowClassExSize => sizeof(Native.WNDCLASSEXW);
 
-    internal nint WindowHandle => Volatile.Read(ref _hwnd);
+    internal nint WindowHandle
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _hwnd;
+            }
+        }
+    }
+
+    private bool IsDisposed()
+    {
+        lock (_stateLock)
+        {
+            return _disposed;
+        }
+    }
 
     internal bool IsIconAdded
     {
@@ -285,12 +332,18 @@ internal sealed partial class SystemTrayIcon : IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        nint hwnd;
+        lock (_stateLock)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            hwnd = _hwnd;
         }
 
-        var hwnd = Volatile.Read(ref _hwnd);
         if (hwnd != 0)
         {
             // Cancel any open popup menu before closing so TrackPopupMenuEx unwinds immediately.
@@ -316,6 +369,11 @@ internal sealed partial class SystemTrayIcon : IDisposable
 
         try
         {
+            if (IsDisposed())
+            {
+                return;
+            }
+
             hInstance = Native.GetModuleHandleW(null);
             className = $"KanbanShift.Tray.{Guid.NewGuid():N}";
             _taskbarCreatedMessage = Native.RegisterWindowMessageW("TaskbarCreated");
@@ -362,18 +420,38 @@ internal sealed partial class SystemTrayIcon : IDisposable
                 return;
             }
 
-            Volatile.Write(ref _hwnd, hwnd);
+            _beforePublishWindowForTest?.Invoke();
+
+            bool disposedBeforePublish;
+            lock (_stateLock)
+            {
+                disposedBeforePublish = _disposed;
+                if (!disposedBeforePublish)
+                {
+                    _hwnd = hwnd;
+                }
+            }
+
+            if (disposedBeforePublish)
+            {
+                _ = Native.DestroyWindow(hwnd);
+                return;
+            }
+
             if (!AddTrayIcon())
             {
                 _logger?.LogDebug("Shell_NotifyIconW(NIM_ADD) failed; tray unavailable in this session.");
-                _ = Native.DestroyWindow(hwnd);
-                Volatile.Write(ref _hwnd, 0);
+                return;
+            }
+
+            if (IsDisposed())
+            {
                 return;
             }
 
             ready.TrySetResult(true);
 
-            while (Native.GetMessageW(out var msg, 0, 0, 0) > 0)
+            while (!IsDisposed() && Native.GetMessageW(out var msg, 0, 0, 0) > 0)
             {
                 _ = Native.TranslateMessage(in msg);
                 _ = Native.DispatchMessageW(in msg);
@@ -386,7 +464,13 @@ internal sealed partial class SystemTrayIcon : IDisposable
         finally
         {
             RemoveTrayIcon();
-            var hwnd = Interlocked.Exchange(ref _hwnd, 0);
+            nint hwnd;
+            lock (_stateLock)
+            {
+                hwnd = _hwnd;
+                _hwnd = 0;
+            }
+
             if (hwnd != 0)
             {
                 _ = Native.DestroyWindow(hwnd);
@@ -428,8 +512,15 @@ internal sealed partial class SystemTrayIcon : IDisposable
     {
         lock (_iconGate)
         {
-            var hwnd = Volatile.Read(ref _hwnd);
-            if (hwnd == 0 || _hIcon == 0)
+            nint hwnd;
+            bool disposed;
+            lock (_stateLock)
+            {
+                hwnd = _hwnd;
+                disposed = _disposed;
+            }
+
+            if (disposed || hwnd == 0 || _hIcon == 0)
             {
                 return false;
             }
@@ -454,7 +545,12 @@ internal sealed partial class SystemTrayIcon : IDisposable
     {
         lock (_iconGate)
         {
-            var hwnd = Volatile.Read(ref _hwnd);
+            nint hwnd;
+            lock (_stateLock)
+            {
+                hwnd = _hwnd;
+            }
+
             if (!_iconAdded || hwnd == 0)
             {
                 return;
@@ -634,7 +730,11 @@ internal sealed partial class SystemTrayIcon : IDisposable
             if (msg == Native.WM_DESTROY)
             {
                 instance.RemoveTrayIcon();
-                Volatile.Write(ref instance._hwnd, 0);
+                lock (instance._stateLock)
+                {
+                    instance._hwnd = 0;
+                }
+
                 Native.PostQuitMessage(0);
                 return 0;
             }

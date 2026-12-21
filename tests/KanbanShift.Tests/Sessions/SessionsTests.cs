@@ -1079,4 +1079,149 @@ public sealed class SessionsTests
         // Missing session returns 404.
         await env.Ctx.JsonAsync(HttpMethod.Get, "/api/sessions/does-not-exist/queue", expected: HttpStatusCode.NotFound);
     }
+
+    [Fact]
+    public async Task Api_key_profile_auth_events_do_not_poison_or_clear_subscription_auth_state()
+    {
+        await using var env = await SetupAsync(tickets: 2);
+        var registry = env.Ctx.F.App.Services.GetRequiredService<IProviderRegistry>();
+
+        var apiProfile = await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/profiles", new
+        {
+            name = "Test API Key",
+            authMode = "apiKey",
+            apiKey = "sk-ant-api03-test-key-0001",
+            defaultModel = "sonnet",
+        });
+        var apiProfileId = apiProfile.GetProperty("id").GetString()!;
+
+        // 1. An auth_expired failure on an API-key profile must NOT poison the provider's Subscription auth_state.
+        var failedStart = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            profileId = apiProfileId,
+            mode = "ask",
+            text = "[auth-expired] invalid key",
+        });
+        var failedId = failedStart.GetProperty("id").GetString()!;
+        var failedDetail = await WaitStatusAsync(env, failedId, "failed");
+        Assert.Equal("auth_expired", failedDetail.GetProperty("session").GetProperty("statusCode").GetString());
+
+        var providersAfterApiFail = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeAfterApiFail = providersAfterApiFail.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("loggedIn", claudeAfterApiFail.GetProperty("auth").GetProperty("state").GetString());
+
+        // 2. A successful turn on an API-key profile must NOT clear a genuinely expired Subscription auth_state.
+        await registry.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "Subscription OAuth expired", TestContext.Current.CancellationToken);
+        var okApiStart = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            profileId = apiProfileId,
+            mode = "ask",
+            text = "Succeed on API key",
+        });
+        var okApiId = okApiStart.GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, okApiId, "idle");
+
+        var providersAfterApiOk = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeAfterApiOk = providersAfterApiOk.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("expired", claudeAfterApiOk.GetProperty("auth").GetProperty("state").GetString());
+
+        // 3. A successful turn on the Subscription profile DOES clear Subscription auth_state back to loggedIn.
+        var okSubStart = await StartAsync(env, "claudeCode", "Succeed on Subscription", ticket: 1);
+        var okSubId = okSubStart.GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, okSubId, "idle");
+
+        var providersAfterSubOk = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeAfterSubOk = providersAfterSubOk.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("loggedIn", claudeAfterSubOk.GetProperty("auth").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Queue_endpoints_protect_workflow_and_opening_prompts_and_unwind_waiting_for_lease()
+    {
+        await using var env = await SetupAsync(new SessionOptions
+        {
+            MaxConcurrent = 1,
+        }, tickets: 3);
+        var sessions = env.Ctx.F.App.Services.GetRequiredService<ISessions>();
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+
+        // Occupy the single concurrency slot so newly created sessions stay queued.
+        var blockerId = (await StartAsync(env, "claudeCode", "[slow] Hold slot", ticket: 0)).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, blockerId, "running");
+
+        // 1. Queued workflow step session: queue list is empty and cancelling its opening prompt returns 409 not_cancellable.
+        var wfSession = await sessions.StartAsync(new StartSessionRequest(env.Tickets[1], ProviderKind.ClaudeCode, AgentMode.Ask, "Synthetic workflow brief")
+        {
+            WorkflowStep = "explain",
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(SessionStatus.Queued, wfSession.Status);
+        var wfDetail = await DetailAsync(env, wfSession.Id);
+        var wfOpeningMsgId = Assert.Single(wfDetail.GetProperty("messages").EnumerateArray()).GetProperty("id").GetString()!;
+
+        var wfQueue = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{wfSession.Id}/queue");
+        Assert.Empty(wfQueue.EnumerateArray());
+
+        var wfCancel = await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/sessions/{wfSession.Id}/queue/{Uri.EscapeDataString(wfOpeningMsgId)}",
+            expected: HttpStatusCode.Conflict);
+        Assert.Equal("not_cancellable", wfCancel.GetProperty("code").GetString());
+
+        // 2. Queued standalone session: opening prompt (seq_first == 1) is excluded & not_cancellable, while follow-ups ARE cancellable.
+        var standaloneQueuedId = (await StartAsync(env, "claudeCode", "Opening prompt", ticket: 2)).GetProperty("id").GetString()!;
+        await SendAsync(env, standaloneQueuedId, "Queued follow-up while waiting");
+
+        var standaloneDetail = await DetailAsync(env, standaloneQueuedId);
+        var standaloneMsgs = standaloneDetail.GetProperty("messages").EnumerateArray().ToList();
+        Assert.Equal(2, standaloneMsgs.Count);
+        var openingId = standaloneMsgs[0].GetProperty("id").GetString()!;
+        var followUpId = standaloneMsgs[1].GetProperty("id").GetString()!;
+
+        var standaloneQueue = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{standaloneQueuedId}/queue");
+        var onlyFollowUp = Assert.Single(standaloneQueue.EnumerateArray());
+        Assert.Equal(followUpId, onlyFollowUp.GetProperty("id").GetString());
+
+        var openingCancel = await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/sessions/{standaloneQueuedId}/queue/{Uri.EscapeDataString(openingId)}",
+            expected: HttpStatusCode.Conflict);
+        Assert.Equal("not_cancellable", openingCancel.GetProperty("code").GetString());
+
+        var cancelledFollowUp = await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/sessions/{standaloneQueuedId}/queue/{Uri.EscapeDataString(followUpId)}");
+        Assert.Equal("Queued follow-up while waiting", cancelledFollowUp.GetProperty("text").GetString());
+
+        // Clean up queued sessions and release the slot blocker.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{wfSession.Id}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{standaloneQueuedId}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{blockerId}/stop");
+        await WaitStatusAsync(env, blockerId, "cancelled");
+
+        // 3. Standalone Write Chat in WaitingForLease returns cleanly to Idle when its last queued message is cancelled.
+        var writeId = (await StartWriteAsync(env, "claudeCode", 0, "Initial write turn")).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, writeId, "idle");
+        Assert.Null(await leases.HolderAsync(env.Repo.Path));
+
+        var leaseHolderId = WorkspaceLeaseHolders.ForTerminal("term-lease-test");
+        var conflictHolder = await leases.TryAcquireAsync(env.Repo.Path, "session", leaseHolderId, env.Tickets[0], TestContext.Current.CancellationToken);
+        Assert.Null(conflictHolder);
+
+        try
+        {
+            await SendAsync(env, writeId, "Blocked write follow-up");
+            var waiting = await WaitStatusAsync(env, writeId, "queued");
+            Assert.Equal(SessionQueueCodes.WorkspaceBusy, waiting.GetProperty("session").GetProperty("statusCode").GetString());
+
+            var waitingQueue = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{writeId}/queue");
+            var blockedMsgId = Assert.Single(waitingQueue.EnumerateArray()).GetProperty("id").GetString()!;
+
+            var cancelledBlocked = await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/sessions/{writeId}/queue/{Uri.EscapeDataString(blockedMsgId)}");
+            Assert.Equal("Blocked write follow-up", cancelledBlocked.GetProperty("text").GetString());
+
+            var unwound = await DetailAsync(env, writeId);
+            Assert.Equal("idle", Status(unwound));
+            Assert.Equal(JsonValueKind.Null, unwound.GetProperty("session").GetProperty("statusCode").ValueKind);
+        }
+        finally
+        {
+            await leases.ReleaseAsync(leaseHolderId, TestContext.Current.CancellationToken);
+        }
+    }
 }

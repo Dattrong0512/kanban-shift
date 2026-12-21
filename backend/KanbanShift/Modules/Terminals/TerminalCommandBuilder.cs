@@ -113,10 +113,16 @@ internal static class TerminalCommandBuilder
         var path = pathVariable ?? Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
+            var trimmedDir = dir.Trim().Trim('"').Trim();
+            if (string.IsNullOrEmpty(trimmedDir) || !Path.IsPathFullyQualified(trimmedDir))
+            {
+                continue;
+            }
+
             string fullDir;
             try
             {
-                fullDir = Path.GetFullPath(dir.Trim('"'));
+                fullDir = Path.GetFullPath(trimmedDir);
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {

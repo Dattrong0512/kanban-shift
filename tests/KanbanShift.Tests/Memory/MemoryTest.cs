@@ -2,6 +2,8 @@ using System.Net;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Memory;
 using KanbanShift.Modules.Memory.Contracts;
+using KanbanShift.Modules.Providers.Contracts;
+using KanbanShift.Modules.Terminals.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace KanbanShift.Tests;
@@ -90,5 +92,62 @@ public sealed class MemoryTest
         await env.Ctx.JsonAsync(HttpMethod.Post, path, new { action = "merge", id, revision = 1, targetId, targetRevision = 1 }, HttpStatusCode.NoContent);
         var list = (await env.Ctx.JsonAsync(HttpMethod.Get, path)).GetProperty("items");
         Assert.Equal(targetId, Assert.Single(list.EnumerateArray()).GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task ConversationIndexer_ignores_workspace_shell_terminals()
+    {
+        using var claudeRoot = new TempDir();
+        using var workspace = new TempDir();
+        var cliSessionId = "shell-should-never-index";
+        var slugDir = Path.Combine(claudeRoot.Path, KanbanShift.Modules.Sessions.Contracts.SessionLogLocator.ClaudeWorkspaceSlug(workspace.Path));
+        Directory.CreateDirectory(slugDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(slugDir, cliSessionId + ".jsonl"),
+            """{"type":"user","timestamp":"2026-12-20T00:00:00Z","message":{"role":"user","content":"should not be indexed"}}""" + "\n",
+            TestContext.Current.CancellationToken);
+
+        await using var host = await HostFixture.StartAsync(s =>
+        {
+            s.AddSingleton(new ConversationIndexerOptions
+            {
+                ClaudeProjectsRoot = claudeRoot.Path,
+            });
+        });
+
+        var indexer = host.App.Services.GetRequiredService<ConversationIndexer>();
+        var shellDescriptor = new TerminalDescriptor(
+            "term-shell-ignore",
+            "proj-1",
+            "t-1",
+            "PROJ-1",
+            ProviderKind.ClaudeCode,
+            null,
+            "pwsh",
+            null,
+            TerminalRole.Code,
+            false,
+            TerminalPermissionMode.Default,
+            cliSessionId,
+            null,
+            workspace.Path,
+            null,
+            TerminalStatus.Exited,
+            null,
+            null,
+            false,
+            0,
+            null,
+            120,
+            30,
+            1000,
+            1000,
+            2000)
+        {
+            Kind = TerminalKind.Shell,
+        };
+
+        var indexed = await indexer.IndexTerminalAsync(shellDescriptor, TestContext.Current.CancellationToken);
+        Assert.False(indexed);
     }
 }
