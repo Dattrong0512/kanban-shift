@@ -58,6 +58,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         _cache.SetHead(repo, generation, status.Branch, status.Detached, status.HeadSha, status.HasCommits);
 
         var untracked = new HashSet<string>(StringComparer.Ordinal);
+        var statusFlags = new Dictionary<string, WorkspaceGitCache.FileStatusFlags>(StringComparer.Ordinal);
         var renames = new Dictionary<string, string>(StringComparer.Ordinal);
         var hasUnstagedDelete = false;
         var hasStagedAdd = false;
@@ -67,7 +68,14 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
             if (file.Kind == FileChangeKind.Untracked)
             {
                 untracked.Add(file.Path);
+                continue;
             }
+
+            statusFlags.TryGetValue(file.Path, out var existing);
+            var staged = existing.Staged || file.Kind == FileChangeKind.Staged;
+            var unstaged = existing.Unstaged || file.Kind == FileChangeKind.Unstaged;
+            var conflicted = existing.Conflicted || file.Kind == FileChangeKind.Conflicted;
+            statusFlags[file.Path] = new WorkspaceGitCache.FileStatusFlags(staged, unstaged, conflicted);
 
             if (file.IndexStatus == 'R' && file.OriginalPath is not null)
             {
@@ -86,6 +94,7 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         }
 
         _cache.SetUntrackedFiles(repo, generation, untracked);
+        _cache.SetStatusFlags(repo, generation, statusFlags);
 
         if (!(hasUnstagedDelete && hasStagedAdd))
         {

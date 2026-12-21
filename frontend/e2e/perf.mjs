@@ -929,6 +929,41 @@ function createMockServer(distDir, fixtures) {
       return
     }
 
+    if (/^\/api\/tickets\/[^/]+\/workflow\/git\/changes$/.test(pathname)) {
+      sendJson(res, 200, {
+        mode: 'current',
+        baseRef: 'HEAD',
+        mergeBaseSha: 'abc1234',
+        headSha: 'abc1234',
+        generation: 1,
+        totalFiles: 1,
+        totalAdditions: 3,
+        totalDeletions: 1,
+        contentBudgetBytes: 8 * 1024 * 1024,
+        contentUsedBytes: 256,
+        files: [
+          {
+            path: 'src/perf-sample.ts',
+            oldPath: null,
+            status: 'modified',
+            kind: 'file',
+            untracked: false,
+            staged: false,
+            unstaged: true,
+            binary: false,
+            tooLarge: false,
+            contentOmitted: false,
+            additions: 3,
+            deletions: 1,
+            oldContent: 'export function computeScore(n: number): number {\n  return n * 2\n}\n',
+            newContent: 'export function computeScore(n: number): number {\n  const normalized = Math.max(0, n)\n  return normalized * 2\n}\n',
+            patch: null,
+          },
+        ],
+      })
+      return
+    }
+
     if (pathname === `/api/projects/${fixtures.project.id}/git/diff` || /^\/api\/tickets\/[^/]+\/workflow\/git\/diff$/.test(pathname)) {
       sendJson(res, 200, {
         mode: 'current',
@@ -1333,19 +1368,26 @@ async function main() {
       renderedComponents: window.__PERF_METRICS__.renderedComponents,
     }))
 
-    // 3. Open workspace via the running-terminals pill so 1 of 4 running terminals (term-1) is visible & active.
+    // 3. Open 4-zone workspace via running-terminals pill: Center-Right defaults to Code Changes (MultiFileDiffFeed + highlight.js),
+    // then promote ticket terminal term-1 via ⤢ so 1 of 4 running terminals is visible & active.
     const pill = page.getByTestId('running-terminals-pill')
     await pill.waitFor()
     await pill.click()
     const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
     await workspace.waitFor()
-    const dock = workspace.getByRole('region', { name: 'Agent terminals' })
-    const termTab1 = dock.locator('[data-terminal-tab="term-1"]')
+    await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+    await workspace.getByTestId('multi-file-diff-feed').waitFor()
+
+    const rightSidebar = workspace.getByTestId('workspace-right-sidebar')
+    await rightSidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click()
+    const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')
+    await promotedTerminal.waitFor()
+    const termTab1 = promotedTerminal.locator('[data-terminal-tab="term-1"]')
 
     if ((await termTab1.count()) > 0) {
       await termTab1.first().click()
     } else {
-      await dock.getByRole('tab', { name: /PERF-2/ }).first().click()
+      await promotedTerminal.getByRole('tab', { name: /PERF-2/ }).first().click()
     }
 
     await sleep(600)

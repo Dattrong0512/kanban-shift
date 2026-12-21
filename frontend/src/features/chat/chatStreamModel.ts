@@ -2,6 +2,27 @@ import type { SessionEvent, SessionMessage } from '../agents/sessionApi'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
+export type NormalizedActionKind =
+  | 'fileRead'
+  | 'fileEdit'
+  | 'commandRun'
+  | 'search'
+  | 'todoManagement'
+  | 'mcpTool'
+  | 'webFetch'
+  | 'other'
+
+export type AggregatableActionKind = 'fileRead' | 'search' | 'commandRun'
+
+export interface NormalizedActionType {
+  kind: NormalizedActionKind
+  path?: string | null
+  command?: string | null
+  category?: string | null
+  query?: string | null
+  summary?: string | null
+}
+
 export interface ChatUserEntry {
   kind: 'user'
   id: string
@@ -27,8 +48,20 @@ export interface ChatToolEntry {
   name: string
   summary: string
   status: ToolRowStatus
+  actionType: NormalizedActionType
   input: unknown
   output: unknown
+  at: number
+}
+
+export interface ChatToolGroupEntry {
+  kind: 'toolGroup'
+  id: string
+  seq: number
+  actionKind: AggregatableActionKind
+  label: string
+  status: ToolRowStatus
+  items: ChatToolEntry[]
   at: number
 }
 
@@ -56,6 +89,272 @@ export type ChatTimelineEntry =
   | ChatToolEntry
   | ChatReasoningEntry
   | ChatErrorEntry
+
+export type ChatDisplayEntry =
+  | ChatUserEntry
+  | ChatAssistantEntry
+  | ChatToolEntry
+  | ChatToolGroupEntry
+  | (ChatReasoningEntry & { isPreviousTurn: boolean })
+  | ChatErrorEntry
+
+const KNOWN_ACTION_KINDS = new Set<NormalizedActionKind>([
+  'fileRead',
+  'fileEdit',
+  'commandRun',
+  'search',
+  'todoManagement',
+  'mcpTool',
+  'webFetch',
+  'other',
+])
+
+const AGGREGATABLE_KINDS = new Set<NormalizedActionKind>(['fileRead', 'search', 'commandRun'])
+
+function parseNormalizedActionKind(raw: unknown): NormalizedActionKind | null {
+  if (typeof raw !== 'string') {
+    return null
+  }
+
+  const trimmed = raw.trim()
+
+  if (KNOWN_ACTION_KINDS.has(trimmed as NormalizedActionKind)) {
+    return trimmed as NormalizedActionKind
+  }
+
+  const lower = trimmed.toLowerCase()
+
+  if (lower === 'fileread' || lower === 'file_read' || lower === 'read') {
+    return 'fileRead'
+  }
+
+  if (lower === 'fileedit' || lower === 'file_edit' || lower === 'edit' || lower === 'write') {
+    return 'fileEdit'
+  }
+
+  if (lower === 'commandrun' || lower === 'command_run' || lower === 'command' || lower === 'shell' || lower === 'bash') {
+    return 'commandRun'
+  }
+
+  if (lower === 'search' || lower === 'grep' || lower === 'glob') {
+    return 'search'
+  }
+
+  if (lower === 'todomanagement' || lower === 'todo_management' || lower === 'todo') {
+    return 'todoManagement'
+  }
+
+  if (lower === 'mcptool' || lower === 'mcp_tool' || lower === 'mcp') {
+    return 'mcpTool'
+  }
+
+  if (lower === 'webfetch' || lower === 'web_fetch' || lower === 'web') {
+    return 'webFetch'
+  }
+
+  return null
+}
+
+function inferActionType(name: string, data: Record<string, unknown>): NormalizedActionType {
+  const rawAction = data.actionType
+  const input = data.input ?? data.arguments ?? data.args
+
+  if (rawAction && typeof rawAction === 'object' && !Array.isArray(rawAction)) {
+    const obj = rawAction as Record<string, unknown>
+    const parsedKind = parseNormalizedActionKind(obj.kind ?? obj.type ?? obj.action)
+
+    if (parsedKind) {
+      return {
+        kind: parsedKind,
+        path: readString(obj.path),
+        command: readString(obj.command),
+        category: readString(obj.category),
+        query: readString(obj.query),
+        summary: readString(obj.summary),
+      }
+    }
+  } else if (typeof rawAction === 'string') {
+    const parsedKind = parseNormalizedActionKind(rawAction)
+
+    if (parsedKind) {
+      return { kind: parsedKind }
+    }
+  }
+
+  const lower = name.trim().toLowerCase()
+  const inputObj = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : null
+
+  if (lower.startsWith('mcp__') || lower.startsWith('kanbanshift_')) {
+    return { kind: 'mcpTool' }
+  }
+
+  if (lower.includes('todo') || lower === 'taskcreate' || lower === 'taskupdate') {
+    return { kind: 'todoManagement' }
+  }
+
+  if (lower.includes('webfetch') || lower.includes('websearch') || lower === 'fetch_url') {
+    return { kind: 'webFetch' }
+  }
+
+  if (
+    lower === 'read' ||
+    lower === 'read_file' ||
+    lower === 'view_file' ||
+    lower === 'cat' ||
+    lower === 'list_dir' ||
+    lower.includes('readfile')
+  ) {
+    return {
+      kind: 'fileRead',
+      path: inputObj ? (readString(inputObj.file_path) ?? readString(inputObj.filePath) ?? readString(inputObj.path)) : null,
+    }
+  }
+
+  if (
+    lower === 'edit' ||
+    lower === 'write' ||
+    lower === 'multiedit' ||
+    lower === 'notebookedit' ||
+    lower === 'apply_patch' ||
+    lower.includes('edit') ||
+    lower.includes('write') ||
+    lower.includes('replace')
+  ) {
+    return {
+      kind: 'fileEdit',
+      path: inputObj ? (readString(inputObj.file_path) ?? readString(inputObj.filePath) ?? readString(inputObj.path)) : null,
+    }
+  }
+
+  if (
+    lower === 'grep' ||
+    lower === 'glob' ||
+    lower === 'search' ||
+    lower === 'find' ||
+    lower.includes('search') ||
+    lower.includes('grep') ||
+    lower.includes('glob')
+  ) {
+    return {
+      kind: 'search',
+      query: inputObj ? (readString(inputObj.pattern) ?? readString(inputObj.query) ?? readString(inputObj.glob)) : null,
+      path: inputObj ? readString(inputObj.path) : null,
+    }
+  }
+
+  if (
+    lower === 'bash' ||
+    lower === 'shell' ||
+    lower === 'exec_command' ||
+    lower === 'run_command' ||
+    lower.includes('bash') ||
+    lower.includes('shell') ||
+    lower.includes('exec') ||
+    lower.includes('command')
+  ) {
+    return {
+      kind: 'commandRun',
+      command: inputObj ? readString(inputObj.command) : null,
+    }
+  }
+
+  return { kind: 'other' }
+}
+
+function formatGroupLabel(actionKind: AggregatableActionKind, count: number): string {
+  if (actionKind === 'fileRead') {
+    return `Read · ${count} files`
+  }
+
+  if (actionKind === 'search') {
+    return `Searched · ${count} queries`
+  }
+
+  return `Ran · ${count} commands`
+}
+
+function aggregateGroupStatus(items: readonly ChatToolEntry[]): ToolRowStatus {
+  if (items.some((item) => item.status === 'running')) {
+    return 'running'
+  }
+
+  if (items.some((item) => item.status === 'error')) {
+    return 'error'
+  }
+
+  return 'completed'
+}
+
+/**
+ * Collapses >= 2 consecutive fileRead / search / commandRun tool rows into a single expandable summary row
+ * (`Read · 4 files`) and annotates reasoning rows from prior turns so older thinking stays collapsed cleanly.
+ */
+export function buildDisplayTimeline(timeline: readonly ChatTimelineEntry[]): ChatDisplayEntry[] {
+  const result: ChatDisplayEntry[] = []
+  let hasLaterTurnMarker = false
+  const isPreviousTurnByIndex = new Array<boolean>(timeline.length).fill(false)
+
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const item = timeline[i]!
+
+    if (item.kind === 'reasoning') {
+      isPreviousTurnByIndex[i] = hasLaterTurnMarker
+    } else if (item.kind === 'assistant' || item.kind === 'user') {
+      hasLaterTurnMarker = true
+    }
+  }
+
+  let idx = 0
+
+  while (idx < timeline.length) {
+    const current = timeline[idx]!
+
+    if (current.kind === 'tool' && AGGREGATABLE_KINDS.has(current.actionType.kind)) {
+      const groupKind = current.actionType.kind as AggregatableActionKind
+      const batch: ChatToolEntry[] = [current]
+      let cursor = idx + 1
+
+      while (cursor < timeline.length) {
+        const next = timeline[cursor]!
+
+        if (next.kind === 'tool' && next.actionType.kind === groupKind) {
+          batch.push(next)
+          cursor += 1
+        } else {
+          break
+        }
+      }
+
+      if (batch.length >= 2) {
+        result.push({
+          kind: 'toolGroup',
+          id: `tool-group-${groupKind}-${batch[0]!.id}`,
+          seq: batch[0]!.seq,
+          actionKind: groupKind,
+          label: formatGroupLabel(groupKind, batch.length),
+          status: aggregateGroupStatus(batch),
+          items: batch,
+          at: batch[0]!.at,
+        })
+        idx = cursor
+        continue
+      }
+    }
+
+    if (current.kind === 'reasoning') {
+      result.push({
+        ...current,
+        isPreviousTurn: isPreviousTurnByIndex[idx] ?? false,
+      })
+    } else {
+      result.push(current)
+    }
+
+    idx += 1
+  }
+
+  return result
+}
 
 function readString(value: unknown): string | null {
   if (typeof value === 'string' && value.trim().length > 0) {
@@ -306,6 +605,7 @@ export function buildChatTimeline(
 
       const name = readString(data.name) ?? readString(data.toolName) ?? readString(data.tool) ?? 'Tool'
       const callId = extractToolCallId(data)
+      const actionType = inferActionType(name, data)
       const entry: ChatToolEntry = {
         kind: 'tool',
         id: callId ? `tool-${callId}-${event.seq}` : `tool-${event.seq}`,
@@ -313,6 +613,7 @@ export function buildChatTimeline(
         name,
         summary: formatToolSummary(name, data),
         status: 'running',
+        actionType,
         input: data.input ?? data.arguments ?? data.args ?? null,
         output: null,
         at: event.at,
@@ -336,6 +637,10 @@ export function buildChatTimeline(
       if (matched) {
         matched.status = isError ? 'error' : 'completed'
         matched.output = data.output ?? data.result ?? data.detail ?? data.error ?? null
+
+        if (data.actionType !== undefined) {
+          matched.actionType = inferActionType(matched.name, data)
+        }
       } else {
         const name = readString(data.name) ?? readString(data.toolName) ?? readString(data.tool) ?? 'Tool'
         timeline.push({
@@ -345,6 +650,7 @@ export function buildChatTimeline(
           name,
           summary: formatToolSummary(name, data),
           status: isError ? 'error' : 'completed',
+          actionType: inferActionType(name, data),
           input: data.input ?? null,
           output: data.output ?? data.result ?? data.detail ?? null,
           at: event.at,

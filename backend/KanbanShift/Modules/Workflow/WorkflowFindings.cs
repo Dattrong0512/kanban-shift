@@ -56,6 +56,21 @@ internal sealed partial class WorkflowEngine
             return await workspaces.DiffSummaryAsync(path, diffMode, resolvedBase, ct).ConfigureAwait(false);
         }, ct);
 
+    public Task<WorkspaceChangesDto> WorkspaceChangesAsync(
+        string ticketId,
+        string? mode,
+        string? baseRef,
+        bool includeContent = true,
+        IReadOnlyList<string>? paths = null,
+        bool force = false,
+        CancellationToken ct = default) =>
+        ReadWorkspaceAsync(ticketId, async (row, path) =>
+        {
+            var diffMode = DiffModeOf(mode);
+            var resolvedBase = await ResolveEffectiveBaseRefAsync(row, path, diffMode, baseRef, ct).ConfigureAwait(false);
+            return await workspaces.ChangesAsync(path, diffMode, resolvedBase, includeContent, paths, force, ct).ConfigureAwait(false);
+        }, ct);
+
     public Task<FileDiff> WorkspaceDiffAsync(string ticketId, string path, string? mode, string? baseRef, bool force = false,
         CancellationToken ct = default) =>
         ReadWorkspaceAsync(ticketId, async (row, root) =>
@@ -96,10 +111,18 @@ internal sealed partial class WorkflowEngine
         return null;
     }
 
-    private static DiffMode DiffModeOf(string? mode) => mode switch
+    private static DiffMode DiffModeOf(string? mode)
     {
-        null or "current" => DiffMode.Current,
-        "base" => DiffMode.Base,
-        _ => throw new WorkflowException("invalid", "Choose working tree or base diff."),
-    };
+        if (string.IsNullOrEmpty(mode) || mode.Equals("current", StringComparison.OrdinalIgnoreCase))
+        {
+            return DiffMode.Current;
+        }
+
+        if (mode.Equals("base", StringComparison.OrdinalIgnoreCase))
+        {
+            return DiffMode.Base;
+        }
+
+        throw new WorkflowException("invalid", "Choose working tree or base diff.");
+    }
 }

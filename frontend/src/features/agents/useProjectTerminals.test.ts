@@ -5,7 +5,12 @@ import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { TerminalDescriptor } from './terminalApi'
 import { ACTIVITY_TAB_ID } from './AgentDock'
 import { loadPersistedDockState, savePersistedDockState } from './dockPersistence'
-import { useProjectTerminals } from './useProjectTerminals'
+import {
+  findProjectTicketTerminal,
+  openWorkspaceShellTerminal,
+  useProjectTerminals,
+  useTicketTerminals,
+} from './useProjectTerminals'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -437,5 +442,98 @@ describe('useProjectTerminals', () => {
       collapsed: true,
       activeTab: 'term-replaced',
     })
+  })
+
+  it('scopes useTicketTerminals strictly to ticketId and launches workspace shells with kind: shell', async () => {
+    const postBodies: unknown[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/projects/p-scope/terminals?includeEnded=true') {
+          return Promise.resolve(
+            json([
+              makeTerminal({ terminalId: 'term-a', projectId: 'p-scope', ticketId: 't-a', ticketKey: 'SHOP-1052' }),
+              makeTerminal({ terminalId: 'term-b', projectId: 'p-scope', ticketId: 't-b', ticketKey: 'SHOP-1051' }),
+            ]),
+          )
+        }
+
+        if (url === '/api/tickets/t-a/terminals' && init?.method === 'POST') {
+          postBodies.push(JSON.parse(String(init.body)))
+          return Promise.resolve(
+            json(
+              makeTerminal({
+                terminalId: 'term-shell-a',
+                projectId: 'p-scope',
+                ticketId: 't-a',
+                ticketKey: 'SHOP-1052',
+                kind: 'shell',
+                role: 'shell',
+                holdsWorkspaceLease: false,
+              }),
+            ),
+          )
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime } = fakeRealtime()
+    const { result } = renderHook(() => {
+      useProjectTerminals('p-scope', sampleTickets, realtime)
+      return useTicketTerminals('p-scope', 't-a')
+    })
+
+    await waitFor(() => expect(result.current).toHaveLength(1))
+    expect(result.current.map((t) => t.terminalId)).toEqual(['term-a'])
+
+    await act(async () => {
+      await openWorkspaceShellTerminal('p-scope', 't-a')
+    })
+
+    expect(postBodies).toEqual([{ kind: 'shell' }])
+    expect(result.current.map((t) => t.terminalId)).toEqual(['term-a', 'term-shell-a'])
+    expect(result.current.find((t) => t.terminalId === 'term-shell-a')?.kind).toBe('shell')
+    // Agent terminal lookup ignores workspace shells so Open in CLI always launches an agent CLI alongside a shell.
+    expect(findProjectTicketTerminal('p-scope', 't-a')?.terminalId).toBe('term-a')
+  })
+
+  it('ignores workspace shells in findProjectTicketTerminal when no agent CLI terminal is open', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/projects/p-shell-only/terminals?includeEnded=true') {
+          return Promise.resolve(json([]))
+        }
+
+        if (url === '/api/tickets/t-shell/terminals' && init?.method === 'POST') {
+          return Promise.resolve(
+            json(
+              makeTerminal({
+                terminalId: 'term-shell-only',
+                projectId: 'p-shell-only',
+                ticketId: 't-shell',
+                ticketKey: 'SHOP-1053',
+                kind: 'shell',
+                role: 'shell',
+                holdsWorkspaceLease: false,
+              }),
+            ),
+          )
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime } = fakeRealtime()
+    renderHook(() => useProjectTerminals('p-shell-only', sampleTickets, realtime))
+
+    await act(async () => {
+      await openWorkspaceShellTerminal('p-shell-only', 't-shell')
+    })
+
+    expect(findProjectTicketTerminal('p-shell-only', 't-shell')).toBeUndefined()
   })
 })

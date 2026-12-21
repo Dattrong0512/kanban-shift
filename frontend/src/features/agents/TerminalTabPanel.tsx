@@ -89,6 +89,8 @@ export const TerminalTabPanel = memo(function TerminalTabPanel({
   }, [])
 
   const isEnded = !isTerminalActive(terminal.status)
+  const isShell = terminal.kind === 'shell' || terminal.role === 'shell'
+
   return (
     <>
       <TerminalView
@@ -103,7 +105,7 @@ export const TerminalTabPanel = memo(function TerminalTabPanel({
         onSessionStateChange={handleSessionStateChange}
       />
 
-      {isEnded && (
+      {!isShell && isEnded && (
         <SessionEndedBar
           terminal={terminal}
           realtime={realtime}
@@ -116,25 +118,27 @@ export const TerminalTabPanel = memo(function TerminalTabPanel({
         />
       )}
 
-      <TerminalInfoStrip
-        terminal={terminal}
-        active
-        realtime={realtime}
-        branch={ticketWorkflow?.branch ?? null}
-        agentSummary={ticketSummary}
-        providerStatus={providerStatus}
-        colorsLimited={surfaceState.colorsLimited}
-        diagnosticNote={surfaceState.diagnosticNote}
-        hidePrimaryAction={isEnded}
-        onSwitchModelEffort={onSwitchModelEffort}
-        onHandBack={onHandBack}
-        onResumeTerminal={onResumeTerminal}
-        onSignIn={onSignIn}
-        onOpenSearch={handleOpenSearch}
-        onClear={handleClear}
-        onNewSession={onNewSession}
-        onStop={onStop}
-      />
+      {!isShell && (
+        <TerminalInfoStrip
+          terminal={terminal}
+          active
+          realtime={realtime}
+          branch={ticketWorkflow?.branch ?? null}
+          agentSummary={ticketSummary}
+          providerStatus={providerStatus}
+          colorsLimited={surfaceState.colorsLimited}
+          diagnosticNote={surfaceState.diagnosticNote}
+          hidePrimaryAction={isEnded}
+          onSwitchModelEffort={onSwitchModelEffort}
+          onHandBack={onHandBack}
+          onResumeTerminal={onResumeTerminal}
+          onSignIn={onSignIn}
+          onOpenSearch={handleOpenSearch}
+          onClear={handleClear}
+          onNewSession={onNewSession}
+          onStop={onStop}
+        />
+      )}
     </>
   )
 })

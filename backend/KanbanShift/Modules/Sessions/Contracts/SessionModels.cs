@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using KanbanShift.Modules.Providers.Contracts;
 
 namespace KanbanShift.Modules.Sessions.Contracts;
@@ -100,6 +101,43 @@ public sealed record ResumableWorkflowSessionInfo(
     string? LastLine);
 
 public sealed record SessionMessageDto(string Id, long Seq, long SeqLast, string Role, string Content, string Status, long CreatedAt, long? CompletedAt);
+
+/// <summary>Queued user follow-up message waiting for dispatch on a session.</summary>
+public sealed record QueuedSessionMessageDto(string Id, long Seq, string Text, long CreatedAt);
+
+/// <summary>Cancelled queued follow-up message returned so the UI can restore its text into the composer.</summary>
+public sealed record CancelledQueuedMessageDto(string Id, string Text);
+
+/// <summary>
+/// Provider-agnostic semantic classification attached additively as <c>actionType</c> on <c>toolStarted</c> and
+/// <c>toolCompleted</c> session events across Claude Code, Codex, and Gemini CLI.
+/// </summary>
+public sealed record ToolActionTypeDto(string Kind)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Path { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Summary { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Command { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Category { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Query { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Server { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Tool { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Url { get; init; }
+}
 
 /// <summary>Lightweight persisted session header exposed via <see cref="ISessions"/> for conversation indexing (D21).</summary>
 public sealed record SessionConversationRecord(

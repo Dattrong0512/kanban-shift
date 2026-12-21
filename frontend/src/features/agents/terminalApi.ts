@@ -2,7 +2,8 @@ import { api } from '../../lib/api'
 import type { ProviderKind } from '../providers/providerApi'
 
 export type TerminalPermissionMode = 'default' | 'acceptEdits' | 'bypassPermissions' | 'fullAccess' | 'readOnly'
-export type TerminalRole = 'code' | 'review'
+export type TerminalRole = 'code' | 'review' | 'shell'
+export type TerminalKind = 'agent' | 'shell'
 export type TerminalStatus = 'queued' | 'starting' | 'running' | 'exited' | 'stopped' | 'failed' | 'interrupted'
 export type TerminalWaitingCode = 'waiting_slot' | 'waiting_subscription' | 'waiting_workspace'
 export type TerminalChangedAction = 'queued' | 'started' | 'exited' | 'stopped' | 'handed_back' | 'failed' | 'dismissed' | 'interrupted' | 'hidden'
@@ -35,6 +36,7 @@ export interface TerminalDescriptor {
   ticketId: string
   ticketKey: string
   provider: ProviderKind
+  kind?: TerminalKind
   profileId: string | null
   model: string | null
   effort: string | null
@@ -62,6 +64,7 @@ export interface TerminalDescriptor {
 }
 
 export interface StartTerminalRequest {
+  kind?: TerminalKind
   provider?: ProviderKind
   profileId?: string
   model?: string
@@ -102,7 +105,7 @@ const ACTIVE_TERMINAL_STATUSES: readonly TerminalStatus[] = ['queued', 'starting
 
 const PROVIDER_BY_ENUM_INDEX: readonly ProviderKind[] = ['claudeCode', 'codex', 'geminiCli']
 const STATUS_BY_ENUM_INDEX: readonly TerminalStatus[] = ['queued', 'starting', 'running', 'exited', 'stopped', 'failed', 'interrupted']
-const ROLE_BY_ENUM_INDEX: readonly TerminalRole[] = ['code', 'review']
+const ROLE_BY_ENUM_INDEX: readonly TerminalRole[] = ['code', 'review', 'shell']
 const PERMISSION_BY_ENUM_INDEX: readonly TerminalPermissionMode[] = ['default', 'acceptEdits', 'bypassPermissions', 'fullAccess', 'readOnly']
 
 /** Defensively normalizes ProviderKind from camelCase, PascalCase, or legacy numeric enum values. */
@@ -229,12 +232,33 @@ function normalizeTerminalRole(value: unknown): TerminalRole {
       return 'review'
     }
 
+    if (trimmed === '2' || trimmed.toLowerCase() === 'shell') {
+      return 'shell'
+    }
+
     if (trimmed.toLowerCase() === 'review') {
       return 'review'
     }
   }
 
   return 'code'
+}
+
+/** Defensively normalizes TerminalKind ('agent' | 'shell'), inferring 'shell' from role when omitted. */
+export function normalizeTerminalKind(value: unknown, role: TerminalRole): TerminalKind {
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase()
+
+    if (lower === 'shell') {
+      return 'shell'
+    }
+
+    if (lower === 'agent') {
+      return 'agent'
+    }
+  }
+
+  return role === 'shell' ? 'shell' : 'agent'
 }
 
 /** Defensively normalizes TerminalPermissionMode from string or legacy numeric enum values. */
@@ -278,10 +302,14 @@ export function normalizeTerminalDescriptor(raw: TerminalDescriptor): TerminalDe
   const rawProvider = raw.provider ?? record.Provider
   const rawStatus = raw.status ?? record.Status
   const rawRole = raw.role ?? record.Role
+  const rawKind = raw.kind ?? record.Kind
   const rawPermission = raw.permissionMode ?? record.PermissionMode
+  const role = normalizeTerminalRole(rawRole)
+  const kind = normalizeTerminalKind(rawKind, role)
 
   return {
     ...raw,
+    kind,
     provider: normalizeProviderKind(rawProvider),
     status: normalizeTerminalStatus(rawStatus, {
       startedAt: raw.startedAt,
@@ -289,7 +317,7 @@ export function normalizeTerminalDescriptor(raw: TerminalDescriptor): TerminalDe
       exitCode: raw.exitCode,
       errorDetail: raw.errorDetail,
     }),
-    role: normalizeTerminalRole(rawRole),
+    role,
     permissionMode: normalizeTerminalPermissionMode(rawPermission),
   }
 }
@@ -319,9 +347,14 @@ export function terminalProviderLabel(provider: ProviderKind | number | string):
   return String(normalized)
 }
 
-export function terminalRoleLabel(terminal: Pick<TerminalDescriptor, 'provider' | 'role' | 'isReadOnly'>): string {
-  const provider = terminalProviderLabel(terminal.provider)
+export function terminalRoleLabel(terminal: Pick<TerminalDescriptor, 'provider' | 'role' | 'isReadOnly' | 'kind'>): string {
   const role = normalizeTerminalRole(terminal.role)
+
+  if (terminal.kind === 'shell' || role === 'shell') {
+    return 'Shell'
+  }
+
+  const provider = terminalProviderLabel(terminal.provider)
 
   if (terminal.isReadOnly || role === 'review') {
     return `${provider} review`
@@ -337,12 +370,30 @@ export async function listProjectTerminals(projectId: string, includeEnded = tru
   return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
 }
 
+export async function listTicketTerminals(ticketId: string, includeEnded = true): Promise<TerminalDescriptor[]> {
+  const list = await api<TerminalDescriptor[]>(
+    `/api/tickets/${encodeURIComponent(ticketId)}/terminals?includeEnded=${includeEnded ? 'true' : 'false'}`,
+  )
+  return Array.isArray(list) ? list.map(normalizeTerminalDescriptor) : []
+}
+
 export async function startTerminal(ticketId: string, body: StartTerminalRequest): Promise<TerminalDescriptor> {
   const descriptor = await api<TerminalDescriptor>(`/api/tickets/${encodeURIComponent(ticketId)}/terminals`, {
     method: 'POST',
     body,
   })
   return normalizeTerminalDescriptor(descriptor)
+}
+
+export function startWorkspaceShell(
+  ticketId: string,
+  size?: { cols?: number; rows?: number },
+): Promise<TerminalDescriptor> {
+  return startTerminal(ticketId, {
+    kind: 'shell',
+    ...(size?.cols ? { cols: size.cols } : {}),
+    ...(size?.rows ? { rows: size.rows } : {}),
+  })
 }
 
 export const DEFAULT_TERMINAL_TAIL_BYTES = 512 * 1024

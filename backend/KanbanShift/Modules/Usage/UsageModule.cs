@@ -20,7 +20,7 @@ internal sealed class EmptyTerminalUsageSource : ITerminalUsageSource
 internal sealed class TerminalUsageSourceAdapter(ITerminalsModule terminals) : ITerminalUsageSource
 {
     public IReadOnlyList<UsageTerminalDescriptor> ListTerminals() =>
-        [.. terminals.ListAll(includeEnded: true).Select(Map)];
+        [.. terminals.ListAll(includeEnded: true).Where(d => d.Kind == TerminalKind.Agent).Select(Map)];
 
     public (int Running, int Waiting) GetLiveCounts() => terminals.GetLiveCounts();
 

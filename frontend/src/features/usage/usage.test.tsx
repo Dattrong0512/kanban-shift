@@ -449,7 +449,7 @@ describe('UsageView', () => {
     expect(await screen.findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
 
     // Top 3 KPI cards
-    const overviewRegion = screen.getByRole('region', { name: 'Usage overview' })
+    const overviewRegion = await screen.findByRole('region', { name: 'Usage overview' })
     expect(within(overviewRegion).getByText('Request count')).toBeInTheDocument()
     expect(within(overviewRegion).getByText('282')).toBeInTheDocument()
     expect(within(overviewRegion).getByText('280 Success')).toBeInTheDocument()

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiErrorMessage } from '../../lib/api'
+import { hasActiveTicketDiffStore, refreshTicketChangesForPaths } from './diffStore'
 import { gitStatus, type TicketDiffStats, type WorkingTreeStatus } from './gitApi'
-import { useGitChanged, type EventEnvelope, type Realtime } from '../../lib/realtime'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import { createProjectStoreRegistry, preserveItem, useStore } from '../../lib/store'
 
 export interface GitStatusState {
@@ -18,6 +19,13 @@ export interface GitStatusStoreState {
   error: string | null
   version: number
   signature: string | null
+}
+
+interface GitChangedPayload {
+  projectId?: string
+  workspaceId?: string
+  ticketId?: string
+  paths?: readonly string[] | null
 }
 
 /** Deterministic signature of working-tree changes used to avoid reloading diffs on no-op watcher events. */
@@ -53,6 +61,124 @@ function gitStatusKey(projectId: string | null, ticketId?: string): string | nul
   }
 
   return ticketId ? `${projectId}:${ticketId}` : projectId
+}
+
+/**
+ * Matches a realtime `GitChanged` envelope against either a ticket worktree (`ticketId`) or a main project checkout.
+ * Supports both legacy `payload.workspaceId` and additive ticket-scoped `payload.ticketId` / `envelope.ticketId`.
+ */
+export function matchesGitChangedEvent(
+  event: EventEnvelope,
+  projectId: string | null,
+  ticketId?: string,
+): boolean {
+  if (event.type !== 'GitChanged') {
+    return false
+  }
+
+  const payload = event.payload as GitChangedPayload | null | undefined
+  const eventProjectId = event.projectId ?? payload?.projectId
+
+  if (projectId && eventProjectId && eventProjectId !== projectId) {
+    return false
+  }
+
+  const payloadTicketId = payload?.ticketId ?? event.ticketId
+  const payloadWorkspaceId = payload?.workspaceId
+
+  if (ticketId) {
+    if (payloadTicketId) {
+      return payloadTicketId === ticketId
+    }
+
+    if (payloadWorkspaceId) {
+      return payloadWorkspaceId === ticketId
+    }
+
+    return false
+  }
+
+  if (!projectId) {
+    return false
+  }
+
+  if (payloadTicketId && payloadTicketId !== projectId) {
+    return false
+  }
+
+  if (payloadWorkspaceId && payloadWorkspaceId !== projectId) {
+    return false
+  }
+
+  return true
+}
+
+/**
+ * Subscribes to `GitChanged` events scoped to a project checkout or a specific ticket worktree.
+ * Joins `ticket:{ticketId}` when `ticketId` is provided so ticket-scoped broadcasts are always received.
+ */
+export function useTicketGitChanged(
+  rt: Realtime | null,
+  projectId: string | null,
+  ticketId: string | undefined,
+  onChange: (paths: readonly string[] | null) => void,
+): void {
+  useEffect(() => {
+    if (!rt || (!projectId && !ticketId)) {
+      return undefined
+    }
+
+    const leaveProject = projectId ? rt.subscribeProject(projectId) : undefined
+    const leaveTicket = ticketId ? rt.subscribeTicket(ticketId) : undefined
+
+    const unsubscribe = rt.subscribe((batch) => {
+      const paths = new Set<string>()
+      let matchedAny = false
+      let fullInvalidation = false
+
+      for (const event of batch) {
+        if (!matchesGitChangedEvent(event, projectId, ticketId)) {
+          continue
+        }
+
+        matchedAny = true
+        const payload = event.payload as GitChangedPayload | null | undefined
+
+        if (!payload?.paths || payload.paths.length === 0) {
+          fullInvalidation = true
+          break
+        }
+
+        for (const path of payload.paths) {
+          if (path) {
+            paths.add(path)
+          }
+        }
+      }
+
+      if (!matchedAny) {
+        return
+      }
+
+      if (fullInvalidation || paths.size === 0) {
+        onChange(null)
+        return
+      }
+
+      onChange([...paths])
+    })
+
+    const offReconnected = rt.onReconnected?.(() => {
+      onChange(null)
+    })
+
+    return () => {
+      unsubscribe()
+      offReconnected?.()
+      leaveTicket?.()
+      leaveProject?.()
+    }
+  }, [rt, projectId, ticketId, onChange])
 }
 
 /** Triggers a REST refresh of the project or ticket working-tree status with structural sharing and signature dedup. */
@@ -148,6 +274,7 @@ export function useSyncGitStatus(projectId: string | null, rt: Realtime | null, 
       return undefined
     }
 
+    const entry = gitStatusRegistry.getEntry(key)
     const { isFirst, release } = gitStatusRegistry.acquire(key)
 
     if (isFirst) {
@@ -155,17 +282,27 @@ export function useSyncGitStatus(projectId: string | null, rt: Realtime | null, 
     }
 
     return () => {
-      abortControllers.get(key)?.abort()
-      abortControllers.delete(key)
       release()
+
+      if (entry.syncCount === 0) {
+        abortControllers.get(key)?.abort()
+        abortControllers.delete(key)
+      }
     }
   }, [projectId, ticketId, key])
 
-  const handleChanged = useCallback(() => {
-    refreshGitStatus(projectId, ticketId, false)
-  }, [projectId, ticketId])
+  const handleChanged = useCallback(
+    (paths: readonly string[] | null) => {
+      refreshGitStatus(projectId, ticketId, false)
 
-  useGitChanged(rt, projectId, handleChanged, ticketId)
+      if (ticketId && hasActiveTicketDiffStore(ticketId)) {
+        void refreshTicketChangesForPaths(ticketId, paths)
+      }
+    },
+    [projectId, ticketId],
+  )
+
+  useTicketGitChanged(rt, projectId, ticketId, handleChanged)
 }
 
 export function useGitStatusValue(projectId: string | null, ticketId?: string): WorkingTreeStatus | null {

@@ -46,6 +46,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
     private readonly Dictionary<string, CancellationTokenSource> _diffStatsCtsByPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _shutdownCts = new();
     private long _nextTokenId;
+    private bool _disposed;
 
     [ActivatorUtilitiesConstructor]
     public RepoWatcher(
@@ -109,10 +110,6 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        List<PathWatch> toDispose;
-        List<IDisposable> handles;
-        List<CancellationTokenSource> diffCtsList;
-
         try
         {
             await _shutdownCts.CancelAsync().ConfigureAwait(false);
@@ -122,31 +119,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             // Already disposed.
         }
 
-        lock (_lock)
-        {
-            handles = [.. _projectHandles.Values];
-            _projectHandles.Clear();
-            toDispose = [.. _watchesByPath.Values];
-            _watchesByPath.Clear();
-            diffCtsList = [.. _diffStatsCtsByPath.Values];
-            _diffStatsCtsByPath.Clear();
-        }
-
-        foreach (var cts in diffCtsList)
-        {
-            CancelAndDispose(cts);
-        }
-
-        foreach (var handle in handles)
-        {
-            handle.Dispose();
-        }
-
-        foreach (var watch in toDispose)
-        {
-            watch.Dispose();
-        }
-
+        CleanupWatches(markDisposed: false);
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -161,20 +134,46 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             // Already disposed.
         }
 
+        CleanupWatches(markDisposed: true);
+        _shutdownCts.Dispose();
+        base.Dispose();
+    }
+
+    private void CleanupWatches(bool markDisposed)
+    {
+        List<PathWatch> toDispose;
+        List<IDisposable> handles;
         List<CancellationTokenSource> diffCtsList;
+
         lock (_lock)
         {
+            if (markDisposed)
+            {
+                _disposed = true;
+            }
+
+            handles = [.. _projectHandles.Values];
+            _projectHandles.Clear();
+            toDispose = [.. _watchesByPath.Values];
+            _watchesByPath.Clear();
             diffCtsList = [.. _diffStatsCtsByPath.Values];
             _diffStatsCtsByPath.Clear();
         }
 
         foreach (var cts in diffCtsList)
         {
-            CancelAndDispose(cts);
+            CancelQuietly(cts);
         }
 
-        _shutdownCts.Dispose();
-        base.Dispose();
+        foreach (var handle in handles)
+        {
+            handle.Dispose();
+        }
+
+        foreach (var watch in toDispose)
+        {
+            watch.Dispose();
+        }
     }
 
     /// <summary>
@@ -209,6 +208,11 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
         lock (_lock)
         {
+            if (_disposed)
+            {
+                return NoopDisposable.Instance;
+            }
+
             if (!_watchesByPath.TryGetValue(normalizedPath, out var watch))
             {
                 watch = TryCreateWatch(normalizedPath);
@@ -315,6 +319,151 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         }
     }
 
+    internal void NotifyGitDirChangeForTest(string workspacePath, string fullPath)
+    {
+        var normalized = WorkspaceGitCache.NormalizeKey(workspacePath);
+        PathWatch? watch;
+
+        lock (_lock)
+        {
+            _watchesByPath.TryGetValue(normalized, out watch);
+        }
+
+        if (watch is not null)
+        {
+            OnGitDirChange(watch, fullPath);
+        }
+    }
+
+    internal bool HasGitDirWatcherForTest(string workspacePath)
+    {
+        var normalized = WorkspaceGitCache.NormalizeKey(workspacePath);
+
+        lock (_lock)
+        {
+            return _watchesByPath.TryGetValue(normalized, out var watch) && watch.HasGitDirWatcher;
+        }
+    }
+
+    internal static bool IsRelevantGitDirFile(string? fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return false;
+        }
+
+        var name = Path.GetFileName(fullPath);
+
+        if (string.IsNullOrEmpty(name)
+            || name.Contains("ks-fp-", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var parentDir = Path.GetDirectoryName(fullPath);
+        var parentName = string.IsNullOrEmpty(parentDir) ? string.Empty : Path.GetFileName(parentDir);
+        var grandParentDir = string.IsNullOrEmpty(parentDir) ? null : Path.GetDirectoryName(parentDir);
+        var grandParentName = string.IsNullOrEmpty(grandParentDir) ? string.Empty : Path.GetFileName(grandParentDir);
+
+        if (parentName.Equals("objects", StringComparison.OrdinalIgnoreCase)
+            || grandParentName.Equals("objects", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (parentName.Equals("logs", StringComparison.OrdinalIgnoreCase))
+        {
+            return name.Equals("HEAD", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return IsRelevantRootGitDirFileName(name);
+    }
+
+    internal static bool IsRelevantGitDirFile(string? gitDir, string? fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(gitDir))
+        {
+            return IsRelevantGitDirFile(fullPath);
+        }
+
+        string relative;
+
+        try
+        {
+            relative = Path.GetRelativePath(gitDir, fullPath);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        if (Path.IsPathRooted(relative)
+            || relative == ".."
+            || relative.StartsWith(@"..\", StringComparison.Ordinal)
+            || relative.StartsWith("../", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var segments = relative.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+
+        if (segments.Length == 0 || segments[0].Equals("objects", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var segment in segments)
+        {
+            if (segment.Contains("ks-fp-", StringComparison.OrdinalIgnoreCase)
+                || segment.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (segments.Length == 1)
+        {
+            return IsRelevantRootGitDirFileName(segments[0]);
+        }
+
+        if (segments.Length == 2)
+        {
+            return segments[0].Equals("logs", StringComparison.OrdinalIgnoreCase)
+                && segments[1].Equals("HEAD", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool IsRelevantRootGitDirFileName(string name) =>
+        name.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("index", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("ORIG_HEAD", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("MERGE_HEAD", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("REBASE_HEAD", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsPathInsideRoot(string rootPath, string candidatePath)
+    {
+        var normalizedRoot = WorkspaceGitCache.NormalizeKey(rootPath);
+        var normalizedCandidate = WorkspaceGitCache.NormalizeKey(candidatePath);
+
+        if (string.Equals(normalizedRoot, normalizedCandidate, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var rootWithSep = normalizedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? normalizedRoot
+            : normalizedRoot + Path.DirectorySeparatorChar;
+        return normalizedCandidate.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool IsIgnoredPath(string rootPath, string fullPath)
     {
         if (string.IsNullOrWhiteSpace(fullPath))
@@ -405,7 +554,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
         lock (_lock)
         {
-            if (!_projectHandles.TryAdd(projectId, handle))
+            if (_disposed || !_projectHandles.TryAdd(projectId, handle))
             {
                 handle.Dispose();
             }
@@ -470,16 +619,18 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
     private PathWatch? TryCreateWatch(string normalizedPath)
     {
+        FileSystemWatcher? watcher = null;
+        PathWatch? watch = null;
+
         try
         {
-            var watcher = new FileSystemWatcher(normalizedPath)
+            watcher = new FileSystemWatcher(normalizedPath)
             {
                 IncludeSubdirectories = true,
                 InternalBufferSize = 64 * 1024,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
             };
 
-            PathWatch? watch = null;
             watch = new PathWatch(normalizedPath, watcher, _time, _debounce, _maxWait, paths => Publish(watch!, paths));
             watcher.Changed += (_, e) =>
             {
@@ -506,14 +657,90 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
                 _cache.Invalidate(watch.RootPath);
                 watch.Trigger();
             };
+
             watcher.EnableRaisingEvents = true;
-            return watch;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
         {
+            if (watch is not null)
+            {
+                watch.Dispose();
+            }
+            else
+            {
+                watcher?.Dispose();
+            }
+
             _logger.LogWarning("Cannot watch workspace {Path}: {Error}", normalizedPath, ex.Message);
             return null;
         }
+
+        if (WorkspaceGitCache.TryResolveGitDirs(normalizedPath, out var gitDir, out _)
+            && !IsPathInsideRoot(normalizedPath, gitDir)
+            && Directory.Exists(gitDir))
+        {
+            TryAttachGitDirWatcher(watch, gitDir);
+        }
+
+        return watch;
+    }
+
+    private void TryAttachGitDirWatcher(PathWatch watch, string gitDir)
+    {
+        FileSystemWatcher? gitDirWatcher = null;
+
+        try
+        {
+            gitDirWatcher = new FileSystemWatcher(gitDir)
+            {
+                IncludeSubdirectories = true,
+                InternalBufferSize = 16 * 1024,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+            };
+
+            gitDirWatcher.Changed += (_, e) =>
+            {
+                if (!Directory.Exists(e.FullPath))
+                {
+                    OnGitDirChange(watch, e.FullPath);
+                }
+            };
+            gitDirWatcher.Created += (_, e) => OnGitDirChange(watch, e.FullPath);
+            gitDirWatcher.Deleted += (_, e) => OnGitDirChange(watch, e.FullPath);
+            gitDirWatcher.Renamed += (_, e) =>
+            {
+                if (IsRelevantGitDirFile(watch.GitDirPath, e.FullPath) || IsRelevantGitDirFile(watch.GitDirPath, e.OldFullPath))
+                {
+                    _cache.Invalidate(watch.RootPath);
+                    watch.Trigger();
+                }
+            };
+            gitDirWatcher.Error += (_, _) =>
+            {
+                _cache.Invalidate(watch.RootPath);
+                watch.Trigger();
+            };
+
+            watch.AttachGitDirWatcher(gitDir, gitDirWatcher);
+            gitDirWatcher.EnableRaisingEvents = true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            watch.DetachGitDirWatcher();
+            gitDirWatcher?.Dispose();
+            _logger.LogWarning("Cannot watch worktree gitDir {GitDir}: {Error}", gitDir, ex.Message);
+        }
+    }
+
+    private void OnGitDirChange(PathWatch watch, string fullPath)
+    {
+        if (!IsRelevantGitDirFile(watch.GitDirPath, fullPath))
+        {
+            return;
+        }
+
+        _cache.Invalidate(watch.RootPath);
+        watch.Trigger();
     }
 
     private void OnChange(PathWatch watch, string fullPath)
@@ -552,15 +779,35 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
         foreach (var (projectId, workspaceId) in targets)
         {
-            _realtime.Enqueue(EventEnvelope.Create(
-                ChangedEvent,
-                new
-                {
-                    projectId,
-                    workspaceId,
-                    paths,
-                },
-                projectId: projectId));
+            var isTicketWorkspace = !string.Equals(workspaceId, projectId, StringComparison.Ordinal);
+
+            if (isTicketWorkspace)
+            {
+                var ticketId = workspaceId;
+                _realtime.EnqueueTicketOnly(EventEnvelope.Create(
+                    ChangedEvent,
+                    new
+                    {
+                        projectId,
+                        workspaceId,
+                        ticketId,
+                        paths,
+                    },
+                    projectId: projectId,
+                    ticketId: ticketId));
+            }
+            else
+            {
+                _realtime.Enqueue(EventEnvelope.Create(
+                    ChangedEvent,
+                    new
+                    {
+                        projectId,
+                        workspaceId,
+                        paths,
+                    },
+                    projectId: projectId));
+            }
         }
 
         var ticketTargets = targets
@@ -585,7 +832,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
         lock (_lock)
         {
-            if (_shutdownCts.IsCancellationRequested)
+            if (_disposed || _shutdownCts.IsCancellationRequested)
             {
                 return;
             }
@@ -597,7 +844,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
         if (previousCts is not null)
         {
-            CancelAndDispose(previousCts);
+            CancelQuietly(previousCts);
         }
 
         _ = Task.Run(() => ComputeAndPublishTicketDiffStatsAsync(rootPath, ticketTargets, nextCts), CancellationToken.None);
@@ -642,24 +889,19 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         }
         finally
         {
-            var removed = false;
             lock (_lock)
             {
                 if (_diffStatsCtsByPath.TryGetValue(rootPath, out var current) && ReferenceEquals(current, cts))
                 {
                     _diffStatsCtsByPath.Remove(rootPath);
-                    removed = true;
                 }
             }
 
-            if (removed)
-            {
-                cts.Dispose();
-            }
+            cts.Dispose();
         }
     }
 
-    private static void CancelAndDispose(CancellationTokenSource cts)
+    private static void CancelQuietly(CancellationTokenSource cts)
     {
         try
         {
@@ -667,16 +909,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         }
         catch (ObjectDisposedException)
         {
-            // Already disposed.
-        }
-
-        try
-        {
-            cts.Dispose();
-        }
-        catch (ObjectDisposedException)
-        {
-            // Already disposed.
+            // Worker already completed and disposed the CTS.
         }
     }
 
@@ -707,6 +940,7 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
     private sealed class PathWatch : IDisposable
     {
         private readonly FileSystemWatcher _watcher;
+        private FileSystemWatcher? _gitDirWatcher;
         private readonly TimeProvider _time;
         private readonly TimeSpan _debounce;
         private readonly TimeSpan _maxWait;
@@ -738,6 +972,22 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         }
 
         public string RootPath { get; }
+
+        public string? GitDirPath { get; private set; }
+
+        public bool HasGitDirWatcher => _gitDirWatcher is not null;
+
+        public void AttachGitDirWatcher(string gitDirPath, FileSystemWatcher gitDirWatcher)
+        {
+            GitDirPath = gitDirPath;
+            _gitDirWatcher = gitDirWatcher;
+        }
+
+        public void DetachGitDirWatcher()
+        {
+            GitDirPath = null;
+            _gitDirWatcher = null;
+        }
 
         public List<WorkspaceBinding> Bindings { get; } = [];
 
@@ -806,6 +1056,13 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
 
             _watcher.EnableRaisingEvents = false;
             _watcher.Dispose();
+
+            if (_gitDirWatcher is not null)
+            {
+                _gitDirWatcher.EnableRaisingEvents = false;
+                _gitDirWatcher.Dispose();
+            }
+
             _timer.Dispose();
         }
 

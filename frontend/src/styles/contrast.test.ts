@@ -88,19 +88,31 @@ const themeTokens = extractBlock(css, '@theme inline')
 
 const SURFACES = ['--background', '--surface', '--card', '--muted'] as const
 const INPUT_SURFACES = ['--card', '--background', '--surface', '--muted'] as const
+const DIFF_SURFACES = ['--diff-add-bg', '--diff-del-bg'] as const
 const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running'] as const
 
 const THEMES = [
-  { name: 'light (Claude white :root)', tokens: lightTokens },
-  { name: 'dark (warm charcoal .dark)', tokens: darkTokens },
+  { name: 'light (3-surface Claude white :root)', tokens: lightTokens },
+  { name: 'dark (neutral engineering .dark)', tokens: darkTokens },
 ] as const
 
 describe('WCAG 2.x design token contrast', () => {
   for (const { name, tokens } of THEMES) {
     describe(name, () => {
-      it('meets >= 4.5:1 for primary and muted foreground text on all surfaces', () => {
+      it('meets >= 4.5:1 for primary, body prose, and muted foreground text on all surfaces', () => {
         for (const bg of SURFACES) {
-          for (const fg of ['--foreground', '--muted-foreground'] as const) {
+          for (const fg of ['--foreground', '--text-normal', '--muted-foreground'] as const) {
+            const fgHex = token(tokens, fg)
+            const bgHex = token(tokens, bg)
+            const ratio = contrastRatio(fgHex, bgHex)
+            expect(ratio, `${name}: ${fg} (${fgHex}) on ${bg} (${bgHex}) = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+          }
+        }
+      })
+
+      it('meets >= 4.5:1 for code text on diff add and delete backgrounds', () => {
+        for (const bg of DIFF_SURFACES) {
+          for (const fg of ['--foreground', '--text-normal'] as const) {
             const fgHex = token(tokens, fg)
             const bgHex = token(tokens, bg)
             const ratio = contrastRatio(fgHex, bgHex)
@@ -167,13 +179,36 @@ describe('WCAG 2.x design token contrast', () => {
     })
   }
 
-  it('defines Claude light canvas, Inter typography, radii, shadows, and layout tokens without a status bar', () => {
+  it('defines crisp 3-surface light default, neutral dark, diff tokens, radii, shadows, and layout tokens without a status bar', () => {
     expect(lightTokens['--background']).toBe('#FFFFFF')
-    expect(lightTokens['--surface']).toBe('#F9F8F6')
+    expect(lightTokens['--surface']).toBe('#F3F3F1')
     expect(lightTokens['--card']).toBe('#FFFFFF')
-    expect(lightTokens['--muted']).toBe('#F3F2EE')
-    expect(lightTokens['--border']).toBe('#E8E6E0')
-    expect(lightTokens['--foreground']).toBe('#1A1918')
+    expect(lightTokens['--muted']).toBe('#E7E6E2')
+    expect(lightTokens['--border']).toBe('#DCDBD6')
+    expect(lightTokens['--foreground']).toBe('#0F0F0E')
+    expect(lightTokens['--text-normal']).toBe('#2B2A27')
+    expect(lightTokens['--muted-foreground']).toBe('#5B5953')
+    expect(lightTokens['--primary']).toBe('#4B4FC0')
+    expect(lightTokens['--diff-add-bg']).toBe('#DCFCE7')
+    expect(lightTokens['--diff-add-gutter']).toBe('#CCF5DC')
+    expect(lightTokens['--diff-add-word']).toBe('#A7F3C4')
+    expect(lightTokens['--diff-del-bg']).toBe('#FEE2E2')
+    expect(lightTokens['--diff-del-gutter']).toBe('#FAD1D1')
+    expect(lightTokens['--diff-del-word']).toBe('#FCA5A5')
+
+    expect(darkTokens['--background']).toBe('#1E1E1E')
+    expect(darkTokens['--surface']).toBe('#181818')
+    expect(darkTokens['--card']).toBe('#242424')
+    expect(darkTokens['--muted']).toBe('#2C2C2C')
+    expect(darkTokens['--border']).toBe('#333333')
+    expect(darkTokens['--foreground']).toBe('#F5F5F4')
+    expect(darkTokens['--text-normal']).toBe('#D4D3CE')
+    expect(darkTokens['--diff-add-bg']).toBe('#152E20')
+    expect(darkTokens['--diff-add-gutter']).toBe('#12261B')
+    expect(darkTokens['--diff-add-word']).toBe('#1E4D33')
+    expect(darkTokens['--diff-del-bg']).toBe('#361A1A')
+    expect(darkTokens['--diff-del-gutter']).toBe('#2D1515')
+    expect(darkTokens['--diff-del-word']).toBe('#5C2626')
 
     expect(lightTokens['--layout-topbar']).toBe('52px')
     expect(lightTokens['--layout-rail']).toBe('64px')
@@ -183,11 +218,41 @@ describe('WCAG 2.x design token contrast', () => {
     expect(themeTokens['--font-sans']).toContain('Inter')
     expect(themeTokens['--font-serif']).toContain('Inter')
     expect(themeTokens['--font-mono']).toContain('JetBrains Mono')
-    expect(themeTokens['--radius-card']).toBe('12px')
-    expect(themeTokens['--radius-input']).toBe('10px')
+    expect(themeTokens['--radius-control']).toBe('6px')
+    expect(themeTokens['--radius-card']).toBe('8px')
+    expect(themeTokens['--radius-input']).toBe('8px')
     expect(themeTokens['--radius-pill']).toBe('9999px')
     expect(themeTokens['--radius-dialog']).toBe('16px')
     expect(lightTokens['--shadow-card']).toBe('0 1px 2px rgb(28 27 24 / 0.04)')
     expect(lightTokens['--shadow-card-drag']).toBe('0 8px 24px rgb(28 27 24 / 0.10)')
+  })
+
+  it('defines CSP-safe GitHub Light and GitHub Dark hljs syntax highlighting rules', () => {
+    const requiredClasses = [
+      'hljs-keyword',
+      'hljs-title',
+      'hljs-title.function_',
+      'hljs-built_in',
+      'hljs-type',
+      'hljs-literal',
+      'hljs-number',
+      'hljs-string',
+      'hljs-attr',
+      'hljs-attribute',
+      'hljs-variable',
+      'hljs-comment',
+      'hljs-doctag',
+      'hljs-tag',
+      'hljs-name',
+      'hljs-meta',
+      'hljs-punctuation',
+      'hljs-addition',
+      'hljs-deletion',
+    ]
+
+    for (const cls of requiredClasses) {
+      expect(css, `Missing light rule :root .${cls}`).toContain(`:root .${cls}`)
+      expect(css, `Missing dark rule .dark .${cls}`).toContain(`.dark .${cls}`)
+    }
   })
 })

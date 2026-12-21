@@ -138,6 +138,9 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.MergeDeliveryAsync(ticketId, ct)));
         g.MapGet("/git/publish/preview", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspacePublishAsync(ticketId, ct)));
+        g.MapGet("/git/changes", (string ticketId, string? mode, string? @base, bool? includeContent, bool? force, HttpRequest request,
+            WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.WorkspaceChangesAsync(ticketId, mode, @base, includeContent ?? true, ReadQueryPaths(request), force == true, ct)));
         g.MapGet("/git/diff", (string ticketId, string? mode, string? @base, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.WorkspaceSummaryAsync(ticketId, mode, @base, ct)));
         g.MapGet("/diff", (string ticketId, string? path, string? mode, string? @base, bool? force, WorkflowEngine engine, CancellationToken ct) =>
@@ -157,6 +160,26 @@ public sealed class WorkflowModule : IAppModule
             var body = request.HasJsonContentType() ? await request.ReadFromJsonAsync<WorkflowActionRequest>(ct).ConfigureAwait(false) : null;
             return await Run(() => engine.CommandAsync(ticketId, action, body?.Text, body?.Column, ct)).ConfigureAwait(false);
         });
+    }
+
+    private static List<string>? ReadQueryPaths(HttpRequest request)
+    {
+        if (!request.Query.TryGetValue("paths", out var values) || values.Count == 0)
+        {
+            return null;
+        }
+
+        var list = new List<string>(values.Count);
+
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                list.Add(value);
+            }
+        }
+
+        return list.Count == 0 ? null : list;
     }
 
     private static async Task<IResult> Run<T>(Func<Task<T>> action)

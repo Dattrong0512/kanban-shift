@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { TicketCard } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import { createProjectStoreRegistry, preserveArrayItems, useStore } from '../../lib/store'
+import { createProjectStoreRegistry, preserveArrayItems, shallowEqual, useStore } from '../../lib/store'
 import {
   dismissTerminal,
   handBackTerminal,
@@ -32,6 +32,7 @@ const ACTIVITY_EVENTS = new Set([
 
 export interface ProjectTerminalsStoreState {
   terminals: TerminalDescriptor[]
+  loading: boolean
   dismissedIds: Set<string>
   activities: ActivityEntry[]
   activeTab: string
@@ -44,6 +45,7 @@ const EMPTY_ACTIVITIES: ActivityEntry[] = []
 function createInitialTerminalsState(): ProjectTerminalsStoreState {
   return {
     terminals: EMPTY_TERMINALS,
+    loading: false,
     dismissedIds: new Set<string>(),
     activities: EMPTY_ACTIVITIES,
     activeTab: ACTIVITY_TAB_ID,
@@ -137,18 +139,24 @@ function orderTabs(previous: readonly TerminalDescriptor[], next: TerminalDescri
   return next.sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt)
 }
 
+function isAgentTerminal(terminal: TerminalDescriptor): boolean {
+  return terminal.kind !== 'shell' && terminal.role !== 'shell'
+}
+
 function selectTicketTerminalFromList(
   terminals: readonly TerminalDescriptor[],
   ticketId: string,
 ): TerminalDescriptor | undefined {
-  const matching = terminals.filter((t) => t.ticketId === ticketId && isTerminalActive(t.status))
-  const active = matching.find((t) => !t.isReadOnly) ?? matching[0]
+  const agentMatching = terminals.filter(
+    (t) => t.ticketId === ticketId && isAgentTerminal(t) && isTerminalActive(t.status),
+  )
+  const active = agentMatching.find((t) => !t.isReadOnly) ?? agentMatching[0]
 
   if (active) {
     return active
   }
 
-  return terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null)
+  return terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null && isAgentTerminal(t))
 }
 
 function resolveTicketKeys(projectId: string, fallbackMap?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
@@ -171,9 +179,16 @@ export function loadProjectTerminals(projectId: string): void {
   const entry = terminalsRegistry.getEntry(projectId)
   const request = ++entry.requestId
 
+  entry.store.setState((prev) => (prev.loading ? prev : { ...prev, loading: true }))
+
   listProjectTerminals(projectId, true)
     .then((list) => {
-      if (request !== entry.requestId || !Array.isArray(list)) {
+      if (request !== entry.requestId) {
+        return
+      }
+
+      if (!Array.isArray(list)) {
+        entry.store.setState((prev) => (prev.loading ? { ...prev, loading: false } : prev))
         return
       }
 
@@ -184,17 +199,24 @@ export function loadProjectTerminals(projectId: string): void {
         const sorted = orderTabs(prev.terminals, loaded)
         const nextTerminals = preserveArrayItems(prev.terminals, sorted, (t) => t.terminalId)
 
-        if (Object.is(nextTerminals, prev.terminals)) {
+        if (Object.is(nextTerminals, prev.terminals) && !prev.loading) {
           return prev
         }
 
         return {
           ...prev,
+          loading: false,
           terminals: nextTerminals,
         }
       })
     })
-    .catch(() => undefined)
+    .catch(() => {
+      if (request !== entry.requestId) {
+        return
+      }
+
+      entry.store.setState((prev) => (prev.loading ? { ...prev, loading: false } : prev))
+    })
 }
 
 export function setProjectActiveTab(projectId: string | null, tabId: string): void {
@@ -294,6 +316,26 @@ async function acceptLaunch(projectId: string, created: TerminalDescriptor, repl
     return { ...prev, terminals, dismissedIds: new Set(prev.dismissedIds).add(replaceId) }
   })
   await dismissTerminal(replaceId)
+}
+
+export async function openWorkspaceShellTerminal(
+  projectId: string | null,
+  ticketId: string,
+  size?: { cols?: number; rows?: number },
+): Promise<TerminalDescriptor> {
+  if (projectId) {
+    terminalsRegistry.getEntry(projectId).requestId += 1
+  }
+
+  const created = await startTerminal(ticketId, {
+    kind: 'shell',
+    ...(size?.cols ? { cols: size.cols } : {}),
+    ...(size?.rows ? { rows: size.rows } : {}),
+  })
+  const pid = projectId ?? created.projectId
+  upsertProjectTerminal(pid, created)
+  focusProjectTab(pid, created.terminalId)
+  return created
 }
 
 export async function openNewProjectTerminal(
@@ -658,6 +700,11 @@ export function useVisibleTerminals(projectId: string | null): TerminalDescripto
   return useStore(store, (s) => s.terminals)
 }
 
+export function useProjectTerminalsLoading(projectId: string | null): boolean {
+  const store = terminalsRegistry.getStore(projectId)
+  return useStore(store, (s) => s.loading)
+}
+
 export function useProjectActivities(projectId: string | null): ActivityEntry[] {
   const store = terminalsRegistry.getStore(projectId)
   return useStore(store, (s) => s.activities)
@@ -680,6 +727,22 @@ export function useTicketTerminal(projectId: string | null, ticketId: string | n
     [ticketId],
   )
   return useStore(store, select)
+}
+
+/** Strictly scoped per-ticket terminal selector: NEVER returns terminals belonging to another ticket. */
+export function useTicketTerminals(projectId: string | null, ticketId: string | null): TerminalDescriptor[] {
+  const store = terminalsRegistry.getStore(projectId)
+  const select = useCallback(
+    (s: ProjectTerminalsStoreState) => {
+      if (!ticketId) {
+        return EMPTY_TERMINALS
+      }
+
+      return s.terminals.filter((t) => t.ticketId === ticketId && t.hiddenAt == null)
+    },
+    [ticketId],
+  )
+  return useStore(store, select, shallowEqual)
 }
 
 export interface ProjectTerminalsState {

@@ -82,7 +82,7 @@ internal sealed partial class SessionManager
                     ended,
                     now = Now(),
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
-            await AppendChangedAsync(c, tx, live.Id, live.ProjectId, live.TicketId, value, code, ct).ConfigureAwait(false);
+            await AppendChangedAsync(c, tx, live.Id, live.ProjectId, live.TicketId, value, code, ct, detail).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
         await EmitAsync(live, "status", new
@@ -113,7 +113,7 @@ internal sealed partial class SessionManager
                     ended,
                     now = Now(),
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
-            await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, status, code, ct).ConfigureAwait(false);
+            await AppendChangedAsync(c, tx, row.Id, row.Project_Id, row.Ticket_Id, status, code, ct, detail).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         outbox.Notify();
         summaryTracker.OnStatusChanged(row.Id, row.Project_Id, row.Ticket_Id, KindOf(row.Provider_Kind), row.Model, row.Effort, ModeOf(row.Mode),

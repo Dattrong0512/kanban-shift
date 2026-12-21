@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Loader2, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { apiErrorMessage } from '../../lib/api'
@@ -113,7 +113,7 @@ export function TerminalLaunchDialog({
     }
   }, [open, defaultProvider, previous])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       return undefined
     }

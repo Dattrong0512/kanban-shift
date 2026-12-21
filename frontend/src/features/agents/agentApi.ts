@@ -71,17 +71,21 @@ export function formatShortModel(model: string | null | undefined): string | nul
     return null
   }
 
-  const trimmed = model.trim()
-  if (!trimmed) {
+  // Strip redundant parenthesized slug suffixes, e.g. "Claude Opus 5.5 (claude-opus-5-5)" -> "Claude Opus 5.5".
+  const stripped = model.trim().replace(/\s*\([^)]*\)\s*$/, '').trim()
+
+  if (!stripped) {
     return null
   }
 
   // Turn e.g. "claude-sonnet-5-5" or "claude-opus-4-6-20260101" into concise "Sonnet 5.5" / "Opus 4.6".
-  const claudeMatch = /^claude-(opus|sonnet|haiku)(?:-(\d+)(?:-(\d+))?)?(?:-\d{8})?(?:\[1m\])?$/i.exec(trimmed)
-  if (claudeMatch) {
-    const family = capitalize(claudeMatch[1] ?? '')
-    const major = claudeMatch[2]
-    const minor = claudeMatch[3]
+  const claudeSlugMatch = /^claude-(opus|sonnet|haiku)(?:-(\d+)(?:-(\d+))?)?(?:-\d{8})?(?:\[1m\])?$/i.exec(stripped)
+
+  if (claudeSlugMatch) {
+    const family = capitalize(claudeSlugMatch[1] ?? '')
+    const major = claudeSlugMatch[2]
+    const minor = claudeSlugMatch[3]
+
     if (major && minor) {
       return `${family} ${major}.${minor}`
     }
@@ -93,11 +97,20 @@ export function formatShortModel(model: string | null | undefined): string | nul
     return family
   }
 
-  if (/^(opus|sonnet|haiku)$/i.test(trimmed)) {
-    return capitalize(trimmed)
+  // Turn human display names like "Claude Opus 5.5" or "Claude Sonnet 4.6" into concise "Opus 5.5" / "Sonnet 4.6".
+  const claudeDisplayMatch = /^claude\s+(opus|sonnet|haiku)(?:\s+([0-9]+(?:\.[0-9]+)?))?$/i.exec(stripped)
+
+  if (claudeDisplayMatch) {
+    const family = capitalize(claudeDisplayMatch[1] ?? '')
+    const version = claudeDisplayMatch[2]
+    return version ? `${family} ${version}` : family
   }
 
-  return trimmed
+  if (/^(opus|sonnet|haiku)$/i.test(stripped)) {
+    return capitalize(stripped)
+  }
+
+  return stripped
 }
 
 function formatEffortLabel(effort: string | null | undefined): string | null {

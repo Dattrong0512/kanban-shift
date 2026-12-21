@@ -47,8 +47,11 @@ internal sealed partial class SessionManager
                 break;
             case AgentEventKind.ToolStarted:
                 live.TurnToolCalls++;
-                live.ActiveTools[e.CallId ?? ("anon-" + live.TurnToolCalls)] = Now();
+                var toolKey = e.CallId ?? ("anon-" + live.TurnToolCalls);
+                live.ActiveTools[toolKey] = Now();
                 var redactedInput = RedactJson(e.Input);
+                var actionType = ToolActionClassifier.Classify(e.ToolName, redactedInput);
+                live.ActiveToolActions[toolKey] = actionType;
                 if (live.Agent?.Capabilities.ApprovalRequests == false
                     || (live.Kind == ProviderKind.GeminiCli && live.ApprovalMode == ApprovalMode.ReadOnly))
                 {
@@ -79,18 +82,21 @@ internal sealed partial class SessionManager
                     callId = e.CallId,
                     name = e.ToolName,
                     input = redactedInput,
+                    actionType,
                 }, persist: true, default).ConfigureAwait(false);
                 summaryTracker.OnToolStarted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
                     e.ToolName, redactedInput);
                 break;
             case AgentEventKind.ToolCompleted:
-                RecordToolCompleted(live, e.CallId, Now());
+                var completedAction = RecordToolCompleted(live, e.CallId, Now())
+                    ?? (string.IsNullOrWhiteSpace(e.ToolName) ? null : ToolActionClassifier.Classify(e.ToolName, RedactJson(e.Input)));
                 var toolOutput = Truncate(redactor.Redact(e.Text), ToolOutputLimit);
                 await EmitAsync(live, "toolCompleted", new
                 {
                     callId = e.CallId,
                     output = toolOutput,
                     isError = e.IsError == true,
+                    actionType = completedAction,
                 }, persist: true, default).ConfigureAwait(false);
                 summaryTracker.OnToolCompleted(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode, live.WorkflowStep,
                     toolOutput, e.IsError == true);
@@ -118,16 +124,26 @@ internal sealed partial class SessionManager
                 await OnTurnCompletedAsync(live, e).ConfigureAwait(false);
                 break;
             case AgentEventKind.Error:
+                var redactedError = redactor.Redact(e.Text);
+                live.LastErrorCode = e.Code;
+                live.LastErrorDetail = redactedError;
                 await EmitAsync(live, "error", new
                 {
                     code = e.Code,
-                    message = redactor.Redact(e.Text),
+                    message = redactedError,
                 }, persist: true, default).ConfigureAwait(false);
                 if (e.Code is "auth_source_mismatch")
                 {
                     live.StopStatus = SessionStatus.Failed;
                     live.StopCode = e.Code;
-                    live.StopDetail = e.Text;
+                    live.StopDetail = redactedError;
+                }
+                else if (e.Code is "auth_expired")
+                {
+                    if (live.Subscription)
+                    {
+                        await providers.MarkAuthExpiredAsync(live.Kind, redactedError ?? "Sign-in expired.").ConfigureAwait(false);
+                    }
                 }
 
                 break;
@@ -136,27 +152,33 @@ internal sealed partial class SessionManager
         }
     }
 
-    private static void RecordToolCompleted(Live live, string? callId, long completedAtMs)
+    private static ToolActionTypeDto? RecordToolCompleted(Live live, string? callId, long completedAtMs)
     {
-        if (callId is not null && live.ActiveTools.Remove(callId, out var startedAtMs))
+        if (callId is not null)
         {
-            if (completedAtMs >= startedAtMs)
+            live.ActiveToolActions.Remove(callId, out var action);
+            if (live.ActiveTools.Remove(callId, out var startedAtMs) && completedAtMs >= startedAtMs)
             {
                 live.ToolIntervals.Add((startedAtMs, completedAtMs));
             }
 
-            return;
+            return action;
         }
 
-        if (callId is null && live.ActiveTools.Count == 1)
+        if (live.ActiveTools.Count == 1)
         {
             var only = live.ActiveTools.First();
             live.ActiveTools.Remove(only.Key);
+            live.ActiveToolActions.Remove(only.Key, out var action);
             if (completedAtMs >= only.Value)
             {
                 live.ToolIntervals.Add((only.Value, completedAtMs));
             }
+
+            return action;
         }
+
+        return null;
     }
 
     private async Task OnReasoningDeltaAsync(Live live, string rawText)
@@ -520,7 +542,11 @@ internal sealed partial class SessionManager
         {
             // D5: stop this session. Mark the provider first: the workflow then re-checks the sign-in with the provider's own
             // status command and retries the step only if the CLI still reports signed in; otherwise the user signs in again.
-            await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
+            if (live.Subscription)
+            {
+                await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
+            }
+
             await PublishTurnCompletedAsync(live, e, message, structured, telemetry).ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
@@ -539,6 +565,12 @@ internal sealed partial class SessionManager
             live.StopDetail = StopDetailFor(live.Kind, e.Code);
             _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
             return;
+        }
+
+        if (outcomeStatus == "ok" && live.Subscription)
+        {
+            // A real turn succeeded: clear any previously observed runtime auth expiry for this provider.
+            await providers.MarkAuthConfirmedAsync(live.Kind).ConfigureAwait(false);
         }
 
         await ApplyPendingSettingsAsync(live, default).ConfigureAwait(false);
@@ -660,6 +692,7 @@ internal sealed partial class SessionManager
         if (live.PendingApprovalMode is not null
             && !await ApplyPendingApprovalModeAsync(live, ct).ConfigureAwait(false))
         {
+            live.WaitingForLease = false;
             await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
                 "Could not apply the requested approval mode; queued turns were held back.", ct).ConfigureAwait(false);
             await ReleaseIdleChatLeaseAsync(live).ConfigureAwait(false);
