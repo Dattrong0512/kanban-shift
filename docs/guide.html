@@ -23,8 +23,9 @@
       --ok: #2a7044;
       --ok-fill: #eaf4ed;
       --ok-line: #b4d8c0;
-      --danger: #b4382f;
-      --danger-fill: #fcede9;
+      --wait: #1f6f86;
+      --wait-fill: #e8f4f7;
+      --wait-line: #a8d2dd;
       --shadow: 0 1px 2px rgba(28, 27, 24, 0.05), 0 8px 24px rgba(28, 27, 24, 0.04);
     }
 
@@ -46,8 +47,9 @@
         --ok: #7bc496;
         --ok-fill: #1f3327;
         --ok-line: #395c46;
-        --danger: #f08a80;
-        --danger-fill: #3a2321;
+        --wait: #6cc3d9;
+        --wait-fill: #1c3036;
+        --wait-line: #355d69;
         --shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 30px rgba(0, 0, 0, 0.2);
       }
     }
@@ -65,139 +67,113 @@
     button, summary { color: inherit; font: inherit; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     h1, h2 { font-family: "Source Serif 4", Georgia, serif; font-weight: 500; line-height: 1.12; }
-    h1 { margin: .3rem 0; font-size: clamp(3rem, 8vw, 5.4rem); letter-spacing: -.05em; }
-    h2 { margin: 0 0 .6rem; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.035em; }
-    h3, p { margin: 0 0 .7rem; }
-    code { font: .9em "JetBrains Mono", Consolas, monospace; }
+    h1 { margin: .3rem 0; font-size: clamp(2.8rem, 7vw, 4.8rem); letter-spacing: -.045em; }
+    h2 { margin: 0 0 .55rem; font-size: clamp(1.9rem, 4.6vw, 2.8rem); letter-spacing: -.03em; }
+    h3, p { margin: 0 0 .65rem; }
+    code { font: .88em "JetBrains Mono", Consolas, monospace; }
 
-    .container { width: min(72rem, 100% - 2rem); margin-inline: auto; }
+    .container { width: min(74rem, 100% - 2rem); margin-inline: auto; }
     .topbar { border-bottom: 1px solid var(--line); }
     .topbar .container { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; padding-block: .75rem; }
     .topbar a { font-weight: 600; }
     .topbar .brand { margin-right: auto; color: var(--ink); text-decoration: none; }
-    .hero, .section { padding-block: clamp(2.1rem, 6vw, 4.4rem); }
+    .hero, .section { padding-block: clamp(2rem, 5.5vw, 4rem); }
     .section, footer { border-top: 1px solid var(--line); }
-    .intro { max-width: 58ch; color: var(--muted); font-size: 1.06rem; }
-    .launch { display: inline-block; margin-top: .5rem; padding: .45rem .9rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); }
-    .eyebrow { color: var(--accent); font-size: .74rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin-bottom: .4rem; }
+    .intro { max-width: 60ch; color: var(--muted); font-size: 1.04rem; }
+    .launch { display: inline-block; margin-top: .45rem; padding: .42rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); }
+    .eyebrow { color: var(--accent); font-size: .74rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin-bottom: .35rem; }
 
-    /* Exportable connected workflow card */
-    .workflow-card {
-      margin-block: 1.5rem 1rem;
-      padding: clamp(1rem, 2.5vw, 1.55rem);
+    /* Shared exportable card frame */
+    .diagram-card {
+      margin-block: 1.35rem 1rem;
+      padding: clamp(1rem, 2.4vw, 1.45rem);
       border: 1px solid var(--line);
       border-radius: 1rem;
       background: var(--surface);
       box-shadow: var(--shadow);
     }
 
-    .workflow-card-head {
+    .card-head {
       display: flex;
       flex-wrap: wrap;
       align-items: flex-end;
       justify-content: space-between;
       gap: .6rem 1.2rem;
-      padding-bottom: .95rem;
-      margin-bottom: 1.05rem;
+      padding-bottom: .85rem;
+      margin-bottom: 1rem;
       border-bottom: 1px solid var(--line);
     }
 
-    .workflow-card-title {
+    .card-title {
       margin: 0;
       font-family: "Source Serif 4", Georgia, serif;
-      font-size: clamp(1.25rem, 2.6vw, 1.55rem);
+      font-size: clamp(1.22rem, 2.5vw, 1.5rem);
       font-weight: 500;
       line-height: 1.2;
       letter-spacing: -.02em;
     }
 
-    .workflow-card-sub {
+    .card-sub {
       margin: .2rem 0 0;
-      font-size: .86rem;
+      font-size: .85rem;
       color: var(--muted);
     }
 
-    .workflow-legend {
+    .legend {
       display: flex;
       flex-wrap: wrap;
-      gap: .45rem .9rem;
-      font-size: .78rem;
+      gap: .4rem .85rem;
+      font-size: .76rem;
       color: var(--muted);
     }
 
     .legend-item {
       display: inline-flex;
       align-items: center;
-      gap: .35rem;
+      gap: .32rem;
       white-space: nowrap;
     }
 
-    .legend-dot {
-      width: .6rem;
-      height: .6rem;
-      border-radius: 999px;
-      background: var(--warn);
-    }
+    .swatch-dot { width: .58rem; height: .58rem; border-radius: 999px; background: var(--warn); }
+    .swatch-wait { width: .58rem; height: .58rem; border-radius: 999px; background: var(--wait); }
+    .swatch-dash { width: 1rem; height: 0; border-top: 2px dashed var(--warn); }
+    .swatch-solid { width: 1rem; height: 0; border-top: 2px solid var(--accent); }
+    .swatch-human { width: .72rem; height: .55rem; border-radius: .2rem; border: 1.5px dashed var(--accent); background: var(--accent-soft); }
 
-    .legend-dash {
-      width: 1rem;
-      height: 0;
-      border-top: 2px dashed var(--muted);
-    }
-
-    .legend-human {
-      width: .72rem;
-      height: .55rem;
-      border-radius: .2rem;
-      border: 1.5px dashed var(--accent);
-      background: var(--accent-soft);
-    }
-
-    .workflow {
-      display: flex;
-      flex-direction: column;
-      gap: .45rem;
-    }
-
+    /* Interactive workflow map */
+    .workflow { display: flex; flex-direction: column; gap: 0; }
     .workflow[hidden] { display: none; }
 
     .flow-row {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 1.6rem minmax(0, 1fr) 1.6rem minmax(0, 1fr) 1.6rem minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) 1.4rem minmax(0, 1fr) 1.4rem minmax(0, 1fr) 1.4rem minmax(0, 1fr);
       align-items: stretch;
-      gap: 0;
     }
 
     .stage-btn {
-      position: relative;
       display: flex;
       flex-direction: column;
       align-items: flex-start;
       justify-content: flex-start;
-      gap: .35rem;
-      min-height: 5.75rem;
-      padding: .75rem .85rem;
+      gap: .3rem;
+      min-height: 5.5rem;
+      padding: .7rem .8rem;
       border: 1px solid var(--line);
       border-top: 3px solid var(--line-strong);
-      border-radius: .75rem;
+      border-radius: .72rem;
       background: var(--card);
       cursor: pointer;
       text-align: left;
       transition: border-color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
     }
 
-    .stage-btn:hover {
-      border-color: var(--accent);
-      box-shadow: 0 2px 8px rgba(75, 79, 192, 0.08);
-    }
-
+    .stage-btn:hover { border-color: var(--accent); }
     .stage-btn[aria-pressed="true"] {
       border-color: var(--accent);
       border-top-color: var(--accent);
       background: var(--selected);
       box-shadow: 0 0 0 1px var(--accent);
     }
-
     .stage-btn[data-kind="gate"] { border-top-color: var(--warn); }
     .stage-btn[data-kind="gate"][aria-pressed="true"] { border-top-color: var(--accent); }
     .stage-btn[data-kind="done"] { border-top-color: var(--ok); }
@@ -206,91 +182,86 @@
     .stage-meta {
       display: flex;
       width: 100%;
-      min-height: 1.35rem;
+      min-height: 1.45rem;
       align-items: center;
       justify-content: space-between;
-      gap: .4rem;
+      gap: .35rem;
     }
 
-    .stage-num {
-      font: 600 .72rem/1 "JetBrains Mono", Consolas, monospace;
-      color: var(--muted);
-    }
-
+    .stage-num { font: 600 .72rem/1 "JetBrains Mono", Consolas, monospace; color: var(--muted); }
     .stage-pill {
-      padding: .12rem .42rem;
+      padding: .1rem .4rem;
       border-radius: 999px;
-      font-size: .68rem;
+      font-size: .66rem;
       font-weight: 700;
       letter-spacing: .04em;
       text-transform: uppercase;
-      line-height: 1.2;
+      line-height: 1.25;
       white-space: nowrap;
+      border: 1px solid transparent;
     }
+    .stage-pill.gate { color: var(--warn); background: var(--warn-fill); border-color: var(--warn-line); }
+    .stage-pill.done { color: var(--ok); background: var(--ok-fill); border-color: var(--ok-line); }
+    .stage-pill.edit { color: var(--accent); background: var(--accent-soft); }
 
-    .stage-pill.gate {
-      color: var(--warn);
-      background: var(--warn-fill);
-      border: 1px solid var(--warn-line);
-    }
-
-    .stage-pill.done {
-      color: var(--ok);
-      background: var(--ok-fill);
-      border: 1px solid var(--ok-line);
-    }
-
-    .stage-pill.edit {
-      color: var(--accent);
-      background: var(--accent-soft);
-    }
-
-    .stage-title {
-      font-size: .98rem;
-      font-weight: 650;
-      line-height: 1.2;
-      color: var(--ink);
-    }
-
-    .stage-btn[aria-pressed="true"] .stage-title {
-      color: var(--accent);
-    }
-
-    .stage-hint {
-      font-size: .77rem;
-      line-height: 1.3;
-      color: var(--muted);
-    }
+    .stage-title { font-size: .96rem; font-weight: 650; line-height: 1.2; color: var(--ink); }
+    .stage-btn[aria-pressed="true"] .stage-title { color: var(--accent); }
+    .stage-hint { font-size: .75rem; line-height: 1.3; color: var(--muted); }
+    .stage-mobile-note { display: none; font-size: .72rem; line-height: 1.3; padding: .15rem .45rem; border-radius: .35rem; margin-top: .15rem; }
+    .stage-mobile-note.wait { color: var(--wait); background: var(--wait-fill); border: 1px solid var(--wait-line); }
+    .stage-mobile-note.reject { color: var(--warn); background: var(--warn-fill); border: 1px solid var(--warn-line); }
 
     .flow-arrow {
       display: flex;
       align-items: center;
       justify-content: center;
       color: var(--muted);
-      font-size: 1rem;
       user-select: none;
     }
+    .flow-arrow svg { width: 1.2rem; height: 1.2rem; min-width: 0; display: block; }
+    .flow-arrow-v { display: none; }
 
-    .flow-arrow svg {
-      width: 1.35rem;
-      height: 1.35rem;
-      min-width: 0;
+    /* Visual branch tracks under each row (desktop) */
+    .branch-band {
+      position: relative;
+      height: 3.65rem;
+      margin-bottom: .15rem;
+    }
+    .branch-band svg {
       display: block;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+    }
+    .branch-label {
+      position: absolute;
+      padding: .1rem .48rem;
+      border-radius: 999px;
+      font-size: .69rem;
+      font-weight: 600;
+      line-height: 1.3;
+      white-space: nowrap;
+      transform: translateX(-50%);
+    }
+    .branch-label.reject {
+      color: var(--warn);
+      background: var(--warn-fill);
+      border: 1px solid var(--warn-line);
+    }
+    .branch-label.wait {
+      color: var(--wait);
+      background: var(--wait-fill);
+      border: 1px solid var(--wait-line);
     }
 
-    .flow-arrow-v {
-      display: none;
-    }
-
-    /* Connector between row 1 (Plan Review) and row 2 (Implement) */
+    /* Forward connector between Row 1 (Plan Review) and Row 2 (Implement) */
     .flow-bridge {
       position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 2.55rem;
+      height: 2.3rem;
     }
-
     .flow-bridge-svg {
       position: absolute;
       inset: 0;
@@ -299,160 +270,98 @@
       min-width: 0;
       display: block;
     }
-
-    .flow-bridge-pill {
-      position: relative;
-      z-index: 1;
-      padding: .16rem .68rem;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      font-size: .74rem;
-      font-weight: 600;
-      color: var(--muted);
-      line-height: 1.25;
-      white-space: nowrap;
-    }
-
     .flow-bridge-arrow {
       position: absolute;
-      left: calc(11.5% - 6px);
-      bottom: -2px;
+      left: calc(11.6% - 6px);
+      bottom: -1px;
       width: 12px;
       height: 10px;
       color: var(--accent);
       display: block;
     }
-
-    /* Return-loop strip & post-Done human Git delivery bar */
-    .flow-outcomes {
-      display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-      gap: .65rem;
-      margin-top: .55rem;
-      padding-top: .85rem;
-      border-top: 1px dashed var(--line-strong);
-    }
-
-    .loop-card {
-      display: flex;
-      flex-direction: column;
-      gap: .38rem;
-      padding: .68rem .85rem;
-      border: 1px dashed var(--line-strong);
-      border-radius: .7rem;
-      background: var(--card);
-    }
-
-    .loop-card-title {
-      font-size: .72rem;
-      font-weight: 700;
-      letter-spacing: .08em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-
-    .loop-list {
-      display: flex;
-      flex-wrap: wrap;
-      gap: .35rem .55rem;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-
-    .loop-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: .3rem;
-      padding: .18rem .52rem;
+    .flow-bridge-pill {
+      position: relative;
+      z-index: 1;
+      padding: .14rem .62rem;
       border-radius: 999px;
       border: 1px solid var(--line);
       background: var(--surface);
-      font-size: .76rem;
-      color: var(--ink);
+      font-size: .72rem;
+      font-weight: 600;
+      color: var(--accent);
+      line-height: 1.25;
+      white-space: nowrap;
     }
 
-    .loop-chip .dir {
-      font: 700 .78rem/1 "JetBrains Mono", Consolas, monospace;
-      color: var(--warn);
+    /* State distinction + post-Done explicit human action */
+    .flow-footer {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+      gap: .65rem;
+      margin-top: .65rem;
+      padding-top: .8rem;
+      border-top: 1px dashed var(--line-strong);
     }
+    .state-distinction {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: .55rem;
+    }
+    .state-box {
+      padding: .58rem .75rem;
+      border-radius: .65rem;
+      font-size: .75rem;
+      line-height: 1.38;
+    }
+    .state-box strong { display: block; font-size: .76rem; margin-bottom: .15rem; }
+    .state-box.reject { background: var(--warn-fill); border: 1px solid var(--warn-line); color: var(--ink); }
+    .state-box.reject strong { color: var(--warn); }
+    .state-box.wait { background: var(--wait-fill); border: 1px solid var(--wait-line); color: var(--ink); }
+    .state-box.wait strong { color: var(--wait); }
 
-    .delivery-card {
+    .delivery-box {
       display: flex;
       flex-direction: column;
       justify-content: center;
-      gap: .28rem;
-      padding: .68rem .9rem;
+      gap: .2rem;
+      padding: .62rem .85rem;
       border: 1.5px dashed var(--accent);
-      border-radius: .7rem;
+      border-radius: .65rem;
       background: var(--accent-soft);
     }
-
     .delivery-kicker {
-      display: inline-flex;
-      align-items: center;
-      gap: .4rem;
-      font-size: .7rem;
+      font-size: .68rem;
       font-weight: 700;
       letter-spacing: .09em;
       text-transform: uppercase;
       color: var(--accent);
     }
+    .delivery-title { font-size: .9rem; font-weight: 650; color: var(--ink); line-height: 1.25; }
+    .delivery-detail { font-size: .75rem; color: var(--muted); line-height: 1.32; }
 
-    .delivery-title {
-      font-size: .92rem;
-      font-weight: 650;
-      color: var(--ink);
-      line-height: 1.25;
-    }
-
-    .delivery-detail {
-      font-size: .77rem;
-      color: var(--muted);
-      line-height: 1.3;
-    }
-
-    .workflow-example, details, .diagram {
+    /* Interactive example card */
+    .workflow-example, details {
       border: 1px solid var(--line);
       border-radius: .8rem;
       background: var(--card);
     }
-
-    .workflow-example { padding: clamp(1rem, 3.2vw, 1.8rem); }
-    .gate { color: var(--warn); background: var(--warn-fill); width: fit-content; padding: .15rem .48rem; border-radius: .35rem; font-size: .88rem; font-weight: 600; }
-    .step-meta-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: .45rem .65rem;
-      margin: .3rem 0 .7rem;
-      font-size: .85rem;
-      color: var(--muted);
-    }
-    .step-loop-note {
-      padding: .5rem .75rem;
-      border-left: 3px solid var(--warn);
+    .workflow-example { padding: clamp(1rem, 3vw, 1.65rem); }
+    .gate { color: var(--warn); background: var(--warn-fill); width: fit-content; padding: .15rem .48rem; border-radius: .35rem; font-size: .86rem; font-weight: 600; }
+    .step-note {
+      padding: .48rem .72rem;
       border-radius: 0 .45rem .45rem 0;
-      background: var(--surface);
-      color: var(--muted);
-      font-size: .9rem;
-      margin-top: .7rem;
-    }
-    .step-loop-note strong { color: var(--ink); }
-    .step-delivery-note {
-      padding: .5rem .75rem;
-      border-left: 3px solid var(--accent);
-      border-radius: 0 .45rem .45rem 0;
-      background: var(--accent-soft);
+      font-size: .89rem;
+      margin-top: .65rem;
       color: var(--ink);
-      font-size: .9rem;
-      margin-top: .7rem;
     }
+    .step-note.reject { border-left: 3px solid var(--warn); background: var(--warn-fill); }
+    .step-note.wait { border-left: 3px solid var(--wait); background: var(--wait-fill); }
+    .step-note.delivery { border-left: 3px solid var(--accent); background: var(--accent-soft); }
 
-    .workflow-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.1rem; }
+    .workflow-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
     .workflow-actions[hidden] { display: none; }
     .workflow-actions button {
-      padding: .42rem .8rem;
+      padding: .4rem .78rem;
       border: 1px solid var(--accent);
       border-radius: .5rem;
       background: var(--selected);
@@ -460,72 +369,67 @@
       cursor: pointer;
       font-weight: 600;
     }
-    .workflow-actions button:hover {
-      background: var(--accent);
-      color: var(--card);
-    }
-
-    .step h3 { margin: .55rem 0 .35rem; font-size: 1.35rem; }
+    .workflow-actions button:hover { background: var(--accent); color: var(--card); }
+    .step h3 { margin: .45rem 0 .35rem; font-size: 1.32rem; }
     .step p:last-child, details p:last-child { margin-bottom: 0; }
 
-    /* Mobile responsive connected flow (zero horizontal overflow at 390px) */
-    @media (max-width: 760px) {
-      .flow-row {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 0;
-      }
-      .stage-btn {
-        min-height: auto;
-        padding: .65rem .8rem;
-      }
-      .flow-arrow-h { display: none; }
-      .flow-arrow-v {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 1.35rem;
-        color: var(--muted);
-      }
-      .flow-bridge {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 1.55rem;
-      }
-      .flow-bridge-svg,
-      .flow-bridge-pill,
-      .flow-bridge-arrow { display: none; }
-      .flow-bridge::before {
-        content: "↓  Approved plan moves to Implement";
-        font-size: .74rem;
-        font-weight: 600;
-        color: var(--accent);
-      }
-      .flow-outcomes {
-        grid-template-columns: minmax(0, 1fr);
-      }
+    /* Hierarchical architecture diagram */
+    .diagram-scroll { overflow-x: auto; }
+    #architecture svg.arch-svg { display: block; width: 100%; min-width: 54rem; height: auto; }
+    .arch-zone { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.5; }
+    .arch-zone-host { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; }
+    .arch-zone-infra { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.4; stroke-dasharray: 4 3; }
+    .arch-zone-ext { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .arch-zone-label { fill: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+    .arch-zone-label-accent { fill: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+
+    .arch-node rect { fill: var(--card); stroke: var(--line-strong); stroke-width: 1.4; }
+    .arch-node.primary rect { fill: var(--selected); stroke: var(--accent); stroke-width: 1.5; }
+    .arch-node.infra rect { fill: var(--card); stroke: var(--line-strong); stroke-width: 1.4; }
+    .arch-node.ext rect { fill: var(--card); stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 5 3; }
+    .arch-node:hover rect, .arch-node:focus-visible rect { stroke: var(--accent); stroke-width: 2.2; }
+    .arch-node text { fill: var(--ink); font-size: 14px; font-weight: 650; }
+    .arch-node .sub { fill: var(--muted); font-size: 11.5px; font-weight: 500; }
+    .arch-node .group-tag { fill: var(--accent); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; }
+
+    .arch-edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+    .arch-edge.accent { stroke: var(--accent); }
+    .arch-edge.ext { stroke: var(--accent); stroke-dasharray: 5 4; }
+    .arch-edge-label-bg { fill: var(--paper); }
+    .arch-edge-label-bg-host { fill: var(--surface); }
+    .arch-edge-label { fill: var(--ink); font-size: 10.5px; font-weight: 600; }
+    .arch-edge-label.muted { fill: var(--muted); font-weight: 500; }
+    .arch-edge-label.accent { fill: var(--accent); }
+
+    .arch-caption {
+      margin-top: .75rem;
+      padding-top: .65rem;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: .82rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: .3rem 1.2rem;
+      justify-content: space-between;
     }
 
-    /* Existing architecture diagram & notes (preserved) */
-    .diagram { margin: 1.4rem 0 1rem; overflow: hidden; }
-    .diagram-scroll { overflow: auto; }
-    #architecture svg { display: block; width: 100%; min-width: 47rem; }
-    .boundary { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
-    .node rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
-    .node.primary rect { fill: var(--selected); stroke: var(--accent); }
-    .node:hover rect, .node:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
-    #architecture svg text { fill: var(--ink); font-size: 16px; font-weight: 650; }
-    #architecture svg .detail, #architecture svg .label { fill: var(--muted); font-size: 13px; font-weight: 500; }
-    #architecture svg .zone { fill: var(--muted); font-size: 12px; letter-spacing: .14em; }
-    .link { fill: none; stroke: var(--muted); stroke-width: 1.45; marker-end: url(#arrow); }
-    .two-way { marker-start: url(#arrow); }
-    .external { stroke: var(--accent); stroke-dasharray: 5 4; }
-    figcaption { padding: .6rem 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
-    .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .75rem; align-items: start; }
+    .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .75rem; align-items: start; margin-top: 1rem; }
     details { padding: .7rem .9rem; scroll-margin-top: 1rem; }
     summary { cursor: pointer; font-weight: 650; }
     details[open] summary { color: var(--accent); margin-bottom: .55rem; }
-    footer { color: var(--muted); padding-block: 1.4rem; }
+    footer { color: var(--muted); padding-block: 1.35rem; }
+
+    @media (max-width: 820px) {
+      .flow-row { grid-template-columns: minmax(0, 1fr); }
+      .stage-btn { min-height: auto; padding: .65rem .8rem; }
+      .stage-mobile-note { display: inline-block; }
+      .flow-arrow-h, .branch-band, .flow-bridge-svg, .flow-bridge-pill, .flow-bridge-arrow { display: none; }
+      .flow-arrow-v { display: flex; align-items: center; justify-content: center; height: 1.2rem; }
+      .flow-bridge { height: 1.7rem; }
+      .flow-bridge::before { content: "↓  Approved plan → Implement"; font-size: .74rem; font-weight: 600; color: var(--accent); }
+      .flow-footer, .state-distinction { grid-template-columns: minmax(0, 1fr); }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       .stage-btn { transition: none; }
@@ -538,7 +442,8 @@
       <a class="brand" href="#home">KanbanShift</a>
       <a href="#workflow">Workflow</a>
       <a href="#architecture">Architecture</a>
-      <a href="https://github.com/Dattrong0512/kanban-shift#readme">README</a>
+      <a href="index.html">Diagrams</a>
+      <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/README.md">README</a>
     </nav>
   </header>
 
@@ -554,18 +459,20 @@
     <section class="section" id="workflow">
       <div class="container">
         <h2>Follow a ticket</h2>
-        <p class="intro">Select any stage in the flow to inspect it, or use the actions below the example to move the ticket and try a return path.</p>
+        <p class="intro">Select a stage to inspect its rules, or use the actions below the example to move the ticket and try a return path.</p>
 
-        <div class="workflow-card" id="workflow-card">
-          <div class="workflow-card-head">
+        <div class="diagram-card" id="workflow-card">
+          <div class="card-head">
             <div>
-              <h3 class="workflow-card-title">Ticket workflow</h3>
-              <p class="workflow-card-sub">Review each stage and see where tickets return for changes.</p>
+              <h3 class="card-title">Ticket workflow</h3>
+              <p class="card-sub">Rejected steps retry within limits. Questions pause the workflow.</p>
             </div>
-            <div class="workflow-legend" aria-label="Workflow legend">
-              <span class="legend-item"><span class="legend-dot" aria-hidden="true"></span>Gate</span>
-              <span class="legend-item"><span class="legend-dash" aria-hidden="true"></span>Return loop</span>
-              <span class="legend-item"><span class="legend-human" aria-hidden="true"></span>Human action only</span>
+            <div class="legend" aria-label="Workflow legend">
+              <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Forward step</span>
+              <span class="legend-item"><span class="swatch-dot" aria-hidden="true"></span>Gate</span>
+              <span class="legend-item"><span class="swatch-dash" aria-hidden="true"></span>Rejection loop</span>
+              <span class="legend-item"><span class="swatch-wait" aria-hidden="true"></span>Waiting / paused</span>
+              <span class="legend-item"><span class="swatch-human" aria-hidden="true"></span>Human action</span>
             </div>
           </div>
 
@@ -586,6 +493,7 @@
                 <span class="stage-meta" aria-hidden="true"><span class="stage-num">02</span></span>
                 <span class="stage-title">Explain</span>
                 <span class="stage-hint" aria-hidden="true">Map code &amp; acceptance criteria</span>
+                <span class="stage-mobile-note wait" aria-hidden="true">Waiting: missing AC pauses for user</span>
               </button>
 
               <span class="flow-arrow flow-arrow-h" aria-hidden="true">
@@ -596,7 +504,8 @@
               <button type="button" class="stage-btn" aria-pressed="false" data-stage="plan">
                 <span class="stage-meta" aria-hidden="true"><span class="stage-num">03</span></span>
                 <span class="stage-title">Plan</span>
-                <span class="stage-hint" aria-hidden="true">Draft changes before editing</span>
+                <span class="stage-hint" aria-hidden="true">Draft plan in SQLite before edits</span>
+                <span class="stage-mobile-note wait" aria-hidden="true">Jira change pauses here (new revision)</span>
               </button>
 
               <span class="flow-arrow flow-arrow-h" aria-hidden="true">
@@ -608,24 +517,41 @@
                 <span class="stage-meta" aria-hidden="true"><span class="stage-num">04</span><span class="stage-pill gate">Gate</span></span>
                 <span class="stage-title">Plan Review</span>
                 <span class="stage-hint" aria-hidden="true">Read-only review against AC</span>
+                <span class="stage-mobile-note reject" aria-hidden="true">↩ Rejected → Plan (retry limit) · ? Waits</span>
               </button>
             </div>
 
+            <!-- Row 1 visual branches: Explain AC pause, Plan Review rejection -> Plan, Plan Review question pause -->
+            <div class="branch-band" aria-hidden="true">
+              <svg viewBox="0 0 1000 58" preserveAspectRatio="none" fill="none">
+                <!-- Explain waits for AC -->
+                <path d="M 368 0 V 24" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+                <!-- Plan Review rejection arc -> Plan -->
+                <path d="M 852 0 V 24 Q 852 34 842 34 H 644 Q 634 34 634 24 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
+                <path d="M 629 11 L 634 3 L 639 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                <!-- Plan Review question pause -->
+                <path d="M 922 0 V 24" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="branch-label wait" style="left: 36.8%; top: 18px;">Waits: confirm AC</span>
+              <span class="branch-label reject" style="left: 74.3%; top: 22px;">Changes → Plan (retry limit)</span>
+              <span class="branch-label wait" style="left: 92.2%; top: 18px;">Question waits</span>
+            </div>
+
             <div class="flow-bridge" aria-hidden="true">
-              <svg class="flow-bridge-svg" viewBox="0 0 1000 40" preserveAspectRatio="none" fill="none">
-                <path d="M 885 0 V 14 Q 885 20 879 20 H 121 Q 115 20 115 26 V 34" stroke="var(--accent)" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
+              <svg class="flow-bridge-svg" viewBox="0 0 1000 38" preserveAspectRatio="none" fill="none">
+                <path d="M 885 0 V 13 Q 885 19 879 19 H 122 Q 116 19 116 25 V 34" stroke="var(--accent)" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
               </svg>
               <svg class="flow-bridge-arrow" viewBox="0 0 12 10" fill="none">
                 <path d="M 1 2 L 6 8 L 11 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <span class="flow-bridge-pill">Approved plan moves to Implement</span>
+              <span class="flow-bridge-pill">Approved plan → Implement (auto-update pauses for approval)</span>
             </div>
 
             <div class="flow-row">
               <button type="button" class="stage-btn" aria-pressed="false" data-stage="implement" data-kind="edit">
                 <span class="stage-meta" aria-hidden="true"><span class="stage-num">05</span><span class="stage-pill edit">Edit</span></span>
                 <span class="stage-title">Implement</span>
-                <span class="stage-hint" aria-hidden="true">Code inside ticket worktree</span>
+                <span class="stage-hint" aria-hidden="true">Edits workspace under writer lease</span>
               </button>
 
               <span class="flow-arrow flow-arrow-h" aria-hidden="true">
@@ -637,6 +563,7 @@
                 <span class="stage-meta" aria-hidden="true"><span class="stage-num">06</span><span class="stage-pill gate">Gate</span></span>
                 <span class="stage-title">Testing</span>
                 <span class="stage-hint" aria-hidden="true">Approved checks + fingerprint</span>
+                <span class="stage-mobile-note reject" aria-hidden="true">↩ Checks failed → Implement (retry limit)</span>
               </button>
 
               <span class="flow-arrow flow-arrow-h" aria-hidden="true">
@@ -647,7 +574,8 @@
               <button type="button" class="stage-btn" aria-pressed="false" data-stage="code-review" data-kind="gate">
                 <span class="stage-meta" aria-hidden="true"><span class="stage-num">07</span><span class="stage-pill gate">Gate</span></span>
                 <span class="stage-title">Code Review</span>
-                <span class="stage-hint" aria-hidden="true">Reviews the verified diff</span>
+                <span class="stage-hint" aria-hidden="true">Reviews the verified fingerprint</span>
+                <span class="stage-mobile-note reject" aria-hidden="true">↩ Rejected → Implement · ? Waits</span>
               </button>
 
               <span class="flow-arrow flow-arrow-h" aria-hidden="true">
@@ -659,26 +587,48 @@
                 <span class="stage-meta" aria-hidden="true"><span class="stage-num">08</span><span class="stage-pill done">Verified</span></span>
                 <span class="stage-title">Done</span>
                 <span class="stage-hint" aria-hidden="true">Tests &amp; review passed</span>
+                <span class="stage-mobile-note wait" aria-hidden="true">Manual edit → Testing · Human Git delivery</span>
               </button>
+            </div>
+
+            <!-- Row 2 visual branches: Testing/Code Review rejection -> Implement, Manual edit after Done -> Testing -->
+            <div class="branch-band" style="height: 4.6rem;" aria-hidden="true">
+              <svg viewBox="0 0 1000 74" preserveAspectRatio="none" fill="none">
+                <!-- Testing failed -> Implement (inner arc) -->
+                <path d="M 354 0 V 20 Q 354 26 344 26 H 152 Q 142 26 142 20 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
+                <path d="M 137 11 L 142 3 L 147 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                <!-- Code Review rejected -> Implement (outer arc, left of x=590) -->
+                <path d="M 590 0 V 48 Q 590 55 580 55 H 100 Q 90 55 90 48 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
+                <path d="M 85 11 L 90 3 L 95 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                <!-- Code Review question waits -->
+                <path d="M 668 0 V 20" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+                <!-- Manual edit after Done invalidates checks -> Testing (separate track right of x=430) -->
+                <path d="M 885 0 V 59 Q 885 66 875 66 H 440 Q 430 66 430 59 V 5" stroke="var(--wait)" stroke-width="1.7" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+                <path d="M 425 11 L 430 3 L 435 11" stroke="var(--wait)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <span class="branch-label reject" style="left: 25%; top: 15px;">Tests failed → Implement</span>
+              <span class="branch-label reject" style="left: 26%; top: 43px;">Review rejected → Implement</span>
+              <span class="branch-label wait" style="left: 66.8%; top: 14px;">Question waits</span>
+              <span class="branch-label wait" style="left: 71.5%; top: 53px;">Manual edit → Testing (waits)</span>
             </div>
           </div>
 
-          <div class="flow-outcomes">
-            <div class="loop-card">
-              <span class="loop-card-title">Return loops &amp; pauses</span>
-              <ul class="loop-list">
-                <li class="loop-chip"><span class="dir" aria-hidden="true">↩</span>Plan Review findings → Plan</li>
-                <li class="loop-chip"><span class="dir" aria-hidden="true">↩</span>Failed tests → Implement</li>
-                <li class="loop-chip"><span class="dir" aria-hidden="true">↩</span>Code Review findings → Implement</li>
-                <li class="loop-chip"><span class="dir" aria-hidden="true">↩</span>Edited after Done → Testing</li>
-                <li class="loop-chip"><span class="dir" aria-hidden="true">?</span>Missing AC / question → Pauses for you</li>
-              </ul>
+          <div class="flow-footer">
+            <div class="state-distinction">
+              <div class="state-box reject">
+                <strong>Rejection loop (automatic retry)</strong>
+                Plan Review, Testing, or Code Review returns to Plan/Implement within budget (default 3 per step, 5 total rework). Exhausting the budget marks the step <em>Blocked</em>.
+              </div>
+              <div class="state-box wait">
+                <strong>Waiting / Blocked (paused, no budget spent)</strong>
+                Missing AC, reviewer question, manual edit after verification, Jira requirement update (new revision at Plan), missing test command, timeout, or expired sign-in.
+              </div>
             </div>
 
-            <div class="delivery-card">
+            <div class="delivery-box">
               <span class="delivery-kicker">After Done · Explicit human action</span>
               <div class="delivery-title">Git delivery from Changes</div>
-              <div class="delivery-detail">You choose when to commit, merge, or push from Changes.</div>
+              <div class="delivery-detail">Commit, merge, or push only when you choose. Done cards track Uncommitted, Committed, or Pushed.</div>
             </div>
           </div>
         </div>
@@ -692,40 +642,40 @@
           <article class="step" id="explain">
             <h3>Explain</h3>
             <p>The agent explains the existing report and maps the request to acceptance criteria. Missing criteria pause the ticket for you to confirm them.</p>
-            <p class="step-loop-note"><strong>Pause path:</strong> Missing acceptance criteria hold the ticket until you edit and confirm them locally.</p>
+            <p class="step-note wait"><strong>Waiting state (no budget spent):</strong> If Jira has no acceptance criteria, Explain proposes some and pauses at <code>AwaitingUser</code> until you confirm them locally.</p>
           </article>
           <article class="step" id="plan">
             <h3>Plan</h3>
-            <p>The agent proposes changes and checks for CSV headings, escaping, and an empty report. A scope change creates a new workflow revision.</p>
-            <p class="step-loop-note"><strong>Re-entry:</strong> Blocking Plan Review findings or Jira requirement updates return work to Plan.</p>
+            <p>The agent proposes changes and checks for CSV headings, escaping, and an empty report. Plans are stored in SQLite so they never pollute your Git diff.</p>
+            <p class="step-note wait"><strong>Jira change (new revision):</strong> A requirement update stops at Plan in <code>AwaitingUser</code> with a fresh retry budget. Auto-update plans also stop after Plan Review for your approval.</p>
           </article>
           <article class="step" id="plan-review">
             <h3>Plan Review</h3>
             <p class="gate">Gate · Read-only review</p>
             <p>The reviewer checks every acceptance criterion. A question pauses for your answer. Blocking findings send the plan back for rework.</p>
-            <p class="step-loop-note"><strong>Return loop:</strong> Blocking findings send the draft back to <strong>Plan</strong>; questions pause without consuming retry budget.</p>
+            <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Plan</strong> (spending Plan Review retry budget); questions pause without spending budget.</p>
           </article>
           <article class="step" id="implement">
             <h3>Implement</h3>
             <p>The coding agent edits the ticket workspace under a writer lease. A writable interactive terminal holds that lease until it hands control back or exits.</p>
-            <p class="step-loop-note"><strong>Re-entry:</strong> Failed checks in Testing or blocking findings in Code Review return here with truncated evidence.</p>
+            <p class="step-note reject"><strong>Re-entry:</strong> Failed checks from Testing or blocking findings from Code Review return here with truncated evidence.</p>
           </article>
           <article class="step" id="testing">
             <h3>Testing</h3>
             <p class="gate">Gate · Approved verification commands</p>
-            <p>KanbanShift runs the required checks and records the workspace fingerprint. Failed checks return to Implement. Missing commands or timeouts block the step.</p>
-            <p class="step-loop-note"><strong>Return loop:</strong> Any failed required check returns to <strong>Implement</strong>; manual edits after Done re-enter here.</p>
+            <p>KanbanShift runs the required checks and records the workspace fingerprint. Missing commands or timeouts block the step.</p>
+            <p class="step-note reject"><strong>Rejection vs waiting:</strong> Failed checks loop back to <strong>Implement</strong> (spending budget); manual edits after verification pause here until you re-run or revert.</p>
           </article>
           <article class="step" id="code-review">
             <h3>Code Review</h3>
             <p class="gate">Gate · Review of the verified fingerprint</p>
-            <p>The review agent reads the diff, criteria, and verification results. Blocking findings return to Implement. Approval requires passing checks for the current workspace and ticket version.</p>
-            <p class="step-loop-note"><strong>Return loop:</strong> Blocking findings return to <strong>Implement</strong> and require fresh Testing + Code Review on the new fingerprint.</p>
+            <p>The review agent reads the diff, criteria, and verification results. Approval requires passing checks for the current workspace and ticket version.</p>
+            <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Implement</strong> (requiring fresh Testing + Code Review); reviewer questions pause without spending budget.</p>
           </article>
           <article class="step" id="done">
             <h3>Done</h3>
-            <p>Testing and Code Review passed for this workspace. Review and deliver the change from the Changes panel. An edit after verification can send the ticket back to Testing.</p>
-            <p class="step-delivery-note"><strong>Human-only Git delivery:</strong> Commit, merge, or push explicitly from <strong>Changes</strong> (or the Delivery section). Done cards track Uncommitted, Committed, or Pushed.</p>
+            <p>Testing and Code Review passed for this workspace fingerprint. An edit after verification invalidates prior checks and sends the ticket back to Testing.</p>
+            <p class="step-note delivery"><strong>Explicit human Git delivery:</strong> Commit, merge, or push from <strong>Changes</strong> only when you choose. KanbanShift never commits or pushes automatically.</p>
           </article>
           <div class="workflow-actions" role="group" aria-label="Example workflow actions" hidden></div>
         </div>
@@ -735,91 +685,196 @@
     <section class="section" id="architecture">
       <div class="container">
         <h2>Architecture</h2>
-        <p class="intro">Select a component in the diagram for its responsibilities and source. The dashed arrow crosses the local machine boundary.</p>
-        <figure class="diagram">
+        <p class="intro">Two views in one map: deployment boundaries (local Windows machine vs external services) and module containment inside <code>kanban-shift.exe</code>. Click any node to open its details.</p>
+
+        <div class="diagram-card" id="architecture-card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">System architecture</h3>
+              <p class="card-sub">The loopback host owns local storage. Agents receive scoped context through MCP.</p>
+            </div>
+            <div class="legend" aria-label="Architecture legend">
+              <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Local call / I/O</span>
+              <span class="legend-item"><span class="swatch-dash" style="border-top-color: var(--accent);" aria-hidden="true"></span>External HTTPS</span>
+            </div>
+          </div>
+
           <div class="diagram-scroll" tabindex="0" role="region" aria-label="Scrollable system architecture diagram">
-            <svg viewBox="0 0 1000 646" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
-              <title id="architecture-title">KanbanShift system architecture</title>
-              <desc id="architecture-desc">React and local CLIs communicate with the loopback host. Backend modules use a shared SQLite database, Git workspaces, Windows Credential Manager and read-only Atlassian Remote MCP.</desc>
+            <svg class="arch-svg" viewBox="0 0 1040 650" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+              <title id="architecture-title">KanbanShift hierarchical system architecture</title>
+              <desc id="architecture-desc">Local Windows x64 machine contains the React browser UI, ASP.NET Core loopback host with grouped feature modules, child CLI processes in Windows Job Objects, and local infrastructure (SQLite single writer, Git workspace, Windows Credential Manager). External services are Atlassian Remote MCP and model provider APIs reached over HTTPS.</desc>
               <defs>
-                <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
-                  <path d="M 1 1 L 6 4 L 1 7" fill="none" stroke="context-stroke" stroke-width="1.15"/>
+                <marker id="arrow-muted" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse">
+                  <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--muted)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                </marker>
+                <marker id="arrow-accent" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse">
+                  <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--accent)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
                 </marker>
               </defs>
 
-              <rect class="boundary" x="18" y="18" width="964" height="508" rx="14"/>
-              <text class="zone" x="38" y="48">WINDOWS USER SESSION</text>
-              <rect class="boundary" x="324" y="146" width="352" height="261" rx="12"/>
-              <text class="zone" x="348" y="171">KANBAN-SHIFT.EXE</text>
+              <!-- Outer boundary: Local Windows x64 machine -->
+              <rect class="arch-zone" x="14" y="14" width="768" height="622" rx="14"/>
+              <text class="arch-zone-label" x="32" y="38">LOCAL WINDOWS X64 MACHINE</text>
 
-              <path class="link two-way" d="M500 122 V191"/>
-              <path class="link" d="M170 293 V238 Q170 228 180 228 H360"/>
-              <path class="link" d="M500 257 V302"/>
-              <path class="link" d="M360 337 H282"/>
-              <path class="link" d="M640 337 H718"/>
-              <path class="link" d="M169 373 V443"/>
-              <path class="link" d="M360 360 H322 Q312 360 312 370 V464 Q312 474 302 474 H282"/>
-              <path class="link" d="M640 360 H680 Q690 360 690 370 V466 Q690 476 700 476 H718"/>
-              <path class="link external" d="M500 375 V554"/>
+              <!-- Right boundary: External Services -->
+              <rect class="arch-zone-ext" x="808" y="14" width="218" height="622" rx="14"/>
+              <text class="arch-zone-label-accent" x="826" y="38">EXTERNAL (HTTPS)</text>
 
-              <text class="label" x="518" y="140">REST + SignalR</text>
-              <text class="label" x="184" y="215">Read-only MCP tools</text>
-              <text class="label" x="513" y="282">Contracts and events</text>
-              <text class="label" x="320" y="323" text-anchor="middle">Starts</text>
-              <text class="label" x="680" y="323" text-anchor="middle">Queries</text>
-              <text class="label" x="184" y="412">Workspace I/O</text>
-              <text class="label" x="514" y="467">Read-only Jira requests</text>
+              <!-- Layer 1: Browser UI -->
+              <a class="arch-node" href="#react">
+                <rect x="40" y="54" width="716" height="68" rx="10"/>
+                <text x="58" y="81">Browser UI · React 19 (embedded build)</text>
+                <text class="sub" x="58" y="103">Board · Changes · Memory · Usage · Settings · xterm.js terminal + metadata controls</text>
+              </a>
 
-              <a class="node" href="#react">
-                <rect x="360" y="55" width="280" height="67" rx="9"/>
-                <text x="378" y="81">Browser</text>
-                <text class="detail" x="378" y="103">React · Vite · terminal dock</text>
+              <!-- Layer 2: ASP.NET Core loopback host + contained modules -->
+              <rect class="arch-zone-host" x="40" y="162" width="716" height="222" rx="12"/>
+              <text class="arch-zone-label-accent" x="58" y="185">ASP.NET CORE LOOPBACK HOST · KANBAN-SHIFT.EXE (127.0.0.1)</text>
+
+              <a class="arch-node primary" href="#host">
+                <rect x="58" y="198" width="680" height="50" rx="8"/>
+                <text x="74" y="219">Kestrel Host · Auth &amp; Security Boundary</text>
+                <text class="sub" x="74" y="236">Session cookie · Origin/CSRF · REST API · SignalR (/hubs/app) · Read-only MCP (/mcp/agent)</text>
               </a>
-              <a class="node primary" href="#host">
-                <rect x="360" y="191" width="280" height="66" rx="9"/>
-                <text x="378" y="217">Loopback host</text>
-                <text class="detail" x="378" y="239">Kestrel · 127.0.0.1 · REST and SignalR</text>
+
+              <!-- Contained feature module groups (all 13 modules from AppModules.cs) -->
+              <a class="arch-node primary" href="#modules">
+                <rect x="58" y="264" width="161" height="102" rx="8"/>
+                <text class="group-tag" x="70" y="283">ORCHESTRATION</text>
+                <text x="70" y="303">Workflow</text>
+                <text class="sub" x="70" y="322">Tickets · Projects</text>
+                <text class="sub" x="70" y="339">Onboarding</text>
+                <text class="sub" x="70" y="356">Revisions · retry limits</text>
               </a>
-              <a class="node primary" href="#modules">
-                <rect x="360" y="302" width="280" height="73" rx="9"/>
-                <text x="378" y="329">Feature modules</text>
-                <text class="detail" x="378" y="351">Workflow · sessions · Git · Jira · memory</text>
+              <a class="arch-node primary" href="#agents">
+                <rect x="231" y="264" width="161" height="102" rx="8"/>
+                <text class="group-tag" x="243" y="283">AGENT RUNTIME</text>
+                <text x="243" y="303">Sessions · Terminals</text>
+                <text class="sub" x="243" y="322">Providers · sign-in</text>
+                <text class="sub" x="243" y="339">Stdio &amp; ConPTY</text>
+                <text class="sub" x="243" y="356">Job Objects (D9)</text>
               </a>
-              <a class="node" href="#agents">
-                <rect x="58" y="293" width="224" height="80" rx="9"/>
-                <text x="76" y="320">Agent CLI processes</text>
-                <text class="detail" x="76" y="342">Structured stdio or ConPTY</text>
-                <text class="detail" x="76" y="359">Windows Job Objects</text>
+              <a class="arch-node primary" href="#modules">
+                <rect x="404" y="264" width="161" height="102" rx="8"/>
+                <text class="group-tag" x="416" y="283">WORKSPACE &amp; DATA</text>
+                <text x="416" y="303">Git · Automation</text>
+                <text class="sub" x="416" y="322">Memory (FTS5/vec)</text>
+                <text class="sub" x="416" y="339">Usage metrics</text>
+                <text class="sub" x="416" y="356">Hooks &amp; skills (D32)</text>
               </a>
-              <a class="node" href="#database">
-                <rect x="718" y="302" width="224" height="73" rx="9"/>
-                <text x="736" y="329">SQLite database</text>
-                <text class="detail" x="736" y="351">One writer · migrations · FTS5</text>
+              <a class="arch-node primary" href="#atlassian">
+                <rect x="577" y="264" width="161" height="102" rx="8"/>
+                <text class="group-tag" x="589" y="283">GATEWAYS</text>
+                <text x="589" y="303">IssueTracking</text>
+                <text class="sub" x="589" y="322">Read-only Jira MCP</text>
+                <text class="sub" x="589" y="339">McpProxy (/mcp/agent)</text>
+                <text class="sub" x="589" y="356">Bearer-scoped (D14)</text>
               </a>
-              <a class="node" href="#workspace">
-                <rect x="58" y="443" width="224" height="66" rx="9"/>
-                <text x="76" y="470">Git workspace</text>
-                <text class="detail" x="76" y="491">Ticket worktree or local branch</text>
+
+              <!-- Layer 3a: Child CLI Processes (outside host, inside Windows machine) -->
+              <a class="arch-node" href="#agents">
+                <rect x="40" y="424" width="234" height="68" rx="9"/>
+                <text x="56" y="451">Agent CLI processes</text>
+                <text class="sub" x="56" y="472">Claude Code · Codex · Gemini CLI</text>
+                <text class="sub" x="56" y="486">Isolated homes · scrubbed env</text>
               </a>
-              <a class="node" href="#credentials">
-                <rect x="718" y="443" width="224" height="66" rx="9"/>
-                <text x="736" y="470">Credential Manager</text>
-                <text class="detail" x="736" y="491">Jira credentials · provider API keys</text>
+
+              <!-- Layer 3b: Grouped Local Infrastructure -->
+              <rect class="arch-zone-infra" x="40" y="516" width="716" height="102" rx="12"/>
+              <text class="arch-zone-label" x="58" y="537">LOCAL INFRASTRUCTURE</text>
+              <text class="arch-zone-label" x="738" y="537" text-anchor="end">HOST-OWNED</text>
+
+              <a class="arch-node infra" href="#database">
+                <rect x="58" y="546" width="216" height="58" rx="8"/>
+                <text x="72" y="571">SQLite database</text>
+                <text class="sub" x="72" y="590">Single writer · migrations · FTS5</text>
               </a>
-              <a class="node" href="#atlassian">
-                <rect x="360" y="554" width="280" height="69" rx="9"/>
-                <text x="378" y="582">Atlassian Remote MCP</text>
-                <text class="detail" x="378" y="603">Streamable HTTP · Jira and Confluence</text>
+              <a class="arch-node infra" href="#workspace">
+                <rect x="290" y="546" width="216" height="58" rx="8"/>
+                <text x="304" y="571">Git workspace</text>
+                <text class="sub" x="304" y="590">Worktree / branch · fingerprint</text>
               </a>
+              <a class="arch-node infra" href="#credentials">
+                <rect x="522" y="546" width="216" height="58" rx="8"/>
+                <text x="536" y="571">Credential Manager</text>
+                <text class="sub" x="536" y="590">Jira tokens · provider API keys</text>
+              </a>
+
+              <!-- External service nodes -->
+              <a class="arch-node ext" href="#atlassian">
+                <rect x="826" y="264" width="182" height="102" rx="10"/>
+                <text x="842" y="294">Atlassian</text>
+                <text x="842" y="313">Remote MCP</text>
+                <text class="sub" x="842" y="335">Jira &amp; Confluence</text>
+                <text class="sub" x="842" y="352">Read-only (D13)</text>
+              </a>
+
+              <a class="arch-node ext" href="#agents">
+                <rect x="826" y="424" width="182" height="68" rx="10"/>
+                <text x="842" y="451">Model providers</text>
+                <text class="sub" x="842" y="472">Anthropic · OpenAI · Google</text>
+                <text class="sub" x="842" y="486">Official CLI auth (D5)</text>
+              </a>
+
+              <!-- Meaningful directional edges only -->
+              <!-- Browser <-> Loopback host (shifted right of host title text) -->
+              <path class="arch-edge accent" d="M 556 123 V 196" marker-start="url(#arrow-accent)" marker-end="url(#arrow-accent)"/>
+
+              <!-- Agent runtime -> Child CLIs (stdio / ConPTY) -->
+              <path class="arch-edge" d="M 276 366 V 402 Q 276 408 270 408 H 112 Q 106 408 106 414 V 422" marker-end="url(#arrow-muted)"/>
+
+              <!-- Child CLIs -> McpProxy (read-only bearer token, clean track above stdio) -->
+              <path class="arch-edge accent" d="M 232 424 V 412 Q 232 396 248 396 H 620 Q 626 396 626 390 V 368" marker-end="url(#arrow-accent)"/>
+
+              <!-- Child CLIs -> Git workspace (file edits only) -->
+              <path class="arch-edge" d="M 274 468 H 370 Q 378 468 378 476 V 544" marker-end="url(#arrow-muted)"/>
+
+              <!-- Host modules -> Local infrastructure (grouped single connector; SQLite drop clears label) -->
+              <path class="arch-edge" d="M 484 366 V 502" marker-end="url(#arrow-muted)"/>
+              <path class="arch-edge" d="M 254 503 H 630"/>
+              <path class="arch-edge" d="M 254 503 V 544" marker-end="url(#arrow-muted)"/>
+              <path class="arch-edge" d="M 398 503 V 544" marker-end="url(#arrow-muted)"/>
+              <path class="arch-edge" d="M 630 503 V 544" marker-end="url(#arrow-muted)"/>
+
+              <!-- IssueTracking -> Atlassian Remote MCP -->
+              <path class="arch-edge ext" d="M 738 315 H 824" marker-end="url(#arrow-accent)"/>
+
+              <!-- Child CLIs -> Model providers (official CLI auth) -->
+              <path class="arch-edge ext" d="M 274 446 H 316 Q 324 446 324 438 V 432 Q 324 424 332 424 H 782 Q 790 424 790 432 V 452 Q 790 458 798 458 H 824" marker-end="url(#arrow-accent)"/>
+
+              <!-- Edge labels drawn last so connectors never cut through text -->
+              <rect class="arch-edge-label-bg" x="566" y="132" width="152" height="18" rx="4"/>
+              <text class="arch-edge-label accent" x="572" y="145">HTTP + SignalR (ConPTY I/O)</text>
+
+              <rect class="arch-edge-label-bg" x="56" y="394" width="136" height="16" rx="4"/>
+              <text class="arch-edge-label muted" x="62" y="406">stdio / --acp · ConPTY</text>
+
+              <rect class="arch-edge-label-bg" x="288" y="388" width="218" height="16" rx="4"/>
+              <text class="arch-edge-label accent" x="294" y="400">Read-only /mcp/agent (per-session token)</text>
+
+              <rect class="arch-edge-label-bg" x="282" y="458" width="88" height="16" rx="4"/>
+              <text class="arch-edge-label muted" x="287" y="470">Workspace files</text>
+
+              <rect class="arch-edge-label-bg" x="494" y="446" width="130" height="16" rx="4"/>
+              <text class="arch-edge-label muted" x="500" y="458">Host-only SQL · Git · Keys</text>
+
+              <rect class="arch-edge-label-bg" x="744" y="294" width="66" height="16" rx="4"/>
+              <text class="arch-edge-label accent" x="748" y="306">Read-only</text>
+
+              <rect class="arch-edge-label-bg" x="634" y="416" width="114" height="16" rx="4"/>
+              <text class="arch-edge-label accent" x="640" y="428">CLI provider HTTPS</text>
             </svg>
           </div>
-          <figcaption>Solid arrows show local calls and resource access. The Atlassian arrow shows KanbanShift-managed network traffic. Agent CLIs also connect to their own providers.</figcaption>
-        </figure>
+          <div class="arch-caption">
+            <span>Solid arrows stay inside your Windows session. Dashed indigo arrows cross the network boundary.</span>
+            <span>xterm.js and ConPTY carry terminal I/O. The wrapper displays metadata.</span>
+          </div>
+        </div>
 
         <div class="notes">
           <details id="react">
             <summary>Browser frontend</summary>
-            <p>React renders the board, ticket results, changes, terminal dock and settings. HTTP loads snapshots and sends commands. SignalR delivers updates and terminal output through <code>/hubs/app</code>. Vite builds the assets that the .NET publish embeds.</p>
+            <p>React renders the board, ticket results, changes, memory, usage, terminal dock, and settings. HTTP loads snapshots and sends commands. SignalR delivers live updates and terminal output through <code>/hubs/app</code>. Vite builds the assets that the .NET publish embeds.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/frontend/src/app/App.tsx">Application shell</a>
           </details>
           <details id="host">
@@ -829,32 +884,32 @@
           </details>
           <details id="modules">
             <summary>Modules in the executable</summary>
-            <p>Onboarding and Projects manage the local setup. IssueTracking imports Jira issues into Tickets. Workflow coordinates Sessions, Terminals and Automation. Providers resolves CLI profiles. Git handles delivery, Memory indexes approved knowledge and redacted transcripts, and Usage aggregates provider usage. McpProxy serves scoped context to agents.</p>
+            <p>All 13 modules live inside one .NET project: <code>Workflow</code>, <code>Tickets</code>, <code>Projects</code>, <code>Onboarding</code>, <code>Providers</code>, <code>Sessions</code>, <code>Terminals</code>, <code>Git</code>, <code>Automation</code>, <code>Memory</code>, <code>Usage</code>, <code>IssueTracking</code>, and <code>McpProxy</code>. They talk through small contracts and events enforced by architecture tests.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/backend/KanbanShift/AppModules.cs">Module registration</a>
           </details>
           <details id="agents">
-            <summary>Agent and command execution</summary>
-            <p>Claude Code, Codex and Gemini run workflow steps over structured stdio. Interactive Claude Code and Codex tabs use ConPTY and their own CLI approval prompts. Windows Job Objects manage the lifetime of these child processes.</p>
+            <summary>Agent CLIs, ConPTY &amp; providers</summary>
+            <p>Claude Code, Codex, and Gemini CLI run workflow steps over structured stdio / <code>--acp</code>. Interactive Claude Code and Codex tabs use ConPTY and their own CLI approval prompts. Windows Job Objects manage child process lifetime; CLIs authenticate directly to their model providers.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/cli-compatibility.md">CLI compatibility</a>
           </details>
           <details id="database">
-            <summary>Data and recovery</summary>
-            <p>SQLite uses a single writer and embedded migrations. It stores tickets, workflow evidence, settings, process records and terminal metadata. FTS5 indexes memory and redacted conversations. The default database is <code>%LOCALAPPDATA%\KanbanShift\data\kanban-shift.db</code>.</p>
+            <summary>SQLite database</summary>
+            <p>SQLite uses a single writer and embedded migrations. It stores tickets, workflow evidence, settings, process records, and terminal metadata (never raw PTY output). FTS5 and opt-in <code>sqlite-vec</code> power memory and redacted conversation search under <code>%LOCALAPPDATA%\KanbanShift\data\kanban-shift.db</code>.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/tree/main/backend/KanbanShift/Infrastructure/Migrations">Migrations</a>
           </details>
           <details id="workspace">
-            <summary>Git and verification</summary>
-            <p>Each writable session or check acquires a workspace writer lease. KanbanShift computes a Git tree fingerprint through a temporary index and records it with verification results. Git delivery is triggered explicitly from the browser.</p>
+            <summary>Git workspace &amp; verification</summary>
+            <p>Each writable session or check acquires a workspace writer lease. KanbanShift computes a Git tree fingerprint via a temporary index and records it with verification results. Git delivery is triggered explicitly from Changes.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md#d17-concurrency-and-workspace-locking">Workspace locking</a>
           </details>
           <details id="credentials">
-            <summary>Credential isolation</summary>
-            <p>Windows Credential Manager holds Jira credentials and configured provider API keys. Agents receive scoped MCP access and an explicit environment allowlist. Provider subscription sign-in runs through each provider's official CLI.</p>
+            <summary>Windows Credential Manager</summary>
+            <p>Windows Credential Manager holds Jira credentials and configured provider API keys. Only the host reads them; agents receive scoped MCP tokens and a strict environment allowlist.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md#d5-subscription-authentication-and-safeguards">Authentication decision</a>
           </details>
           <details id="atlassian">
-            <summary>Jira and Confluence</summary>
-            <p>The IssueTracking module authenticates to Atlassian Remote MCP and loads ticket context, acceptance criteria and read-only updates. A changed ticket can trigger a new workflow revision and send work back to Plan.</p>
+            <summary>Atlassian Remote MCP</summary>
+            <p><code>IssueTracking</code> authenticates to Atlassian Remote MCP (read-only) to load ticket context, acceptance criteria, and updates. A changed Jira ticket triggers a new workflow revision and sends work back to Plan.</p>
             <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/jira.md">Jira setup</a>
           </details>
         </div>
@@ -863,7 +918,7 @@
   </main>
 
   <footer>
-    <div class="container"><a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md">Architecture decisions</a> · <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/CONTRIBUTING.md">Contributing</a></div>
+    <div class="container"><a href="index.html">Diagrams</a> · <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/docs/decisions.md">Architecture decisions</a> · <a href="https://github.com/Dattrong0512/kanban-shift/blob/main/CONTRIBUTING.md">Contributing</a></div>
   </footer>
 
   <script>
@@ -928,7 +983,9 @@
       const link = event.target.closest('a');
       if (link) {
         const component = document.getElementById(link.getAttribute('href').slice(1));
-        component.open = true;
+        if (component) {
+          component.open = true;
+        }
       }
     });
     openComponent();
