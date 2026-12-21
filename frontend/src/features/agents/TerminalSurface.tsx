@@ -76,6 +76,14 @@ function getAttachToken(pool: TerminalPool, terminalId: string): number | undefi
   return activeAttachTokens.get(pool)?.get(terminalId)
 }
 
+function clearAttachTokenIfMatches(pool: TerminalPool, terminalId: string, token: number): void {
+  const map = activeAttachTokens.get(pool)
+
+  if (map && map.get(terminalId) === token) {
+    map.delete(terminalId)
+  }
+}
+
 export interface TerminalSurfaceActions {
   focus: () => void
   clear: () => void
@@ -252,6 +260,7 @@ export function TerminalSurface({
         cancelPendingDeactivate(pool, terminal.terminalId)
 
         if (getAttachToken(pool, terminal.terminalId) === token) {
+          clearAttachTokenIfMatches(pool, terminal.terminalId, token)
           session.setActive(false)
           session.detach()
         }
@@ -267,6 +276,7 @@ export function TerminalSurface({
         pendingMap.delete(terminal.terminalId)
 
         if (getAttachToken(pool, terminal.terminalId) === token) {
+          clearAttachTokenIfMatches(pool, terminal.terminalId, token)
           session.setActive(false)
           session.detach()
         }
@@ -401,7 +411,7 @@ export function TerminalSurface({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col bg-card"
+      className="relative flex min-h-0 flex-1 flex-col bg-surface"
       data-terminal-view={terminal.terminalId}
       onClick={() => {
         if (!searchOpen && !sessionState.transcript) {
@@ -535,7 +545,7 @@ export function TerminalSurface({
         role="region"
         aria-label={`Terminal for ${terminal.ticketKey}`}
         onContextMenu={handleContextMenu}
-        className="min-h-0 flex-1 overflow-hidden bg-card px-3 py-1.5"
+        className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-1.5"
       />
 
       {sessionState.isScrolledUp && (

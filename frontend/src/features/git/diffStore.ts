@@ -32,7 +32,7 @@ function defaultDiffDisplayMode(): DiffDisplayMode {
 function createDefaultPrefs(): DiffViewPrefs {
   return {
     mode: defaultDiffDisplayMode(),
-    wrapText: false,
+    wrapText: true,
     ignoreWhitespace: true,
   }
 }
@@ -201,25 +201,84 @@ interface TicketDiffEntry {
   pendingRefresh: PendingRefreshBatch | null
 }
 
+export const MAX_CACHED_TICKET_DIFF_ENTRIES = 8
+
 const emptyTicketStore = createStore<TicketDiffState>(createInitialTicketDiffState())
 const ticketEntries = new Map<string, TicketDiffEntry>()
+
+function touchEntry(ticketId: string, entry: TicketDiffEntry): void {
+  ticketEntries.delete(ticketId)
+  ticketEntries.set(ticketId, entry)
+}
+
+function disposeEntry(entry: TicketDiffEntry): void {
+  entry.abortController?.abort()
+  entry.abortController = null
+
+  if (entry.rafHandle !== null) {
+    cancelFrame(entry.rafHandle)
+    entry.rafHandle = null
+  }
+
+  if (entry.pendingRefresh) {
+    entry.pendingRefresh.resolve()
+    entry.pendingRefresh = null
+  }
+
+  entry.pendingUpdaters = []
+  entry.requestId += 1
+  entry.store.setState(createInitialTicketDiffState())
+}
+
+function evictExcessEntries(protectedTicketId: string): void {
+  if (ticketEntries.size <= MAX_CACHED_TICKET_DIFF_ENTRIES) {
+    return
+  }
+
+  for (const [id, candidate] of ticketEntries) {
+    if (ticketEntries.size <= MAX_CACHED_TICKET_DIFF_ENTRIES) {
+      break
+    }
+
+    if (id === protectedTicketId) {
+      continue
+    }
+
+    if (candidate.store.getListenerCount() > 0) {
+      continue
+    }
+
+    ticketEntries.delete(id)
+    disposeEntry(candidate)
+  }
+}
 
 function getOrCreateEntry(ticketId: string): TicketDiffEntry {
   let entry = ticketEntries.get(ticketId)
 
-  if (!entry) {
-    entry = {
-      store: createStore<TicketDiffState>(createInitialTicketDiffState()),
-      requestId: 0,
-      abortController: null,
-      pendingUpdaters: [],
-      rafHandle: null,
-      pendingRefresh: null,
-    }
-    ticketEntries.set(ticketId, entry)
+  if (entry) {
+    touchEntry(ticketId, entry)
+    return entry
   }
 
+  entry = {
+    store: createStore<TicketDiffState>(createInitialTicketDiffState(), () => {
+      evictExcessEntries('')
+    }),
+    requestId: 0,
+    abortController: null,
+    pendingUpdaters: [],
+    rafHandle: null,
+    pendingRefresh: null,
+  }
+  ticketEntries.set(ticketId, entry)
+  evictExcessEntries(ticketId)
   return entry
+}
+
+/** Returns the number of per-ticket diff stores currently cached (bounded by LRU eviction). */
+export function getCachedDiffTicketCount(): number {
+  return ticketEntries.size
 }
 
 function getTicketStore(ticketId: string | null): Store<TicketDiffState> {
@@ -884,22 +943,7 @@ export function useCollapsedDiffPaths(ticketId: string | null): ReadonlySet<stri
 /** Clears all per-ticket diff stores and pending rAF handles (for test isolation). */
 export function resetDiffStore(): void {
   for (const entry of ticketEntries.values()) {
-    entry.abortController?.abort()
-    entry.abortController = null
-
-    if (entry.rafHandle !== null) {
-      cancelFrame(entry.rafHandle)
-      entry.rafHandle = null
-    }
-
-    if (entry.pendingRefresh) {
-      entry.pendingRefresh.resolve()
-      entry.pendingRefresh = null
-    }
-
-    entry.pendingUpdaters = []
-    entry.requestId += 1
-    entry.store.setState(createInitialTicketDiffState())
+    disposeEntry(entry)
   }
 
   ticketEntries.clear()

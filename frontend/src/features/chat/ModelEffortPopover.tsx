@@ -240,7 +240,7 @@ export function ModelEffortPopover({
         <div
           role="dialog"
           aria-label="Model and effort"
-          className="absolute right-0 bottom-full z-40 mb-2 w-[308px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[16px] border border-border bg-card shadow-card-drag"
+          className="absolute bottom-full left-0 z-40 mb-2 w-[308px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[16px] border border-border bg-card shadow-card-drag"
         >
           {/* Top active model summary row */}
           <div className="flex items-start justify-between gap-3 px-4 py-3">

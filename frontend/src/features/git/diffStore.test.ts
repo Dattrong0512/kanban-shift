@@ -13,7 +13,9 @@ import {
 } from './diffHighlight'
 import {
   DIFF_VIEW_PREFS_STORAGE_KEY,
+  MAX_CACHED_TICKET_DIFF_ENTRIES,
   flushDiffStoreUpdates,
+  getCachedDiffTicketCount,
   getDiffViewPrefs,
   loadTicketChanges,
   resetDiffStore,
@@ -21,6 +23,7 @@ import {
   setDiffIgnoreWhitespace,
   setDiffViewMode,
   setDiffWrapText,
+  setTicketChangesSnapshot,
   useActiveFileInView,
   useWorkspaceChanges,
   useWorkspaceDiffStats,
@@ -235,28 +238,96 @@ describe('getTicketChanges fallback', () => {
 })
 
 describe('diffStore & ticket-scoped GitChanged incremental refresh', () => {
-  it('persists view preferences (mode, wrapText, ignoreWhitespace) to localStorage', () => {
+  it('persists view preferences (mode, wrapText, ignoreWhitespace) to localStorage with wrapText defaulting true', () => {
     resetDiffViewPrefs()
     expect(getDiffViewPrefs()).toEqual({
       mode: 'split',
-      wrapText: false,
+      wrapText: true,
       ignoreWhitespace: true,
     })
 
     setDiffViewMode('unified')
-    setDiffWrapText(true)
+    setDiffWrapText(false)
     setDiffIgnoreWhitespace(false)
 
     expect(getDiffViewPrefs()).toEqual({
       mode: 'unified',
-      wrapText: true,
+      wrapText: false,
       ignoreWhitespace: false,
     })
     expect(JSON.parse(window.localStorage.getItem(DIFF_VIEW_PREFS_STORAGE_KEY) ?? '{}')).toEqual({
       mode: 'unified',
-      wrapText: true,
+      wrapText: false,
       ignoreWhitespace: false,
     })
+  })
+
+  it('caps per-ticket diffStore entries via LRU eviction (max 8 tickets)', () => {
+    resetDiffStore()
+
+    for (let i = 1; i <= MAX_CACHED_TICKET_DIFF_ENTRIES + 4; i += 1) {
+      setTicketChangesSnapshot(
+        `t-lru-${i}`,
+        {
+          mode: 'current',
+          baseRef: 'HEAD',
+          mergeBaseSha: null,
+          headSha: `sha-${i}`,
+          generation: 1,
+          totalFiles: 0,
+          totalAdditions: 0,
+          totalDeletions: 0,
+          contentBudgetBytes: 1024,
+          contentUsedBytes: 0,
+          files: [],
+        },
+        { immediate: true },
+      )
+    }
+
+    expect(getCachedDiffTicketCount()).toBe(MAX_CACHED_TICKET_DIFF_ENTRIES)
+  })
+
+  it('does not abort shared gitStatus request when only one of two useGitStatus subscribers unmounts', async () => {
+    let aborted = false
+    let resolveStatus!: (res: Response) => void
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true
+        })
+        return new Promise<Response>((resolve) => {
+          resolveStatus = resolve
+        })
+      }),
+    )
+
+    const h1 = renderHook(() => useGitStatus('p-refcount', null, 't-refcount'))
+    const h2 = renderHook(() => useGitStatus('p-refcount', null, 't-refcount'))
+
+    h1.unmount()
+    expect(aborted).toBe(false)
+
+    resolveStatus(
+      json({
+        branch: 'feat/refcount',
+        detached: false,
+        headSha: 'abc',
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        hasCommits: true,
+        files: [],
+        lastFetchedAt: null,
+        hasTrackedChanges: false,
+        isClean: true,
+      }),
+    )
+
+    await waitFor(() => expect(h2.result.current.status?.branch).toBe('feat/refcount'))
+    h2.unmount()
   })
 
   it('triggers incremental ?paths=... refresh when ticket-scoped GitChanged carries payload.ticketId and paths', async () => {

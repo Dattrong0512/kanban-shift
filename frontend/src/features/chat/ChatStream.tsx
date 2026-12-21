@@ -682,11 +682,21 @@ export function ChatStream({
       return undefined
     }
 
-    prevComposerHeightRef.current = composerEl.getBoundingClientRect().height
-    const observer = new ResizeObserver((entries) => {
-      const nextHeight = entries[0]?.contentRect.height
+    const readComposerHeight = (entry?: ResizeObserverEntry): number => {
+      const borderBoxSize = entry?.borderBoxSize?.[0]?.blockSize
 
-      if (typeof nextHeight !== 'number') {
+      if (typeof borderBoxSize === 'number' && Number.isFinite(borderBoxSize)) {
+        return borderBoxSize
+      }
+
+      return composerEl.getBoundingClientRect().height
+    }
+
+    prevComposerHeightRef.current = readComposerHeight()
+    const observer = new ResizeObserver((entries) => {
+      const nextHeight = readComposerHeight(entries[0])
+
+      if (!Number.isFinite(nextHeight)) {
         return
       }
 

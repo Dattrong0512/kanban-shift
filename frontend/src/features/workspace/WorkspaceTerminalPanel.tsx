@@ -180,8 +180,8 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
       data-testid={promoted ? 'promoted-workspace-terminal' : 'sidebar-workspace-terminal'}
       className={
         promoted
-          ? 'flex min-h-0 flex-1 flex-col bg-card'
-          : 'flex h-[240px] min-h-[180px] flex-col bg-card'
+          ? 'flex min-h-0 flex-1 flex-col bg-surface'
+          : 'flex h-[240px] min-h-[180px] flex-col bg-surface'
       }
     >
       {/* Slim header/tab bar strictly scoped to THIS ticket's terminals */}
@@ -325,7 +325,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
               <button
                 type="button"
                 onClick={onLaunchShell}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
               >
                 <Plus aria-hidden="true" className="size-3" />
                 <span>New shell</span>
@@ -333,7 +333,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
               <button
                 type="button"
                 onClick={onOpenAgentCli}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
               >
                 <Bot aria-hidden="true" className="size-3" />
                 <span>Open in CLI</span>

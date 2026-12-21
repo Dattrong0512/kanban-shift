@@ -106,12 +106,12 @@ export interface UseTicketChatResult {
   streamError: string | null
   fullAccessDialogOpen: boolean
   setIntent: (intent: ChatIntent) => void
-  sendMessage: (text: string) => Promise<void>
+  sendMessage: (text: string) => Promise<boolean>
   cancelQueuedFollowUp: (messageId: string) => Promise<string | null>
   stopStreaming: () => Promise<void>
   updateModelEffort: (next: { provider: ProviderKind; model: string; effort: string }) => Promise<void>
   requestApprovalMode: (next: ApprovalMode) => Promise<void>
-  confirmFullAccess: () => Promise<void>
+  confirmFullAccess: () => Promise<boolean>
   cancelFullAccess: () => void
   continueFromTerminal: (terminalId: string) => Promise<void>
   resolvePendingApproval: (sessionId: string, requestId: string, choice: ApprovalChoice) => Promise<void>
@@ -154,6 +154,7 @@ export function useTicketChat(
 
   const activeSessionIdRef = useRef<string | null>(null)
   const lastSeqRef = useRef(0)
+  const pendingFullAccessPromptRef = useRef<string | null>(null)
 
   useEffect(() => {
     activeSessionIdRef.current = session?.id ?? null
@@ -203,13 +204,17 @@ export function useTicketChat(
   }, [projectId])
 
   const loadSessionQueue = useCallback(async (sessionId: string) => {
-    const items = await listSessionQueue(sessionId)
+    try {
+      const items = await listSessionQueue(sessionId)
 
-    if (activeSessionIdRef.current !== sessionId) {
-      return
+      if (activeSessionIdRef.current !== sessionId) {
+        return
+      }
+
+      setQueuedMessages(items)
+    } catch {
+      // Keep current queue view if transient refresh fails.
     }
-
-    setQueuedMessages(items)
   }, [])
 
   const loadSessionSnapshot = useCallback(async (sessionId: string) => {
@@ -307,6 +312,7 @@ export function useTicketChat(
   useEffect(() => {
     activeSessionIdRef.current = null
     lastSeqRef.current = 0
+    pendingFullAccessPromptRef.current = null
 
     loadTicket()
     loadWorkflow()
@@ -449,8 +455,18 @@ export function useTicketChat(
     return ready?.kind ?? providers[0]?.kind ?? 'claudeCode'
   }, [selectedProvider, session?.provider, workflow?.codeProvider, providers])
 
-  const effectiveModel = selectedModel ?? session?.model ?? workflow?.codeModel ?? null
-  const effectiveEffort = selectedEffort ?? session?.effort ?? workflow?.codeEffort ?? null
+  const providerMatchesSession = session?.provider === effectiveProvider
+  const providerMatchesWorkflow = workflow?.codeProvider === effectiveProvider
+  const effectiveModel =
+    selectedModel ??
+    (providerMatchesSession ? session?.model : null) ??
+    (providerMatchesWorkflow ? workflow?.codeModel : null) ??
+    null
+  const effectiveEffort =
+    selectedEffort ??
+    (providerMatchesSession ? session?.effort : null) ??
+    (providerMatchesWorkflow ? workflow?.codeEffort : null) ??
+    null
 
   const sessionApprovalMode = session?.approvalMode ?? null
 
@@ -493,12 +509,12 @@ export function useTicketChat(
     [messages, events, streaming],
   )
 
-  const sendMessage = useCallback(
-    async (text: string) => {
+  const executeSendMessage = useCallback(
+    async (text: string, confirmedFullAccessOverride?: boolean): Promise<boolean> => {
       const trimmed = text.trim()
 
       if (!trimmed) {
-        return
+        return false
       }
 
       setBusy(true)
@@ -510,11 +526,13 @@ export function useTicketChat(
           setWorkflow(nextWf)
           setIntent('changeCode')
           onStepStarted?.('plan')
-          return
+          pendingFullAccessPromptRef.current = null
+          return true
         }
 
         const targetMode = intent === 'ask' ? 'ask' : 'write'
         const targetApproval: ApprovalMode = intent === 'ask' ? 'readOnly' : effectiveApprovalMode
+        const isFullAccessConfirmed = confirmedFullAccessOverride ?? fullAccessConfirmed
 
         const canReuseSession = Boolean(
           session &&
@@ -531,7 +549,7 @@ export function useTicketChat(
             text: trimmed,
             delivery: session.status === 'running' ? 'queue' : 'inject',
             approvalMode: targetApproval,
-            confirmFullAccess: targetApproval === 'fullAccess' && fullAccessConfirmed,
+            confirmFullAccess: targetApproval === 'fullAccess' && isFullAccessConfirmed,
           })
         } else {
           updated = await startChatSession(ticketId, {
@@ -541,25 +559,31 @@ export function useTicketChat(
             model: effectiveModel,
             effort: effectiveEffort,
             approvalMode: targetApproval,
-            confirmFullAccess: targetApproval === 'fullAccess' && fullAccessConfirmed,
+            confirmFullAccess: targetApproval === 'fullAccess' && isFullAccessConfirmed,
           })
           setMessages([])
           setEvents([])
         }
 
+        pendingFullAccessPromptRef.current = null
         setSession(updated)
         activeSessionIdRef.current = updated.id
         await loadSessionSnapshot(updated.id)
+
         if (isActive(updated.status)) {
           await loadSessionQueue(updated.id)
         }
+
+        return true
       } catch (error: unknown) {
         if (error instanceof ApiError && error.code === 'full_access_confirmation_required') {
+          pendingFullAccessPromptRef.current = trimmed
           setFullAccessDialogOpen(true)
-          return
+          return false
         }
 
-        setStreamError(apiErrorMessage(error, 'Could not send the message.'))
+        setStreamError(apiErrorMessage(error, 'Could not send the message.') || 'Could not send the message.')
+        return false
       } finally {
         setBusy(false)
       }
@@ -579,6 +603,11 @@ export function useTicketChat(
     ],
   )
 
+  const sendMessage = useCallback(
+    (text: string): Promise<boolean> => executeSendMessage(text),
+    [executeSendMessage],
+  )
+
   const cancelQueuedFollowUp = useCallback(
     async (messageId: string): Promise<string | null> => {
       const activeId = session?.id ?? activeSessionIdRef.current
@@ -595,10 +624,11 @@ export function useTicketChat(
         return res?.text ?? fallbackText
       } catch (error: unknown) {
         setStreamError(apiErrorMessage(error, 'Could not cancel the queued message.'))
+        void loadSessionQueue(activeId)
         return null
       }
     },
-    [session?.id, queuedMessages],
+    [session?.id, queuedMessages, loadSessionQueue],
   )
 
   const stopStreaming = useCallback(async () => {
@@ -639,7 +669,7 @@ export function useTicketChat(
         }
       }
 
-      if (workflow && workflow.column !== 'backlog') {
+      if (workflow && workflow.column !== 'backlog' && next.provider === workflow.codeProvider) {
         void updateTicketModels(ticketId, {
           codeModel: next.model || null,
           codeEffort: next.effort || null,
@@ -701,13 +731,22 @@ export function useTicketChat(
     [fullAccessConfirmed, applyApprovalMode],
   )
 
-  const confirmFullAccess = useCallback(async () => {
+  const confirmFullAccess = useCallback(async (): Promise<boolean> => {
     setFullAccessConfirmedLocal(true)
     setFullAccessDialogOpen(false)
+    const pendingPrompt = pendingFullAccessPromptRef.current
+    pendingFullAccessPromptRef.current = null
     await applyApprovalMode('fullAccess', true)
-  }, [applyApprovalMode])
+
+    if (pendingPrompt) {
+      return executeSendMessage(pendingPrompt, true)
+    }
+
+    return false
+  }, [applyApprovalMode, executeSendMessage])
 
   const cancelFullAccess = useCallback(() => {
+    pendingFullAccessPromptRef.current = null
     setFullAccessDialogOpen(false)
   }, [])
 

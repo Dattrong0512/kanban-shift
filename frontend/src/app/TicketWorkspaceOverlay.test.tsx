@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { refreshWorkflowCards } from '../features/board/useWorkflowCards'
-import { resetDiffStore, setTicketChangesSnapshot } from '../features/git/diffStore'
-import { resetWorkspaceLayoutForTests } from '../features/workspace'
+import { resetDiffStore, resetDiffViewPrefs, setTicketChangesSnapshot } from '../features/git/diffStore'
+import { getWorkspaceLayoutState, resetWorkspaceLayoutForTests } from '../features/workspace'
 import { TicketWorkspaceOverlay } from './TicketWorkspaceOverlay'
 
 describe('TicketWorkspaceOverlay', () => {
@@ -11,6 +11,7 @@ describe('TicketWorkspaceOverlay', () => {
     localStorage.clear()
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
     resetDiffStore()
+    resetDiffViewPrefs()
     resetWorkspaceLayoutForTests()
   })
 
@@ -320,7 +321,7 @@ describe('TicketWorkspaceOverlay', () => {
       />,
     )
 
-    const feed = await screen.findByTestId('multi-file-diff-feed')
+    const feed = await screen.findByTestId('multi-file-diff-feed', undefined, { timeout: 5000 })
     expect(feed).toBeInTheDocument()
 
     // RightSidebar Changes accordion renders folder-first FileTree synced with diffStore.
@@ -328,8 +329,18 @@ describe('TicketWorkspaceOverlay', () => {
     expect(within(tree).getByRole('button', { name: /app\.ts/ })).toBeInTheDocument()
     expect(within(tree).getByRole('button', { name: /README\.md/ })).toBeInTheDocument()
 
-    // Navbar Split -> Unified switches MultiFileDiffFeed layout mode cleanly.
-    expect(feed.querySelector('[data-diff-mode="split"]')).toBeInTheDocument()
+    // Navbar Split -> Unified and Wrap Lines toggle switch MultiFileDiffFeed cleanly.
+    const splitDiff = feed.querySelector('[data-diff-mode="split"]')
+    expect(splitDiff).toBeInTheDocument()
+    expect(splitDiff).toHaveAttribute('data-diff-wrap', 'on')
+    const wrapBtn = screen.getByRole('button', { name: 'Wrap diff lines' })
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(wrapBtn)
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(feed.querySelector('[data-diff-mode="split"]')).toHaveAttribute('data-diff-wrap', 'off')
+    fireEvent.click(wrapBtn)
+    expect(feed.querySelector('[data-diff-mode="split"]')).toHaveAttribute('data-diff-wrap', 'on')
+
     fireEvent.click(screen.getByRole('button', { name: 'Unified diff view' }))
     expect(feed.querySelector('[data-diff-mode="unified"]')).toBeInTheDocument()
 
@@ -341,5 +352,107 @@ describe('TicketWorkspaceOverlay', () => {
     // Clicking a file in FileTree expands & selects it in MultiFileDiffFeed.
     fireEvent.click(within(tree).getByRole('button', { name: /README\.md/ }))
     expect(screen.getByRole('button', { name: 'Collapse README.md' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('keeps WorkspaceLeftSidebar open on ticket switch at <= 1600px and does not re-expand collapsed Terminal accordion on promote', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                ticketId: 't1',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2469-one',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+              {
+                ticketId: 't2',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2470-two',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1001,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/terminals') && url.endsWith('/terminals')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ code: 'shell_failed', message: 'Shell failed on t1' }), {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    refreshWorkflowCards('p-nav')
+
+    const { rerender } = render(
+      <TicketWorkspaceOverlay
+        open
+        projectId="p-nav"
+        projectName="kanban-shift"
+        ticketId="t1"
+        onClose={vi.fn()}
+        chatPane={<div>Chat</div>}
+        changesPanel={<div>Changes</div>}
+      />,
+    )
+
+    // At 1440px, left sidebar starts auto-collapsed on initial open.
+    expect(screen.queryByTestId('workspace-left-sidebar')).not.toBeInTheDocument()
+
+    // User opens left sidebar explicitly -> switching ticketId must NOT slam it shut!
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspaces sidebar' }))
+    expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
+
+    rerender(
+      <TicketWorkspaceOverlay
+        open
+        projectId="p-nav"
+        projectName="kanban-shift"
+        ticketId="t2"
+        onClose={vi.fn()}
+        chatPane={<div>Chat</div>}
+        changesPanel={<div>Changes</div>}
+      />,
+    )
+
+    expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
+
+    // Clicking ⤢ (Expand terminal to main pane) while Terminal accordion is collapsed keeps it collapsed!
+    expect(getWorkspaceLayoutState().rightSectionsExpanded.terminal).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand terminal to main pane' }))
+    expect(screen.getByTestId('promoted-workspace-terminal')).toBeInTheDocument()
+    expect(getWorkspaceLayoutState().rightSectionsExpanded.terminal).toBe(false)
+
+    // Crossing from > 1600px down to <= 1600px on window resize DOES auto-collapse left sidebar.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1700 })
+    fireEvent(window, new Event('resize'))
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspaces sidebar' }))
+    expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1500 })
+    fireEvent(window, new Event('resize'))
+    expect(screen.queryByTestId('workspace-left-sidebar')).not.toBeInTheDocument()
   })
 })

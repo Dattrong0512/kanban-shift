@@ -1,5 +1,6 @@
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronRight,
@@ -7,6 +8,7 @@ import {
   Loader2,
   RotateCw,
   UnfoldVertical,
+  X,
 } from 'lucide-react'
 import {
   memo,
@@ -18,6 +20,7 @@ import {
   useState,
   type Ref,
 } from 'react'
+import { apiErrorMessage } from '../../lib/api'
 import { useRealtime, type Realtime } from '../../lib/realtime'
 import { Button } from '../../shared/ui/Button'
 import { CalmError } from '../../shared/ui/CalmError'
@@ -61,6 +64,8 @@ const COLLAPSED_CARD_ESTIMATE = 48
 const EXPANDED_CARD_BASE_ESTIMATE = 72
 const DIFF_LINE_HEIGHT_ESTIMATE = 20
 const MAX_CARD_HEIGHT_ESTIMATE = 680
+const FEED_GAP_PX = 12
+const FEED_PADDING_PX = 12
 
 export interface MultiFileDiffFeedHandle {
   scrollToFile: (path: string) => void
@@ -254,6 +259,9 @@ export function MultiFileDiffFeed({
       const estimatedLines = Math.max(4, file.additions + file.deletions + 8)
       return Math.min(MAX_CARD_HEIGHT_ESTIMATE, EXPANDED_CARD_BASE_ESTIMATE + estimatedLines * DIFF_LINE_HEIGHT_ESTIMATE)
     },
+    gap: FEED_GAP_PX,
+    paddingStart: FEED_PADDING_PX,
+    paddingEnd: FEED_PADDING_PX,
     overscan: 3,
     initialRect: { width: 900, height: 700 },
     observeElementRect: (instance, cb) =>
@@ -325,6 +333,11 @@ export function MultiFileDiffFeed({
   )
 
   const [stagingPaths, setStagingPaths] = useState<Set<string>>(() => new Set())
+  const [stageErrorState, setStageErrorState] = useState<{ ticketId: string; message: string | null }>({
+    ticketId,
+    message: null,
+  })
+  const stageError = stageErrorState.ticketId === ticketId ? stageErrorState.message : null
 
   const handleStageToggle = useCallback(
     async (file: WorkspaceFileChangeDto, nextStaged: boolean) => {
@@ -332,8 +345,35 @@ export function MultiFileDiffFeed({
         return
       }
 
+      const targetTicketId = ticketId
+      const stagePaths =
+        file.oldPath && file.oldPath !== file.path ? [file.oldPath, file.path] : [file.path]
+
+      setStageErrorState({ ticketId: targetTicketId, message: null })
+
       if (onToggleStage) {
-        await onToggleStage(file, nextStaged)
+        setStagingPaths((prev) => {
+          const next = new Set(prev)
+          next.add(file.path)
+          return next
+        })
+
+        try {
+          await onToggleStage(file, nextStaged)
+        } catch (error: unknown) {
+          const fallback = nextStaged ? `Could not stage ${file.path}.` : `Could not unstage ${file.path}.`
+          setStageErrorState({
+            ticketId: targetTicketId,
+            message: apiErrorMessage(error, fallback) || fallback,
+          })
+        } finally {
+          setStagingPaths((prev) => {
+            const next = new Set(prev)
+            next.delete(file.path)
+            return next
+          })
+        }
+
         return
       }
 
@@ -349,14 +389,20 @@ export function MultiFileDiffFeed({
 
       try {
         const updatedStatus = nextStaged
-          ? await gitStage(projectId, [file.path], ticketId)
-          : await gitUnstage(projectId, [file.path], ticketId)
+          ? await gitStage(projectId, stagePaths, targetTicketId)
+          : await gitUnstage(projectId, stagePaths, targetTicketId)
 
-        setGitStatusValue(projectId, updatedStatus, ticketId)
+        setGitStatusValue(projectId, updatedStatus, targetTicketId)
 
         if (!isControlled) {
-          await refreshTicketChangesForPaths(ticketId, [file.path])
+          await refreshTicketChangesForPaths(targetTicketId, stagePaths)
         }
+      } catch (error: unknown) {
+        const fallback = nextStaged ? `Could not stage ${file.path}.` : `Could not unstage ${file.path}.`
+        setStageErrorState({
+          ticketId: targetTicketId,
+          message: apiErrorMessage(error, fallback) || fallback,
+        })
       } finally {
         setStagingPaths((prev) => {
           const next = new Set(prev)
@@ -366,6 +412,20 @@ export function MultiFileDiffFeed({
       }
     },
     [disabled, onToggleStage, projectId, ticketId, isControlled],
+  )
+
+  const handleToggleCollapse = useCallback(
+    (path: string) => {
+      toggleDiffPathCollapsed(ticketId, path)
+    },
+    [ticketId],
+  )
+
+  const handleStageCard = useCallback(
+    (file: WorkspaceFileChangeDto, nextStaged: boolean) => {
+      void handleStageToggle(file, nextStaged)
+    },
+    [handleStageToggle],
   )
 
   const handleLoadFull = useCallback(
@@ -423,47 +483,64 @@ export function MultiFileDiffFeed({
   }
 
   const virtualItems = virtualizer.getVirtualItems()
-  const paddingTop = virtualItems.length > 0 ? virtualItems[0]!.start : 0
+  const firstItem = virtualItems[0]
+  const lastItem = virtualItems[virtualItems.length - 1]
+  const paddingTop =
+    firstItem && firstItem.index > 0
+      ? Math.max(0, firstItem.start - FEED_PADDING_PX - FEED_GAP_PX)
+      : 0
   const paddingBottom =
-    virtualItems.length > 0
-      ? Math.max(0, virtualizer.getTotalSize() - virtualItems[virtualItems.length - 1]!.end)
+    lastItem && lastItem.index < visibleCount - 1
+      ? Math.max(0, virtualizer.getTotalSize() - lastItem.end - FEED_PADDING_PX - FEED_GAP_PX)
       : 0
 
   return (
-    <div
-      ref={scrollRef}
-      data-testid="multi-file-diff-feed"
-      aria-label="Code changes"
-      className={`min-h-0 flex-1 overflow-y-auto bg-surface ${className ?? ''}`}
-    >
-      <div className="flex flex-col gap-3 p-3">
-        {paddingTop > 0 && <div aria-hidden="true" style={{ height: `${paddingTop}px` }} />}
+    <div className={`flex min-h-0 flex-1 flex-col bg-surface ${className ?? ''}`}>
+      {stageError && (
+        <div
+          role="alert"
+          data-testid="diff-stage-error"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-danger/10 px-3 py-1.5 text-[12.5px] text-danger"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="truncate">{stageError}</span>
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss stage error"
+            onClick={() => setStageErrorState({ ticketId, message: null })}
+            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-danger hover:bg-danger/15"
+          >
+            <X aria-hidden="true" className="size-3.5" />
+          </button>
+        </div>
+      )}
 
-        {virtualItems.map((virtualItem) => {
-          const file = effectiveFiles[virtualItem.index]
+      <div
+        ref={scrollRef}
+        data-testid="multi-file-diff-feed"
+        aria-label="Code changes"
+        className="min-h-0 flex-1 overflow-y-auto bg-surface"
+      >
+        <div className="flex flex-col gap-3 p-3">
+          {paddingTop > 0 && <div aria-hidden="true" style={{ height: `${paddingTop}px` }} />}
 
-          if (!file) {
-            return null
-          }
+          {virtualItems.map((virtualItem) => {
+            const file = effectiveFiles[virtualItem.index]
 
-          const isCollapsed = collapsedPaths.has(file.path)
-          const isLoadingFull = storeSlice.loadingPaths.has(file.path)
-          const isStaging = stagingPaths.has(file.path)
+            if (!file) {
+              return null
+            }
 
-          return (
-            <div
-              key={file.path}
-              data-index={virtualItem.index}
-              data-diff-file={file.path}
-              ref={(el) => {
-                scrollSync.registerFileElement(file.path, el)
+            const isCollapsed = collapsedPaths.has(file.path)
+            const isLoadingFull = storeSlice.loadingPaths.has(file.path)
+            const isStaging = stagingPaths.has(file.path)
 
-                if (el) {
-                  virtualizer.measureElement(el)
-                }
-              }}
-            >
-              <DiffFileCard
+            return (
+              <VirtualizedDiffItem
+                key={file.path}
+                index={virtualItem.index}
                 file={file}
                 collapsed={isCollapsed}
                 viewMode={effectiveViewMode}
@@ -473,21 +550,86 @@ export function MultiFileDiffFeed({
                 canStage={Boolean(onToggleStage || projectId)}
                 staging={isStaging}
                 loadingFull={isLoadingFull}
-                onToggleCollapse={() => toggleDiffPathCollapsed(ticketId, file.path)}
-                onToggleStage={(nextStaged) => void handleStageToggle(file, nextStaged)}
-                onLoadFull={() => handleLoadFull(file.path)}
+                registerFileElement={scrollSync.registerFileElement}
+                measureElement={virtualizer.measureElement}
+                onToggleCollapse={handleToggleCollapse}
+                onToggleStage={handleStageCard}
+                onLoadFull={handleLoadFull}
               />
-            </div>
-          )
-        })}
+            )
+          })}
 
-        {paddingBottom > 0 && <div aria-hidden="true" style={{ height: `${paddingBottom}px` }} />}
+          {paddingBottom > 0 && <div aria-hidden="true" style={{ height: `${paddingBottom}px` }} />}
+        </div>
       </div>
     </div>
   )
 }
 
 export default MultiFileDiffFeed
+
+interface VirtualizedDiffItemProps {
+  index: number
+  file: WorkspaceFileChangeDto
+  collapsed: boolean
+  viewMode: DiffDisplayMode
+  wrapText: boolean
+  ignoreWhitespace: boolean
+  disabled: boolean
+  canStage: boolean
+  staging: boolean
+  loadingFull: boolean
+  registerFileElement: (path: string, element: HTMLElement | null) => void
+  measureElement: (node: HTMLDivElement | null) => void
+  onToggleCollapse: (path: string) => void
+  onToggleStage: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void
+  onLoadFull: (path: string) => void
+}
+
+const VirtualizedDiffItem = memo(function VirtualizedDiffItem({
+  index,
+  file,
+  collapsed,
+  viewMode,
+  wrapText,
+  ignoreWhitespace,
+  disabled,
+  canStage,
+  staging,
+  loadingFull,
+  registerFileElement,
+  measureElement,
+  onToggleCollapse,
+  onToggleStage,
+  onLoadFull,
+}: VirtualizedDiffItemProps) {
+  const setItemRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      registerFileElement(file.path, el)
+      measureElement(el)
+    },
+    [file.path, registerFileElement, measureElement],
+  )
+
+  return (
+    <div ref={setItemRef} data-index={index} data-diff-file={file.path}>
+      <DiffFileCard
+        file={file}
+        collapsed={collapsed}
+        viewMode={viewMode}
+        wrapText={wrapText}
+        ignoreWhitespace={ignoreWhitespace}
+        disabled={disabled}
+        canStage={canStage}
+        staging={staging}
+        loadingFull={loadingFull}
+        onToggleCollapse={onToggleCollapse}
+        onToggleStage={onToggleStage}
+        onLoadFull={onLoadFull}
+      />
+    </div>
+  )
+})
 
 interface DiffFileCardProps {
   file: WorkspaceFileChangeDto
@@ -499,9 +641,9 @@ interface DiffFileCardProps {
   canStage: boolean
   staging: boolean
   loadingFull: boolean
-  onToggleCollapse: () => void
-  onToggleStage: (nextStaged: boolean) => void
-  onLoadFull: () => void
+  onToggleCollapse: (path: string) => void
+  onToggleStage: (file: WorkspaceFileChangeDto, nextStaged: boolean) => void
+  onLoadFull: (path: string) => void
 }
 
 const DiffFileCard = memo(function DiffFileCard({
@@ -574,15 +716,19 @@ const DiffFileCard = memo(function DiffFileCard({
         ? 'text-success'
         : 'text-foreground'
 
+  const handleLoadFullForFile = useCallback(() => {
+    onLoadFull(file.path)
+  }, [onLoadFull, file.path])
+
   return (
     <section
       aria-label={`Diff of ${file.path}`}
-      className="overflow-hidden rounded-[8px] border border-border bg-card shadow-card"
+      className="overflow-clip rounded-[8px] border border-border bg-card shadow-card"
     >
       <header className="sticky top-0 z-10 flex min-h-[38px] items-center gap-2 border-b border-border bg-card px-3 font-mono text-[12.5px]">
         <button
           type="button"
-          onClick={onToggleCollapse}
+          onClick={() => onToggleCollapse(file.path)}
           aria-expanded={!collapsed}
           aria-label={collapsed ? `Expand ${file.path}` : `Collapse ${file.path}`}
           title={collapsed ? 'Expand file diff' : 'Collapse file diff'}
@@ -637,7 +783,7 @@ const DiffFileCard = memo(function DiffFileCard({
                   ? `Unstage ${file.path}`
                   : `Stage ${file.path}`
             }
-            onChange={(event) => onToggleStage(event.target.checked)}
+            onChange={(event) => onToggleStage(file, event.target.checked)}
           />
         </label>
       </header>
@@ -651,7 +797,7 @@ const DiffFileCard = memo(function DiffFileCard({
           expandedGapIds={expandedGapIds}
           loadingFull={loadingFull}
           onExpandGap={handleExpandGap}
-          onLoadFull={onLoadFull}
+          onLoadFull={handleLoadFullForFile}
         />
       )}
     </section>
@@ -748,13 +894,14 @@ function DiffFileCardBody({
     return <p className="break-all p-3.5 text-[13px] text-muted-foreground">{message}</p>
   }
 
-  const textWrapClass = wrapText ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
+  const textWrapClass = wrapText ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : 'whitespace-pre'
 
   return (
-    <div className={wrapText ? 'overflow-x-hidden bg-background' : 'overflow-x-auto bg-background'}>
+    <div className={wrapText ? 'overflow-x-clip bg-background' : 'overflow-x-auto bg-background'}>
       <div
         data-diff-mode={viewMode}
-        className="min-w-full font-mono text-[12.5px] leading-[1.55] text-foreground"
+        data-diff-wrap={wrapText ? 'on' : 'off'}
+        className={`${wrapText ? 'w-full' : 'w-max min-w-full'} font-mono text-[12.5px] leading-[1.55] text-foreground`}
       >
         {viewMode === 'split'
           ? splitRows.map((row) => {
@@ -771,7 +918,14 @@ function DiffFileCardBody({
               }
 
               return (
-                <div key={row.key} className="grid grid-cols-2 divide-x divide-border">
+                <div
+                  key={row.key}
+                  className={
+                    wrapText
+                      ? 'grid grid-cols-2 divide-x divide-border'
+                      : 'grid grid-cols-[minmax(max-content,1fr)_minmax(max-content,1fr)] divide-x divide-border'
+                  }
+                >
                   <SplitCell side={row.left} wrapClass={textWrapClass} />
                   <SplitCell side={row.right} wrapClass={textWrapClass} />
                 </div>
@@ -882,7 +1036,7 @@ function SplitCell({ side, wrapClass }: { side: RenderedSplitSide | null; wrapCl
       <span aria-hidden="true" className={`w-5 shrink-0 select-none text-center ${markerTone}`}>
         {marker}
       </span>
-      <span className={`min-w-0 flex-1 overflow-hidden pr-2 ${wrapClass}`}>
+      <span className={`min-w-0 flex-1 pr-2 ${wrapClass}`}>
         <HighlightedCodeSpans spans={side.spans} kind={side.kind} />
       </span>
     </div>

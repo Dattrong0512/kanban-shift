@@ -366,6 +366,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   diffStats,
   onFocusChanges,
   onFocusTerminal,
+  onPromoteTerminal,
   onRequestStart,
   onStepStarted,
   onResumeSessionInTerminal,
@@ -377,9 +378,10 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   diffStats: TicketDiffStats
   onFocusChanges: () => void
   onFocusTerminal: () => void
+  onPromoteTerminal: () => void
   onRequestStart: (ticketId: string) => void
   onStepStarted: (ticketId: string, column: Column) => void
-  onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
+  onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<boolean | void>
 }) {
   const activeTerminal = useTicketTerminal(projectId, ticketId)
 
@@ -401,6 +403,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
         activeTerminal={activeTerminal}
         onFocusChanges={onFocusChanges}
         onFocusTerminal={onFocusTerminal}
+        onPromoteTerminal={onPromoteTerminal}
         onRequestStart={onRequestStart}
         onStepStarted={onStepStarted}
         onResumeSessionInTerminal={onResumeSessionInTerminal}
@@ -1293,7 +1296,7 @@ export function AppShell({
                     onRemoveTicket={handleOverlayRemoveTicket}
                     nestedOverlayOpen={Boolean(startModalRequest || launchDialog || conflict || paletteOpen)}
                     onClose={closeWorkspaceOverlay}
-                    renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal }) =>
+                    renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal, onPromoteTerminal }) =>
                       workspaceOpen && projectId && workspaceTicketId ? (
                         <WorkspaceChatHost
                           projectId={projectId}
@@ -1303,9 +1306,10 @@ export function AppShell({
                           diffStats={diffStats}
                           onFocusChanges={onFocusChanges}
                           onFocusTerminal={onFocusTerminal}
+                          onPromoteTerminal={onPromoteTerminal}
                           onRequestStart={requestStartFromPanel}
                           onStepStarted={handleStepStarted}
-                          onResumeSessionInTerminal={handleResumeSessionInTerminal}
+                          onResumeSessionInTerminal={launchTerminal}
                         />
                       ) : null
                     }
