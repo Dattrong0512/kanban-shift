@@ -313,6 +313,7 @@ export function TicketLogs({
   ticketKey = null,
   projectId,
   realtime,
+  suppressLiveStream = false,
   onOpenInTerminal,
   onFocusTerminal,
 }: {
@@ -320,6 +321,7 @@ export function TicketLogs({
   ticketKey?: string | null
   projectId: string | null
   realtime: Realtime | null
+  suppressLiveStream?: boolean
   onOpenInTerminal?: (req: StartTerminalRequest) => void | Promise<void>
   onFocusTerminal?: (terminalId: string) => void
   onStopTerminal?: (terminalId: string) => Promise<unknown>
@@ -561,7 +563,7 @@ export function TicketLogs({
         </p>
       )}
 
-      {workflow && workflow.substate === 'running' && (
+      {!suppressLiveStream && workflow && workflow.substate === 'running' && (
         workflow.column === 'testing' ? (
           <div className="flex items-center gap-2 rounded-card border border-running/35 bg-surface px-3 py-2 text-[13px] text-foreground">
             <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />

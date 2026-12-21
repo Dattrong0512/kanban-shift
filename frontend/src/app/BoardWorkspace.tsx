@@ -8,7 +8,6 @@ import { getAgentSummariesSnapshot, getAgentSummariesStore } from '../features/b
 import { getWorkflowCardsSnapshot, getWorkflowCardsStore, useWorkflowCard } from '../features/board/useWorkflowCards'
 import { useGitChangedFileCount } from '../features/git/useGitStatus'
 import { getTicketsSnapshot, getTicketsStore, useTicket } from '../features/tickets/useTickets'
-import { TicketModelControl } from '../features/workflow/TicketModelControl'
 import type { TicketCard } from '../features/jira/jiraApi'
 import { shallowEqual, useMultiStore, type ReadonlyStore } from '../lib/store'
 import type { Project } from '../lib/types'
@@ -196,14 +195,6 @@ const BoardToolbar = memo(function BoardToolbar({
         )}
       </div>
 
-      {selectedTicketId && (
-        <TicketModelControl
-          projectId={projectId}
-          ticketId={selectedTicketId}
-          workflow={selectedWorkflow}
-        />
-      )}
-
       {selectedTicket && mainTab === 'changes' && (
         <span className="ml-auto min-w-0 truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
           {selectedTicket.issueKey}
@@ -233,7 +224,7 @@ export interface BoardWorkspaceProps {
   onAddProject?: () => void
 }
 
-/** Board view canvas above the terminal dock: toolbar (Board · Changes, filter, selected ticket model control) + Kanban Board or lazy Changes workspace. */
+/** Board view canvas: clean toolbar (Board · Changes, Filter) + Kanban Board or lazy Changes workspace. */
 export const BoardWorkspace = memo(function BoardWorkspace({
   projectId,
   currentProject,

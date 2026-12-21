@@ -210,14 +210,16 @@ describe('AgentDock', () => {
     expect(screen.queryByRole('separator', { name: 'Resize terminal dock' })).not.toBeInTheDocument()
   })
 
-  it('supports Ctrl+click tab grouping seam for Phase 3 broadcast without grouping Activity', () => {
+  it('keeps DockTabBar and terminal overflow free of multi-terminal Broadcast clutter and routes input only to the active terminal', () => {
+    const first = makeTerminal({ terminalId: 'term-a', ticketId: 't1', ticketKey: 'DSDR-2471' })
+    const second = makeTerminal({ terminalId: 'term-b', ticketId: 't2', ticketKey: 'DSDR-2472', provider: 'codex' })
     const onSelectTab = vi.fn()
-    const onToggleTerminalGroup = vi.fn()
+    const onTerminalInput = vi.fn()
 
     render(
       <AgentDock
-        terminals={[makeTerminal()]}
-        activeTab={ACTIVITY_TAB_ID}
+        terminals={[first, second]}
+        activeTab="term-a"
         onSelectTab={onSelectTab}
         collapsed={false}
         onCollapsedChange={vi.fn()}
@@ -225,28 +227,29 @@ describe('AgentDock', () => {
         onHeightChange={vi.fn()}
         activities={[]}
         realtime={null}
-        onTerminalInput={vi.fn()}
+        onTerminalInput={onTerminalInput}
         onTerminalResize={vi.fn()}
-        groupedTerminalIds={new Set(['term-code'])}
-        onToggleTerminalGroup={onToggleTerminalGroup}
       />,
     )
 
-    const termTab = screen.getByRole('tab', { name: /DSDR-2471 · Claude Code/ })
-    expect(termTab).toHaveAttribute('data-grouped', 'true')
+    const tabA = screen.getByRole('tab', { name: /DSDR-2471 · Claude Code/ })
+    const tabB = screen.getByRole('tab', { name: /DSDR-2472 · Codex/ })
 
-    fireEvent.click(termTab, { ctrlKey: true })
-    expect(onToggleTerminalGroup).toHaveBeenCalledWith('term-code')
-    expect(onSelectTab).not.toHaveBeenCalled()
+    // No Broadcast indicator pill in tab bar and Ctrl+click simply selects tabs normally.
+    expect(screen.queryByTestId('broadcast-active-indicator')).not.toBeInTheDocument()
+    fireEvent.click(tabB, { ctrlKey: true })
+    expect(onSelectTab).toHaveBeenCalledWith('term-b')
+    expect(tabA).not.toHaveAttribute('data-grouped')
 
-    // Ctrl+click on Activity or Logs never toggles broadcast grouping.
-    fireEvent.click(screen.getByRole('tab', { name: 'Activity' }), { ctrlKey: true })
-    expect(onToggleTerminalGroup).toHaveBeenCalledTimes(1)
-    expect(onSelectTab).toHaveBeenCalledWith(ACTIVITY_TAB_ID)
+    // Terminal input goes strictly to the active terminal.
+    fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
+    expect(onTerminalInput).toHaveBeenCalledTimes(1)
+    expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Logs' }), { ctrlKey: true })
-    expect(onToggleTerminalGroup).toHaveBeenCalledTimes(1)
-    expect(onSelectTab).toHaveBeenCalledWith(LOGS_TAB_ID)
+    // Overflow menu has no Broadcast item.
+    const panelA = document.getElementById('dock-panel-term-a')!
+    fireEvent.click(within(panelA).getByRole('button', { name: 'More terminal actions' }))
+    expect(screen.queryByRole('menuitemcheckbox', { name: /Broadcast/i })).not.toBeInTheDocument()
   })
 
   it('renders selected ticket Logs inside the dock with Open in terminal for read-only review sessions', async () => {
@@ -346,58 +349,6 @@ describe('AgentDock', () => {
         cliSessionId: 'codex-cli-9',
       }),
     )
-  })
-
-  it('moves Broadcast toggle into the overflow menu, shows Broadcast indicator in tab bar only while ON, and fans out input to grouped tabs', () => {
-    const first = makeTerminal({ terminalId: 'term-a', ticketId: 't1', ticketKey: 'DSDR-2471' })
-    const second = makeTerminal({ terminalId: 'term-b', ticketId: 't2', ticketKey: 'DSDR-2472', provider: 'codex' })
-    const onTerminalInput = vi.fn()
-
-    render(
-      <AgentDock
-        terminals={[first, second]}
-        activeTab="term-a"
-        onSelectTab={vi.fn()}
-        collapsed={false}
-        onCollapsedChange={vi.fn()}
-        height={300}
-        onHeightChange={vi.fn()}
-        activities={[]}
-        realtime={null}
-        onTerminalInput={onTerminalInput}
-        onTerminalResize={vi.fn()}
-      />,
-    )
-
-    const tabA = screen.getByRole('tab', { name: /DSDR-2471 · Claude Code/ })
-    const tabB = screen.getByRole('tab', { name: /DSDR-2472 · Codex/ })
-
-    // Tab bar does NOT show a Broadcast pill when broadcast is OFF.
-    expect(screen.queryByTestId('broadcast-active-indicator')).not.toBeInTheDocument()
-
-    fireEvent.click(tabA, { ctrlKey: true })
-    fireEvent.click(tabB, { ctrlKey: true })
-
-    expect(tabA).toHaveAttribute('data-grouped', 'true')
-    expect(tabB).toHaveAttribute('data-grouped', 'true')
-    expect(screen.getByTestId('broadcast-active-indicator')).toHaveTextContent('Broadcast · 2 tabs')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
-    expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
-    expect(onTerminalInput).toHaveBeenCalledWith('term-b', 'run tests\r')
-
-    // Turning Broadcast off via the ⋯ overflow menu hides the tab-bar pill and routes input only to the active terminal.
-    onTerminalInput.mockClear()
-    const panelA = document.getElementById('dock-panel-term-a')!
-    fireEvent.click(within(panelA).getByRole('button', { name: 'More terminal actions' }))
-    const broadcastItem = screen.getByRole('menuitemcheckbox', { name: /Broadcast input/ })
-    expect(broadcastItem).toHaveAttribute('aria-checked', 'true')
-    fireEvent.click(broadcastItem)
-
-    expect(screen.queryByTestId('broadcast-active-indicator')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Type in term-a' }))
-    expect(onTerminalInput).toHaveBeenCalledTimes(1)
-    expect(onTerminalInput).toHaveBeenCalledWith('term-a', 'run tests\r')
   })
 
   it('confirms before closing an active terminal tab (Keep running vs Stop agent), closes ended tabs immediately, launches via +, and maximizes on double-click (B17)', () => {

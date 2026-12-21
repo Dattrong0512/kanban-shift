@@ -14,7 +14,6 @@ import {
   MoreHorizontal,
   Palette,
   Plus,
-  Radio,
   RotateCcw,
   Search,
   Shield,
@@ -51,8 +50,6 @@ export interface TerminalInfoStripProps {
   providerStatus?: ProviderStatus | null
   colorsLimited?: boolean
   diagnosticNote?: string | null
-  broadcastEnabled?: boolean
-  broadcastGroupedCount?: number
   hidePrimaryAction?: boolean
   /** Optional width override for deterministic responsive tests. */
   forceNarrow?: boolean
@@ -62,7 +59,6 @@ export interface TerminalInfoStripProps {
   onSignIn?: (provider: ProviderKind) => Promise<void> | void
   onOpenSearch?: () => void
   onClear?: () => void
-  onToggleBroadcast?: () => void
   onNewSession?: (terminal: TerminalDescriptor) => void
   onStop?: (terminalId: string) => void
 }
@@ -270,8 +266,6 @@ export function TerminalInfoStrip({
   providerStatus = null,
   colorsLimited = false,
   diagnosticNote = null,
-  broadcastEnabled = false,
-  broadcastGroupedCount = 0,
   hidePrimaryAction = false,
   forceNarrow,
   onSwitchModelEffort,
@@ -280,7 +274,6 @@ export function TerminalInfoStrip({
   onSignIn,
   onOpenSearch,
   onClear,
-  onToggleBroadcast,
   onNewSession,
   onStop,
 }: TerminalInfoStripProps) {
@@ -1081,31 +1074,6 @@ export function TerminalInfoStrip({
                 >
                   <Copy aria-hidden="true" className="size-3.5 text-muted-foreground" />
                   <span>Copy workspace path</span>
-                </button>
-              )}
-
-              {onToggleBroadcast && (
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={broadcastEnabled}
-                  onClick={() => {
-                    onToggleBroadcast()
-                    setOpenMenu(null)
-                  }}
-                  className="flex cursor-pointer items-center justify-between gap-3 rounded-input px-2.5 py-1.5 text-left text-[12px] text-foreground hover:bg-muted"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Radio aria-hidden="true" className={`size-3.5 ${broadcastEnabled ? 'text-primary' : 'text-muted-foreground'}`} />
-                    <span>Broadcast input</span>
-                  </span>
-                  <span className={`text-[12px] ${broadcastEnabled ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
-                    {broadcastEnabled
-                      ? broadcastGroupedCount > 0
-                        ? `On (${broadcastGroupedCount})`
-                        : 'On'
-                      : 'Off'}
-                  </span>
                 </button>
               )}
 

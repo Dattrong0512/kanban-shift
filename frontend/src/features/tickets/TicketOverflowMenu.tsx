@@ -8,6 +8,7 @@ import {
   Play,
   RefreshCw,
   Square,
+  Terminal,
   Trash2,
 } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
@@ -29,6 +30,7 @@ interface Props {
   onMoveBack?: (target: Column) => void
   onRemoveWorktree?: () => void
   onRemoveTicket?: () => void
+  onCustomTerminalLaunch?: () => void
 }
 
 const ITEM_CLASS =
@@ -51,6 +53,7 @@ export function TicketOverflowMenu({
   onMoveBack,
   onRemoveWorktree,
   onRemoveTicket,
+  onCustomTerminalLaunch,
 }: Props) {
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -186,6 +189,13 @@ export function TicketOverflowMenu({
             <button type="button" role="menuitem" disabled={busy} onClick={() => runAction(onExportPlan)} className={ITEM_CLASS}>
               <FileDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
               <span>Export plan</span>
+            </button>
+          )}
+
+          {onCustomTerminalLaunch && (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => runAction(onCustomTerminalLaunch)} className={ITEM_CLASS}>
+              <Terminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <span>Custom launch…</span>
             </button>
           )}
 

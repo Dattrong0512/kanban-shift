@@ -15,13 +15,17 @@ export interface TicketPanelContainerProps {
   realtime: Realtime | null
   jiraConnected: boolean
   workflowRefreshKey: number
-  /** When true (inside the ticket workspace overlay), fill the host container without a resize handle or fixed width. */
+  /** When true (inside the ticket workspace overlay Info drawer), fill the host container without a resize handle or fixed width. */
   embedded?: boolean
+  /** Suppresses duplicate LiveStepStream when ChatStream is already rendering it. */
+  suppressLiveStream?: boolean
   onRemoved: () => void
   onTicketRefreshed: () => void
   onRequestStart: (ticketId: string) => void
   onStepStarted?: (ticketId: string, column: Column) => void
   onOpenTerminal: (ticketId: string) => void
+  onCustomTerminalLaunch?: (ticketId: string) => void
+  onOpenPermissionsSettings?: () => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
   onHandBackTerminal: (terminalId: string) => Promise<void>
 }
@@ -34,11 +38,14 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
   jiraConnected,
   workflowRefreshKey,
   embedded = false,
+  suppressLiveStream = false,
   onRemoved,
   onTicketRefreshed,
   onRequestStart,
   onStepStarted,
   onOpenTerminal,
+  onCustomTerminalLaunch,
+  onOpenPermissionsSettings,
   onResumeSessionInTerminal,
   onHandBackTerminal,
 }: TicketPanelContainerProps) {
@@ -70,6 +77,12 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
     }
   }, [selectedTicketId, onOpenTerminal])
 
+  const handleCustomTerminalLaunch = useCallback(() => {
+    if (selectedTicketId) {
+      onCustomTerminalLaunch?.(selectedTicketId)
+    }
+  }, [selectedTicketId, onCustomTerminalLaunch])
+
   const handleResumeSession = useCallback(
     (req: StartTerminalRequest) => {
       if (!selectedTicketId) {
@@ -90,6 +103,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
           projectId={projectId}
           realtime={realtime}
           embedded={embedded}
+          suppressLiveStream={suppressLiveStream}
           jiraConnected={jiraConnected}
           workflowRefreshKey={workflowRefreshKey}
           onRemoved={onRemoved}
@@ -98,6 +112,8 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
           onStepStarted={handleStepStarted}
           activeTerminal={selectedTicketTerminal}
           onOpenTerminal={handleOpenTerminal}
+          onCustomTerminalLaunch={onCustomTerminalLaunch ? handleCustomTerminalLaunch : undefined}
+          onOpenPermissionsSettings={onOpenPermissionsSettings}
           onResumeSessionInTerminal={handleResumeSession}
           onHandBackTerminal={onHandBackTerminal}
         />

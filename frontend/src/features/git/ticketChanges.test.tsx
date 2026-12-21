@@ -210,3 +210,64 @@ it('subscribes TicketChanges to realtime via context, reloads the open file on e
   expect(statusCalls).toBe(4)
   expect(diffCalls).toBe(3)
 })
+
+it('lazily loads and copies the PR description from ChangesPanel without fetching delivery on mount', async () => {
+  const calls: string[] = []
+  const writeText = vi.fn(async () => undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      calls.push(url)
+
+      if (url.endsWith('/status')) {
+        return Response.json({
+          branch: 'PROJ-1',
+          detached: false,
+          headSha: '1111111',
+          upstream: null,
+          ahead: 1,
+          behind: 0,
+          hasCommits: true,
+          hasRemote: true,
+          lastFetchedAt: null,
+          hasTrackedChanges: false,
+          isClean: true,
+          files: [],
+        })
+      }
+
+      if (url.endsWith('/workflow/delivery')) {
+        return Response.json({
+          status: 'committed',
+          workspacePath: 'C:/wt/PROJ-1',
+          branch: 'PROJ-1',
+          files: [],
+          upstream: null,
+          commitsToPush: 1,
+          pushCommand: 'git push',
+          secretWarnings: [],
+          pushProblem: null,
+          stepRunning: false,
+          commitMessage: 'PROJ-1: Ship change',
+          prDescription: '## PROJ-1\n\nSummary of changes.',
+        })
+      }
+
+      return Response.json({})
+    }),
+  )
+
+  render(<TicketChanges projectId="p1" ticketId="t1" branch="PROJ-1" running={false} />)
+  await waitFor(() => expect(calls).toContain('/api/tickets/t1/workflow/git/status'))
+  expect(calls.some((u) => u.endsWith('/workflow/delivery'))).toBe(false)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Copy PR description' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith('## PROJ-1\n\nSummary of changes.'))
+  expect(await screen.findByText('PR description copied')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Preview PR description' }))
+  expect(screen.getByText(/Summary of changes\./)).toBeInTheDocument()
+})
