@@ -105,7 +105,6 @@ public sealed class CodexReviewWorkflowTests
             new
             {
                 match = "Current step: Explain.",
-                delayMs = 30_000,
                 structured = new
                 {
                     summary = "Sign-in.",
@@ -121,8 +120,7 @@ public sealed class CodexReviewWorkflowTests
             });
 
         await StartAsync(env);
-        await WaitAsync(env, "explain/running");
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+        await WaitAsync(env, "explain/idle");
         var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
             "UPDATE ticket_workflow SET col = 'explain', substate = 'awaitingUser', reason = 'confirmAc' WHERE ticket_id = @id",
@@ -131,7 +129,9 @@ public sealed class CodexReviewWorkflowTests
         {
             items = Array.Empty<string>(),
         });
-        Assert.Equal("plan/running", State(confirmed));
+        Assert.Equal("explain/idle", State(confirmed));
+        await MoveToPlanAfterExplainAsync(env);
+        await WaitAsync(env, "plan/running");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
     }
 

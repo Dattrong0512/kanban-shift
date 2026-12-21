@@ -241,6 +241,7 @@ const TicketWorkspaceHeader = memo(function TicketWorkspaceHeader({
               variant="secondary"
               disabled={autoLaunchPending}
               onClick={() => onOpenReadOnlyTerminal?.(ticketId)}
+              aria-label="Open read-only"
               className="h-8 gap-1.5 px-2.5 text-[12.5px]"
             >
               {autoLaunchPending ? (
@@ -256,6 +257,7 @@ const TicketWorkspaceHeader = memo(function TicketWorkspaceHeader({
             <Button
               variant="ghost"
               onClick={() => onOpenTerminalDialog(ticketId)}
+              aria-label={hasWritableTerminal ? 'Terminal options…' : 'Edit in terminal…'}
               className="h-8 gap-1.5 px-2.5 text-[12.5px]"
             >
               <Terminal aria-hidden="true" className="size-3.5 shrink-0" />
@@ -495,7 +497,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         className={
           isOpen
             ? 'fixed inset-2 z-40 flex flex-col overflow-hidden rounded-dialog border border-border bg-background shadow-card-drag focus:outline-none sm:inset-4'
-            : 'flex max-h-[calc(100%-12rem)] shrink-0 flex-col'
+            : 'flex shrink-0 flex-col'
         }
       >
         {isOpen && projectId && ticketId && (

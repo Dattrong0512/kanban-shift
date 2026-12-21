@@ -89,6 +89,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
           ticketId={selectedTicketId}
           projectId={projectId}
           realtime={realtime}
+          embedded={embedded}
           jiraConnected={jiraConnected}
           workflowRefreshKey={workflowRefreshKey}
           onRemoved={onRemoved}

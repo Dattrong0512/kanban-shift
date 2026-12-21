@@ -1222,7 +1222,7 @@ export function AppShell({
             <SetupNotice realtime={realtime} jiraStatus={jiraLoaded ? (jira.connection?.status ?? null) : undefined} onOpenProviders={openProvidersSettings} onOpenJira={openJiraSettings} />
             <div className="min-h-0 flex-1">
               {view === 'board' ? (
-                <div className="flex h-full min-h-0 flex-col">
+                <div data-dock-workspace className="flex h-full min-h-0 flex-col">
                   <div className="flex min-h-0 flex-1 flex-col">
                     <BoardWorkspace
                       projectId={projectId}

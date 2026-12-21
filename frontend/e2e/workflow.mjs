@@ -120,9 +120,14 @@ try {
 
   const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
   await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  const overlaySize = await waitForTerminal(() => true, 'workspace terminal size')
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
   assert.equal(await terminalTab.getAttribute('data-terminal-tab'), id)
+  await waitForTerminal(
+    (snap) => snap.terminal.cols !== overlaySize.terminal.cols || snap.terminal.rows !== overlaySize.terminal.rows,
+    'terminal resize after returning to the board',
+  )
 
   const originalViewport = page.viewportSize()
   const cdp = originalViewport ? null : await context.newCDPSession(page)
