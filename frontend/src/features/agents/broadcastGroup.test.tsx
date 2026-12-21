@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { BroadcastToggleButton } from './BroadcastToggleButton'
 import {
   ACTIVITY_TAB_ID,
   INITIAL_BROADCAST_STATE,
@@ -50,11 +49,14 @@ function DockBroadcastHarness({
             </button>
           )
         })}
-        <BroadcastToggleButton
-          enabled={broadcast.broadcastEnabled}
-          groupedCount={broadcast.groupedIds.size}
-          onToggle={broadcast.toggleBroadcast}
-        />
+        <button
+          type="button"
+          aria-pressed={broadcast.broadcastEnabled}
+          aria-label={broadcast.groupedIds.size > 0 ? `Broadcast input (${broadcast.groupedIds.size} tabs grouped)` : 'Broadcast input'}
+          onClick={broadcast.toggleBroadcast}
+        >
+          Broadcast
+        </button>
       </div>
 
       {activeTab !== ACTIVITY_TAB_ID && (

@@ -481,6 +481,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
 
     render(<ProjectSettings project={sampleProject} section="skills" />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const editor = (await screen.findByRole('textbox', { name: 'Skills JSON' })) as HTMLTextAreaElement
     fireEvent.change(editor, { target: { value: '{\n  "skills": []\n} ' } })
 

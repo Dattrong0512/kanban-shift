@@ -50,7 +50,7 @@ describe('Board', () => {
     expect(screen.getByText('Signed in · Retry')).toBeInTheDocument()
   })
 
-  it('renders 8 accented surface column trays with top border, colored icon, count pill, overflow menu, and empty state', () => {
+  it('renders 8 accented surface column trays with top border, colored icon, count pill, and empty state without column overflow clutter', () => {
     render(<Board tickets={[ticket()]} />)
 
     const backlog = screen.getByRole('region', { name: 'Backlog' })
@@ -60,12 +60,12 @@ describe('Board', () => {
     expect(backlog.className).toContain('border-t-subtle-foreground')
     expect(within(backlog).getByRole('heading', { name: 'Backlog' })).toBeInTheDocument()
     expect(within(backlog).getByLabelText('1 ticket')).toHaveTextContent('1')
-    expect(within(backlog).getByRole('button', { name: 'Backlog options' })).toBeInTheDocument()
+    expect(within(backlog).queryByRole('button', { name: 'Backlog options' })).not.toBeInTheDocument()
 
     const explain = screen.getByRole('region', { name: 'Explain' })
     expect(explain.className).toContain('border-t-running')
     expect(within(explain).getByText('No tickets')).toBeInTheDocument()
-    expect(within(explain).getByRole('button', { name: 'Explain options' })).toBeInTheDocument()
+    expect(within(explain).queryByRole('button', { name: 'Explain options' })).not.toBeInTheDocument()
 
     expect(screen.getByRole('region', { name: 'Plan' }).className).toContain('border-t-primary')
     expect(screen.getByRole('region', { name: 'Plan Review' }).className).toContain('border-t-warning')

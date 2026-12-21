@@ -919,9 +919,11 @@ describe('Tools & permissions tab', () => {
     fireEvent.click(within(mcpForm).getByRole('button', { name: 'Save for review' }))
     expect(await screen.findByRole('article', { name: 'list_deployments (Project)' })).toBeInTheDocument()
 
-    // 3. Permission rules built-ins & JSON editor are present.
+    // 3. Permission rules built-ins & on-demand JSON editor toggle are present.
     expect(screen.getByText('git push')).toBeInTheDocument()
     expect(screen.getByText('read-only workspace tools')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Tools & permissions JSON' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     expect(screen.getByRole('textbox', { name: 'Tools & permissions JSON' })).toBeInTheDocument()
   })
 })

@@ -16,7 +16,6 @@ import {
   CheckSquare,
   Circle,
   Download,
-  MoreHorizontal,
   Plug,
   Search,
   Terminal,
@@ -69,7 +68,7 @@ interface Props {
   onLoadFromJira?: () => void
   /** Invoked when the user clicks the empty-Backlog Connect Jira CTA while Jira is disconnected. */
   onConnectJira?: () => void
-  /** Optional column-level filter toggle invoked from a column's ⋯ overflow menu. */
+  /** Optional column-level filter. */
   focusedColumn?: Column | null
   onFocusColumn?: (column: Column | null) => void
 }
@@ -88,7 +87,6 @@ export const Board = memo(function Board({
   onLoadFromJira,
   onConnectJira,
   focusedColumn = null,
-  onFocusColumn,
 }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, SENSOR_OPTIONS))
   const boardRef = useRef<HTMLDivElement>(null)
@@ -215,8 +213,6 @@ export const Board = memo(function Board({
               onSelect={onSelect}
               onOpenTerminal={onOpenTerminal}
               onMove={onMove}
-              focusedColumn={focusedColumn}
-              onFocusColumn={onFocusColumn}
             />
           )
         })}
@@ -254,8 +250,6 @@ interface BoardColumnProps {
   onSelect?: (ticketId: string) => void
   onOpenTerminal?: (ticketId: string) => void
   onMove?: (ticketId: string, target: Column) => void
-  focusedColumn?: Column | null
-  onFocusColumn?: (column: Column | null) => void
 }
 
 export const BoardColumn = memo(function BoardColumn({
@@ -272,12 +266,9 @@ export const BoardColumn = memo(function BoardColumn({
   onSelect,
   onOpenTerminal,
   onMove,
-  focusedColumn,
-  onFocusColumn,
 }: BoardColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id })
   const countLabel = `${tickets.length} ${tickets.length === 1 ? 'ticket' : 'tickets'}`
-  const firstTicketId = tickets[0]?.id ?? null
   const showLoadFromJira = id === 'backlog' && jiraConnected && !!onLoadFromJira
   const showConnectJira = id === 'backlog' && !jiraConnected && !!onConnectJira
   const accent = COLUMN_ACCENTS[id]
@@ -298,20 +289,11 @@ export const BoardColumn = memo(function BoardColumn({
           {label}
         </h2>
         <span
-          className="rounded-pill bg-muted px-2 py-0.5 font-mono text-[12px] leading-none text-muted-foreground"
+          className="ml-auto rounded-pill bg-muted px-2 py-0.5 font-mono text-[12px] leading-none text-muted-foreground"
           aria-label={countLabel}
         >
           {tickets.length}
         </span>
-        <ColumnOverflowMenu
-          column={id}
-          label={label}
-          firstTicketId={firstTicketId}
-          focused={focusedColumn === id}
-          onFocusColumn={onFocusColumn}
-          onSelectFirst={onSelect}
-          onLoadFromJira={id === 'backlog' && jiraConnected ? onLoadFromJira : undefined}
-        />
       </header>
       {tickets.length === 0 ? (
         showLoadFromJira ? (
@@ -353,125 +335,5 @@ export const BoardColumn = memo(function BoardColumn({
         </ul>
       )}
     </section>
-  )
-})
-
-const ColumnOverflowMenu = memo(function ColumnOverflowMenu({
-  column,
-  label,
-  firstTicketId,
-  focused,
-  onFocusColumn,
-  onSelectFirst,
-  onLoadFromJira,
-}: {
-  column: Column
-  label: string
-  firstTicketId: string | null
-  focused: boolean
-  onFocusColumn?: (column: Column | null) => void
-  onSelectFirst?: (ticketId: string) => void
-  onLoadFromJira?: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    if (!open) {
-      return undefined
-    }
-
-    const close = (e: MouseEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) {
-        setOpen(false)
-      }
-    }
-
-    window.addEventListener('mousedown', close)
-    return () => window.removeEventListener('mousedown', close)
-  }, [open])
-
-  return (
-    <div ref={containerRef} className="relative ml-auto">
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`${label} options`}
-        title={`${label} options`}
-        onClick={() => setOpen((o) => !o)}
-        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
-      >
-        <MoreHorizontal aria-hidden="true" className="size-4" />
-      </button>
-      {open && (
-        <ul
-          role="menu"
-          aria-label={`${label} menu`}
-          className="absolute right-0 z-20 mt-1 w-48 rounded-card border border-border bg-card p-1 text-[13px] shadow-card-drag"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              setOpen(false)
-              triggerRef.current?.focus()
-            }
-          }}
-        >
-          {onFocusColumn && (
-            <li role="none">
-              <button
-                type="button"
-                role="menuitem"
-                autoFocus
-                onClick={() => {
-                  setOpen(false)
-                  onFocusColumn(focused ? null : column)
-                }}
-                className="w-full cursor-pointer rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
-              >
-                {focused ? 'Show all columns' : `Only show ${label}`}
-              </button>
-            </li>
-          )}
-          {firstTicketId && onSelectFirst && (
-            <li role="none">
-              <button
-                type="button"
-                role="menuitem"
-                autoFocus={!onFocusColumn}
-                onClick={() => {
-                  setOpen(false)
-                  onSelectFirst(firstTicketId)
-                }}
-                className="w-full cursor-pointer rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
-              >
-                Select first ticket
-              </button>
-            </li>
-          )}
-          {onLoadFromJira && (
-            <li role="none">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false)
-                  onLoadFromJira()
-                }}
-                className="w-full cursor-pointer rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
-              >
-                Load from Jira…
-              </button>
-            </li>
-          )}
-          {!onFocusColumn && !firstTicketId && !onLoadFromJira && (
-            <li role="none" className="px-2.5 py-1.5 text-[12px] text-muted-foreground">
-              No column actions
-            </li>
-          )}
-        </ul>
-      )}
-    </div>
   )
 })
