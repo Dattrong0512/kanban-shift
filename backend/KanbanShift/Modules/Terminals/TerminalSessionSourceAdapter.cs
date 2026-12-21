@@ -12,17 +12,29 @@ internal sealed class TerminalSessionSourceAdapter : ITerminalSessionSource, IDi
     public TerminalSessionSourceAdapter(TerminalManager terminals)
     {
         _terminals = terminals;
-        _handler = descriptor => Changed?.Invoke(Map(descriptor));
+        _handler = descriptor =>
+        {
+            if (descriptor.Kind != TerminalKind.Agent)
+            {
+                return;
+            }
+
+            Changed?.Invoke(Map(descriptor));
+        };
         _terminals.Changed += _handler;
     }
 
     public event Action<TerminalSessionDescriptor>? Changed;
 
     public IReadOnlyList<TerminalSessionDescriptor> ListAll(bool includeEnded = true) =>
-        [.. _terminals.ListAllIncludingHiddenActive(includeEnded).Select(Map)];
+        [.. _terminals.ListAllIncludingHiddenActive(includeEnded)
+            .Where(d => d.Kind == TerminalKind.Agent)
+            .Select(Map)];
 
     public IReadOnlyList<TerminalSessionDescriptor> ListForProject(string projectId, bool includeEnded = true) =>
-        [.. _terminals.ListForProjectIncludingHiddenActive(projectId, includeEnded).Select(Map)];
+        [.. _terminals.ListForProjectIncludingHiddenActive(projectId, includeEnded)
+            .Where(d => d.Kind == TerminalKind.Agent)
+            .Select(Map)];
 
     public void Dispose()
     {

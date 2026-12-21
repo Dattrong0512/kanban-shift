@@ -25,8 +25,9 @@ internal sealed record TerminalCommandPlan(
     string? McpConfigPath);
 
 /// <summary>
-/// Builds official provider CLI command lines and isolated environments for interactive ConPTY terminals (D4, D14, D33).
-/// Only Claude Code and Codex executables resolved via <see cref="IProviderRegistry"/> are allowed; never an arbitrary shell.
+/// Builds official provider CLI command lines and isolated environments for interactive ConPTY terminals (D4, D14, D33),
+/// as well as allowlisted per-ticket Windows workspace shell launches (<c>pwsh.exe</c> or <c>powershell.exe -NoLogo</c>).
+/// Arbitrary user-supplied executables or commands are never launched.
 /// </summary>
 internal static class TerminalCommandBuilder
 {
@@ -86,6 +87,64 @@ internal static class TerminalCommandBuilder
         return input.Profile.Kind == ProviderKind.ClaudeCode
             ? BuildClaude(input, model, effort, resumeId)
             : BuildCodex(input, model, effort, resumeId);
+    }
+
+    /// <summary>
+    /// Builds a clean workspace shell launch plan (<c>pwsh.exe</c> on PATH preferred, falling back to Windows PowerShell
+    /// with <c>-NoLogo</c>). Passes no MCP proxy tokens or KanbanShift secrets into the environment.
+    /// </summary>
+    public static TerminalCommandPlan BuildShell(string? pathVariable = null, string? systemRoot = null)
+    {
+        var executable = ResolveShellExecutable(pathVariable, systemRoot);
+        var args = new List<string>
+        {
+            "-NoLogo",
+        };
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        return new TerminalCommandPlan(executable, args, env, CliSessionId: null, McpConfigPath: null);
+    }
+
+    /// <summary>
+    /// Resolves the allowlisted Windows workspace shell executable: <c>pwsh.exe</c> on <c>PATH</c> if present,
+    /// otherwise <c>%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe</c>.
+    /// </summary>
+    internal static string ResolveShellExecutable(string? pathVariable = null, string? systemRoot = null)
+    {
+        var path = pathVariable ?? Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string fullDir;
+            try
+            {
+                fullDir = Path.GetFullPath(dir.Trim('"'));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                continue;
+            }
+
+            var candidate = Path.Combine(fullDir, "pwsh.exe");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        var root = !string.IsNullOrWhiteSpace(systemRoot)
+            ? systemRoot.Trim()
+            : Environment.GetEnvironmentVariable("SystemRoot");
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            root = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        }
+
+        var windowsPowerShell = Path.Combine(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (File.Exists(windowsPowerShell))
+        {
+            return windowsPowerShell;
+        }
+
+        throw new TerminalException("shell_unavailable", "Could not locate pwsh.exe or Windows PowerShell.");
     }
 
     private static TerminalCommandPlan BuildClaude(TerminalCommandInput input, string? model, string? effort, string? resumeId)
