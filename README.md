@@ -12,25 +12,44 @@
 
 </div>
 
+## Why
+
+- **Isolated local worktrees.** Each ticket gets a local Git worktree or branch.
+- **Verified before Done.** Approved tests and code review must pass on the exact current workspace fingerprint.
+- **Your agent, your machine.** Runs Claude Code, Codex, or Gemini CLI on your machine and imports Jira tickets read-only.
+
 ## Quick start
 
-Windows x64 · Git · Node.js 18+ · One supported CLI
+Requires **Windows 10/11 x64**, Git, and one signed-in CLI. Node.js 18+ is needed only for `npx`.
 
 ```powershell
 npx kanban-shift
 ```
 
-[Portable ZIP](https://github.com/Dattrong0512/kanban-shift/releases) · [Install guide](docs/release/INSTALL.md). First launch adds a desktop shortcut with default settings.
+Or download the [portable ZIP](https://github.com/Dattrong0512/kanban-shift/releases) and follow the [install guide](docs/release/INSTALL.md). Run `kanban-shift .` inside a repo to open it directly, or `kanban-shift doctor` to check prerequisites.
+
+Data lives under `%LOCALAPPDATA%\KanbanShift` (override with `KANBANSHIFT_HOME`). The first interactive launch adds a **KanbanShift** desktop shortcut for default settings.
 
 ## How it works
 
-[![Ticket workflow from Backlog to Done](docs/media/workflow-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#workflow)
+1. **Import from Jira:** connect read-only via OAuth 2.1 or API token, pick your **Site**, choose a project or paste a board/issue link, then **Load** and **Import** tickets into Backlog.
+2. **Choose live CLI modes:** workflow steps run over structured stdio/`--acp` with D15 guardrails; interactive Claude Code and Codex tabs open native Windows ConPTY terminals with the CLI's own prompts.
+3. **Verify and deliver.** Plan Review, Testing, and Code Review are gates tied to your workspace fingerprint. Review diffs and deliver from **Changes**.
 
-[Interactive guide](https://dattrong0512.github.io/kanban-shift/guide.html) · [Architecture](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
+Open the [diagram chooser](https://dattrong0512.github.io/kanban-shift/) to view either interactive diagram in a new tab.
 
-## CLI and Jira
+### Ticket workflow
+
+[![KanbanShift ticket workflow from Backlog to Done with rejection loops, waiting states, and human Git delivery](docs/media/workflow-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#workflow)
+
+### System architecture
+
+[![KanbanShift hierarchical architecture showing local Windows boundaries, loopback host modules, child CLIs, local infrastructure, and external services](docs/media/architecture-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
+
+## Reference
 
 - [CLI compatibility](docs/cli-compatibility.md) — Claude Code `2.1.346`, Codex `0.175.0`, Gemini CLI `0.74.0`.
-- [Jira setup](docs/jira.md) — Connect via OAuth or API token → choose a project or paste a link → Load → Import.
+- [Jira setup](docs/jira.md) — OAuth/API token, board views, link paste, and custom JQL.
+- [Features](FEATURES.md) · [Changelog](CHANGELOG.md) · [Decisions](docs/decisions.md) · [Automation](docs/automation.md)
 
 [Apache-2.0](LICENSE) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
