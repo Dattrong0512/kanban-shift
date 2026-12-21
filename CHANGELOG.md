@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 — 2026-12-21
 
 ### Added
 
@@ -15,7 +15,7 @@
 
 ### Fixed
 
-- Preserve terminal input modes when replaying truncated output. Keep Changes usable when the terminal dock is open.
+- Preserve terminal input modes when replaying truncated output. Keep Changes, Board, and Filter usable when the terminal dock is open on compact windows.
 - Refresh open file diffs after edits even when the Git status letter stays the same.
 - Preserve transcript continuity when a conversation resumes. Clean up only Jira credentials owned by the current database.
 - Keep workflow results readable across retries and organize agent sign-in guidance in Settings.
