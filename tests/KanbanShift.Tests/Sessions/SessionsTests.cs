@@ -233,8 +233,14 @@ public sealed class SessionsTests
         var detail = await WaitStatusAsync(env, id, "idle");
         var tool = Assert.Single(Events(detail, "toolStarted"));
         Assert.Equal("Read", tool.GetProperty("data").GetProperty("name").GetString());
+        var startedAction = tool.GetProperty("data").GetProperty("actionType");
+        Assert.Equal("fileRead", startedAction.GetProperty("kind").GetString());
+        Assert.Equal("README.md", startedAction.GetProperty("path").GetString());
         var done = Assert.Single(Events(detail, "toolCompleted"));
         Assert.Contains("# readme", done.GetProperty("data").GetProperty("output").GetString(), StringComparison.Ordinal);
+        var completedAction = done.GetProperty("data").GetProperty("actionType");
+        Assert.Equal("fileRead", completedAction.GetProperty("kind").GetString());
+        Assert.Equal("README.md", completedAction.GetProperty("path").GetString());
 
         // D14: the MCP proxy token reaches Claude through a user-only file, never through the command line.
         var spawn = env.Claude.Log().Last(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--mcp-config"));
@@ -945,5 +951,132 @@ public sealed class SessionsTests
             Assert.Equal(KanbanShift.Modules.Sessions.Contracts.SessionStatus.Interrupted, row.Status);
             Assert.Equal("app_stopped", row.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task Queued_session_launch_transitions_starting_to_running_without_spurious_idle()
+    {
+        await using var env = await SetupAsync();
+        var id = (await StartAsync(env, "claudeCode", "Check launch status transitions")).GetProperty("id").GetString()!;
+        var detail = await WaitStatusAsync(env, id, "idle");
+
+        var statuses = Events(detail, "status")
+            .Select(e => e.GetProperty("data").GetProperty("status").GetString()!)
+            .ToList();
+        Assert.Equal(["starting", "running", "idle"], statuses);
+    }
+
+    [Fact]
+    public void Tool_action_classifier_normalizes_claude_codex_and_gemini_tools()
+    {
+        var read = ToolActionClassifier.Classify("Read", System.Text.Json.Nodes.JsonNode.Parse("""{"file_path":"src/app.ts"}"""));
+        Assert.Equal("fileRead", read.Kind);
+        Assert.Equal("src/app.ts", read.Path);
+
+        var geminiRead = ToolActionClassifier.Classify("read_file", System.Text.Json.Nodes.JsonNode.Parse("""{"file_path":"README.md"}"""));
+        Assert.Equal("fileRead", geminiRead.Kind);
+        Assert.Equal("README.md", geminiRead.Path);
+
+        var edit = ToolActionClassifier.Classify("Edit", System.Text.Json.Nodes.JsonNode.Parse("""{"file_path":"backend/Program.cs"}"""));
+        Assert.Equal("fileEdit", edit.Kind);
+        Assert.Equal("backend/Program.cs", edit.Path);
+        Assert.Contains("Program.cs", edit.Summary, StringComparison.Ordinal);
+
+        var codexEdit = ToolActionClassifier.Classify("fileChange", System.Text.Json.Nodes.JsonNode.Parse("""{"changes":[{"path":"a.cs"},{"path":"b.cs"}]}"""));
+        Assert.Equal("fileEdit", codexEdit.Kind);
+        Assert.Equal("a.cs", codexEdit.Path);
+        Assert.Equal("Edit 2 files", codexEdit.Summary);
+
+        var search = ToolActionClassifier.Classify("Grep", System.Text.Json.Nodes.JsonNode.Parse("""{"pattern":"AuthExpired","path":"backend"}"""));
+        Assert.Equal("search", search.Kind);
+        Assert.Equal("AuthExpired", search.Query);
+        Assert.Equal("backend", search.Path);
+
+        var todo = ToolActionClassifier.Classify("TodoWrite", System.Text.Json.Nodes.JsonNode.Parse("""{"todos":[{"content":"a"},{"content":"b"}]}"""));
+        Assert.Equal("todoManagement", todo.Kind);
+
+        var mcp = ToolActionClassifier.Classify("mcp__kanbanshift__kanbanshift_get_ticket_context", null);
+        Assert.Equal("mcpTool", mcp.Kind);
+        Assert.Equal("kanbanshift", mcp.Server);
+        Assert.Equal("kanbanshift_get_ticket_context", mcp.Tool);
+
+        var web = ToolActionClassifier.Classify("WebFetch", System.Text.Json.Nodes.JsonNode.Parse("""{"url":"https://example.com/docs"}"""));
+        Assert.Equal("webFetch", web.Kind);
+        Assert.Equal("https://example.com/docs", web.Url);
+
+        var testCmd = ToolActionClassifier.Classify("Bash", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"cd frontend && npm test"}"""));
+        Assert.Equal("commandRun", testCmd.Kind);
+        Assert.Equal("test", testCmd.Category);
+
+        var buildCmd = ToolActionClassifier.Classify("commandExecution", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"dotnet build kanban-shift.slnx"}"""));
+        Assert.Equal("commandRun", buildCmd.Kind);
+        Assert.Equal("build", buildCmd.Category);
+
+        var gitCmd = ToolActionClassifier.Classify("run_shell_command", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"git status"}"""));
+        Assert.Equal("commandRun", gitCmd.Kind);
+        Assert.Equal("git", gitCmd.Category);
+
+        var searchCmd = ToolActionClassifier.Classify("PowerShell", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"rg AuthExpired backend"}"""));
+        Assert.Equal("commandRun", searchCmd.Kind);
+        Assert.Equal("search", searchCmd.Category);
+
+        var readCmd = ToolActionClassifier.Classify("Bash", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"cat README.md | head -n 5"}"""));
+        Assert.Equal("commandRun", readCmd.Kind);
+        Assert.Equal("read", readCmd.Category);
+
+        var otherCmd = ToolActionClassifier.Classify("Bash", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"make deploy"}"""));
+        Assert.Equal("commandRun", otherCmd.Kind);
+        Assert.Equal("other", otherCmd.Category);
+
+        var unknown = ToolActionClassifier.Classify("CustomTool", null);
+        Assert.Equal("other", unknown.Kind);
+    }
+
+    [Fact]
+    public async Task Follow_up_queue_endpoints_list_and_cancel_queued_messages_before_dispatch()
+    {
+        await using var env = await SetupAsync();
+        var id = (await StartAsync(env, "claudeCode", "[slow] First turn")).GetProperty("id").GetString()!;
+        await WaitAsync(env, id, d => Status(d) == "running" && Assistant(d).Any(), "first turn running");
+
+        await SendAsync(env, id, "Second queued message");
+        await SendAsync(env, id, "Third queued message");
+
+        var queue = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{id}/queue");
+        var items = queue.EnumerateArray().ToList();
+        Assert.Equal(2, items.Count);
+        Assert.Equal("Second queued message", items[0].GetProperty("text").GetString());
+        Assert.Equal("Third queued message", items[1].GetProperty("text").GetString());
+
+        var firstQueuedId = items[0].GetProperty("id").GetString()!;
+        var cancelled = await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/sessions/{id}/queue/{Uri.EscapeDataString(firstQueuedId)}");
+        Assert.Equal(firstQueuedId, cancelled.GetProperty("id").GetString());
+        Assert.Equal("Second queued message", cancelled.GetProperty("text").GetString());
+
+        // Cancelling the same message twice returns 404.
+        await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/sessions/{id}/queue/{Uri.EscapeDataString(firstQueuedId)}", expected: HttpStatusCode.NotFound);
+
+        var remaining = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{id}/queue");
+        var remainingItem = Assert.Single(remaining.EnumerateArray());
+        Assert.Equal("Third queued message", remainingItem.GetProperty("text").GetString());
+
+        // Once all turns complete, the cancelled message was never sent while the remaining queued message ran cleanly.
+        var detail = await WaitAsync(env, id, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2, "remaining queued turn completed");
+        Assert.DoesNotContain(Assistant(detail), m => m.Contains("Second queued message", StringComparison.Ordinal));
+        Assert.Contains(Assistant(detail), m => m.Contains("Third queued message", StringComparison.Ordinal));
+
+        var emptyQueue = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{id}/queue");
+        Assert.Empty(emptyQueue.EnumerateArray());
+
+        // Attempting to cancel an already-dispatched message returns 409 Conflict (already_dispatched).
+        var dispatchedUserId = detail.GetProperty("messages").EnumerateArray()
+            .First(m => m.GetProperty("role").GetString() == "user" && m.GetProperty("status").GetString() == "complete")
+            .GetProperty("id").GetString()!;
+        var conflict = await env.Ctx.JsonAsync(HttpMethod.Delete, $"/api/sessions/{id}/queue/{Uri.EscapeDataString(dispatchedUserId)}",
+            expected: HttpStatusCode.Conflict);
+        Assert.Equal("already_dispatched", conflict.GetProperty("code").GetString());
+
+        // Missing session returns 404.
+        await env.Ctx.JsonAsync(HttpMethod.Get, "/api/sessions/does-not-exist/queue", expected: HttpStatusCode.NotFound);
     }
 }

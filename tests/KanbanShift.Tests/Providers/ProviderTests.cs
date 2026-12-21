@@ -3,6 +3,7 @@ using System.Text.Json;
 using KanbanShift.Infrastructure;
 using KanbanShift.Infrastructure.Processes;
 using KanbanShift.Modules.Providers;
+using KanbanShift.Modules.Providers.Agents;
 using KanbanShift.Modules.Providers.Contracts;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -288,21 +289,92 @@ public sealed class ProviderTests
     }
 
     [Fact]
-    public async Task Auth_expired_is_reported_until_the_next_refresh()
+    public async Task Auth_expired_is_preserved_across_cached_refresh_until_login_or_confirmed_turn()
     {
-        var (ctx, _) = await SetupAsync();
+        var (ctx, terminal) = await SetupAsync();
         await using var _ctx = ctx;
         using var agent = FakeAgent.Create(ProviderKind.ClaudeCode);
         await SetPathAsync(ctx, "claudeCode", agent.Exe);
         var registry = ctx.F.App.Services.GetRequiredService<IProviderRegistry>();
 
+        var modelProbesBefore = agent.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "stream-json"));
         await registry.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "OAuth token has expired", TestContext.Current.CancellationToken);
+
         var list = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
         var claude = list.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
         Assert.Equal("expired", claude.GetProperty("auth").GetProperty("state").GetString());
 
+        // Cached `claude auth status` still returns loggedIn=true, so a plain refresh must NOT overwrite runtime auth_state='expired'.
         var refreshed = await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
-        Assert.Equal("loggedIn", refreshed.GetProperty("auth").GetProperty("state").GetString());
+        Assert.Equal("expired", refreshed.GetProperty("auth").GetProperty("state").GetString());
+
+        // Lightweight CheckAuthAsync does NOT spawn a heavy stream-json model discovery probe, keeps DB 'expired',
+        // and reports the live CLI auth status to the caller.
+        var modelProbesBeforeCheck = agent.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "stream-json"));
+        var checkedAuth = await registry.CheckAuthAsync(ProviderKind.ClaudeCode, TestContext.Current.CancellationToken);
+        var modelProbesAfterCheck = agent.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "stream-json"));
+        Assert.Equal(modelProbesBeforeCheck, modelProbesAfterCheck);
+        Assert.True(modelProbesBefore >= 1);
+        Assert.Equal(AuthState.LoggedIn, checkedAuth.Auth.State);
+
+        var stillExpired = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeStillExpired = stillExpired.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("expired", claudeStillExpired.GetProperty("auth").GetProperty("state").GetString());
+
+        // Completing a real login via RefreshAfterLoginExitAsync DOES clear 'expired' -> 'loggedIn'.
+        await ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/login");
+        terminal.CompleteAllExits();
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        string? stateAfterLogin = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            var afterLogin = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+            stateAfterLogin = afterLogin.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode")
+                .GetProperty("auth").GetProperty("state").GetString();
+            if (stateAfterLogin == "loggedIn")
+            {
+                break;
+            }
+
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal("loggedIn", stateAfterLogin);
+
+        // A real successful turn (MarkAuthConfirmedAsync) also clears runtime 'expired' -> 'loggedIn'.
+        await registry.MarkAuthExpiredAsync(ProviderKind.ClaudeCode, "OAuth session expired", TestContext.Current.CancellationToken);
+        await registry.MarkAuthConfirmedAsync(ProviderKind.ClaudeCode, TestContext.Current.CancellationToken);
+        var afterTurn = await ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claudeAfterTurn = afterTurn.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("loggedIn", claudeAfterTurn.GetProperty("auth").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public void Claude_stderr_diagnostics_filter_noise_and_surface_actionable_auth_and_startup_errors()
+    {
+        Assert.Equal("Error: OAuth session expired", ClaudeCodeAgent.CleanStderrLine("\u001b[31mError: OAuth session expired\u001b[0m"));
+        Assert.True(ClaudeCodeAgent.IsNoiseStderrLine("(node:1234) ExperimentalWarning: SQLite is experimental"));
+        Assert.True(ClaudeCodeAgent.IsNoiseStderrLine("[DEBUG] reading settings"));
+        Assert.True(ClaudeCodeAgent.IsActionableStderrLine("Error: OAuth session expired and could not be refreshed"));
+        Assert.True(ClaudeCodeAgent.IsActionableStderrLine("Failed to connect to MCP server: ECONNREFUSED"));
+
+        var formatted = ClaudeCodeAgent.FormatActionableStderr(
+        [
+            "(node:1234) ExperimentalWarning: fetch",
+            "[DEBUG] verbose startup trace",
+            "\u001b[31mError: OAuth session expired and could not be refreshed\u001b[0m",
+            "Error: OAuth session expired and could not be refreshed",
+            "Please log in again using claude auth login",
+        ]);
+        Assert.NotNull(formatted);
+        Assert.DoesNotContain("ExperimentalWarning", formatted, StringComparison.Ordinal);
+        Assert.DoesNotContain("[DEBUG]", formatted, StringComparison.Ordinal);
+        Assert.Contains("OAuth session expired and could not be refreshed", formatted, StringComparison.Ordinal);
+        Assert.Contains("Please log in again", formatted, StringComparison.Ordinal);
+
+        // When result text is empty and no keyword matches, fallback still surfaces non-noise lines.
+        var fallback = ClaudeCodeAgent.FormatActionableStderr(["(node:1) DeprecationWarning: x", "Unexpected CLI startup termination"], includeFallback: true);
+        Assert.Equal("Unexpected CLI startup termination", fallback);
     }
 
     [Fact]

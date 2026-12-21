@@ -21,9 +21,52 @@ internal sealed partial class WorkflowEngine
     private void ResetAuthRetries(string ticketId, int revision, Column step) =>
         _authRetries.TryRemove(AuthRetryKey(ticketId, revision, step), out _);
 
-    /// <summary>Re-checks the sign-in with the provider's own CLI. True when the step should be retried automatically.</summary>
-    private async Task<bool> ShouldAutoRetryAfterAuthFailureAsync(string sessionId, string ticketId, int revision, Column step)
+    private static readonly string[] UnrefreshableAuthMarkers =
+    [
+        "OAuth session expired",
+        "OAuth token has expired",
+        "could not be refreshed",
+        "refresh_token",
+        "refresh token",
+        "please log in again",
+        "log in again",
+        "not logged in",
+        "session has expired",
+        "token has expired",
+        "invalid_grant",
+        "re-authenticate",
+        "reauthenticate",
+        "please obtain a new token",
+    ];
+
+    internal static bool IsUnrefreshableAuthError(string? detail)
     {
+        if (string.IsNullOrWhiteSpace(detail))
+        {
+            return false;
+        }
+
+        foreach (var marker in UnrefreshableAuthMarkers)
+        {
+            if (detail.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Re-checks the sign-in with the provider's own CLI. True when the step should be retried automatically.</summary>
+    private async Task<bool> ShouldAutoRetryAfterAuthFailureAsync(string sessionId, string ticketId, int revision, Column step,
+        string? failureDetail = null)
+    {
+        if (IsUnrefreshableAuthError(failureDetail))
+        {
+            log.LogInformation("Sign-in failure on {Step}: provider reported unrefreshable OAuth/token expiry; skipping automatic retry.", ColumnDb(step));
+            return false;
+        }
+
         var attempts = _authRetries.AddOrUpdate(AuthRetryKey(ticketId, revision, step), 1, (_, n) => n + 1);
         if (attempts > MaxAuthRetries)
         {
@@ -38,7 +81,13 @@ internal sealed partial class WorkflowEngine
                 return false;
             }
 
-            var status = await providerRegistry.RefreshAsync(session.Provider).ConfigureAwait(false);
+            if (IsUnrefreshableAuthError(session.StatusDetail))
+            {
+                log.LogInformation("Sign-in failure on {Step}: session recorded unrefreshable OAuth/token expiry; skipping automatic retry.", ColumnDb(step));
+                return false;
+            }
+
+            var status = await providerRegistry.CheckAuthAsync(session.Provider).ConfigureAwait(false);
             var profile = session.ProfileId is null
                 ? status.Profiles.FirstOrDefault(p => p.IsDefault)
                 : status.Profiles.FirstOrDefault(p => p.Id == session.ProfileId);
@@ -56,18 +105,6 @@ internal sealed partial class WorkflowEngine
         {
             log.LogWarning("Could not re-check the provider sign-in: {Type}", ex.GetType().Name);
             return false;
-        }
-    }
-
-    private async Task AutoRetryAfterAuthFailureAsync(string ticketId)
-    {
-        try
-        {
-            await CommandAsync(ticketId, "retry", null, null).ConfigureAwait(false);
-        }
-        catch (WorkflowException ex)
-        {
-            log.LogInformation("Automatic retry after a sign-in failure was skipped: {Code}", ex.Code);
         }
     }
 }
