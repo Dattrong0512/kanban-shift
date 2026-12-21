@@ -942,7 +942,6 @@ public sealed class CodexReviewSessionSecurityTests
             codeProvider = "claudeCode",
             reviewProvider = "claudeCode",
         });
-        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
 
         JsonElement wf = default;
         var deadline = DateTime.UtcNow + WaitLimit;
