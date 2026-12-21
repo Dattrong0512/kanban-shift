@@ -120,6 +120,7 @@ describe('TicketLogs', () => {
 
     expect(await screen.findByText('Explain running')).toBeInTheDocument()
     expect(screen.getByText('Waiting for a free agent slot')).toBeInTheDocument()
+    await waitFor(() => expect(getSessionMock).toHaveBeenCalledWith('sess-live-1'))
 
     act(() => {
       rt.push([
