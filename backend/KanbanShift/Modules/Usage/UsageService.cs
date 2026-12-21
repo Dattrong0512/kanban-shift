@@ -1,4 +1,6 @@
-using KanbanShift.Infrastructure;
+using System.Globalization;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
@@ -8,614 +10,419 @@ using KanbanShift.Modules.Usage.Contracts;
 namespace KanbanShift.Modules.Usage;
 
 /// <summary>
-/// Aggregates token usage, Claude-only reported cost, live agent counts, and cached subscription quotas across
-/// structured <c>agent_sessions</c> and terminal session JSONL logs, deduplicating resumed CLI sessions (D5, D21).
+/// Serves <c>GET /api/usage</c>, <c>GET /api/sessions/{sessionId}/stats</c>, and <c>GET /api/tickets/{ticketId}/stats</c>
+/// by syncing <see cref="UsageIndexer"/> and querying the indexed <c>usage_turns</c> SQLite table (D5, D21).
 /// </summary>
 internal sealed class UsageService(
-    ISessionUsageQuery sessions,
+    SqliteDatabase db,
+    UsageIndexer indexer,
+    ISessionUsageQuery sessionUsage,
+    ISessions sessions,
     IProviderQuotaReader quotas,
     IProjectsFacade projects,
     ITickets tickets,
     ITerminalUsageSource terminals,
-    AppPaths paths,
-    UsageOptions options,
     TimeProvider time) : IUsageService
 {
     public const int DefaultDays = 30;
     public const int MinDays = 1;
-    public const int MaxDays = 90;
+    public const int MaxDays = 365;
+    private const int SparklineBuckets = 24;
+    private const int HealthTimelineBuckets = 28;
+    private const int RecentTurnLimit = 50;
+    private const int SessionSparklineTurns = 14;
 
     private sealed record TicketLookup(string Id, string ProjectId, string IssueKey, string Title);
 
-    private sealed record LogCandidate(
-        ProviderKind Provider,
-        string FilePath,
-        string? CliSessionId,
-        string? TicketId,
-        string? TicketKey,
-        string? ProjectId,
-        string? FallbackModel,
-        string? WorkspacePath);
-
-    public async Task<UsageResponseDto> GetUsageAsync(int days = DefaultDays, string? projectId = null, CancellationToken ct = default)
+    private sealed record UsageTurnRow(
+        string Id,
+        string Source_Kind,
+        string? Session_Id,
+        string? Terminal_Id,
+        string? Project_Id,
+        string? Ticket_Id,
+        string? Ticket_Key,
+        string? Cli_Session_Id,
+        string? Workflow_Step,
+        long Is_Subagent,
+        string? Subagent_Id,
+        string Provider,
+        string Model,
+        long Started_At,
+        long? First_Token_At,
+        long? Ended_At,
+        long? Model_Ms,
+        long? Tool_Ms,
+        string Status,
+        string? Error_Code,
+        long Input_Tokens,
+        long Output_Tokens,
+        long Cache_Read_Tokens,
+        long Cache_Creation_Tokens,
+        long? Context_Used_Tokens,
+        long? Context_Window,
+        double? Reported_Cost_Usd,
+        double? Estimated_Cost_Usd,
+        long Tool_Calls)
     {
-        var clampedDays = Math.Clamp(days, MinDays, MaxDays);
+        public ProviderKind ProviderKind => ProviderWireNames.TryParse(Provider, out var kind) ? kind : ProviderKind.ClaudeCode;
+
+        public long TotalTokens => Input_Tokens + Output_Tokens;
+
+        public decimal? ReportedCost => Reported_Cost_Usd is { } r ? (decimal)r : null;
+
+        public decimal? EstimatedCost => Estimated_Cost_Usd is { } e ? (decimal)e : null;
+
+        public decimal? EffectiveCost => ReportedCost ?? EstimatedCost;
+    }
+
+    public Task<UsageResponseDto> GetUsageAsync(int days = DefaultDays, string? projectId = null, CancellationToken ct = default) =>
+        GetUsageAsync(new UsageQueryOptions(days, null, projectId, null, 0), ct);
+
+    public async Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default)
+    {
+        var tzMinutes = Math.Clamp(query.TzOffsetMinutes, -840, 840);
+        var tzOffset = TimeSpan.FromMinutes(tzMinutes);
         var now = time.GetUtcNow();
-        var todayUtc = now.UtcDateTime.Date;
-        var dailyStartDate = todayUtc.AddDays(-(clampedDays - 1));
-        var last7StartDate = todayUtc.AddDays(-6);
-        var prev7StartDate = todayUtc.AddDays(-13);
-        var queryStartDate = dailyStartDate < prev7StartDate ? dailyStartDate : prev7StartDate;
-        var queryStartMs = new DateTimeOffset(queryStartDate, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var nowLocal = now.ToOffset(tzOffset);
+        var todayLocalDate = nowLocal.Date;
 
-        var structuredSessions = await sessions.ListUsageSinceAsync(queryStartMs, ct).ConfigureAwait(false);
-        var sessionCounts = await sessions.GetActivityCountsAsync(ct).ConfigureAwait(false);
         var providerQuotas = await quotas.ListQuotasAsync(ct).ConfigureAwait(false);
-        var projectList = await projects.ListAsync(ct).ConfigureAwait(false);
+        var (clampedDays, periodStartMs, periodEndMs, periodResetsAtMs, dailyStartDate) =
+            ResolvePeriod(query, nowMs, todayLocalDate, tzOffset, providerQuotas);
 
-        var (ticketsById, ticketsByKey) = await BuildTicketIndexAsync(projectList, structuredSessions, ct).ConfigureAwait(false);
-        var terminalDescriptors = terminals.ListTerminals();
+        var last7StartDate = todayLocalDate.AddDays(-6);
+        var prev7StartDate = todayLocalDate.AddDays(-13);
+        var prev7StartMs = new DateTimeOffset(prev7StartDate, tzOffset).ToUnixTimeMilliseconds();
+        var queryStartMs = Math.Min(periodStartMs, prev7StartMs);
+
+        await indexer.SyncAsync(queryStartMs, ct).ConfigureAwait(false);
+
+        // Refresh quotas once after indexer in case a Codex rollout log passively updated providers.quota_json.
+        providerQuotas = await quotas.ListQuotasAsync(ct).ConfigureAwait(false);
+        var sessionCounts = await sessionUsage.GetActivityCountsAsync(ct).ConfigureAwait(false);
         var terminalCounts = terminals.GetLiveCounts();
+        var projectList = await projects.ListAsync(ct).ConfigureAwait(false);
+        var projectNames = projectList.ToDictionary(p => p.Id, p => p.Name, StringComparer.Ordinal);
+        var ticketsById = await LoadTicketsByIdAsync(projectList, ct).ConfigureAwait(false);
 
-        if (!string.IsNullOrWhiteSpace(projectId))
+        var projectFilter = string.IsNullOrWhiteSpace(query.ProjectId) ? null : query.ProjectId.Trim();
+        var providerFilter = query.Provider is { } pFilter ? ProviderWireNames.ToWireName(pFilter) : null;
+
+        List<UsageTurnRow> rows;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
         {
-            structuredSessions = [.. structuredSessions.Where(s => string.Equals(s.ProjectId, projectId, StringComparison.Ordinal))];
-            terminalDescriptors = [.. terminalDescriptors.Where(t => string.Equals(t.ProjectId, projectId, StringComparison.Ordinal))];
-        }
-
-        // Index structured sessions and their extracted turns.
-        var structuredByCliKey = new Dictionary<(ProviderKind, string), List<(SessionUsageRecord Session, IReadOnlyList<UsageTurnSample> Turns)>>();
-        var structuredWithoutCli = new List<(SessionUsageRecord Session, IReadOnlyList<UsageTurnSample> Turns)>();
-        var structuredById = new Dictionary<string, SessionUsageRecord>(StringComparer.Ordinal);
-        var workspaceToTicket = new Dictionary<string, (string ProjectId, string TicketId, string? TicketKey)>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var session in structuredSessions)
-        {
-            structuredById[session.SessionId] = session;
-            if (!string.IsNullOrWhiteSpace(session.WorkspacePath) && !string.IsNullOrWhiteSpace(session.TicketId))
-            {
-                var normalizedWs = NormalizePath(session.WorkspacePath);
-                if (!workspaceToTicket.ContainsKey(normalizedWs))
+            rows = [.. await c.QueryAsync<UsageTurnRow>(new CommandDefinition(
+                """
+                SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
+                       cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
+                       started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
+                       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                       context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
+                FROM usage_turns
+                WHERE is_active = 1
+                  AND started_at >= @queryStartMs
+                  AND (@projectId IS NULL OR project_id = @projectId)
+                  AND (@provider IS NULL OR provider = @provider)
+                ORDER BY started_at ASC, id ASC
+                """,
+                new
                 {
-                    ticketsById.TryGetValue(session.TicketId, out var ticketInfo);
-                    workspaceToTicket[normalizedWs] = (session.ProjectId, session.TicketId, ticketInfo?.IssueKey);
-                }
-            }
-
-            var extracted = StructuredUsageParser.ExtractTurns(session);
-            if (!string.IsNullOrWhiteSpace(session.CliSessionId))
-            {
-                var key = (session.Provider, session.CliSessionId.Trim());
-                if (!structuredByCliKey.TryGetValue(key, out var group))
-                {
-                    group = [];
-                    structuredByCliKey[key] = group;
-                }
-
-                group.Add((session, extracted));
-            }
-            else
-            {
-                structuredWithoutCli.Add((session, extracted));
-            }
+                    queryStartMs,
+                    projectId = projectFilter,
+                    provider = providerFilter,
+                },
+                cancellationToken: ct)).ConfigureAwait(false)];
         }
 
-        foreach (var terminal in terminalDescriptors)
-        {
-            if (!string.IsNullOrWhiteSpace(terminal.WorkspacePath) && !string.IsNullOrWhiteSpace(terminal.TicketId))
-            {
-                workspaceToTicket[NormalizePath(terminal.WorkspacePath)] = (terminal.ProjectId, terminal.TicketId, terminal.TicketKey);
-            }
-        }
+        await ResolveMissingTicketsAsync(rows, ticketsById, ct).ConfigureAwait(false);
 
-        // Discover and read terminal JSONL logs (deduplicated by normalized file path and by (Provider, CliSessionId)).
-        var logCandidates = CollectLogCandidates(
-            structuredSessions,
-            terminalDescriptors,
-            projectList,
-            queryStartMs,
-            projectId);
-
-        var terminalReportsByCliKey = new Dictionary<(ProviderKind, string), (ParsedLogReport Report, LogCandidate Meta)>();
-        var seenFilePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var candidate in logCandidates)
-        {
-            var normalizedPath = NormalizePath(candidate.FilePath);
-            if (!seenFilePaths.Add(normalizedPath))
-            {
-                continue;
-            }
-
-            var report = await TerminalLogReader.ReadUsageAsync(candidate.Provider, candidate.FilePath, ct).ConfigureAwait(false);
-            if (report is null)
-            {
-                continue;
-            }
-
-            var cliId = !string.IsNullOrWhiteSpace(report.CliSessionId)
-                ? report.CliSessionId.Trim()
-                : candidate.CliSessionId?.Trim() ?? Path.GetFileNameWithoutExtension(candidate.FilePath);
-            var key = (candidate.Provider, cliId);
-
-            // If we scanned a directory log (without explicit terminal/session binding), ensure it belongs to a KanbanShift workspace.
-            var resolvedMeta = ResolveCandidateMetadata(candidate, report, structuredById, workspaceToTicket, ticketsByKey, projectList);
-            if (resolvedMeta is null)
-            {
-                continue;
-            }
-
-            if (!string.IsNullOrWhiteSpace(projectId)
-                && !string.Equals(resolvedMeta.ProjectId, projectId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (!terminalReportsByCliKey.TryGetValue(key, out var existing)
-                || report.Turns.Count > existing.Report.Turns.Count)
-            {
-                terminalReportsByCliKey[key] = (report, resolvedMeta);
-            }
-        }
-
-        // Merge structured sessions + terminal JSONL reports with resume deduplication by (Provider, CliSessionId).
-        var allSamples = new List<UsageTurnSample>();
-
-        foreach (var (_, turns) in structuredWithoutCli)
-        {
-            allSamples.AddRange(turns);
-        }
-
-        var handledCliKeys = new HashSet<(ProviderKind, string)>();
-        foreach (var (key, structuredGroup) in structuredByCliKey)
-        {
-            handledCliKeys.Add(key);
-            if (terminalReportsByCliKey.TryGetValue(key, out var terminalEntry))
-            {
-                MergeStructuredAndTerminal(structuredGroup, terminalEntry.Report, terminalEntry.Meta, allSamples);
-            }
-            else
-            {
-                foreach (var (_, turns) in structuredGroup)
-                {
-                    allSamples.AddRange(turns);
-                }
-            }
-        }
-
-        foreach (var (key, terminalEntry) in terminalReportsByCliKey)
-        {
-            if (handledCliKeys.Contains(key))
-            {
-                continue;
-            }
-
-            AppendTerminalSamples(terminalEntry.Report, terminalEntry.Meta, extraCostUsd: 0m, allSamples);
-        }
-
-        // Populate missing ticket lookups for any ticketIds discovered via terminals.
-        await EnsureTicketsResolvedAsync(allSamples, ticketsById, ct).ConfigureAwait(false);
-
-        return BuildResponse(
+        return BuildUsageResponse(
             clampedDays,
-            now,
-            todayUtc,
+            nowMs,
+            tzOffset,
+            todayLocalDate,
             dailyStartDate,
             last7StartDate,
             prev7StartDate,
-            allSamples,
+            periodStartMs,
+            periodEndMs,
+            periodResetsAtMs,
+            query.Provider,
+            rows,
             ticketsById,
+            projectNames,
             sessionCounts.Running + terminalCounts.Running,
             sessionCounts.Waiting + terminalCounts.Waiting,
             providerQuotas);
     }
 
-    private List<LogCandidate> CollectLogCandidates(
-        IReadOnlyList<SessionUsageRecord> structuredSessions,
-        IReadOnlyList<UsageTerminalDescriptor> terminalDescriptors,
-        IReadOnlyList<ProjectDto> projectList,
-        long queryStartMs,
-        string? projectFilter)
+    public async Task<SessionStatsDto?> GetSessionStatsAsync(string sessionId, CancellationToken ct = default)
     {
-        var candidates = new List<LogCandidate>();
-        var claudeProjectsDir = ResolveClaudeProjectsDir();
-        var defaultCodexSessionsDir = ResolveCodexSessionsDir();
-
-        // 1. Explicit terminals from ITerminalsModule (highest metadata fidelity).
-        foreach (var term in terminalDescriptors)
-        {
-            if (string.IsNullOrWhiteSpace(term.CliSessionId))
-            {
-                continue;
-            }
-
-            var path = FindSessionLog(term.Provider, term.CliSessionId, term.WorkspacePath, term.CodexHomePath,
-                claudeProjectsDir, defaultCodexSessionsDir);
-
-            if (path is not null)
-            {
-                candidates.Add(new LogCandidate(
-                    term.Provider,
-                    path,
-                    term.CliSessionId,
-                    term.TicketId,
-                    term.TicketKey,
-                    term.ProjectId,
-                    term.Model,
-                    term.WorkspacePath));
-            }
-        }
-
-        // 2. Structured sessions that have a CliSessionId (catches terminal resumes from prior runs after restart).
-        foreach (var session in structuredSessions)
-        {
-            if (string.IsNullOrWhiteSpace(session.CliSessionId))
-            {
-                continue;
-            }
-
-            var path = FindSessionLog(session.Provider, session.CliSessionId, session.WorkspacePath, null,
-                claudeProjectsDir, defaultCodexSessionsDir);
-
-            if (path is not null)
-            {
-                candidates.Add(new LogCandidate(
-                    session.Provider,
-                    path,
-                    session.CliSessionId,
-                    session.TicketId,
-                    null,
-                    session.ProjectId,
-                    session.Model,
-                    session.WorkspacePath));
-            }
-        }
-
-        // 3. Scan KanbanShift-owned workspace logs (isolated Codex sessions dir + Claude slugs matching KanbanShift workspaces).
-        if (!options.ScanWorkspaceLogs)
-        {
-            return candidates;
-        }
-
-        foreach (var codexFile in TerminalLogReader.EnumerateCodexRolloutLogs(defaultCodexSessionsDir, queryStartMs))
-        {
-            candidates.Add(new LogCandidate(ProviderKind.Codex, codexFile, null, null, null, null, null, null));
-        }
-
-        var knownWorkspaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var session in structuredSessions)
-        {
-            if (!string.IsNullOrWhiteSpace(session.WorkspacePath))
-            {
-                knownWorkspaces.Add(NormalizePath(session.WorkspacePath));
-            }
-        }
-
-        foreach (var term in terminalDescriptors)
-        {
-            if (!string.IsNullOrWhiteSpace(term.WorkspacePath))
-            {
-                knownWorkspaces.Add(NormalizePath(term.WorkspacePath));
-            }
-        }
-
-        foreach (var project in projectList)
-        {
-            if (!string.IsNullOrWhiteSpace(projectFilter) && !string.Equals(project.Id, projectFilter, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (!string.IsNullOrWhiteSpace(project.RepoPath))
-            {
-                knownWorkspaces.Add(NormalizePath(project.RepoPath));
-                EnumerateSiblingWorktrees(project.RepoPath, knownWorkspaces);
-            }
-        }
-
-        EnumerateLegacyWorktrees(paths.Worktrees, knownWorkspaces);
-
-        foreach (var ws in knownWorkspaces)
-        {
-            foreach (var claudeFile in TerminalLogReader.EnumerateClaudeWorkspaceLogs(claudeProjectsDir, ws, queryStartMs))
-            {
-                candidates.Add(new LogCandidate(ProviderKind.ClaudeCode, claudeFile, null, null, null, null, null, ws));
-            }
-        }
-
-        return candidates;
-    }
-
-    private static string? FindSessionLog(
-        ProviderKind provider,
-        string sessionId,
-        string? workspacePath,
-        string? codexHome,
-        string claudeProjectsDirectory,
-        string defaultCodexSessionsDirectory)
-    {
-        if (provider == ProviderKind.ClaudeCode)
-        {
-            var id = sessionId.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase) ? sessionId[..^6] : sessionId;
-            return SessionLogLocator.FindClaudeSessionLog(workspacePath, id, claudeProjectsDirectory);
-        }
-
-        if (provider != ProviderKind.Codex)
+        if (string.IsNullOrWhiteSpace(sessionId))
         {
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(codexHome))
-        {
-            var sessionsDirectory = Path.Combine(codexHome, "sessions");
-            if (!string.Equals(sessionsDirectory, defaultCodexSessionsDirectory, StringComparison.OrdinalIgnoreCase)
-                && SessionLogLocator.FindCodexRolloutLogInDirectory(sessionsDirectory, sessionId) is { } found)
-            {
-                return found;
-            }
-        }
+        var sessionDto = await sessions.GetAsync(sessionId, ct).ConfigureAwait(false);
+        var sinceMs = sessionDto is not null
+            ? Math.Max(0, sessionDto.CreatedAt - 60_000)
+            : 0L;
+        await indexer.SyncAsync(sinceMs, ct).ConfigureAwait(false);
 
-        return SessionLogLocator.FindCodexRolloutLogInDirectory(defaultCodexSessionsDirectory, sessionId);
-    }
-
-    private static void EnumerateSiblingWorktrees(string repoPath, HashSet<string> target)
-    {
-        try
+        List<UsageTurnRow> sessionRows;
+        List<UsageTurnRow> subagentRows = [];
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
         {
-            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repoPath));
-            var parent = Path.GetDirectoryName(full);
-            var name = Path.GetFileName(full);
-            if (string.IsNullOrWhiteSpace(parent) || string.IsNullOrWhiteSpace(name))
-            {
-                return;
-            }
-
-            var worktreesRoot = Path.Combine(parent, name + ".worktrees");
-            if (!Directory.Exists(worktreesRoot))
-            {
-                return;
-            }
-
-            foreach (var dir in Directory.EnumerateDirectories(worktreesRoot))
-            {
-                target.Add(NormalizePath(dir));
-            }
-        }
-        catch (IOException)
-        {
-            // Ignore inaccessible worktree roots.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Ignore inaccessible worktree roots.
-        }
-    }
-
-    private static void EnumerateLegacyWorktrees(string legacyRoot, HashSet<string> target)
-    {
-        if (string.IsNullOrWhiteSpace(legacyRoot) || !Directory.Exists(legacyRoot))
-        {
-            return;
-        }
-
-        try
-        {
-            foreach (var projectDir in Directory.EnumerateDirectories(legacyRoot))
-            {
-                foreach (var ticketDir in Directory.EnumerateDirectories(projectDir))
+            sessionRows = [.. await c.QueryAsync<UsageTurnRow>(new CommandDefinition(
+                """
+                SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
+                       cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
+                       started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
+                       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                       context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
+                FROM usage_turns
+                WHERE session_id = @sessionId AND is_subagent = 0
+                ORDER BY started_at ASC, id ASC
+                """,
+                new
                 {
-                    target.Add(NormalizePath(ticketDir));
-                }
-            }
-        }
-        catch (IOException)
-        {
-            // Ignore inaccessible legacy worktrees.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Ignore inaccessible legacy worktrees.
-        }
-    }
+                    sessionId,
+                },
+                cancellationToken: ct)).ConfigureAwait(false)];
 
-    private LogCandidate? ResolveCandidateMetadata(
-        LogCandidate candidate,
-        ParsedLogReport report,
-        Dictionary<string, SessionUsageRecord> structuredById,
-        Dictionary<string, (string ProjectId, string TicketId, string? TicketKey)> workspaceToTicket,
-        Dictionary<string, TicketLookup> ticketsByKey,
-        IReadOnlyList<ProjectDto> projectList)
-    {
-        var ticketId = candidate.TicketId;
-        var ticketKey = candidate.TicketKey;
-        var projectId = candidate.ProjectId;
-        var workspace = !string.IsNullOrWhiteSpace(candidate.WorkspacePath) ? candidate.WorkspacePath : report.WorkspacePath;
+            var cliSessionId = sessionDto?.CliSessionId
+                ?? sessionRows.Select(r => r.Cli_Session_Id).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 
-        if (!string.IsNullOrWhiteSpace(workspace))
-        {
-            var normalizedWs = NormalizePath(workspace);
-            if (workspaceToTicket.TryGetValue(normalizedWs, out var mapped))
+            if (sessionRows.Count == 0 && !string.IsNullOrWhiteSpace(cliSessionId))
             {
-                projectId ??= mapped.ProjectId;
-                ticketId ??= mapped.TicketId;
-                ticketKey ??= mapped.TicketKey;
-            }
-
-            if (ticketId is null)
-            {
-                var leaf = Path.GetFileName(normalizedWs);
-                if (!string.IsNullOrWhiteSpace(leaf) && ticketsByKey.TryGetValue(leaf, out var matchedTicket))
-                {
-                    ticketId = matchedTicket.Id;
-                    ticketKey = matchedTicket.IssueKey;
-                    projectId ??= matchedTicket.ProjectId;
-                }
-            }
-
-            if (projectId is null)
-            {
-                foreach (var proj in projectList)
-                {
-                    if (string.IsNullOrWhiteSpace(proj.RepoPath))
+                sessionRows = [.. await c.QueryAsync<UsageTurnRow>(new CommandDefinition(
+                    """
+                    SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
+                           cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
+                           started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
+                           input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                           context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
+                    FROM usage_turns
+                    WHERE cli_session_id = @cliSessionId AND is_subagent = 0 AND is_active = 1
+                    ORDER BY started_at ASC, id ASC
+                    """,
+                    new
                     {
-                        continue;
-                    }
+                        cliSessionId,
+                    },
+                    cancellationToken: ct)).ConfigureAwait(false)];
+            }
 
-                    var normRepo = NormalizePath(proj.RepoPath);
-                    var siblingRoot = normRepo + ".worktrees";
-                    if (normalizedWs.Equals(normRepo, StringComparison.OrdinalIgnoreCase)
-                        || normalizedWs.StartsWith(siblingRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(cliSessionId))
+            {
+                subagentRows = [.. await c.QueryAsync<UsageTurnRow>(new CommandDefinition(
+                    """
+                    SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
+                           cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
+                           started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
+                           input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                           context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
+                    FROM usage_turns
+                    WHERE cli_session_id = @cliSessionId AND is_subagent = 1
+                    ORDER BY started_at ASC, id ASC
+                    """,
+                    new
                     {
-                        projectId = proj.Id;
-                        break;
-                    }
-                }
+                        cliSessionId,
+                    },
+                    cancellationToken: ct)).ConfigureAwait(false)];
             }
         }
 
-        // Accept explicit terminal/structured candidates unconditionally, plus any isolated Codex log or workspace-matched log.
-        if (candidate.CliSessionId is null
-            && projectId is null
-            && ticketId is null
-            && candidate.Provider == ProviderKind.ClaudeCode
-            && string.IsNullOrWhiteSpace(candidate.WorkspacePath))
+        if (sessionDto is null && sessionRows.Count == 0 && subagentRows.Count == 0)
         {
             return null;
         }
 
-        // Guard unused parameter warning while keeping structuredById available for future resumedFromSessionId lookup.
-        _ = structuredById;
+        var streamMode = sessionDto?.Status is SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval
+            ? "stream"
+            : "idle";
 
-        return candidate with
-        {
-            TicketId = ticketId,
-            TicketKey = ticketKey,
-            ProjectId = projectId,
-            WorkspacePath = workspace,
-        };
+        return ComputeSessionStats(
+            sessionRows,
+            subagentRows,
+            sessionDto?.Provider,
+            sessionDto?.Model,
+            streamMode);
     }
 
-    private static void MergeStructuredAndTerminal(
-        List<(SessionUsageRecord Session, IReadOnlyList<UsageTurnSample> Turns)> structuredGroup,
-        ParsedLogReport terminalReport,
-        LogCandidate terminalMeta,
-        List<UsageTurnSample> output)
+    public async Task<SessionStatsDto?> GetTicketStatsAsync(string ticketId, CancellationToken ct = default)
     {
-        var structuredTurns = structuredGroup.SelectMany(x => x.Turns).ToList();
-        var primarySession = structuredGroup[0].Session;
-        var enrichedMeta = terminalMeta with
+        if (string.IsNullOrWhiteSpace(ticketId))
         {
-            TicketId = terminalMeta.TicketId ?? primarySession.TicketId,
-            ProjectId = terminalMeta.ProjectId ?? primarySession.ProjectId,
-            FallbackModel = !string.IsNullOrWhiteSpace(terminalMeta.FallbackModel) ? terminalMeta.FallbackModel : primarySession.Model,
-        };
-
-        if (structuredTurns.Count == 0)
-        {
-            AppendTerminalSamples(terminalReport, enrichedMeta, extraCostUsd: 0m, output);
-            return;
+            return null;
         }
 
-        if (terminalReport.Turns.Count == 0)
+        var ticketExists = await TicketExistsAsync(ticketId, ct).ConfigureAwait(false);
+        await indexer.SyncAsync(0L, ct).ConfigureAwait(false);
+
+        List<UsageTurnRow> rows;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
         {
-            output.AddRange(structuredTurns);
-            return;
+            rows = [.. await c.QueryAsync<UsageTurnRow>(new CommandDefinition(
+                """
+                SELECT id, source_kind, session_id, terminal_id, project_id, ticket_id, ticket_key,
+                       cli_session_id, workflow_step, is_subagent, subagent_id, provider, model,
+                       started_at, first_token_at, ended_at, model_ms, tool_ms, status, error_code,
+                       input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                       context_used_tokens, context_window, reported_cost_usd, estimated_cost_usd, tool_calls
+                FROM usage_turns
+                WHERE ticket_id = @ticketId AND is_active = 1
+                ORDER BY started_at ASC, id ASC
+                """,
+                new
+                {
+                    ticketId,
+                },
+                cancellationToken: ct)).ConfigureAwait(false)];
         }
 
-        var structuredTotalTokens = structuredTurns.Sum(t => t.TotalTokens);
-        var terminalTotalTokens = terminalReport.Turns.Sum(t => t.TotalTokens);
-        var structuredCost = structuredTurns.Where(t => t.CostUsd is not null).Sum(t => t.CostUsd!.Value);
+        var ticketSessions = await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false);
+        var ticketTerminals = terminals.ListTerminals()
+            .Where(t => string.Equals(t.TicketId, ticketId, StringComparison.Ordinal))
+            .ToList();
 
-        // One CliSessionId corresponds to one CLI conversation log (Claude --resume / Codex resume append to the same JSONL).
-        // Never add SQLite structured turns and JSONL turns together for the same CliSessionId: pick the fuller source and
-        // preserve the highest reported Claude cost plus ticket/model metadata.
-        if (terminalTotalTokens < structuredTotalTokens && terminalReport.Turns.Count < structuredTurns.Count)
+        if (!ticketExists && rows.Count == 0 && ticketSessions.Count == 0 && ticketTerminals.Count == 0)
         {
-            output.AddRange(structuredTurns);
-            return;
+            return null;
         }
 
-        var terminalCost = ComputeTerminalReportedCost(terminalReport);
-        var extraCost = primarySession.Provider == ProviderKind.ClaudeCode && structuredCost > terminalCost
-            ? structuredCost - terminalCost
-            : 0m;
+        var activeStructured = ticketSessions.Any(s =>
+            s.Status is SessionStatus.Starting or SessionStatus.Running or SessionStatus.AwaitingApproval);
+        var activeTerminal = ticketTerminals.Any(t => t.Status is "starting" or "running");
+        var streamMode = activeStructured
+            ? "stream"
+            : activeTerminal
+                ? "terminal"
+                : "idle";
 
-        AppendTerminalSamples(terminalReport, enrichedMeta, extraCost, output);
-    }
+        var explicitSubagents = rows.Where(r => r.Is_Subagent == 1).ToList();
+        var nonSubagents = rows.Where(r => r.Is_Subagent == 0).ToList();
 
-    private static decimal ComputeTerminalReportedCost(ParsedLogReport report)
-    {
-        if (report.Provider != ProviderKind.ClaudeCode)
+        List<UsageTurnRow> mainTurns;
+        List<UsageTurnRow> subagentTurns;
+
+        if (explicitSubagents.Count > 0)
         {
-            return 0m;
+            mainTurns = nonSubagents;
+            subagentTurns = explicitSubagents;
         }
-
-        var perTurnSum = report.Turns.Where(t => t.CostUsd is not null).Sum(t => t.CostUsd!.Value);
-        if (report.ReportedTotalCostUsd is { } reported && reported > perTurnSum)
+        else
         {
-            return reported;
-        }
-
-        return perTurnSum;
-    }
-
-    private static void AppendTerminalSamples(
-        ParsedLogReport report,
-        LogCandidate meta,
-        decimal extraCostUsd,
-        List<UsageTurnSample> output)
-    {
-        var fallbackModel = StructuredUsageParser.NormalizeModel(
-            !string.IsNullOrWhiteSpace(report.Model) ? report.Model : meta.FallbackModel);
-
-        var perTurnCostSum = report.Provider == ProviderKind.ClaudeCode
-            ? report.Turns.Where(t => t.CostUsd is not null).Sum(t => t.CostUsd!.Value)
-            : 0m;
-        var sessionRemainderCost = report.Provider == ProviderKind.ClaudeCode
-            && report.ReportedTotalCostUsd is { } reported
-            && reported > perTurnCostSum
-                ? reported - perTurnCostSum
-                : 0m;
-        var trailingCost = report.Provider == ProviderKind.ClaudeCode ? sessionRemainderCost + extraCostUsd : 0m;
-
-        for (var i = 0; i < report.Turns.Count; i++)
-        {
-            var turn = report.Turns[i];
-            var model = !string.IsNullOrWhiteSpace(turn.Model)
-                ? StructuredUsageParser.NormalizeModel(turn.Model)
-                : fallbackModel;
-
-            decimal? cost = report.Provider == ProviderKind.ClaudeCode ? turn.CostUsd : null;
-            if (i == report.Turns.Count - 1 && trailingCost > 0m)
+            var interactiveTurns = nonSubagents.Where(r => string.IsNullOrWhiteSpace(r.Workflow_Step)).ToList();
+            var workflowStepTurns = nonSubagents.Where(r => !string.IsNullOrWhiteSpace(r.Workflow_Step)).ToList();
+            if (interactiveTurns.Count > 0 && workflowStepTurns.Count > 0)
             {
-                cost = (cost ?? 0m) + trailingCost;
+                mainTurns = interactiveTurns;
+                subagentTurns = workflowStepTurns;
+            }
+            else
+            {
+                mainTurns = nonSubagents;
+                subagentTurns = [];
+            }
+        }
+
+        var fallbackSession = ticketSessions.OrderByDescending(s => s.EndedAt ?? s.StartedAt ?? s.CreatedAt).FirstOrDefault();
+        var fallbackTerminal = ticketTerminals.OrderByDescending(t => t.EndedAt ?? t.StartedAt ?? t.CreatedAt).FirstOrDefault();
+        var fallbackProvider = fallbackSession?.Provider ?? fallbackTerminal?.Provider;
+        var fallbackModel = fallbackSession?.Model ?? fallbackTerminal?.Model;
+
+        return ComputeSessionStats(mainTurns, subagentTurns, fallbackProvider, fallbackModel, streamMode);
+    }
+
+    private static (int ClampedDays, long PeriodStartMs, long PeriodEndMs, long? PeriodResetsAtMs, DateTime DailyStartDate) ResolvePeriod(
+        UsageQueryOptions query,
+        long nowMs,
+        DateTime todayLocalDate,
+        TimeSpan tzOffset,
+        IReadOnlyList<ProviderQuotaSummaryDto> providerQuotas)
+    {
+        var period = query.Period?.Trim().ToLowerInvariant();
+        var clampedDays = period switch
+        {
+            "weekly" or "7d" => 7,
+            "14d" => 14,
+            "30d" => 30,
+            _ => Math.Clamp(query.Days, MinDays, MaxDays),
+        };
+
+        long? weeklyResetsAt = FindWeeklyResetMs(providerQuotas, query.Provider, nowMs);
+
+        if (string.Equals(period, "weekly", StringComparison.Ordinal)
+            && weeklyResetsAt is { } resetsAt)
+        {
+            var startMs = resetsAt - (long)TimeSpan.FromDays(7).TotalMilliseconds;
+            var startDate = DateTimeOffset.FromUnixTimeMilliseconds(startMs).ToOffset(tzOffset).Date;
+            return (7, startMs, nowMs, resetsAt, startDate);
+        }
+
+        var dailyStartDate = todayLocalDate.AddDays(-(clampedDays - 1));
+        var periodStartMs = new DateTimeOffset(dailyStartDate, tzOffset).ToUnixTimeMilliseconds();
+        return (clampedDays, periodStartMs, nowMs, weeklyResetsAt, dailyStartDate);
+    }
+
+    private static long? FindWeeklyResetMs(
+        IReadOnlyList<ProviderQuotaSummaryDto> providerQuotas,
+        ProviderKind? providerFilter,
+        long nowMs)
+    {
+        long? candidate = null;
+        var minAcceptable = nowMs - (long)TimeSpan.FromDays(7).TotalMilliseconds;
+        foreach (var item in providerQuotas)
+        {
+            if (providerFilter is { } filter && item.Provider != filter)
+            {
+                continue;
             }
 
-            output.Add(new UsageTurnSample(
-                turn.TurnId,
-                turn.TimestampMs,
-                report.Provider,
-                model,
-                turn.InputTokens,
-                turn.OutputTokens,
-                turn.CacheReadTokens,
-                turn.CacheCreationTokens,
-                cost,
-                meta.TicketId,
-                meta.TicketKey,
-                meta.ProjectId));
+            var windows = item.Quota?.Windows;
+            if (windows is null)
+            {
+                continue;
+            }
+
+            foreach (var w in windows)
+            {
+                if (!w.Name.Equals("7d", StringComparison.OrdinalIgnoreCase)
+                    && !w.Name.Contains("week", StringComparison.OrdinalIgnoreCase)
+                    && !w.Name.Contains("seven", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (w.ResetsAt is { } r && r >= minAcceptable && (candidate is null || r > candidate.Value))
+                {
+                    candidate = r;
+                }
+            }
         }
+
+        return candidate;
     }
 
-    private UsageResponseDto BuildResponse(
+    private static UsageResponseDto BuildUsageResponse(
         int days,
-        DateTimeOffset now,
-        DateTime todayUtc,
+        long nowMs,
+        TimeSpan tzOffset,
+        DateTime todayLocalDate,
         DateTime dailyStartDate,
         DateTime last7StartDate,
         DateTime prev7StartDate,
-        List<UsageTurnSample> samples,
+        long periodStartMs,
+        long periodEndMs,
+        long? periodResetsAtMs,
+        ProviderKind? providerFilter,
+        List<UsageTurnRow> rows,
         Dictionary<string, TicketLookup> ticketsById,
+        Dictionary<string, string> projectNames,
         int agentsRunning,
         int agentsWaiting,
         IReadOnlyList<ProviderQuotaSummaryDto> providerQuotas)
@@ -631,89 +438,254 @@ internal sealed class UsageService(
         var dailyBuckets = new Dictionary<(string Day, ProviderKind Provider, string Model), MutableBucket>();
         var ticketBuckets = new Dictionary<(string TicketKeyOrId, ProviderKind Provider, string Model), MutableTicketBucket>();
 
-        foreach (var sample in samples)
+        // Period overview & analytics accumulators.
+        var periodRows = new List<UsageTurnRow>();
+        var requestCount = 0;
+        var successCount = 0;
+        var errorCount = 0;
+        long periodInputTokens = 0;
+        long periodOutputTokens = 0;
+        long periodCacheReadTokens = 0;
+        long periodCacheCreationTokens = 0;
+        decimal periodReportedCost = 0m;
+        decimal periodEstimatedOnlyCost = 0m;
+        var pricedRequests = 0;
+
+        var reqSpark = new int[SparklineBuckets];
+        var tokSpark = new long[SparklineBuckets];
+        var costSpark = new decimal[SparklineBuckets];
+        var spanMs = Math.Max(1L, periodEndMs - periodStartMs);
+
+        var (heatmapBuckets, heatmapBucketMs, heatmapAlignedStartMs) = CreateHeatmapBuckets(days, periodStartMs, periodEndMs, tzOffset);
+        var modelHealthMap = new Dictionary<(ProviderKind Provider, string Model), ModelHealthAccum>();
+        var byModelMap = new Dictionary<(ProviderKind Provider, string Model), ModelUsageAccum>();
+        var byProjectMap = new Dictionary<string, ProjectUsageAccum>(StringComparer.Ordinal);
+
+        foreach (var row in rows)
         {
-            if (sample.TimestampMs <= 0)
+            if (row.Started_At <= 0)
             {
                 continue;
             }
 
-            var sampleDate = DateTimeOffset.FromUnixTimeMilliseconds(sample.TimestampMs).UtcDateTime.Date;
-            if (sampleDate > todayUtc)
+            var sampleLocal = DateTimeOffset.FromUnixTimeMilliseconds(row.Started_At).ToOffset(tzOffset);
+            var sampleDate = sampleLocal.Date;
+            if (sampleDate > todayLocalDate)
             {
                 continue;
             }
 
-            var totalTokens = sample.TotalTokens;
+            var provider = row.ProviderKind;
+            var totalTokens = row.TotalTokens;
+            var reportedCost = provider == ProviderKind.ClaudeCode ? row.ReportedCost : null;
+            var countsForLegacyTurn = string.Equals(row.Status, "ok", StringComparison.Ordinal) || totalTokens > 0 || reportedCost is not null;
 
-            if (sampleDate == todayUtc)
+            if (sampleDate == todayLocalDate && countsForLegacyTurn)
             {
                 tokensToday += totalTokens;
                 turnsToday++;
-                var ticketIdent = sample.TicketId ?? sample.TicketKey;
+                var ticketIdent = row.Ticket_Id ?? row.Ticket_Key;
                 if (!string.IsNullOrWhiteSpace(ticketIdent))
                 {
                     ticketsToday.Add(ticketIdent);
                 }
             }
 
-            if (sampleDate >= last7StartDate && sampleDate <= todayUtc)
+            if (sampleDate >= last7StartDate && sampleDate <= todayLocalDate && countsForLegacyTurn)
             {
                 tokens7Days += totalTokens;
-                if (sample.Provider == ProviderKind.ClaudeCode && sample.CostUsd is { } cost)
+                if (reportedCost is { } cost7)
                 {
-                    reportedCost7DaysUsd += cost;
+                    reportedCost7DaysUsd += cost7;
                 }
             }
-            else if (sampleDate >= prev7StartDate && sampleDate < last7StartDate)
+            else if (sampleDate >= prev7StartDate && sampleDate < last7StartDate && countsForLegacyTurn)
             {
                 previous7DaysTokens += totalTokens;
             }
 
-            if (sampleDate >= dailyStartDate && sampleDate <= todayUtc)
+            if (sampleDate >= dailyStartDate && sampleDate <= todayLocalDate && countsForLegacyTurn)
             {
-                var dayStr = sampleDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-                var dailyKey = (dayStr, sample.Provider, sample.Model);
+                var dayStr = sampleDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                var dailyKey = (dayStr, provider, row.Model);
                 if (!dailyBuckets.TryGetValue(dailyKey, out var bucket))
                 {
                     bucket = new MutableBucket();
                     dailyBuckets[dailyKey] = bucket;
                 }
 
-                bucket.InputTokens += sample.InputTokens;
-                bucket.OutputTokens += sample.OutputTokens;
+                bucket.InputTokens += row.Input_Tokens;
+                bucket.OutputTokens += row.Output_Tokens;
                 bucket.Turns++;
-                if (sample.Provider == ProviderKind.ClaudeCode && sample.CostUsd is { } dailyCost)
+                if (reportedCost is { } dailyCost)
                 {
                     bucket.ReportedCostUsd = (bucket.ReportedCostUsd ?? 0m) + dailyCost;
                 }
 
-                if (!string.IsNullOrWhiteSpace(sample.TicketId) || !string.IsNullOrWhiteSpace(sample.TicketKey))
+                if (!string.IsNullOrWhiteSpace(row.Ticket_Id) || !string.IsNullOrWhiteSpace(row.Ticket_Key))
                 {
                     TicketLookup? lookup = null;
-                    if (!string.IsNullOrWhiteSpace(sample.TicketId))
+                    if (!string.IsNullOrWhiteSpace(row.Ticket_Id))
                     {
-                        ticketsById.TryGetValue(sample.TicketId, out lookup);
+                        ticketsById.TryGetValue(row.Ticket_Id, out lookup);
                     }
 
-                    var resolvedId = lookup?.Id ?? sample.TicketId ?? sample.TicketKey!;
-                    var resolvedKey = lookup?.IssueKey ?? sample.TicketKey ?? sample.TicketId!;
+                    var resolvedId = lookup?.Id ?? row.Ticket_Id ?? row.Ticket_Key!;
+                    var resolvedKey = lookup?.IssueKey ?? row.Ticket_Key ?? row.Ticket_Id!;
                     var resolvedTitle = lookup?.Title ?? string.Empty;
-                    var tKey = (resolvedId, sample.Provider, sample.Model);
+                    var tKey = (resolvedId, provider, row.Model);
                     if (!ticketBuckets.TryGetValue(tKey, out var tBucket))
                     {
                         tBucket = new MutableTicketBucket(resolvedId, resolvedKey, resolvedTitle);
                         ticketBuckets[tKey] = tBucket;
                     }
 
-                    tBucket.InputTokens += sample.InputTokens;
-                    tBucket.OutputTokens += sample.OutputTokens;
+                    tBucket.InputTokens += row.Input_Tokens;
+                    tBucket.OutputTokens += row.Output_Tokens;
                     tBucket.Turns++;
-                    if (sample.Provider == ProviderKind.ClaudeCode && sample.CostUsd is { } ticketCost)
+                    if (reportedCost is { } ticketCost)
                     {
                         tBucket.ReportedCostUsd = (tBucket.ReportedCostUsd ?? 0m) + ticketCost;
                     }
                 }
+            }
+
+            if (row.Started_At < periodStartMs || row.Started_At > periodEndMs)
+            {
+                continue;
+            }
+
+            periodRows.Add(row);
+            requestCount++;
+            var isOk = string.Equals(row.Status, "ok", StringComparison.Ordinal);
+            var isRateLimited = string.Equals(row.Status, "rate_limited", StringComparison.Ordinal);
+            if (isOk)
+            {
+                successCount++;
+            }
+            else
+            {
+                errorCount++;
+            }
+
+            periodInputTokens += row.Input_Tokens;
+            periodOutputTokens += row.Output_Tokens;
+            periodCacheReadTokens += row.Cache_Read_Tokens;
+            periodCacheCreationTokens += row.Cache_Creation_Tokens;
+
+            decimal effectiveCost = 0m;
+            var rowPriced = false;
+            if (reportedCost is { } rc)
+            {
+                periodReportedCost += rc;
+                effectiveCost = rc;
+                rowPriced = true;
+            }
+            else if (row.EstimatedCost is { } ec)
+            {
+                periodEstimatedOnlyCost += ec;
+                effectiveCost = ec;
+                rowPriced = true;
+            }
+
+            if (rowPriced)
+            {
+                pricedRequests++;
+            }
+
+            // Sparklines (24 uniform buckets across period).
+            var sparkIdx = (int)Math.Clamp((row.Started_At - periodStartMs) * SparklineBuckets / spanMs, 0, SparklineBuckets - 1);
+            reqSpark[sparkIdx]++;
+            tokSpark[sparkIdx] += totalTokens;
+            if (rowPriced)
+            {
+                costSpark[sparkIdx] += effectiveCost;
+            }
+
+            // Heatmap bucket.
+            if (heatmapBuckets.Length > 0 && heatmapBucketMs > 0)
+            {
+                var hmIdx = (int)Math.Clamp((row.Started_At - heatmapAlignedStartMs) / heatmapBucketMs, 0, heatmapBuckets.Length - 1);
+                heatmapBuckets[hmIdx].Tokens += totalTokens;
+                heatmapBuckets[hmIdx].Requests++;
+                if (rowPriced)
+                {
+                    heatmapBuckets[hmIdx].CostUsd += effectiveCost;
+                }
+            }
+
+            // Model health timeline.
+            var modelKey = (provider, row.Model);
+            if (!modelHealthMap.TryGetValue(modelKey, out var healthAccum))
+            {
+                healthAccum = new ModelHealthAccum(HealthTimelineBuckets);
+                modelHealthMap[modelKey] = healthAccum;
+            }
+
+            var healthIdx = (int)Math.Clamp((row.Started_At - periodStartMs) * HealthTimelineBuckets / spanMs, 0, HealthTimelineBuckets - 1);
+            if (isOk)
+            {
+                healthAccum.Ok[healthIdx]++;
+                healthAccum.TotalOk++;
+            }
+            else if (isRateLimited)
+            {
+                healthAccum.RateLimited[healthIdx]++;
+            }
+            else
+            {
+                healthAccum.Error[healthIdx]++;
+            }
+
+            healthAccum.Total++;
+
+            // ByModel distribution.
+            if (!byModelMap.TryGetValue(modelKey, out var mAccum))
+            {
+                mAccum = new ModelUsageAccum();
+                byModelMap[modelKey] = mAccum;
+            }
+
+            mAccum.Requests++;
+            if (isOk)
+            {
+                mAccum.SuccessCount++;
+            }
+            else
+            {
+                mAccum.ErrorCount++;
+            }
+
+            mAccum.InputTokens += row.Input_Tokens;
+            mAccum.OutputTokens += row.Output_Tokens;
+            mAccum.CacheReadTokens += row.Cache_Read_Tokens;
+            if (rowPriced)
+            {
+                mAccum.CostUsd = (mAccum.CostUsd ?? 0m) + effectiveCost;
+            }
+
+            // ByProject breakdown.
+            var projId = string.IsNullOrWhiteSpace(row.Project_Id) ? "unassigned" : row.Project_Id;
+            if (!byProjectMap.TryGetValue(projId, out var pAccum))
+            {
+                var pName = projectNames.TryGetValue(projId, out var foundName)
+                    ? foundName
+                    : (projId == "unassigned" ? "Unassigned" : projId);
+                pAccum = new ProjectUsageAccum(projId, pName);
+                byProjectMap[projId] = pAccum;
+            }
+
+            pAccum.Requests++;
+            pAccum.Tokens += totalTokens;
+            if (rowPriced)
+            {
+                pAccum.CostUsd = (pAccum.CostUsd ?? 0m) + effectiveCost;
+            }
+
+            var ticketRef = row.Ticket_Id ?? row.Ticket_Key;
+            if (!string.IsNullOrWhiteSpace(ticketRef))
+            {
+                pAccum.Tickets.Add(ticketRef);
             }
         }
 
@@ -768,97 +740,529 @@ internal sealed class UsageService(
             agentsRunning,
             agentsWaiting);
 
-        return new UsageResponseDto(days, now.ToUnixTimeMilliseconds(), summary, daily, byTicket, providerQuotas);
+        var periodTotalTokens = periodInputTokens + periodOutputTokens;
+        var periodTotalCost = pricedRequests > 0 ? Math.Round(periodReportedCost + periodEstimatedOnlyCost, 4) : (decimal?)null;
+
+        var overview = new UsageOverviewDto(
+            requestCount,
+            successCount,
+            errorCount,
+            reqSpark,
+            periodTotalTokens,
+            periodInputTokens,
+            periodOutputTokens,
+            periodCacheReadTokens,
+            periodCacheCreationTokens,
+            ModelPricing.ComputeCacheHitPercent(periodInputTokens, periodCacheReadTokens, periodCacheCreationTokens),
+            tokSpark,
+            periodTotalCost,
+            Math.Round(periodReportedCost, 4),
+            Math.Round(periodEstimatedOnlyCost, 4),
+            pricedRequests,
+            requestCount,
+            [.. costSpark.Select(v => Math.Round(v, 4))],
+            periodStartMs,
+            periodEndMs,
+            periodResetsAtMs);
+
+        var heatmap = heatmapBuckets
+            .Select(b => new UsageHeatmapBucketDto(b.BucketStartMs, b.Label, b.Tokens, b.Requests, Math.Round(b.CostUsd, 4)))
+            .ToList();
+
+        var healthBucketWidth = Math.Max(1L, spanMs / HealthTimelineBuckets);
+        var modelHealth = modelHealthMap
+            .OrderByDescending(kv => kv.Value.Total)
+            .ThenBy(kv => kv.Key.Model, StringComparer.Ordinal)
+            .Select(kv =>
+            {
+                var buckets = new List<ModelHealthBucketDto>(HealthTimelineBuckets);
+                for (var i = 0; i < HealthTimelineBuckets; i++)
+                {
+                    buckets.Add(new ModelHealthBucketDto(
+                        periodStartMs + i * healthBucketWidth,
+                        kv.Value.Ok[i],
+                        kv.Value.Error[i],
+                        kv.Value.RateLimited[i]));
+                }
+
+                var rate = kv.Value.Total > 0 ? Math.Round(kv.Value.TotalOk * 100.0 / kv.Value.Total, 1) : 100.0;
+                return new ModelHealthSeriesDto(kv.Key.Provider, kv.Key.Model, rate, buckets);
+            })
+            .ToList();
+
+        var byModel = byModelMap
+            .OrderByDescending(kv => kv.Value.InputTokens + kv.Value.OutputTokens)
+            .ThenByDescending(kv => kv.Value.Requests)
+            .Select(kv =>
+            {
+                var total = kv.Value.InputTokens + kv.Value.OutputTokens;
+                var share = periodTotalTokens > 0 ? Math.Round(total * 100.0 / periodTotalTokens, 1) : 0.0;
+                var roundedCost = kv.Value.CostUsd is { } mc ? Math.Round(mc, 4) : (decimal?)null;
+                double? costShare = periodTotalCost is > 0m && roundedCost is > 0m
+                    ? Math.Round((double)(roundedCost.Value * 100m / periodTotalCost.Value), 1)
+                    : null;
+                return new ModelUsageDto(
+                    kv.Key.Provider,
+                    kv.Key.Model,
+                    kv.Value.Requests,
+                    kv.Value.SuccessCount,
+                    kv.Value.ErrorCount,
+                    kv.Value.InputTokens,
+                    kv.Value.OutputTokens,
+                    kv.Value.CacheReadTokens,
+                    total,
+                    share,
+                    roundedCost,
+                    costShare);
+            })
+            .ToList();
+
+        var byProject = byProjectMap.Values
+            .OrderByDescending(p => p.Tokens)
+            .ThenByDescending(p => p.Requests)
+            .Select(p => new ProjectUsageDto(
+                p.ProjectId,
+                p.ProjectName,
+                p.Requests,
+                p.Tokens,
+                p.CostUsd is { } pc ? Math.Round(pc, 4) : null,
+                p.Tickets.Count))
+            .ToList();
+
+        var recentRequests = periodRows
+            .OrderByDescending(r => r.Started_At)
+            .ThenByDescending(r => r.Id, StringComparer.Ordinal)
+            .Take(RecentTurnLimit)
+            .Select(ToTurnSummary)
+            .ToList();
+
+        var recentErrors = periodRows
+            .Where(r => !string.Equals(r.Status, "ok", StringComparison.Ordinal))
+            .OrderByDescending(r => r.Started_At)
+            .ThenByDescending(r => r.Id, StringComparer.Ordinal)
+            .Take(RecentTurnLimit)
+            .Select(ToTurnSummary)
+            .ToList();
+
+        var quotaSnapshots = providerQuotas
+            .Where(q => (providerFilter is null || q.Provider == providerFilter) && q.Quota is { Windows.Count: > 0 })
+            .Select(q => new QuotaSnapshotDto(
+                q.Provider,
+                ProviderWireNames.ToWireName(q.Provider),
+                q.DisplayName,
+                q.Quota!.Plan,
+                q.Quota.UpdatedAt,
+                q.Quota.Windows))
+            .ToList();
+
+        return new UsageResponseDto(
+            days,
+            nowMs,
+            summary,
+            daily,
+            byTicket,
+            providerQuotas,
+            overview,
+            heatmap,
+            modelHealth,
+            byModel,
+            byProject,
+            recentRequests,
+            recentErrors,
+            quotaSnapshots);
     }
 
-    private async Task<(Dictionary<string, TicketLookup> ById, Dictionary<string, TicketLookup> ByKey)> BuildTicketIndexAsync(
-        IReadOnlyList<ProjectDto> projectList,
-        IReadOnlyList<SessionUsageRecord> structuredSessions,
-        CancellationToken ct)
+    private static UsageTurnSummaryDto ToTurnSummary(UsageTurnRow row)
+    {
+        var provider = row.ProviderKind;
+        long? durationMs = row.Ended_At is { } end && end >= row.Started_At
+            ? end - row.Started_At
+            : row.Model_Ms;
+        long? ttftMs = ComputeTtftMs(row);
+        var cost = provider == ProviderKind.ClaudeCode
+            ? (row.ReportedCost ?? row.EstimatedCost)
+            : row.EstimatedCost;
+
+        return new UsageTurnSummaryDto(
+            row.Id,
+            row.Started_At,
+            provider,
+            row.Model,
+            row.Project_Id,
+            row.Ticket_Id,
+            row.Status,
+            row.Error_Code,
+            row.Input_Tokens,
+            row.Output_Tokens,
+            ModelPricing.ComputeCacheHitPercent(row.Input_Tokens, row.Cache_Read_Tokens, row.Cache_Creation_Tokens),
+            row.TotalTokens,
+            cost is { } c ? Math.Round(c, 4) : null,
+            durationMs,
+            ttftMs);
+    }
+
+    private static SessionStatsDto ComputeSessionStats(
+        List<UsageTurnRow> mainTurns,
+        List<UsageTurnRow> subagentTurns,
+        ProviderKind? fallbackProvider,
+        string? fallbackModel,
+        string streamMode)
+    {
+        long inputTokens = 0;
+        long outputTokens = 0;
+        long cacheReadTokens = 0;
+        long cacheCreationTokens = 0;
+        var mainToolCalls = 0;
+
+        var hasReported = false;
+        var hasEstimated = false;
+        decimal mainCostSum = 0m;
+
+        long timedOutputSum = 0;
+        long timedGenMsSum = 0;
+        double? peakSpeed = null;
+        double? latestSpeed = null;
+
+        long modelTimeSum = 0;
+        var hasModelTime = false;
+        long toolTimeSum = 0;
+        var hasToolTime = false;
+        long ttftSum = 0;
+        var ttftCount = 0;
+        long? latestTtftMs = null;
+
+        long? contextUsed = null;
+        long? contextWindow = null;
+        string? actualModel = null;
+        ProviderKind? provider = null;
+
+        foreach (var t in mainTurns)
+        {
+            provider = t.ProviderKind;
+            if (!string.IsNullOrWhiteSpace(t.Model))
+            {
+                actualModel = t.Model;
+            }
+
+            inputTokens += t.Input_Tokens;
+            outputTokens += t.Output_Tokens;
+            cacheReadTokens += t.Cache_Read_Tokens;
+            cacheCreationTokens += t.Cache_Creation_Tokens;
+            mainToolCalls += (int)Math.Max(0, t.Tool_Calls);
+
+            if (t.Context_Used_Tokens is > 0)
+            {
+                contextUsed = t.Context_Used_Tokens;
+            }
+            else if (t.TotalTokens > 0)
+            {
+                contextUsed = t.TotalTokens;
+            }
+
+            if (t.Context_Window is > 0)
+            {
+                contextWindow = t.Context_Window;
+            }
+
+            var reported = t.ProviderKind == ProviderKind.ClaudeCode ? t.ReportedCost : null;
+            if (reported is { } rc)
+            {
+                hasReported = true;
+                mainCostSum += rc;
+            }
+            else if (t.EstimatedCost is { } ec)
+            {
+                hasEstimated = true;
+                mainCostSum += ec;
+            }
+
+            if (t.Model_Ms is { } mm && mm >= 0)
+            {
+                modelTimeSum += mm;
+                hasModelTime = true;
+            }
+
+            if (t.Tool_Ms is { } tm && tm >= 0)
+            {
+                toolTimeSum += tm;
+                hasToolTime = true;
+            }
+
+            var ttft = ComputeTtftMs(t);
+            if (ttft is { } ttftVal)
+            {
+                ttftSum += ttftVal;
+                ttftCount++;
+                latestTtftMs = ttftVal;
+            }
+
+            var (speed, genMs) = ComputeTurnSpeed(t);
+            if (speed is { } sp && genMs is { } gm)
+            {
+                timedOutputSum += t.Output_Tokens;
+                timedGenMsSum += gm;
+                peakSpeed = peakSpeed is null || sp > peakSpeed.Value ? sp : peakSpeed;
+                latestSpeed = sp;
+            }
+        }
+
+        provider ??= subagentTurns.LastOrDefault()?.ProviderKind ?? fallbackProvider;
+        actualModel ??= subagentTurns.Select(t => t.Model).LastOrDefault(m => !string.IsNullOrWhiteSpace(m)) ?? fallbackModel;
+        if (contextWindow is null && provider is { } resolvedProvider)
+        {
+            contextWindow = ResolveDefaultContextWindow(resolvedProvider, actualModel);
+        }
+
+        var totalTokens = inputTokens + outputTokens;
+        var costSource = ModelPricing.ResolveCostSource(hasReported, hasEstimated);
+        decimal? apiEquivalentUsd = hasReported || hasEstimated ? Math.Round(mainCostSum, 4) : null;
+        double? avgSpeed = timedGenMsSum > 0 && timedOutputSum > 0
+            ? Math.Round(timedOutputSum * 1000.0 / timedGenMsSum, 1)
+            : null;
+        long? latestOutputTokens = mainTurns.Count > 0 ? mainTurns[^1].Output_Tokens : null;
+        var cacheHitPercent = ModelPricing.ComputeCacheHitPercent(inputTokens, cacheReadTokens, cacheCreationTokens);
+        long? firstTokenLatencyMs = ttftCount > 0 ? (long)Math.Round(ttftSum / (double)ttftCount) : null;
+
+        var recentTurns = mainTurns
+            .Skip(Math.Max(0, mainTurns.Count - SessionSparklineTurns))
+            .Select(t =>
+            {
+                var (sp, _) = ComputeTurnSpeed(t);
+                return new RecentTurnStatDto(
+                    t.Ended_At ?? t.Started_At,
+                    t.Output_Tokens,
+                    sp,
+                    ModelPricing.ComputeCacheHitPercent(t.Input_Tokens, t.Cache_Read_Tokens, t.Cache_Creation_Tokens),
+                    ComputeTtftMs(t));
+            })
+            .ToList();
+
+        // Subagents / workflow step aggregation.
+        var subagentIds = new HashSet<string>(StringComparer.Ordinal);
+        long subIn = 0;
+        long subOut = 0;
+        long subCacheRead = 0;
+        long subCacheCreate = 0;
+        var subToolCalls = 0;
+        decimal subCostSum = 0m;
+        var subHasCost = false;
+
+        foreach (var st in subagentTurns)
+        {
+            var groupKey = !string.IsNullOrWhiteSpace(st.Subagent_Id)
+                ? st.Subagent_Id
+                : (!string.IsNullOrWhiteSpace(st.Session_Id) ? st.Session_Id : st.Id);
+            subagentIds.Add(groupKey);
+            subIn += st.Input_Tokens;
+            subOut += st.Output_Tokens;
+            subCacheRead += st.Cache_Read_Tokens;
+            subCacheCreate += st.Cache_Creation_Tokens;
+            subToolCalls += (int)Math.Max(0, st.Tool_Calls);
+
+            var c = st.ProviderKind == ProviderKind.ClaudeCode
+                ? (st.ReportedCost ?? st.EstimatedCost)
+                : st.EstimatedCost;
+            if (c is { } sc)
+            {
+                subHasCost = true;
+                subCostSum += sc;
+            }
+        }
+
+        var subagentTokens = subIn + subOut;
+        var combinedTotalTokens = totalTokens + subagentTokens;
+        var subagentCacheHit = subagentTurns.Count > 0
+            ? ModelPricing.ComputeCacheHitPercent(subIn, subCacheRead, subCacheCreate)
+            : null;
+        decimal? subagentEstCostUsd = subHasCost ? Math.Round(subCostSum, 4) : null;
+        decimal? combinedEstCostUsd = apiEquivalentUsd is not null || subagentEstCostUsd is not null
+            ? Math.Round((apiEquivalentUsd ?? 0m) + (subagentEstCostUsd ?? 0m), 4)
+            : null;
+
+        return new SessionStatsDto(
+            Turns: mainTurns.Count,
+            Steps: mainTurns.Count + mainToolCalls,
+            ActualModel: actualModel,
+            Provider: provider,
+            InputTokens: inputTokens,
+            OutputTokens: outputTokens,
+            CacheReadTokens: cacheReadTokens,
+            CacheCreationTokens: cacheCreationTokens,
+            TotalTokens: totalTokens,
+            ContextUsedTokens: contextUsed,
+            ContextWindow: contextWindow,
+            ApiEquivalentUsd: apiEquivalentUsd,
+            CostSource: costSource,
+            AvgSpeedTokPerSec: avgSpeed,
+            PeakSpeedTokPerSec: peakSpeed,
+            LatestSpeedTokPerSec: latestSpeed,
+            LatestOutputTokens: latestOutputTokens,
+            LatestTtftMs: latestTtftMs,
+            CacheHitPercent: cacheHitPercent,
+            ModelTimeMs: hasModelTime ? modelTimeSum : null,
+            ToolTimeMs: hasToolTime ? toolTimeSum : null,
+            FirstTokenLatencyMs: firstTokenLatencyMs,
+            RecentTurns: recentTurns,
+            SubagentCount: subagentIds.Count,
+            SubagentTokens: subagentTokens,
+            CombinedTotalTokens: combinedTotalTokens,
+            RequestCount: mainTurns.Count + subagentTurns.Count,
+            ToolCallCount: mainToolCalls + subToolCalls,
+            SubagentCacheHitPercent: subagentCacheHit,
+            SubagentEstCostUsd: subagentEstCostUsd,
+            CombinedEstCostUsd: combinedEstCostUsd,
+            StreamMode: streamMode);
+    }
+
+    private static (double? SpeedTokPerSec, long? GenMs) ComputeTurnSpeed(UsageTurnRow turn)
+    {
+        if (turn.Output_Tokens <= 0)
+        {
+            return (null, null);
+        }
+
+        long? genMs = null;
+        if (turn.First_Token_At is { } ft && turn.Ended_At is { } end && end > ft)
+        {
+            var span = end - ft;
+            var tool = turn.Tool_Ms ?? 0;
+            genMs = tool > 0 && span > tool ? span - tool : span;
+        }
+        else if (turn.Model_Ms is { } mm && mm > 0)
+        {
+            var ttft = turn.First_Token_At is { } f && f >= turn.Started_At ? f - turn.Started_At : 0;
+            genMs = ttft > 0 && mm > ttft ? mm - ttft : mm;
+        }
+
+        if (genMs is null or <= 0)
+        {
+            return (null, null);
+        }
+
+        var speed = Math.Round(turn.Output_Tokens * 1000.0 / genMs.Value, 1);
+        return (speed, genMs);
+    }
+
+    private static long? ComputeTtftMs(UsageTurnRow turn)
+    {
+        if (turn.First_Token_At is { } ft && ft >= turn.Started_At)
+        {
+            return ft - turn.Started_At;
+        }
+
+        return null;
+    }
+
+    private static long? ResolveDefaultContextWindow(ProviderKind provider, string? model)
+    {
+        var normalized = (model ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalized.Contains("[1m]", StringComparison.Ordinal) || normalized.EndsWith("-1m", StringComparison.Ordinal))
+        {
+            return 1_000_000;
+        }
+
+        return provider switch
+        {
+            ProviderKind.ClaudeCode => 200_000,
+            ProviderKind.Codex => 200_000,
+            ProviderKind.GeminiCli => 1_000_000,
+            _ => null,
+        };
+    }
+
+    private static (HeatmapAccum[] Buckets, long BucketMs, long AlignedStartMs) CreateHeatmapBuckets(
+        int days,
+        long periodStartMs,
+        long periodEndMs,
+        TimeSpan tzOffset)
+    {
+        var bucketHours = days switch
+        {
+            <= 7 => 1,
+            <= 14 => 3,
+            <= 30 => 6,
+            _ => 24,
+        };
+
+        var bucketMs = bucketHours * 3_600_000L;
+        var spanMs = Math.Max(bucketMs, periodEndMs - periodStartMs);
+        var count = (int)Math.Clamp((spanMs + bucketMs - 1) / bucketMs, 1, 366);
+        var buckets = new HeatmapAccum[count];
+
+        for (var i = 0; i < count; i++)
+        {
+            var startMs = periodStartMs + i * bucketMs;
+            var local = DateTimeOffset.FromUnixTimeMilliseconds(startMs).ToOffset(tzOffset);
+            var label = bucketHours >= 24
+                ? local.ToString("MM/dd", CultureInfo.InvariantCulture)
+                : local.ToString("MM/dd HH:00", CultureInfo.InvariantCulture);
+            buckets[i] = new HeatmapAccum(startMs, label);
+        }
+
+        return (buckets, bucketMs, periodStartMs);
+    }
+
+    private async Task<Dictionary<string, TicketLookup>> LoadTicketsByIdAsync(IReadOnlyList<ProjectDto> projectList, CancellationToken ct)
     {
         var byId = new Dictionary<string, TicketLookup>(StringComparer.Ordinal);
-        var byKey = new Dictionary<string, TicketLookup>(StringComparer.OrdinalIgnoreCase);
-
         foreach (var project in projectList)
         {
             var projectTickets = await tickets.ListAsync(project.Id, ct).ConfigureAwait(false);
             foreach (var ticket in projectTickets)
             {
-                var lookup = new TicketLookup(ticket.Id, project.Id, ticket.IssueKey, ticket.Title);
-                byId[ticket.Id] = lookup;
-                byKey[ticket.IssueKey] = lookup;
+                byId[ticket.Id] = new TicketLookup(ticket.Id, project.Id, ticket.IssueKey, ticket.Title);
             }
         }
 
-        foreach (var session in structuredSessions)
-        {
-            if (string.IsNullOrWhiteSpace(session.TicketId) || byId.ContainsKey(session.TicketId))
-            {
-                continue;
-            }
-
-            var detail = await tickets.GetAsync(session.TicketId, ct).ConfigureAwait(false);
-            if (detail is not null)
-            {
-                var lookup = new TicketLookup(detail.Id, detail.ProjectId, detail.IssueKey, detail.Title);
-                byId[detail.Id] = lookup;
-                byKey[detail.IssueKey] = lookup;
-            }
-        }
-
-        return (byId, byKey);
+        return byId;
     }
 
-    private async Task EnsureTicketsResolvedAsync(
-        List<UsageTurnSample> samples,
+    private async Task<bool> TicketExistsAsync(string ticketId, CancellationToken ct)
+    {
+        var projectList = await projects.ListAsync(ct).ConfigureAwait(false);
+        foreach (var project in projectList)
+        {
+            var projectTickets = await tickets.ListAsync(project.Id, ct).ConfigureAwait(false);
+            if (projectTickets.Any(t => string.Equals(t.Id, ticketId, StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        try
+        {
+            return await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) is not null;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+    }
+
+    private async Task ResolveMissingTicketsAsync(
+        List<UsageTurnRow> rows,
         Dictionary<string, TicketLookup> ticketsById,
         CancellationToken ct)
     {
-        foreach (var sample in samples)
+        foreach (var row in rows)
         {
-            if (string.IsNullOrWhiteSpace(sample.TicketId) || ticketsById.ContainsKey(sample.TicketId))
+            if (string.IsNullOrWhiteSpace(row.Ticket_Id) || ticketsById.ContainsKey(row.Ticket_Id))
             {
                 continue;
             }
 
-            var detail = await tickets.GetAsync(sample.TicketId, ct).ConfigureAwait(false);
-            if (detail is not null)
+            try
             {
-                ticketsById[detail.Id] = new TicketLookup(detail.Id, detail.ProjectId, detail.IssueKey, detail.Title);
+                var detail = await tickets.GetAsync(row.Ticket_Id, ct).ConfigureAwait(false);
+                if (detail is not null)
+                {
+                    ticketsById[detail.Id] = new TicketLookup(detail.Id, detail.ProjectId, detail.IssueKey, detail.Title);
+                }
             }
-        }
-    }
-
-    private string ResolveClaudeProjectsDir()
-    {
-        if (!string.IsNullOrWhiteSpace(options.ClaudeProjectsDirectoryOverride))
-        {
-            return options.ClaudeProjectsDirectoryOverride;
-        }
-
-        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return string.IsNullOrWhiteSpace(profile) ? string.Empty : Path.Combine(profile, ".claude", "projects");
-    }
-
-    private string ResolveCodexSessionsDir()
-    {
-        if (!string.IsNullOrWhiteSpace(options.CodexSessionsDirectoryOverride))
-        {
-            return options.CodexSessionsDirectoryOverride;
-        }
-
-        return Path.Combine(paths.Providers, "codex", "sessions");
-    }
-
-    private static string NormalizePath(string path)
-    {
-        try
-        {
-            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return path.Trim();
+            catch (ArgumentOutOfRangeException)
+            {
+                // Ticket exists without ticket_versions rows.
+            }
         }
     }
 
@@ -879,5 +1283,44 @@ internal sealed class UsageService(
         public long OutputTokens { get; set; }
         public int Turns { get; set; }
         public decimal? ReportedCostUsd { get; set; }
+    }
+
+    private sealed class HeatmapAccum(long bucketStartMs, string label)
+    {
+        public long BucketStartMs { get; } = bucketStartMs;
+        public string Label { get; } = label;
+        public long Tokens { get; set; }
+        public int Requests { get; set; }
+        public decimal CostUsd { get; set; }
+    }
+
+    private sealed class ModelHealthAccum(int count)
+    {
+        public int[] Ok { get; } = new int[count];
+        public int[] Error { get; } = new int[count];
+        public int[] RateLimited { get; } = new int[count];
+        public int TotalOk { get; set; }
+        public int Total { get; set; }
+    }
+
+    private sealed class ModelUsageAccum
+    {
+        public int Requests { get; set; }
+        public int SuccessCount { get; set; }
+        public int ErrorCount { get; set; }
+        public long InputTokens { get; set; }
+        public long OutputTokens { get; set; }
+        public long CacheReadTokens { get; set; }
+        public decimal? CostUsd { get; set; }
+    }
+
+    private sealed class ProjectUsageAccum(string projectId, string projectName)
+    {
+        public string ProjectId { get; } = projectId;
+        public string ProjectName { get; } = projectName;
+        public int Requests { get; set; }
+        public long Tokens { get; set; }
+        public decimal? CostUsd { get; set; }
+        public HashSet<string> Tickets { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 }
