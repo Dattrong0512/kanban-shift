@@ -42,6 +42,16 @@ internal sealed class Workspaces(
     public Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default) =>
         Wrap(() => diff.GetSummaryAsync(workspacePath, mode, baseRef, ct));
 
+    public Task<WorkspaceChangesDto> ChangesAsync(
+        string workspacePath,
+        DiffMode mode,
+        string? baseRef,
+        bool includeContent = true,
+        IReadOnlyList<string>? paths = null,
+        bool force = false,
+        CancellationToken ct = default) =>
+        Wrap(() => diff.GetChangesAsync(workspacePath, mode, baseRef, includeContent, paths, force, ct));
+
     public Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default) =>
         Wrap(() => git.GetStatusAsync(workspacePath, ct));
 

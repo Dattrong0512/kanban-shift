@@ -18,6 +18,8 @@ internal sealed class WorkspaceGitCache
 
     internal sealed record MergeBaseSnapshot(string BaseCommit, string MergeBaseSha);
 
+    internal readonly record struct FileStatusFlags(bool Staged, bool Unstaged, bool Conflicted);
+
     private sealed record RemoteSnapshot(bool HasRemote, DateTime ConfigWriteUtc, long ConfigLength);
 
     private sealed record FetchHeadSnapshot(long? LastFetchedAt, DateTime WriteUtc, bool Existed);
@@ -42,6 +44,8 @@ internal sealed class WorkspaceGitCache
 
         public IReadOnlySet<string>? UntrackedFiles;
 
+        public IReadOnlyDictionary<string, FileStatusFlags>? StatusFlags;
+
         public RemoteSnapshot? Remote;
 
         public FetchHeadSnapshot? FetchHead;
@@ -56,6 +60,7 @@ internal sealed class WorkspaceGitCache
             MergeBases.Clear();
             RenameMaps.Clear();
             UntrackedFiles = null;
+            StatusFlags = null;
             Remote = null;
             FetchHead = null;
             InFlight.Clear();
@@ -498,6 +503,38 @@ internal sealed class WorkspaceGitCache
             }
 
             entry.UntrackedFiles = untrackedFiles;
+        }
+    }
+
+    public bool TryGetStatusFlags(string workspacePath, out IReadOnlyDictionary<string, FileStatusFlags> statusFlags)
+    {
+        var entry = GetOrCreate(workspacePath);
+
+        lock (entry.Gate)
+        {
+            if (entry.StatusFlags is not null)
+            {
+                statusFlags = entry.StatusFlags;
+                return true;
+            }
+
+            statusFlags = null!;
+            return false;
+        }
+    }
+
+    public void SetStatusFlags(string workspacePath, long expectedGeneration, IReadOnlyDictionary<string, FileStatusFlags> statusFlags)
+    {
+        var entry = GetOrCreate(workspacePath);
+
+        lock (entry.Gate)
+        {
+            if (entry.Generation != expectedGeneration)
+            {
+                return;
+            }
+
+            entry.StatusFlags = statusFlags;
         }
     }
 

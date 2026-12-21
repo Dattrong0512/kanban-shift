@@ -524,6 +524,200 @@ public class GitPerfAndWatcherTests
         _ = (cookie, csrf);
     }
 
+    [Fact]
+    public async Task RepoWatcher_watches_worktree_external_gitDir_HEAD_and_index_and_ignores_locks_and_fingerprints()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        using var worktreeParent = new TempDir();
+        var worktreePath = Path.Combine(worktreeParent.Path, "PROJ-88");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "PROJ-88-gitdir", worktreePath, "main");
+
+        Assert.True(WorkspaceGitCache.TryResolveGitDirs(worktreePath, out var gitDir, out _));
+        Assert.True(Directory.Exists(gitDir));
+
+        // Unit check filter rules for gitDir watcher.
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "HEAD")));
+        Assert.True(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "index")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "index.lock")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "HEAD.lock")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "ks-fp-123456")));
+        Assert.False(RepoWatcher.IsRelevantGitDirFile(Path.Combine(gitDir, "COMMIT_EDITMSG")));
+
+        var hub = new RecordingHubContext();
+        using var batcher = new RealtimeBatcher(hub);
+        var cache = new WorkspaceGitCache();
+        using var watcher = new RepoWatcher(
+            new EmptyProjectsFacade(),
+            batcher,
+            cache,
+            TimeProvider.System,
+            NullLogger<RepoWatcher>.Instance,
+            debounce: TimeSpan.FromMilliseconds(60),
+            maxWait: TimeSpan.FromMilliseconds(200));
+
+        await batcher.StartAsync(CancellationToken.None);
+
+        try
+        {
+            using var mainHandle = watcher.WatchWorkspace("proj-1", "proj-1", repo.Path);
+            using var worktreeHandle = watcher.WatchWorkspace("proj-1", "ticket-88", worktreePath);
+
+            Assert.False(watcher.HasGitDirWatcherForTest(repo.Path));
+            Assert.True(watcher.HasGitDirWatcherForTest(worktreePath));
+
+            // Prime cache and verify ignored ks-fp-* / *.lock files inside external gitDir do not invalidate cache or emit GitChanged.
+            var git = new GitService(new SecretRedactor(), cache);
+            _ = await git.GetStatusAsync(worktreePath);
+            Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
+
+            var fpTmp = Path.Combine(gitDir, "ks-fp-test-tmp");
+            var lockTmp = Path.Combine(gitDir, "index.lock");
+            File.WriteAllText(fpTmp, "tmp");
+            File.WriteAllText(lockTmp, "lock");
+            File.Delete(fpTmp);
+            File.Delete(lockTmp);
+
+            await Task.Delay(250);
+            Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
+            Assert.DoesNotContain(hub.Events, e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88");
+
+            // Create a file and let its initial worktree event settle, then stage it (mutates ONLY external gitDir/index).
+            File.WriteAllText(Path.Combine(worktreePath, "staged-only.txt"), "stage me\n");
+            await WaitUntilAsync(
+                () => hub.Events.Any(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88"),
+                TimeSpan.FromSeconds(5));
+
+            await Task.Delay(150);
+            _ = await git.GetStatusAsync(worktreePath);
+            Assert.True(cache.TryGetUntrackedFiles(worktreePath, out _));
+            var countBeforeStage = hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88");
+
+            await GitTestRepo.RunAsync(worktreePath, "add", "staged-only.txt");
+
+            await WaitUntilAsync(
+                () => hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88") > countBeforeStage,
+                TimeSpan.FromSeconds(5));
+
+            var stageEvent = hub.Events.Last(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88");
+            Assert.False(cache.TryGetUntrackedFiles(worktreePath, out _));
+            Assert.True(!stageEvent.Payload.TryGetProperty("paths", out var stagePaths) || stagePaths.ValueKind == JsonValueKind.Null);
+
+            // Committing staged changes mutates external gitDir/index and must trigger GitChanged immediately.
+            await Task.Delay(150);
+            var countBeforeCommit = hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88");
+            await GitTestRepo.RunAsync(worktreePath, "commit", "-q", "-m", "worktree commit");
+
+            await WaitUntilAsync(
+                () => hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88") > countBeforeCommit,
+                TimeSpan.FromSeconds(5));
+
+            var commitEvent = hub.Events.Last(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88");
+            Assert.True(!commitEvent.Payload.TryGetProperty("paths", out var commitPaths) || commitPaths.ValueKind == JsonValueKind.Null);
+
+            // Detaching HEAD mutates external gitDir/HEAD and must also trigger GitChanged immediately.
+            await Task.Delay(150);
+            var countBeforeCheckout = hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88");
+            await GitTestRepo.RunAsync(worktreePath, "checkout", "--detach", "-q", "HEAD");
+
+            await WaitUntilAsync(
+                () => hub.Events.Count(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88") > countBeforeCheckout,
+                TimeSpan.FromSeconds(5));
+
+            var checkoutEvent = hub.Events.Last(e => e.Type == RepoWatcher.ChangedEvent && e.TicketId == "ticket-88");
+            Assert.True(!checkoutEvent.Payload.TryGetProperty("paths", out var checkoutPaths) || checkoutPaths.ValueKind == JsonValueKind.Null);
+        }
+        finally
+        {
+            await batcher.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task RepoWatcher_delivers_ticket_GitChanged_only_to_ticket_group_while_keeping_project_stats()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        using var worktreeParent = new TempDir();
+        var wt1 = Path.Combine(worktreeParent.Path, "PROJ-91");
+        var wt2 = Path.Combine(worktreeParent.Path, "PROJ-92");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "PROJ-91-scope", wt1, "main");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "PROJ-92-scope", wt2, "main");
+
+        var hub = new RecordingHubContext();
+        using var batcher = new RealtimeBatcher(hub);
+        var cache = new WorkspaceGitCache();
+        using var watcher = new RepoWatcher(
+            new EmptyProjectsFacade(),
+            batcher,
+            cache,
+            TimeProvider.System,
+            NullLogger<RepoWatcher>.Instance,
+            debounce: TimeSpan.FromMilliseconds(60),
+            maxWait: TimeSpan.FromMilliseconds(200));
+
+        await batcher.StartAsync(CancellationToken.None);
+
+        try
+        {
+            using var projectHandle = watcher.WatchWorkspace("proj-1", "proj-1", repo.Path);
+            using var ticket1Handle = watcher.WatchWorkspace("proj-1", "ticket-91", wt1);
+            using var ticket2Handle = watcher.WatchWorkspace("proj-1", "ticket-92", wt2);
+
+            File.WriteAllText(Path.Combine(wt1, "scoped.txt"), "only ticket 91\n");
+
+            await WaitUntilAsync(
+                () => hub.Deliveries.Any(d => d.Envelope.Type == RepoWatcher.ChangedEvent && d.Group == AppHub.TicketGroup("ticket-91"))
+                    && hub.Deliveries.Any(d => d.Envelope.Type == RepoWatcher.TicketDiffStatsChangedEvent && d.Group == AppHub.ProjectGroup("proj-1")),
+                TimeSpan.FromSeconds(5));
+
+            var ticketChanged = hub.Deliveries
+                .Where(d => d.Envelope.Type == RepoWatcher.ChangedEvent && d.Envelope.Payload.GetProperty("workspaceId").GetString() == "ticket-91")
+                .ToList();
+            Assert.NotEmpty(ticketChanged);
+            Assert.All(ticketChanged, d =>
+            {
+                Assert.Equal(AppHub.TicketGroup("ticket-91"), d.Group);
+                Assert.Equal("proj-1", d.Envelope.ProjectId);
+                Assert.Equal("ticket-91", d.Envelope.TicketId);
+                Assert.Equal("ticket-91", d.Envelope.Payload.GetProperty("ticketId").GetString());
+                Assert.Equal("ticket-91", d.Envelope.Payload.GetProperty("workspaceId").GetString());
+            });
+
+            // Ticket worktree GitChanged must NEVER broadcast to project group or unrelated tickets.
+            Assert.DoesNotContain(
+                hub.Deliveries,
+                d => d.Envelope.Type == RepoWatcher.ChangedEvent
+                    && d.Envelope.Payload.GetProperty("workspaceId").GetString() == "ticket-91"
+                    && (d.Group == AppHub.ProjectGroup("proj-1") || d.Group == AppHub.TicketGroup("ticket-92")));
+
+            // Project-level TicketDiffStatsChanged stays delivered to both project and ticket groups.
+            Assert.Contains(
+                hub.Deliveries,
+                d => d.Envelope.Type == RepoWatcher.TicketDiffStatsChangedEvent
+                    && d.Group == AppHub.ProjectGroup("proj-1")
+                    && d.Envelope.TicketId == "ticket-91");
+            Assert.Contains(
+                hub.Deliveries,
+                d => d.Envelope.Type == RepoWatcher.TicketDiffStatsChangedEvent
+                    && d.Group == AppHub.TicketGroup("ticket-91")
+                    && d.Envelope.TicketId == "ticket-91");
+
+            // Main project root edits still deliver GitChanged to project group without a ticketId.
+            File.WriteAllText(Path.Combine(repo.Path, "main-edit.txt"), "root change\n");
+            await WaitUntilAsync(
+                () => hub.Deliveries.Any(d => d.Envelope.Type == RepoWatcher.ChangedEvent && d.Group == AppHub.ProjectGroup("proj-1")),
+                TimeSpan.FromSeconds(5));
+
+            var projectChanged = hub.Deliveries.Last(d => d.Envelope.Type == RepoWatcher.ChangedEvent && d.Group == AppHub.ProjectGroup("proj-1"));
+            Assert.Equal("proj-1", projectChanged.Envelope.ProjectId);
+            Assert.Null(projectChanged.Envelope.TicketId);
+            Assert.Equal("proj-1", projectChanged.Envelope.Payload.GetProperty("workspaceId").GetString());
+        }
+        finally
+        {
+            await batcher.StopAsync(CancellationToken.None);
+        }
+    }
+
     private static async Task<HttpResponseMessage> SendAsync(
         HostFixture f,
         string cookie,
@@ -578,6 +772,8 @@ public class GitPerfAndWatcherTests
 
         public ConcurrentQueue<EventEnvelope> Events => _clients.Events;
 
+        public ConcurrentQueue<(string Group, EventEnvelope Envelope)> Deliveries => _clients.Deliveries;
+
         public IHubClients Clients => _clients;
 
         public IGroupManager Groups => throw new NotSupportedException();
@@ -586,9 +782,11 @@ public class GitPerfAndWatcherTests
         {
             public ConcurrentQueue<EventEnvelope> Events { get; } = new();
 
+            public ConcurrentQueue<(string Group, EventEnvelope Envelope)> Deliveries { get; } = new();
+
             private readonly RecordingProxy _proxy;
 
-            public RecordingClients() => _proxy = new RecordingProxy(Events);
+            public RecordingClients() => _proxy = new RecordingProxy(Events, Deliveries, "all");
 
             public IClientProxy All => _proxy;
 
@@ -598,9 +796,10 @@ public class GitPerfAndWatcherTests
 
             public IClientProxy Clients(IReadOnlyList<string> connectionIds) => _proxy;
 
-            public IClientProxy Group(string groupName) => _proxy;
+            public IClientProxy Group(string groupName) => new RecordingProxy(Events, Deliveries, groupName);
 
-            public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => _proxy;
+            public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) =>
+                new RecordingProxy(Events, Deliveries, groupName);
 
             public IClientProxy Groups(IReadOnlyList<string> groupNames) => _proxy;
 
@@ -609,7 +808,10 @@ public class GitPerfAndWatcherTests
             public IClientProxy Users(IReadOnlyList<string> userIds) => _proxy;
         }
 
-        private sealed class RecordingProxy(ConcurrentQueue<EventEnvelope> events) : IClientProxy
+        private sealed class RecordingProxy(
+            ConcurrentQueue<EventEnvelope> events,
+            ConcurrentQueue<(string Group, EventEnvelope Envelope)> deliveries,
+            string groupName) : IClientProxy
         {
             public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
             {
@@ -618,6 +820,7 @@ public class GitPerfAndWatcherTests
                     foreach (var item in batch)
                     {
                         events.Enqueue(item);
+                        deliveries.Enqueue((groupName, item));
                     }
                 }
 
