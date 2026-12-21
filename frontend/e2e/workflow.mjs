@@ -126,13 +126,56 @@ try {
       await page.setViewportSize(size)
       return
     }
-    await cdp.send('Browser.setWindowBounds', {
-      windowId: nativeWindow.windowId,
-      bounds: { width: size.width, height: size.height, windowState: 'normal' },
-    })
+    const getBounds = async () => (await cdp.send('Browser.getWindowBounds', { windowId: nativeWindow.windowId })).bounds
+    const getViewport = () => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+    const beforeBounds = await getBounds()
+    const beforeViewport = await getViewport()
+    let lastBounds = beforeBounds
+    let lastViewport = beforeViewport
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (lastBounds.windowState !== 'normal') {
+        await cdp.send('Browser.setWindowBounds', { windowId: nativeWindow.windowId, bounds: { windowState: 'normal' } })
+        const normalDeadline = Date.now() + 2000
+        while (Date.now() < normalDeadline) {
+          lastBounds = await getBounds()
+          if (lastBounds.windowState === 'normal') {
+            break
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+      }
+      await cdp.send('Browser.setWindowBounds', { windowId: nativeWindow.windowId, bounds: { width: size.width, height: size.height } })
+      let settledViewport = null
+      const settleDeadline = Date.now() + 2000
+      while (Date.now() < settleDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        lastBounds = await getBounds()
+        lastViewport = await getViewport()
+        const boundsReady = lastBounds.windowState === 'normal' &&
+          Math.abs(lastBounds.width - size.width) <= 16 &&
+          Math.abs(lastBounds.height - size.height) <= 16
+        const viewportChanged = lastViewport.width !== beforeViewport.width || lastViewport.height !== beforeViewport.height
+        const alreadyAtTarget = Math.abs(beforeBounds.width - size.width) <= 16 && Math.abs(beforeBounds.height - size.height) <= 16
+        if (boundsReady && (viewportChanged || alreadyAtTarget)) {
+          if (settledViewport && settledViewport.width === lastViewport.width && settledViewport.height === lastViewport.height) {
+            return
+          }
+          settledViewport = lastViewport
+          continue
+        }
+        settledViewport = null
+      }
+    }
+    throw new Error(
+      `Failed to resize native window to ${size.width}x${size.height} (bounds=${lastBounds.width}x${lastBounds.height} ${lastBounds.windowState}, viewport=${lastViewport.width}x${lastViewport.height})`,
+    )
   }
   const compactSize = originalViewport ? { width: 820, height: 480 } : { width: 1024, height: 720 }
-  const restoreSize = originalViewport ?? { width: nativeWindow.bounds.width, height: nativeWindow.bounds.height }
+  const restoreSize = originalViewport ?? (
+    nativeWindow.bounds.windowState === 'normal'
+      ? { width: nativeWindow.bounds.width, height: nativeWindow.bounds.height }
+      : { width: 1500, height: 970 }
+  )
   const readTerminalSize = async () => {
     const beforeSnapshot = await waitForTerminal(() => true, 'terminal snapshot')
     const beforeCount = (beforeSnapshot.scrollback.match(/SIZE:\d+x\d+/g) ?? []).length
