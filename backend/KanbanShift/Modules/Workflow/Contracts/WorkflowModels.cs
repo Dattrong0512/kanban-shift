@@ -105,6 +105,16 @@ public sealed record AcItemDto(string Key, string Text);
 
 public sealed record WorkflowAcDto(int TicketVersion, string Source, string Status, IReadOnlyList<AcItemDto> Items);
 
+public sealed record ExplainResultDto(
+    string Id,
+    string StepRunId,
+    int TicketVersion,
+    int Revision,
+    string Summary,
+    IReadOnlyList<string> Questions,
+    IReadOnlyList<string> Notes,
+    long CreatedAt);
+
 public sealed record PlanDto(string Id, int Version, int TicketVersion, string Markdown, IReadOnlyList<PlanAcMappingDto> AcMapping, string Hash,
     string Status, string CreatedBy, long CreatedAt, long? ApprovedAt);
 
@@ -175,6 +185,8 @@ public sealed record WorkflowDto(
     IReadOnlyList<string> AllowedActions)
 {
     public IReadOnlyList<TestResultDto> Tests { get; init; } = [];
+
+    public ExplainResultDto? Explain { get; init; }
 
     public bool SignInRestored { get; init; }
 

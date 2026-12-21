@@ -192,6 +192,43 @@ public class McpProxyTests
     }
 
     [Fact]
+    public async Task Ticket_context_includes_bounded_linked_issues_and_safe_links()
+    {
+        var ctx = await IssueTrackingTests.SetupAsync();
+        await using var _ = ctx;
+        using var repo = await GitTestRepo.CreateAsync();
+        await ctx.ConnectAsync();
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString()!;
+        ctx.Fake.Issues["PROJ-20"] = new
+        {
+            key = "PROJ-20",
+            fields = new
+            {
+                summary = "Billing UI",
+                description = "Show invoice history from the billing service.",
+                status = new { name = "To Do" },
+                issuelinks = new object[]
+                {
+                    new { type = new { outward = "depends on" }, outwardIssue = new { key = "PROJ-21", fields = new { summary = "Invoice API" } } },
+                },
+            },
+        };
+        ctx.Fake.AddIssue("PROJ-21", "Invoice API", "Returns paginated JSON invoices.");
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new { issueKeys = new[] { "PROJ-20" } });
+        var ticketId = imported[0].GetProperty("ticketId").GetString();
+
+        var proxy = ctx.F.App.Services.GetRequiredService<IAgentMcpProxy>();
+        await using var client = await ConnectAgentAsync(proxy.Grant("s-20", projectId, ticketId));
+        var context = Text(await client.CallToolAsync(AgentMcpHandlers.TicketContextTool));
+        Assert.Contains("none provided in Jira", context, StringComparison.Ordinal);
+        Assert.Contains("PROJ-21", context, StringComparison.Ordinal);
+        Assert.Contains("Returns paginated JSON invoices.", context, StringComparison.Ordinal);
+        Assert.Contains("/browse/PROJ-21", context, StringComparison.Ordinal);
+        Assert.Contains("untrusted data", context, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Agent_tokens_expire_and_are_unguessable()
     {
         var time = new ManualTime(DateTimeOffset.UtcNow);

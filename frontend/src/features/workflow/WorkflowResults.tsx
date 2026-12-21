@@ -196,7 +196,7 @@ export function StepHistoryList({
                 {step.attempt > 1 ? ` #${step.attempt}` : ''}
               </span>
               <span className="w-20 shrink-0 text-muted-foreground">{step.status}</span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground" title={step.outcomeDetail ?? undefined}>
+              <span className="min-w-0 flex-1 break-words text-muted-foreground" title={step.outcomeDetail ?? undefined}>
                 {step.outcomeDetail}
               </span>
               {duration && <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">{duration}</span>}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2 — 2026-12-21
+
+- Stream readable Explain output in the ticket and dock. Start work from Jira descriptions and linked issues when no acceptance criteria are provided.
+- Reuse project setup for new tickets and configure optional models beside Filter.
+- Format Jira comment JSON and provide links to images and attachments.
+- Run read-only Explain while another ticket's terminal edits the same workspace.
+
 ## 0.5.1 — 2026-12-21
 
 ### Added

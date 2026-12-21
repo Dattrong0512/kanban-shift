@@ -62,9 +62,9 @@ internal sealed partial class SessionManager
                             continue;
                         }
 
-                        // D17/D33: check the workspace writer lease BEFORE global/subscription caps so a ticket whose
-                        // editing terminal holds its workspace always surfaces waiting_workspace ("Terminal open · workflow paused").
-                        if (candidate.Mode == "write" || candidate.Workflow_Step is not null)
+                        // Explain only reads context and can run while a terminal edits the workspace.
+                        var isReadOnlyExplain = candidate is { Workflow_Step: "explain", Mode: "ask", Approval_Mode: "readOnly" };
+                        if (!isReadOnlyExplain && (candidate.Mode == "write" || candidate.Workflow_Step is not null))
                         {
                             var existingHolder = await leases.HolderAsync(candidate.Workspace_Path).ConfigureAwait(false);
                             if (existingHolder is not null

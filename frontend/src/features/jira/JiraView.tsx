@@ -25,7 +25,6 @@ import type { Realtime } from '../../lib/realtime'
 import type { Project } from '../../lib/types'
 import { BoardSourceCard } from './BoardSourceCard'
 import { ImportSummary } from './ImportSummary'
-import { ProjectJiraSettingsCard } from './ProjectJiraSettingsCard'
 import { useJiraConnection } from './useJiraConnection'
 
 export { useJiraConnection }
@@ -154,9 +153,6 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket, focusB
               onReauthRequired={reload}
             />
           </Disclosure>
-        )}
-        {project && settings && connection?.status === 'connected' && (
-          <ProjectJiraSettingsCard key={`settings:${project.id}`} projectId={project.id} settings={settings} onSaved={setSettings} onReauthRequired={reload} />
         )}
         {!project && <p className="text-muted-foreground">Add a project first: imported tickets belong to a project board.</p>}
       </div>

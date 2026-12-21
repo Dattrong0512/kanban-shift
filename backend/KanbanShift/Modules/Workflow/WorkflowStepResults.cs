@@ -388,17 +388,12 @@ internal sealed partial class WorkflowEngine
                         return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The Explain answer did not match the schema.");
                     }
 
-                    var confirmed = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true).ConfigureAwait(false);
-                    if (confirmed is not null)
-                    {
-                        return new StepOutcome(OutcomeKind.Passed, null, explain.Summary);
-                    }
-
-                    var proposed = explain.AcceptanceCriteria.Take(50).Select((t, i) => new AcItemDto($"AC-{i + 1}", t)).ToList();
-                    await db.WriteAsync((c, tx) => UpsertAcAsync(c, tx, run.Ticket_Id, (int)run.Ticket_Version, "kanbanshift", "proposed", proposed, default))
-                        .ConfigureAwait(false);
-                    return new StepOutcome(OutcomeKind.NeedsAcConfirmation, WorkflowReasons.ConfirmAc,
-                        "Jira has no acceptance criteria. Review the proposed ones, edit them and confirm.");
+                    // D16: persist Explain summary and open questions as a SQLite artifact regardless of AC presence.
+                    // Hypothesized criteria from Explain are stored only as non-approved notes, never silently marked confirmed.
+                    var questions = explain.Questions.Select(q => q.Trim()).Where(q => q.Length > 0).Take(50).ToList();
+                    var notes = explain.AcceptanceCriteria.Take(50).ToList();
+                    await SaveExplainAsync(run, explain.Summary, questions, notes).ConfigureAwait(false);
+                    return new StepOutcome(OutcomeKind.Passed, null, explain.Summary);
                 }
 
             case Column.Plan:
@@ -461,6 +456,24 @@ internal sealed partial class WorkflowEngine
         return null;
     }
 
+    private Task<int> SaveExplainAsync(StepRow run, string summary, IReadOnlyList<string> questions, IReadOnlyList<string> notes) =>
+        db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO explain_results(id, step_run_id, ticket_id, ticket_version, revision, summary, questions_json, notes_json, created_at)
+            VALUES (@id, @run, @ticketId, @ticketVersion, @revision, @summary, @questions, @notes, @now)
+            """, new
+            {
+                id = Ulid.NewUlid(time.GetUtcNow()),
+                run = run.Id,
+                ticketId = run.Ticket_Id,
+                ticketVersion = run.Ticket_Version,
+                revision = run.Revision,
+                summary,
+                questions = StepContracts.Json(questions),
+                notes = StepContracts.Json(notes),
+                now = Now(),
+            }, tx)));
+
     private async Task SavePlanAsync(StepRow run, StepContracts.PlanOutput plan)
     {
         var hash = StepContracts.Hash(plan.Markdown + "\n" + StepContracts.Json(plan.AcMapping));
@@ -517,8 +530,10 @@ internal sealed partial class WorkflowEngine
             return new StepOutcome(OutcomeKind.Invalid, WorkflowReasons.InvalidStructuredOutput, "The review did not match the schema.");
         }
 
-        var ac = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true).ConfigureAwait(false);
-        var problems = StepContracts.ReviewGate(review, ac?.Items ?? []);
+        var ticketForReview = await tickets.GetAsync(run.Ticket_Id).ConfigureAwait(false);
+        var allowZeroAc = AllowsZeroAc(ticketForReview);
+        var ac = await ReadAcAsync(run.Ticket_Id, confirmedOnly: true, ticketVersion: (int)run.Ticket_Version).ConfigureAwait(false);
+        var problems = StepContracts.ReviewGate(review, ac?.Items ?? [], allowZeroAc);
         problems.AddRange(ReviewDialogue.RecheckProblems(recheck, followups!));
         var questions = ReviewDialogue.Questions(review.Findings, recheck, followups!);
 
@@ -541,14 +556,14 @@ internal sealed partial class WorkflowEngine
 
         if (step == Column.CodeReview)
         {
-            var ticket = await tickets.GetAsync(run.Ticket_Id).ConfigureAwait(false);
+            var ticket = ticketForReview;
             var currentPlan = await ReadPlanAsync(run.Ticket_Id, null).ConfigureAwait(false);
             string? gateProblem = null;
             if (ticket is null || ticket.Version != run.Ticket_Version)
             {
                 gateProblem = "The ticket version changed since the code review started.";
             }
-            else if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
+            else if (!allowZeroAc && (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version))
             {
                 gateProblem = "Confirmed acceptance criteria are required before Done.";
             }
@@ -566,7 +581,7 @@ internal sealed partial class WorkflowEngine
 
         if (step == Column.PlanReview)
         {
-            if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != run.Ticket_Version)
+            if (!allowZeroAc && (ac is null || ac.Items.Count == 0 || ac.TicketVersion != run.Ticket_Version))
             {
                 await SaveReviewAsync(run, kind, review, "stale", ["Confirmed acceptance criteria are required."], output, fingerprintEnd)
                     .ConfigureAwait(false);

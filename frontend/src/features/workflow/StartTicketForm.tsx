@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, FolderGit2, GitBranch, Loader2, Play, RotateCcw, Terminal, XCircle } from 'lucide-react'
+import { AlertTriangle, GitBranch, Loader2, Play, RotateCcw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Disclosure } from '../../shared/ui/Disclosure'
@@ -75,6 +75,7 @@ export function StartTicketForm({
   onClearStartError,
 }: Props) {
   const [providers, setProviders] = useState<ProviderOption[]>([])
+  const [reviewProviders, setReviewProviders] = useState<ProviderOption[]>([])
   const [refreshingKind, setRefreshingKind] = useState<ProviderKind | null>(null)
   const [mode, setMode] = useState<WorkspaceMode>('worktree')
   const modeBeforeReuse = useRef<WorkspaceMode>('worktree')
@@ -124,7 +125,7 @@ export function StartTicketForm({
             needsSignIn: !isProviderReady(p),
             models: Array.isArray(p.models) ? p.models : [],
           }))
-        const readyAdditional: ProviderOption[] = (Array.isArray(additional) ? additional : [])
+        const writeAdditional: ProviderOption[] = (Array.isArray(additional) ? additional : [])
           .filter((a) => a.readyForAsk && a.allowedModes.includes('write') && a.capabilities?.approvalRequests)
           .map((a) => ({
             kind: a.kind,
@@ -132,14 +133,25 @@ export function StartTicketForm({
             models: Array.isArray(a.models) ? a.models : [],
             modelsUnavailableReason: a.modelsUnavailableReason ?? null,
           }))
-        const options = [...installed, ...readyAdditional]
-        setProviders(options)
+        const reviewAdditional: ProviderOption[] = (Array.isArray(additional) ? additional : [])
+          .filter((a) => a.readyForAsk && a.capabilities?.readOnly && (a.capabilities?.nativeStructuredOutput || a.capabilities?.approvalRequests))
+          .map((a) => ({
+            kind: a.kind,
+            displayName: a.name,
+            models: Array.isArray(a.models) ? a.models : [],
+            modelsUnavailableReason: a.modelsUnavailableReason ?? null,
+          }))
+        const codeOptions = [...installed, ...writeAdditional]
+        const reviewOptions = [...installed, ...reviewAdditional]
+        setProviders(codeOptions)
+        setReviewProviders(reviewOptions)
         setCode((current) => {
           if (current) {
             return current
           }
 
-          const initial = options.find((p) => !p.needsSignIn)?.kind ?? ''
+          // Keep primary coding provider defaults; never force Gemini CLI into coding unless explicitly selected.
+          const initial = installed.find((p) => !p.needsSignIn)?.kind ?? ''
 
           if (initial) {
             setPermissionMode(defaultSetupPermissionMode(initial))
@@ -151,6 +163,7 @@ export function StartTicketForm({
       .catch(() => {
         if (!cancelled) {
           setProviders([])
+          setReviewProviders([])
         }
       })
 
@@ -172,7 +185,7 @@ export function StartTicketForm({
         const gemini = (Array.isArray(updated) ? updated : []).find((entry) => entry.kind === 'geminiCli')
 
         if (gemini) {
-          setProviders((prev) =>
+          const updateList = (prev: ProviderOption[]) =>
             prev.map((p) =>
               p.kind === 'geminiCli'
                 ? {
@@ -181,14 +194,16 @@ export function StartTicketForm({
                     modelsUnavailableReason: gemini.modelsUnavailableReason ?? null,
                   }
                 : p,
-            ),
-          )
+            )
+          setProviders(updateList)
+          setReviewProviders(updateList)
         }
       } else {
         const updated = await refreshProvider(kind)
-        setProviders((prev) =>
-          prev.map((p) => (p.kind === updated.kind ? { ...p, models: Array.isArray(updated.models) ? updated.models : [] } : p)),
-        )
+        const updateList = (prev: ProviderOption[]) =>
+          prev.map((p) => (p.kind === updated.kind ? { ...p, models: Array.isArray(updated.models) ? updated.models : [] } : p))
+        setProviders(updateList)
+        setReviewProviders(updateList)
       }
     } catch {
       // Keep current list on transient refresh failure; user can retry.
@@ -456,7 +471,12 @@ export function StartTicketForm({
 
   const codeProviderEntry = providers.find((p) => p.kind === code)
   const effectiveReviewKind = (review || code) as ProviderKind | ''
-  const reviewProviderEntry = providers.find((p) => p.kind === effectiveReviewKind)
+  const reviewProviderEntry =
+    reviewProviders.find((p) => p.kind === effectiveReviewKind) ?? providers.find((p) => p.kind === effectiveReviewKind)
+  const modelSummary =
+    codeChoice.model || codeChoice.effort || reviewChoice.model || reviewChoice.effort
+      ? 'Custom'
+      : 'Defaults (adjust next to Filter later)'
   const permissionOptions = canOpenInteractiveTerminal ? permissionModesForProvider(code) : []
   const selectedPermissionOption = permissionOptions.find((opt) => opt.value === permissionMode) ?? permissionOptions[0]
 
@@ -510,30 +530,16 @@ export function StartTicketForm({
             kind={p.kind}
             label={p.displayName}
             onSignedIn={(status) => {
-              setProviders((prev) => prev.map((entry) => entry.kind === status.kind
-                ? { ...entry, needsSignIn: false, models: status.models }
-                : entry))
+              const updateList = (prev: ProviderOption[]) =>
+                prev.map((entry) => (entry.kind === status.kind ? { ...entry, needsSignIn: false, models: status.models } : entry))
+              setProviders(updateList)
+              setReviewProviders(updateList)
               if (!code) {
                 handleCodeProviderChange(status.kind)
               }
             }}
           />
         ))}
-        {code && (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <ModelEffortPicker
-              idPrefix={`start-${ticketId}-code`}
-              providerKind={code}
-              models={codeProviderEntry?.models ?? []}
-              unavailableReason={codeProviderEntry?.modelsUnavailableReason}
-              value={codeChoice}
-              disabled={busy}
-              refreshing={refreshingKind === code}
-              onRefresh={() => void refreshProviderModels(code)}
-              onChange={setCodeChoice}
-            />
-          </div>
-        )}
         <label className="flex items-center justify-between gap-3">
           <span>Review agent</span>
           <select
@@ -545,27 +551,54 @@ export function StartTicketForm({
             className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
           >
             <option value="">Same as code agent</option>
-            {providers.map((p) => (
+            {reviewProviders.map((p) => (
               <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
                 {p.displayName}{p.needsSignIn && ' · Not signed in'}
               </option>
             ))}
           </select>
         </label>
-        {effectiveReviewKind && (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <ModelEffortPicker
-              idPrefix={`start-${ticketId}-review`}
-              providerKind={effectiveReviewKind}
-              models={reviewProviderEntry?.models ?? []}
-              unavailableReason={reviewProviderEntry?.modelsUnavailableReason}
-              value={reviewChoice}
-              disabled={busy}
-              refreshing={refreshingKind === effectiveReviewKind}
-              onRefresh={() => void refreshProviderModels(effectiveReviewKind)}
-              onChange={setReviewChoice}
-            />
-          </div>
+        {(code || effectiveReviewKind) && (
+          <Disclosure title="Model & reasoning" summary={modelSummary}>
+            <div className="flex flex-col gap-2.5">
+              {code && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12px] text-muted-foreground">Code agent</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ModelEffortPicker
+                      idPrefix={`start-${ticketId}-code`}
+                      providerKind={code}
+                      models={codeProviderEntry?.models ?? []}
+                      unavailableReason={codeProviderEntry?.modelsUnavailableReason}
+                      value={codeChoice}
+                      disabled={busy}
+                      refreshing={refreshingKind === code}
+                      onRefresh={() => void refreshProviderModels(code)}
+                      onChange={setCodeChoice}
+                    />
+                  </div>
+                </div>
+              )}
+              {effectiveReviewKind && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12px] text-muted-foreground">Review agent</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ModelEffortPicker
+                      idPrefix={`start-${ticketId}-review`}
+                      providerKind={effectiveReviewKind}
+                      models={reviewProviderEntry?.models ?? []}
+                      unavailableReason={reviewProviderEntry?.modelsUnavailableReason}
+                      value={reviewChoice}
+                      disabled={busy}
+                      refreshing={refreshingKind === effectiveReviewKind}
+                      onRefresh={() => void refreshProviderModels(effectiveReviewKind)}
+                      onChange={setReviewChoice}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </Disclosure>
         )}
 
         {canOpenInteractiveTerminal && permissionOptions.length > 0 && (
@@ -734,38 +767,6 @@ export function StartTicketForm({
               onFetch={fetchBranches}
             />
           )}
-
-          <section aria-label="Workspace preview" className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3 text-[12px]">
-            {preview && (
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                <dt className="flex items-center gap-1 text-muted-foreground">
-                  <FolderGit2 aria-hidden="true" className="size-3.5" />
-                  <span>Folder</span>
-                </dt>
-                <dd className="break-all font-mono text-[12.5px]">{preview.path}</dd>
-                <dt className="text-muted-foreground">Branch</dt>
-                <dd className="break-all font-mono text-[12.5px]">{preview.branch}</dd>
-                {!reuse && (
-                  <>
-                    <dt className="text-muted-foreground">Base</dt>
-                    <dd className="break-all font-mono text-[12.5px]">{preview.baseBranch}</dd>
-                  </>
-                )}
-              </dl>
-            )}
-            {preview && preview.commands.length > 0 && (
-              <Disclosure title="Git commands" summary={`${preview.commands.length}`}>
-                <ul className="flex flex-col gap-1 font-mono text-[12.5px]">
-                  {preview.commands.map((c) => (
-                    <li key={c} className="break-all">
-                      {c}
-                    </li>
-                  ))}
-                </ul>
-              </Disclosure>
-            )}
-            {!preview && !previewError && <p className="text-muted-foreground">Checking workspace…</p>}
-          </section>
         </div>
       </Disclosure>
 

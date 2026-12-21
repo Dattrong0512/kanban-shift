@@ -6,7 +6,7 @@ import { Chip } from '../../shared/ui/Chip'
 import { Disclosure } from '../../shared/ui/Disclosure'
 import { api, apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicket, refreshTicket, removeTicket, type TicketDetail } from '../jira/jiraApi'
-import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {
   extractPendingApproval,
   getSession,
@@ -38,6 +38,7 @@ import {
 } from '../workflow/workflowApi'
 import { DeliveryPanel } from '../workflow/DeliveryPanel'
 import { InlineRework, NeedsInputSection } from '../workflow/NeedsInputSection'
+import { LiveStepStream } from '../workflow/LiveExplainPanel'
 import { PermissionSettings } from '../workflow/PermissionSettings'
 import { focusGitDelivery, resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from '../workflow/primaryAction'
 import { StartTicketModal } from '../workflow/StartTicketModal'
@@ -85,6 +86,8 @@ export interface TicketPanelProps {
   onTicketRefreshed?: () => void
   /** Opens the board-level Ticket Setup Modal for a Backlog ticket. Falls back to an internal modal when omitted. */
   onRequestStart?: () => void
+  /** Called when an explicit idle/action step starts without launching a PTY so the dock can focus Logs. */
+  onStepStarted?: (column: Column) => void
   /** Active or recent terminal open for this ticket in the dock. */
   activeTerminal?: TerminalDescriptor | null
   /** Focuses the ticket's open terminal tab, launches a terminal, or opens Setup Modal if Backlog. */
@@ -107,6 +110,7 @@ export function TicketPanel({
   onRemoved,
   onTicketRefreshed,
   onRequestStart,
+  onStepStarted,
   activeTerminal = null,
   onOpenTerminal,
   onResumeSessionInTerminal,
@@ -271,9 +275,20 @@ export function TicketPanel({
     }
   }, [jiraConnected, ticket, workflow?.column, loadTicket, loadWorkflow])
 
+  const onSessionChanged = useCallback(
+    (events?: EventEnvelope[]) => {
+      loadPendingApprovals()
+
+      if (!events || events.some((ev) => !ev.ticketId || ev.ticketId === ticketId)) {
+        loadWorkflow()
+      }
+    },
+    [loadPendingApprovals, loadWorkflow, ticketId],
+  )
+
   useRealtimeEvents(realtime, TICKET_EVENTS, projectId, loadTicket)
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
-  useRealtimeEvents(realtime, SESSION_EVENTS, projectId, loadPendingApprovals)
+  useRealtimeEvents(realtime, SESSION_EVENTS, projectId, onSessionChanged)
   useRealtimeEvents(realtime, JIRA_CONNECTION_EVENTS, null, loadWatchStatus)
 
   // Clear stale Refresh-from-Jira Reconnect required alerts when Jira reconnects.
@@ -577,6 +592,7 @@ export function TicketPanel({
     !activeTerminal.isReadOnly
 
   const canOpenTerminal = !!onOpenTerminal
+  const pausesWorkflow = hasEditingLease && column !== 'explain'
 
   const insertTicketBrief = async () => {
     if (!activeTerminal || activeTerminal.status !== 'running') {
@@ -623,17 +639,33 @@ export function TicketPanel({
         submitOverviewForm(answerFormId)
         break
       case 'approve':
-        void runWorkflow(() => workflowAction(ticketId, 'approveImplementation'))
+        void runWorkflow(() => workflowAction(ticketId, 'approveImplementation')).then((ok) => {
+          if (ok) {
+            onStepStarted?.(column)
+          }
+        })
         break
       case 'continue':
-        void runWorkflow(() => workflowAction(ticketId, 'continue'))
+        void runWorkflow(() => workflowAction(ticketId, 'continue')).then((ok) => {
+          if (ok) {
+            onStepStarted?.(column)
+          }
+        })
         break
       case 'runStep':
       case 'runTests':
-        void runWorkflow(() => workflowAction(ticketId, id))
+        void runWorkflow(() => workflowAction(ticketId, id)).then((ok) => {
+          if (ok) {
+            onStepStarted?.(column)
+          }
+        })
         break
       case 'retry':
-        void runWorkflow(() => workflowAction(ticketId, 'retry'))
+        void runWorkflow(() => workflowAction(ticketId, 'retry')).then((ok) => {
+          if (ok) {
+            onStepStarted?.(column)
+          }
+        })
         break
       case 'commit':
         focusDeliverySection()
@@ -688,7 +720,7 @@ export function TicketPanel({
             {status.label}
           </Chip>
           <div className="ml-auto flex items-center gap-1.5">
-            {hasEditingLease && onHandBackTerminal ? (
+            {pausesWorkflow && onHandBackTerminal ? (
               <>
                 {canOpenTerminal && (
                   <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
@@ -752,7 +784,7 @@ export function TicketPanel({
           </Button>
         )}
 
-        {!hasEditingLease && primaryAction?.disabledReason && (
+        {!pausesWorkflow && primaryAction?.disabledReason && (
           <p id="run-step-requirement" className="text-[13px] text-muted-foreground">
             {primaryAction.disabledReason}
           </p>
@@ -786,7 +818,7 @@ export function TicketPanel({
         </div>
 
         {/* Editing terminal workspace lease banner (D17 / D33) */}
-        {hasEditingLease && (
+        {pausesWorkflow && (
           <Card as="section" padding="md" aria-label="Workspace paused by terminal" className="border-warning/45">
             <div className="flex flex-col gap-2">
               <p className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
@@ -822,7 +854,12 @@ export function TicketPanel({
           onOpenTerminal={canOpenTerminal ? onOpenTerminal : undefined}
         />
 
-        {/* 3. Three expandable summary rows: Plan · Tests · Code review */}
+        {/* Live structured-step output (especially Explain) */}
+        {workflow && workflow.substate === 'running' && (
+          <LiveStepStream ticketId={ticketId} workflow={workflow} realtime={realtime} />
+        )}
+
+        {/* 3. Expandable summary rows: Explain · Plan · Tests · Code review */}
         <SummaryRows
           ticketId={ticketId}
           workflow={workflow}

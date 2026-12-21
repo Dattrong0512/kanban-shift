@@ -46,6 +46,14 @@ internal sealed partial class JiraConnectionService
         var raw = await GetIssueOnSiteAsync(row, auth, cloudId, issueKey, ct).ConfigureAwait(false);
         var content = BuildIssueContent(raw, issueKey, settings, site, cloudId);
 
+        if (content.Links.Count > 0)
+        {
+            content = content with
+            {
+                Links = await EnrichLinksAsync(row, auth, cloudId, site, content.Key, content.Links, ct).ConfigureAwait(false),
+            };
+        }
+
         // Parse AC first. A requirement comment can change the brief but cannot supply acceptance criteria.
         if (content.CommentCount > 0)
         {
@@ -123,6 +131,104 @@ internal sealed partial class JiraConnectionService
         };
     }
 
+    private const int MaxEnrichedLinks = 5;
+    private const int MaxLinkDescriptionChars = 1200;
+    private const int MaxTotalLinkDescriptionChars = 4500;
+
+    /// <summary>
+    /// Bounded one-hop read-only enrichment of accessible linked Jira issues via the existing allowlisted <c>getJiraIssue</c> path.
+    /// Never recurses, never follows arbitrary URLs, never forwards credentials cross-site, and degrades gracefully on inaccessible links.
+    /// </summary>
+    private async Task<IReadOnlyList<JiraLinkDto>> EnrichLinksAsync(
+        Row row, JiraAuth auth, string cloudId, string? site, string rootKey, IReadOnlyList<JiraLinkDto> links, CancellationToken ct)
+    {
+        var result = new List<JiraLinkDto>(links.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { rootKey.Trim() };
+        var fetched = 0;
+        var remainingChars = MaxTotalLinkDescriptionChars;
+        var stopFetching = false;
+
+        foreach (var link in links)
+        {
+            var sanitizedLinkUrl = JiraSafeUrl.Sanitize(link.Url);
+            if (sanitizedLinkUrl is not null && sanitizedLinkUrl.Contains("/rest/", StringComparison.OrdinalIgnoreCase))
+            {
+                sanitizedLinkUrl = null;
+            }
+
+            var safeUrl = sanitizedLinkUrl ?? JiraSafeUrl.BrowseUrl(site, link.Key);
+            var key = link.Key?.Trim();
+            if (string.IsNullOrEmpty(key) || !seen.Add(key))
+            {
+                continue;
+            }
+
+            if (stopFetching || fetched >= MaxEnrichedLinks || remainingChars <= 0)
+            {
+                result.Add(link with { Url = safeUrl, AccessStatus = link.AccessStatus ?? "omitted" });
+                continue;
+            }
+
+            fetched++;
+            try
+            {
+                var linkedRaw = await GetIssueOnSiteAsync(row, auth, cloudId, key, ct).ConfigureAwait(false);
+                var linkedIssue = JiraJson.UnwrapIssue(linkedRaw);
+                var linkedFields = JiraJson.Fields(linkedIssue);
+                var summary = JiraJson.Summary(linkedIssue, linkedFields);
+                var status = JiraJson.Named(linkedFields, "status") ?? JiraJson.Named(linkedIssue, "status") ?? link.Status;
+                var description = JiraJson.Description(linkedIssue, linkedFields);
+                var trimmedDescription = redactor.Redact(description).Trim();
+                var maxForThis = Math.Min(MaxLinkDescriptionChars, remainingChars);
+                string? boundedDescription = null;
+                var accessStatus = "accessible";
+                if (trimmedDescription.Length > 0)
+                {
+                    if (trimmedDescription.Length > maxForThis)
+                    {
+                        boundedDescription = trimmedDescription[..maxForThis].TrimEnd() + "\n[truncated]";
+                        remainingChars = 0;
+                        accessStatus = "truncated";
+                    }
+                    else
+                    {
+                        boundedDescription = trimmedDescription;
+                        remainingChars -= trimmedDescription.Length;
+                    }
+                }
+
+                result.Add(link with
+                {
+                    Summary = summary.Length > 0 ? redactor.Redact(summary) : link.Summary,
+                    Status = status,
+                    Description = boundedDescription,
+                    Url = safeUrl,
+                    AccessStatus = accessStatus,
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is JiraException or HttpRequestException or JsonException or TimeoutException)
+            {
+                // Graceful degradation: inaccessible (403/404) or transient failure keeps the safe reference link without blocking import.
+                // Stop further link fetches immediately on rate-limit or auth-expired errors so we never hammer Jira.
+                if (ex is JiraException { Code: "rate_limited" or "auth_expired" or "site_mismatch" })
+                {
+                    stopFetching = true;
+                    result.Add(link with { Url = safeUrl, AccessStatus = "omitted" });
+                }
+                else
+                {
+                    result.Add(link with { Url = safeUrl, AccessStatus = "inaccessible" });
+                }
+            }
+        }
+
+        return result;
+    }
+
     private static List<string> ReadLabels(JsonElement holder)
     {
         var labels = new List<string>();
@@ -178,7 +284,7 @@ internal sealed partial class JiraConnectionService
     }
 
     public async Task<JiraCommentPage> GetCommentsAsync(string issueKey, int startAt, int maxResults, CancellationToken ct = default) =>
-        JiraJson.ParseComments(await ListCommentsAsync(issueKey, startAt, maxResults, ct).ConfigureAwait(false), startAt);
+        JiraJson.ParseComments(await ListCommentsAsync(issueKey, startAt, maxResults, ct).ConfigureAwait(false), startAt, formatForDisplay: true);
 
     public async Task<IReadOnlyList<JiraFieldDto>> ListIssueFieldsAsync(string issueKey, CancellationToken ct = default) =>
         AcceptanceCriteriaParser.ListCustomFields(await GetIssueAsync(issueKey, ct).ConfigureAwait(false));

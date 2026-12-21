@@ -25,3 +25,8 @@ Read [`docs/decisions.md`](docs/decisions.md) before changing code. Decisions in
 - Publish: `dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish` (builds the web app automatically).
 - Clean: `.\tools\clean.ps1` (removes `.artifacts/`, `bin/`, `obj/`, legacy output dirs; pass `-NodeModules` to also remove `node_modules/`).
 - UI work follows [`docs/ui-guidelines.md`](docs/ui-guidelines.md) (design tokens, Lucide icons, status = icon + text, keyboard access).
+
+## Shipping code changes
+- Review and test the completed change, open a pull request, wait for required CI checks, and merge into `main`.
+- Bump the release version and update the changelog. Tag the verified merge commit to publish through [the release workflow](docs/release/checklist.md), then verify the new npm version with a fresh install.
+- Clean up local package copies when requested. Preserve app data and previously published npm versions.

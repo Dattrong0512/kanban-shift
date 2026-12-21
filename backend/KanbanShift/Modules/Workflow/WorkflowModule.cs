@@ -1,5 +1,6 @@
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
@@ -16,6 +17,14 @@ public sealed record ConfirmAcRequest(IReadOnlyList<string> Items);
 public sealed record WorkflowActionRequest(string? Text, Column? Column);
 
 public sealed record EditPlanRequest(string? Markdown);
+
+public sealed record UpdateTicketModelsRequest(string? CodeModel, string? CodeEffort, string? ReviewModel, string? ReviewEffort);
+
+public sealed record ProjectWorkflowDefaultsDto(
+    ProviderKind CodeProvider,
+    string? CodeProfileId,
+    ProviderKind? ReviewProvider,
+    string? ReviewProfileId);
 
 /// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface.</summary>
 public sealed class WorkflowModule : IAppModule
@@ -76,6 +85,14 @@ public sealed class WorkflowModule : IAppModule
         api.MapGet("/projects/{projectId}/workflows", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
             Results.Ok(await engine.ListCardsAsync(projectId, ct).ConfigureAwait(false)));
 
+        api.MapGet("/projects/{projectId}/workflow-defaults", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
+        {
+            var defaults = await engine.GetProjectDefaultsAsync(projectId, ct).ConfigureAwait(false);
+            return defaults is null
+                ? Results.Text("null", "application/json; charset=utf-8")
+                : Results.Ok(defaults);
+        });
+
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
         g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());
@@ -133,6 +150,8 @@ public sealed class WorkflowModule : IAppModule
             Run(() => engine.WorkspaceDiffAsync(ticketId, path ?? "", mode, @base, force == true, ct)));
         g.MapPut("/plan", (string ticketId, EditPlanRequest body, WorkflowEngine engine, CancellationToken ct) =>
             Run(() => engine.EditPlanAsync(ticketId, body.Markdown ?? "", ct)));
+        g.MapPut("/models", (string ticketId, UpdateTicketModelsRequest body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.UpdateModelsAsync(ticketId, body, ct)));
         g.MapPost("/plan/export", (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             Run(async () => new
             {

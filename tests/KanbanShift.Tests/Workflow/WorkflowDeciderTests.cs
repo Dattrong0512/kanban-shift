@@ -60,6 +60,28 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
+    public void Explain_without_ac_advances_to_plan_when_zero_ac_is_allowed()
+    {
+        var allowZero = new DecideContext(false, new RetryLimits(), false, AllowZeroAc: true);
+        var d = Done(At(Column.Explain), OutcomeKind.Passed, allowZero);
+        Assert.Equal((Column.Plan, Substate.Running), (d.State.Column, d.State.Substate));
+        Assert.Equal(Column.Plan, Started(d));
+
+        // Still requires an approved plan before implementing or Done.
+        var planBlocked = Done(At(Column.PlanReview), OutcomeKind.Passed, allowZero);
+        Assert.Equal((Column.PlanReview, Substate.Blocked), (planBlocked.State.Column, planBlocked.State.Substate));
+        var implementRejected = WorkflowDecider.Decide(At(Column.Implement, Substate.Idle), new RunStepCommand(), allowZero);
+        Assert.Equal("plan_required", implementRejected.Error);
+        var codeReviewBlocked = Done(At(Column.CodeReview), OutcomeKind.Passed, allowZero);
+        Assert.Equal((Column.CodeReview, Substate.Blocked), (codeReviewBlocked.State.Column, codeReviewBlocked.State.Substate));
+
+        // Passes ReviewGate with zero explicit AC only when allowZeroAc is true, still checking verdict/findings.
+        var approved = new StepContracts.ReviewOutput("approved", "Looks fine.", [], []);
+        Assert.Empty(StepContracts.ReviewGate(approved, [], allowZeroAc: true));
+        Assert.NotEmpty(StepContracts.ReviewGate(approved, [], allowZeroAc: false));
+    }
+
+    [Fact]
     public void Plan_review_rejections_loop_back_until_the_budget_is_spent()
     {
         var s = At(Column.PlanReview);
@@ -159,6 +181,21 @@ public sealed class WorkflowDeciderTests
 
         Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Implement), new DragCommand(Column.CodeReview), WithAc).Error);
         Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Plan, Substate.Blocked), new DragCommand(Column.Done), WithAc).Error);
+    }
+
+    [Fact]
+    public void Configured_backlog_ticket_can_reenter_explain_without_repeating_setup()
+    {
+        var configured = WithAc with { IsConfigured = true };
+        var backlog = At(Column.Backlog, Substate.Idle, revision: 2);
+
+        var reenter = WorkflowDecider.Decide(backlog, new DragCommand(Column.Explain), configured);
+        Assert.Equal((Column.Explain, Substate.Running, 3), (reenter.State.Column, reenter.State.Substate, reenter.State.Revision));
+        Assert.Equal(Column.Explain, Started(reenter));
+
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(backlog, new DragCommand(Column.Explain), WithAc).Error);
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(backlog, new DragCommand(Column.Plan), configured).Error);
+        Assert.Equal("not_idle", WorkflowDecider.Decide(At(Column.Backlog, Substate.Blocked), new DragCommand(Column.Explain), configured).Error);
     }
 
     [Fact]

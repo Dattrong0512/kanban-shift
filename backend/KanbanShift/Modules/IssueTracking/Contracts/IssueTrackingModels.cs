@@ -154,7 +154,60 @@ public sealed record JiraIssueContent(
 }
 
 /// <summary>A related issue. Relation is the Jira wording ("blocks", "is blocked by", "parent", "subtask").</summary>
-public sealed record JiraLinkDto(string Key, string? Summary, string? Status, string Relation);
+public sealed record JiraLinkDto(
+    string Key,
+    string? Summary,
+    string? Status,
+    string Relation,
+    string? Description = null,
+    string? Url = null,
+    string? AccessStatus = null);
+
+/// <summary>Validates external Jira/reference URLs: only absolute http/https without embedded credentials or control chars.</summary>
+public static class JiraSafeUrl
+{
+    public static string? Sanitize(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length > 2048 || trimmed.Any(char.IsControl))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return null;
+        }
+
+        return uri.ToString();
+    }
+
+    public static string? BrowseUrl(string? siteUrl, string? issueKey)
+    {
+        if (string.IsNullOrWhiteSpace(siteUrl) || string.IsNullOrWhiteSpace(issueKey))
+        {
+            return null;
+        }
+
+        return Sanitize($"{siteUrl.TrimEnd('/')}/browse/{Uri.EscapeDataString(issueKey.Trim())}");
+    }
+}
 
 public sealed record JiraCommentDto(string Id, string? Author, string Body, string? Created, string? AccountId = null);
 

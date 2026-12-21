@@ -12,18 +12,26 @@ public sealed class MemoryTest
     public async Task Successful_explain_records_a_redacted_learning_from_the_real_workflow()
     {
         await using var env = await SessionsTests.SetupAsync();
-        WorkflowTests.Script(env.Claude, new
-        {
-            structured = new
+        WorkflowTests.Script(env.Claude,
+            new
             {
-                summary = "Explain",
-                acceptanceCriteria = new[] { "Sign in" },
-                questions = Array.Empty<string>(),
-                learnings = new[] { new Learning("test", "Use the browser harness", "password=placeholder", ["a.txt"]) },
+                match = "Current step: Explain.",
+                structured = new
+                {
+                    summary = "Explain",
+                    acceptanceCriteria = new[] { "Sign in" },
+                    questions = Array.Empty<string>(),
+                    learnings = new[] { new Learning("test", "Use the browser harness", "password=placeholder", ["a.txt"]) },
+                },
             },
-        });
+            new
+            {
+                match = "Current step: Plan.",
+                delayMs = 30_000,
+                structured = WorkflowTests.Plan,
+            });
         await WorkflowTests.StartAsync(env);
-        await WorkflowTests.WaitAsync(env, "explain/awaitingUser");
+        await WorkflowTests.WaitAsync(env, "plan/running");
         var store = env.Ctx.F.App.Services.GetRequiredService<MemoryStore>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         List<MemoryItem> entries;

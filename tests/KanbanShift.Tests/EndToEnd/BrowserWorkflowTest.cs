@@ -46,6 +46,85 @@ public sealed class BrowserWorkflowTest
     }
 
     [Fact]
+    public async Task Browser_ticket_first_no_ac_linked_context_and_realtime_explain()
+    {
+        if (Environment.GetEnvironmentVariable("KANBANSHIFT_E2E") != "1")
+        {
+            Assert.Skip("Set KANBANSHIFT_E2E=1 after building web and installing Playwright Chromium.");
+        }
+
+        await using var env = await SessionsTests.SetupAsync();
+        env.Ctx.Fake.Issues["PROJ-30"] = new
+        {
+            key = "PROJ-30",
+            fields = new
+            {
+                summary = "Wire login view to OIDC",
+                description = "Update the login view to use the shared OIDC auth service.",
+                status = new { name = "To Do" },
+                comment = new { total = 1 },
+                issuelinks = new object[]
+                {
+                    new { type = new { outward = "depends on" }, outwardIssue = new { key = "PROJ-31", fields = new { summary = "Fallback" } } },
+                },
+            },
+        };
+        env.Ctx.Fake.AddIssue("PROJ-31", "Shared Auth Service", "Use OIDC with PKCE for login (OIDC-PKCE-LINK-9472).", "In Progress");
+        env.Ctx.Fake.Comments["PROJ-30"] =
+        [
+            new
+            {
+                id = "comment-1",
+                author = new { displayName = "Test reviewer" },
+                created = "2026-12-18T10:00:00Z",
+                body = """
+                    Request: {"orderId":"ord-42","retry":true}
+
+                    Response: {"status":"ok","error":null}
+
+                    ![Synthetic screenshot](https://assets.example.test/kanban-fixture.png)
+                    """,
+            },
+        ];
+
+        Script(env.Claude,
+            new
+            {
+                // Match the unique marker injected only via one-hop linked issue description so this test proves prompt delivery.
+                match = "OIDC-PKCE-LINK-9472",
+                streamChunkSize = 18,
+                streamDelayMs = 150,
+                afterStreamDelayMs = 2_500,
+                text = "```json\n{\"summary\":\"Linked OIDC auth service with PKCE from PROJ-31.\",\"acceptanceCriteria\":[],\"questions\":[\"Should PKCE state persist across tabs?\"]}\n```",
+                structured = new
+                {
+                    summary = "Linked OIDC auth service with PKCE from PROJ-31.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = new[] { "Should PKCE state persist across tabs?" },
+                },
+            },
+            new
+            {
+                match = "Current step: Plan.",
+                delayMs = 30_000,
+                structured = new
+                {
+                    markdown = "## Plan\n- Wire login view to PROJ-31 OIDC helper",
+                    acMapping = Array.Empty<object>(),
+                    findingResponses = Array.Empty<object>(),
+                },
+            });
+
+        var errors = await RunNodeAsync("e2e/ticket-first.mjs", new
+        {
+            origin = env.Ctx.F.Origin,
+            token = env.Ctx.F.IssueToken(),
+        });
+
+        Assert.True(errors is null, errors);
+    }
+
+    [Fact]
     public async Task Interactive_guide_supports_keyboard_and_diagram_navigation()
     {
         if (Environment.GetEnvironmentVariable("KANBANSHIFT_E2E") != "1")
