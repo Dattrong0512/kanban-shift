@@ -62,14 +62,23 @@ internal sealed partial class SessionManager
                             continue;
                         }
 
-                        // Explain only reads context and can run while a terminal edits the workspace.
+                        // D17: read-only workflow steps never modify workspace files. Explain can run even while another
+                        // ticket holds a shared workspace; read-only Plan / PlanReview / CodeReview can run alongside the
+                        // same ticket's open terminal without falsely pausing the workflow, while still waiting when
+                        // another ticket holds the shared workspace writer lease.
                         var isReadOnlyExplain = candidate is { Workflow_Step: "explain", Mode: "ask", Approval_Mode: "readOnly" };
+                        var isReadOnlyStep = candidate is { Approval_Mode: "readOnly", Mode: "ask" or "review", Workflow_Step: "explain" or "plan" or "planReview" or "codeReview" };
                         if (!isReadOnlyExplain && (candidate.Mode == "write" || candidate.Workflow_Step is not null))
                         {
                             var existingHolder = await leases.HolderAsync(candidate.Workspace_Path).ConfigureAwait(false);
+                            var sameTicketTerminal = existingHolder is not null
+                                && WorkspaceLeaseHolders.IsTerminal(existingHolder)
+                                && !string.IsNullOrEmpty(candidate.Ticket_Id)
+                                && string.Equals(existingHolder.TicketId, candidate.Ticket_Id, StringComparison.Ordinal);
                             if (existingHolder is not null
                                 && existingHolder.HolderId != candidate.Id
-                                && (candidate.Mode == "write" || WorkspaceLeaseHolders.IsTerminal(existingHolder)))
+                                && (candidate.Mode == "write"
+                                    || (WorkspaceLeaseHolders.IsTerminal(existingHolder) && !(isReadOnlyStep && sameTicketTerminal))))
                             {
                                 var leaseDetail = WorkspaceLeaseHolders.IsTerminal(existingHolder) ? "Terminal open · workflow paused" : null;
                                 await MarkQueuedAsync(candidate, SessionQueueCodes.WorkspaceBusy, leaseDetail).ConfigureAwait(false);
@@ -158,6 +167,7 @@ internal sealed partial class SessionManager
                         Effort = row.Effort,
                         WorkflowStep = row.Workflow_Step,
                         ApprovalMode = approvalMode,
+                        HoldsWorkspaceLease = mode == AgentMode.Write,
                     };
                     _live[row.Id] = live;
                     await SetLiveStatusAsync(live, SessionStatus.Starting, null, null, default).ConfigureAwait(false);
@@ -250,6 +260,7 @@ internal sealed partial class SessionManager
             {
                 await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
                     "Could not apply the requested approval mode; queued turns were held back.", CancellationToken.None).ConfigureAwait(false);
+                await ReleaseIdleChatLeaseAsync(live).ConfigureAwait(false);
                 ArmIdleTimer(live);
                 return;
             }
@@ -364,6 +375,7 @@ internal sealed partial class SessionManager
         var gate = Gate(live.Id);
         await gate.WaitAsync().ConfigureAwait(false);
         var shouldCleanup = false;
+        var requeueAfterStop = false;
         try
         {
             if (live.Finished)
@@ -373,8 +385,12 @@ internal sealed partial class SessionManager
 
             live.Finished = true;
             live.PendingApproval = null;
+            live.HoldsWorkspaceLease = false;
+            live.WaitingForLease = false;
+            requeueAfterStop = live.RequeueOnFinish && !_stopping;
             shouldCleanup = true;
             live.IdleTimer?.Dispose();
+            await FlushReasoningTailAsync(live, default).ConfigureAwait(false);
             await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
             await FlushPartialAsync(live, complete: false, default).ConfigureAwait(false);
             await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
@@ -383,7 +399,28 @@ internal sealed partial class SessionManager
                     id = live.Id,
                     now = Now(),
                 }, tx))).ConfigureAwait(false);
-            await SetLiveStatusAsync(live, status, code, detail is null ? null : redactor.Redact(detail), default, ended: true).ConfigureAwait(false);
+            if (requeueAfterStop)
+            {
+                await db.WriteAsync(async (c, tx) =>
+                {
+                    await c.ExecuteAsync(new CommandDefinition(
+                        """
+                        UPDATE agent_sessions SET status = 'queued', status_code = NULL, status_detail = NULL,
+                            queued_at = @now, ended_at = NULL
+                        WHERE id = @id
+                        """, new
+                        {
+                            id = live.Id,
+                            now = Now(),
+                        }, tx)).ConfigureAwait(false);
+                    await AppendChangedAsync(c, tx, live.Id, live.ProjectId, live.TicketId, "queued", null, default).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+                outbox.Notify();
+            }
+            else
+            {
+                await SetLiveStatusAsync(live, status, code, detail is null ? null : redactor.Redact(detail), default, ended: true).ConfigureAwait(false);
+            }
         }
         catch (SqliteException ex)
         {
@@ -399,7 +436,6 @@ internal sealed partial class SessionManager
                 await live.Life.CancelAsync().ConfigureAwait(false);
             }
 
-            live.Done.TrySetResult();
             gate.Release();
         }
 
@@ -410,6 +446,10 @@ internal sealed partial class SessionManager
         catch (SqliteException ex)
         {
             log.LogError(ex, "Session {Session}: could not release its workspace lease.", live.Id);
+        }
+        finally
+        {
+            live.Done.TrySetResult();
         }
 
         slots.Release(live.Id);

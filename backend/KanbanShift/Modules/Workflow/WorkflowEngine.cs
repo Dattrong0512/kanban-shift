@@ -275,6 +275,18 @@ internal sealed partial class WorkflowEngine(
             throw new WorkflowException("already_started", "This ticket is already in the workflow.");
         }
 
+        if (request.OpenTerminal && request.TargetColumn is { } requestedTarget
+            && requestedTarget is not (Column.Backlog or Column.Done or Column.Explain))
+        {
+            var revision = existing is not null ? (int)existing.Revision : 1;
+            await using var readConn = await db.OpenReadAsync(ct).ConfigureAwait(false);
+            if (!await HasPassedExplainAsync(readConn, null, ticketId, ticket.Version, revision, ct).ConfigureAwait(false))
+            {
+                throw new WorkflowException("explain_required",
+                    "A successful Explain for the current ticket version and revision is required before starting at a later column.");
+            }
+        }
+
         // D17 repository lock: one Local Branch ticket per repository at a time (they share the user's working folder).
         // Checking and switching the branch happen under one per-project lock so two starts cannot race.
         var repoLock = _locks.GetOrAdd("repo:" + project.Id, _ => new SemaphoreSlim(1, 1));
@@ -1003,8 +1015,7 @@ internal sealed partial class WorkflowEngine(
 
                     var hasAc = await HasConfirmedAcAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
                     var hasApprovedPlan = await HasApprovedPlanAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
-                    var hasPassedExplain = command is DragCommand { Target: Column.Plan }
-                        && state.Column == Column.Explain
+                    var hasPassedExplain = state.Column is Column.Backlog or Column.Explain
                         && await HasPassedExplainAsync(c, tx, ticketId, ticketVersion, state.Revision, ct).ConfigureAwait(false);
                     var activeRunId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
                         "SELECT id FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' LIMIT 1", new

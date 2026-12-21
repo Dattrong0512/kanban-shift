@@ -69,7 +69,8 @@ internal sealed partial class SessionManager(
     IEnumerable<IApprovedCommandSource> approvedCommandSources,
     IEnumerable<ITicketWorkspaceLookup> workspaceLookups,
     TimeProvider time,
-    ILogger<SessionManager> log) : ISessions, IHostedService, IDisposable
+    ILogger<SessionManager> log,
+    ITerminalHandoff? terminalHandoff = null) : ISessions, IHostedService, IDisposable
 {
     private const int FlushBytes = 4096;
     private const int ToolOutputLimit = 4000;
@@ -93,11 +94,17 @@ internal sealed partial class SessionManager(
         public string Workspace { get; init; } = string.Empty;
         public AgentMode Mode { get; init; }
         public string? Model { get; set; }
-        public string? Effort { get; init; }
+        public string? Effort { get; set; }
         public string? WorkflowStep { get; init; }
         public ApprovalMode ApprovalMode { get; set; } = ApprovalMode.Ask;
         public ApprovalMode? PendingApprovalMode { get; set; }
         public PendingApprovalDto? PendingApproval { get; set; }
+        public bool HoldsWorkspaceLease { get; set; }
+        public bool WaitingForLease { get; set; }
+        public bool NeedsRestartForSettings { get; set; }
+        public bool RequeueOnFinish { get; set; }
+        public bool PendingUpdateModel { get; set; }
+        public bool PendingUpdateEffort { get; set; }
         public int RingCapacity { get; } = ringCapacity;
         public Queue<SessionEventDto> Ring { get; } = new();
         public CancellationTokenSource Life { get; } = new();
@@ -108,6 +115,11 @@ internal sealed partial class SessionManager(
         public long BaseSeq { get; init; }
         public SessionStatus Status { get; set; } = SessionStatus.Queued;
         public bool TurnActive { get; set; }
+        public long? TurnStartedAtMs { get; set; }
+        public long? TurnFirstTokenAtMs { get; set; }
+        public Dictionary<string, long> ActiveTools { get; } = new(StringComparer.Ordinal);
+        public List<(long Start, long End)> ToolIntervals { get; } = [];
+        public int TurnToolCalls { get; set; }
         public SessionStatus? StopStatus { get; set; }
         public string? StopCode { get; set; }
         public string? StopDetail { get; set; }
@@ -120,8 +132,63 @@ internal sealed partial class SessionManager(
         public long PartialCreatedAt { get; set; }
         public StringBuilder Partial { get; } = new();
         public StreamingRedactor StreamRedactor { get; } = redactor.CreateStream();
+        public StreamingRedactor ReasoningRedactor { get; } = redactor.CreateStream();
         public int FlushedLength { get; set; } = -1;
         public ITimer? IdleTimer { get; set; }
+
+        public void ResetTurnTelemetry(long startedAtMs)
+        {
+            TurnStartedAtMs = startedAtMs;
+            TurnFirstTokenAtMs = null;
+            ActiveTools.Clear();
+            ToolIntervals.Clear();
+            TurnToolCalls = 0;
+            ReasoningRedactor.Reset();
+        }
+
+        public long ComputeToolMs(long endedAtMs)
+        {
+            foreach (var started in ActiveTools.Values)
+            {
+                if (endedAtMs >= started)
+                {
+                    ToolIntervals.Add((started, endedAtMs));
+                }
+            }
+
+            ActiveTools.Clear();
+            if (ToolIntervals.Count == 0)
+            {
+                return 0;
+            }
+
+            ToolIntervals.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+            long total = 0;
+            var currentStart = ToolIntervals[0].Start;
+            var currentEnd = Math.Max(ToolIntervals[0].Start, ToolIntervals[0].End);
+            for (var i = 1; i < ToolIntervals.Count; i++)
+            {
+                var interval = ToolIntervals[i];
+                var start = interval.Start;
+                var end = Math.Max(start, interval.End);
+                if (start <= currentEnd)
+                {
+                    if (end > currentEnd)
+                    {
+                        currentEnd = end;
+                    }
+                }
+                else
+                {
+                    total += currentEnd - currentStart;
+                    currentStart = start;
+                    currentEnd = end;
+                }
+            }
+
+            total += currentEnd - currentStart;
+            return total;
+        }
     }
 
     private sealed record SessionRow(
@@ -235,14 +302,77 @@ internal sealed partial class SessionManager(
 
     private void OnCapacityChanged()
     {
-        _ = Task.Run(PumpQueueAsync);
+        _ = Task.Run(async () =>
+        {
+            await ResumeLeaseWaitingLiveSessionsAsync().ConfigureAwait(false);
+            await PumpQueueAsync().ConfigureAwait(false);
+        });
+    }
+
+    private async Task ResumeLeaseWaitingLiveSessionsAsync()
+    {
+        if (_stopping)
+        {
+            return;
+        }
+
+        foreach (var live in _live.Values)
+        {
+            if (!live.WaitingForLease || live.Finished || live.StopStatus is not null)
+            {
+                continue;
+            }
+
+            var gate = Gate(live.Id);
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!live.WaitingForLease || live.Finished || live.StopStatus is not null)
+                {
+                    continue;
+                }
+
+                await DispatchNextAsync(live, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SqliteException or InvalidOperationException or AgentStartException)
+            {
+                log.LogError(ex, "Session {Session}: could not resume after workspace lease release.", live.Id);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
     }
 
     // ================================================================ facade
 
     public async Task<SessionDto> StartAsync(StartSessionRequest request, CancellationToken ct = default)
     {
-        var caps = launcher.CapabilitiesOf(request.Provider);
+        var requestedModel = ValidateModel(request.Model);
+        var requestedEffort = ValidateEffort(request.Effort);
+        var requestedCliSessionId = ValidateCliSessionId(request.ResumeCliSessionId);
+        var text = redactor.Redact(ValidateText(request.Text));
+        var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
+                     ?? throw new SessionException("not_found", "Ticket not found.");
+
+        TerminalHandoffResult? handoff = null;
+        if (!string.IsNullOrWhiteSpace(request.ResumeTerminalId))
+        {
+            if (terminalHandoff is null)
+            {
+                throw new SessionException("unsupported", "Terminal handoff is not available.");
+            }
+
+            handoff = await terminalHandoff.StopForChatHandoffAsync(request.ResumeTerminalId.Trim(), ticket.Id, ct).ConfigureAwait(false);
+            if (!request.InferProviderFromTerminal && request.Provider != handoff.Provider)
+            {
+                throw new SessionException("invalid_request", "Cannot resume a terminal session with a different provider.");
+            }
+        }
+
+        var provider = handoff?.Provider ?? request.Provider;
+        var caps = launcher.CapabilitiesOf(provider);
         if (caps.BlockedReason is { } reason)
         {
             throw new SessionException("provider_blocked", reason);
@@ -258,15 +388,33 @@ internal sealed partial class SessionManager(
             throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Effort) && !EffortLevels.IsValid(request.Effort.Trim()))
+        if (handoff is not null)
         {
-            throw new SessionException("invalid_effort", "Choose a reasoning effort the agent offers (for example low, medium or high).");
+            // Close any stale idle standalone chat session on the ticket so Terminal -> Chat handoff is seamless.
+            List<string> staleIdleIds;
+            await using (var readConn = await db.OpenReadAsync(ct).ConfigureAwait(false))
+            {
+                staleIdleIds = [.. await readConn.QueryAsync<string>(new CommandDefinition(
+                    "SELECT id FROM agent_sessions WHERE ticket_id = @ticket AND workflow_step IS NULL AND status = 'idle'", new
+                    {
+                        ticket = ticket.Id,
+                    }, cancellationToken: ct)).ConfigureAwait(false)];
+            }
+
+            foreach (var staleId in staleIdleIds)
+            {
+                try
+                {
+                    await EndAsync(staleId, SessionStatus.Completed, "replaced_by_terminal_handoff", ct).ConfigureAwait(false);
+                }
+                catch (SessionException ex)
+                {
+                    log.LogDebug("Ending idle chat session {Session} before terminal handoff: {Code}", staleId, ex.Code);
+                }
+            }
         }
 
-        var text = redactor.Redact(ValidateText(request.Text));
-        var ticket = await tickets.GetAsync(request.TicketId, ct).ConfigureAwait(false)
-                     ?? throw new SessionException("not_found", "Ticket not found.");
-        var workspace = request.WorkspacePath;
+        var workspace = request.WorkspacePath ?? handoff?.WorkspacePath;
         if (workspace is null)
         {
             foreach (var lookup in workspaceLookups)
@@ -287,8 +435,16 @@ internal sealed partial class SessionManager(
             workspace = project.RepoPath;
         }
 
+        var effectiveRequest = request with
+        {
+            Provider = provider,
+        };
+        var profileId = request.ProfileId ?? handoff?.ProfileId;
+        var model = requestedModel ?? (string.IsNullOrWhiteSpace(handoff?.Model) ? null : handoff.Model.Trim());
+        var effort = requestedEffort ?? (EffortLevels.IsValid(handoff?.Effort) ? handoff!.Effort!.Trim() : null);
+        var cliSessionId = ValidateCliSessionId(handoff?.CliSessionId) ?? requestedCliSessionId;
         var prompt = request.SystemPrompt ?? DefaultBrief(ticket);
-        var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, request, caps, ct).ConfigureAwait(false);
+        var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, effectiveRequest, caps, ct).ConfigureAwait(false);
         var id = string.IsNullOrWhiteSpace(request.SessionId) ? Ulid.NewUlid(time.GetUtcNow()) : request.SessionId;
         var now = Now();
         try
@@ -309,18 +465,18 @@ internal sealed partial class SessionManager(
                 await c.ExecuteAsync(new CommandDefinition(
                     """
                     INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, profile_id, model, effort, mode, approval_mode, workspace_path,
-                                               expected_branch, workflow_step, system_prompt, output_schema, status, last_seq, created_at, queued_at)
+                                               expected_branch, workflow_step, system_prompt, output_schema, cli_session_id, status, last_seq, created_at, queued_at)
                     VALUES (@id, @project, @ticket, @kind, @profile, @model, @effort, @mode, @approvalMode, @workspace,
-                            @expectedBranch, @workflowStep, @prompt, @schema, 'queued', 1, @now, @now)
+                            @expectedBranch, @workflowStep, @prompt, @schema, @cliSessionId, 'queued', 1, @now, @now)
                     """, new
                     {
                         id,
                         project = ticket.ProjectId,
                         ticket = ticket.Id,
-                        kind = KindDb(request.Provider),
-                        profile = request.ProfileId,
-                        model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
-                        effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(),
+                        kind = KindDb(provider),
+                        profile = profileId,
+                        model,
+                        effort,
                         mode = ModeDb(request.Mode),
                         approvalMode = ApprovalPreferences.ModeDb(approvalMode),
                         workspace,
@@ -328,6 +484,7 @@ internal sealed partial class SessionManager(
                         workflowStep = string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim(),
                         prompt,
                         schema = request.OutputJsonSchema,
+                        cliSessionId,
                         now,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 await InsertMessageAsync(c, tx, Ulid.NewUlid(time.GetUtcNow()), id, 1, "user", text, "queued", now, ct).ConfigureAwait(false);
@@ -340,9 +497,8 @@ internal sealed partial class SessionManager(
         }
 
         outbox.Notify();
-        summaryTracker.OnStatusChanged(id, ticket.ProjectId, ticket.Id, request.Provider,
-            string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
-            string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(), request.Mode,
+        summaryTracker.OnStatusChanged(id, ticket.ProjectId, ticket.Id, provider,
+            model, effort, request.Mode,
             string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim(), SessionStatus.Queued, null, null);
         await PumpQueueAsync().ConfigureAwait(false);
         return (await GetAsync(id, ct).ConfigureAwait(false))!;
@@ -594,6 +750,7 @@ internal sealed partial class SessionManager(
     {
         text = redactor.Redact(ValidateText(text));
         var pump = false;
+        Live? restartLive = null;
         var gate = Gate(sessionId);
         await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
         try
@@ -601,7 +758,28 @@ internal sealed partial class SessionManager(
             var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false) ?? throw new SessionException("not_found", "Session not found.");
             if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
             {
-                await SendLiveAsync(live, text, delivery, ct).ConfigureAwait(false);
+                if (live.NeedsRestartForSettings && !live.TurnActive && live.Status == SessionStatus.Idle)
+                {
+                    var queuedId = Ulid.NewUlid(time.GetUtcNow());
+                    await db.WriteAsync((c, tx) => InsertMessageAsync(c, tx, queuedId, live.Id, live.Seq + 1, "user", text, "queued", Now(), ct), ct)
+                        .ConfigureAwait(false);
+                    await EmitAsync(live, "userMessage", new
+                    {
+                        messageId = queuedId,
+                        text,
+                        status = "queued",
+                        steered = false,
+                    }, persist: false, ct).ConfigureAwait(false);
+                    live.StopStatus = SessionStatus.Completed;
+                    live.StopCode = "settings_restart";
+                    live.NeedsRestartForSettings = false;
+                    live.RequeueOnFinish = true;
+                    restartLive = live;
+                }
+                else
+                {
+                    await SendLiveAsync(live, text, delivery, ct).ConfigureAwait(false);
+                }
             }
             else if (row.Status == "queued")
             {
@@ -622,12 +800,164 @@ internal sealed partial class SessionManager(
             gate.Release();
         }
 
+        if (restartLive is not null)
+        {
+            await DisposeAgentAsync(restartLive).ConfigureAwait(false);
+            await WaitFinishedAsync(restartLive, ct).ConfigureAwait(false);
+            pump = true;
+        }
+
         if (pump)
         {
             await PumpQueueAsync().ConfigureAwait(false);
         }
 
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>
+    /// Updates the session's model and/or reasoning effort in SQLite and on the live CLI process.
+    /// Providers that support in-place switches (Codex <c>turn/start</c>, Claude <c>set_model</c>, Gemini <c>session/set_model</c>)
+    /// apply immediately; otherwise the live session restarts cleanly with <c>--resume</c> on the next turn.
+    /// </summary>
+    public async Task<SessionDto> UpdateSettingsAsync(string sessionId, UpdateSessionSettingsRequest request, CancellationToken ct = default)
+    {
+        var validatedModel = request.UpdateModel ? ValidateModel(request.Model) : null;
+        var validatedEffort = request.UpdateEffort ? ValidateEffort(request.Effort) : null;
+
+        var gate = Gate(sessionId);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
+        try
+        {
+            var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false)
+                      ?? throw new SessionException("not_found", "Session not found.");
+            if (!request.UpdateModel && !request.UpdateEffort)
+            {
+                return await ToDtoAsync(row, ct).ConfigureAwait(false);
+            }
+
+            var nextModel = request.UpdateModel ? validatedModel : row.Model;
+            var nextEffort = request.UpdateEffort ? validatedEffort : row.Effort;
+
+            await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+                "UPDATE agent_sessions SET model = @model, effort = @effort WHERE id = @id", new
+                {
+                    id = sessionId,
+                    model = nextModel,
+                    effort = nextEffort,
+                }, tx, cancellationToken: ct)), ct).ConfigureAwait(false);
+
+            if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
+            {
+                var modelChanged = request.UpdateModel && !string.Equals(live.Model, nextModel, StringComparison.Ordinal);
+                var effortChanged = request.UpdateEffort && !string.Equals(live.Effort, nextEffort, StringComparison.Ordinal);
+                live.Model = nextModel;
+                live.Effort = nextEffort;
+
+                if ((modelChanged || effortChanged) && live.Agent is { } agent)
+                {
+                    if (!live.TurnActive && live.Status == SessionStatus.Idle)
+                    {
+                        var appliedInPlace = await agent.UpdateSettingsAsync(nextModel, modelChanged, nextEffort, effortChanged, ct).ConfigureAwait(false);
+                        if (!appliedInPlace)
+                        {
+                            live.NeedsRestartForSettings = true;
+                        }
+                    }
+                    else
+                    {
+                        live.PendingUpdateModel |= modelChanged;
+                        live.PendingUpdateEffort |= effortChanged;
+                    }
+                }
+
+                if (modelChanged || effortChanged)
+                {
+                    await EmitAsync(live, "settingsChanged", new
+                    {
+                        model = nextModel,
+                        effort = nextEffort,
+                    }, persist: true, ct).ConfigureAwait(false);
+                    summaryTracker.OnStatusChanged(live.Id, live.ProjectId, live.TicketId, live.Kind, live.Model, live.Effort, live.Mode,
+                        live.WorkflowStep, live.Status, null, null);
+                }
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
+    }
+
+    private async Task ApplyPendingSettingsAsync(Live live, CancellationToken ct)
+    {
+        if ((!live.PendingUpdateModel && !live.PendingUpdateEffort) || live.Agent is not { } agent || live.Finished || live.StopStatus is not null)
+        {
+            return;
+        }
+
+        var updateModel = live.PendingUpdateModel;
+        var updateEffort = live.PendingUpdateEffort;
+        live.PendingUpdateModel = false;
+        live.PendingUpdateEffort = false;
+
+        var applied = await agent.UpdateSettingsAsync(live.Model, updateModel, live.Effort, updateEffort, ct).ConfigureAwait(false);
+        if (!applied)
+        {
+            live.NeedsRestartForSettings = true;
+        }
+    }
+
+    private static string? ValidateModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return null;
+        }
+
+        var trimmed = model.Trim();
+        if (trimmed.Length > 128 || trimmed.StartsWith('-') || trimmed.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        {
+            throw new SessionException("invalid_model", "The requested model identifier is not valid.");
+        }
+
+        return trimmed;
+    }
+
+    private static string? ValidateEffort(string? effort)
+    {
+        if (string.IsNullOrWhiteSpace(effort))
+        {
+            return null;
+        }
+
+        var trimmed = effort.Trim();
+        if (!EffortLevels.IsValid(trimmed))
+        {
+            throw new SessionException("invalid_effort", "Choose a reasoning effort the agent offers (for example low, medium or high).");
+        }
+
+        return trimmed;
+    }
+
+    private static string? ValidateCliSessionId(string? cliSessionId)
+    {
+        if (string.IsNullOrWhiteSpace(cliSessionId))
+        {
+            return null;
+        }
+
+        var trimmed = cliSessionId.Trim();
+        if (trimmed.Length > 128
+            || trimmed.StartsWith('-')
+            || !trimmed.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+        {
+            throw new SessionException("invalid_session_id", "The CLI session ID to resume is not valid.");
+        }
+
+        return trimmed;
     }
 
     /// <summary>

@@ -43,6 +43,87 @@ public sealed class WorkflowRunStepTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/workflow/cancel");
     }
 
+    [Fact]
+    public async Task Hand_back_in_completed_explain_idle_releases_lease_and_never_reruns_explain()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login summary.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } });
+
+        var ticket = $"/api/tickets/{env.Tickets[0]}";
+        await StartAsync(env);
+        var explained = await WaitAsync(env, "explain/idle");
+        Assert.Single(explained.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "explain");
+
+        var terminal = await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/terminals", new
+        {
+            provider = "claudeCode",
+        });
+        var termId = terminal.GetProperty("terminalId").GetString()!;
+        Assert.True(terminal.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        var handedBack = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{termId}/hand-back");
+        Assert.False(handedBack.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        await Task.Delay(300);
+        var afterHandBack = await GetAsync(env);
+        Assert.Equal("explain/idle", State(afterHandBack));
+        Assert.Single(afterHandBack.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "explain");
+    }
+
+    [Fact]
+    public async Task Same_ticket_writable_terminal_allows_read_only_plan_and_review_but_pauses_implement()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login summary.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+
+        var ticket = $"/api/tickets/{env.Tickets[0]}";
+        await StartAsync(env);
+        await WaitAsync(env, "explain/idle");
+
+        // Open a writable terminal on the ticket before moving to Plan.
+        var terminal = await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "default",
+        });
+        var termId = terminal.GetProperty("terminalId").GetString()!;
+        Assert.True(terminal.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        // Move to Plan: read-only Plan and PlanReview complete smoothly without stalling,
+        // then Implement (a write step) pauses with workspaceBusy until hand-back.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/workflow/drag", new
+        {
+            column = "plan",
+        });
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(45);
+        System.Text.Json.JsonElement wf = default;
+        while (DateTime.UtcNow < deadline)
+        {
+            wf = await GetAsync(env);
+            if (State(wf) == "implement/running"
+                && wf.TryGetProperty("waiting", out var waiting)
+                && waiting.GetString() == WorkflowWaiting.WorkspaceBusy)
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.Equal("implement/running", State(wf));
+        Assert.Equal(WorkflowWaiting.WorkspaceBusy, wf.GetProperty("waiting").GetString());
+        Assert.Equal("Terminal open · workflow paused", wf.GetProperty("waitingDetail").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{termId}/hand-back");
+        await WaitAsync(env, "testing/blocked");
+    }
+
     [Theory]
     [InlineData(Column.Plan, false, "ac_required")]
     [InlineData(Column.PlanReview, false, "ac_required")]

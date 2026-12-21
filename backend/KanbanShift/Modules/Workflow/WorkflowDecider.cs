@@ -139,7 +139,9 @@ internal static class WorkflowDecider
 
     public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
     {
-        AutoPlanCommand auto when s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } && ctx.HasScope =>
+        AutoPlanCommand auto when s is { Column: Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } =>
+            Decision.Reject(s, "explain_required", "A successful Explain for the current ticket version is required before planning."),
+        AutoPlanCommand auto when s is { Column: not Column.Explain, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } && ctx.HasScope =>
             Run(s with { AutoVersion = auto.Version }, Column.Plan, "Re-plan the updated requirement. Do not implement without explicit approval."),
         ApproveImplementationCommand when s is
         {
@@ -148,7 +150,7 @@ internal static class WorkflowDecider
         } => RequirePlanForImplement(s, ctx) ?? Run(s with { AutoVersion = null }, Column.Implement),
         ReworkCommand { Scope: false } when s.AutoVersion is not null =>
             Decision.Reject(s, "approval_required", "Approve the reviewed plan before implementing."),
-        StartCommand start => Start(s, start),
+        StartCommand start => Start(s, start, ctx),
         StepCompletedCommand c => StepCompleted(s, c, ctx),
         ConfirmAcCommand => ConfirmAc(s),
         RetryCommand => Retry(s, ctx),
@@ -219,7 +221,7 @@ internal static class WorkflowDecider
 
         if (s.AutoVersion is null)
         {
-            if (hasConfirmedAc && hasApprovedPlan)
+            if (hasConfirmedAc && hasApprovedPlan && (s.Column != Column.Explain || hasPassedExplain))
             {
                 actions.Add("changeCode");
             }
@@ -237,7 +239,7 @@ internal static class WorkflowDecider
         return actions;
     }
 
-    private static Decision Start(WorkflowState s, StartCommand cmd)
+    private static Decision Start(WorkflowState s, StartCommand cmd, DecideContext ctx)
     {
         if (s.Column != Column.Backlog)
         {
@@ -246,8 +248,22 @@ internal static class WorkflowDecider
 
         if (cmd.OpenTerminal)
         {
-            var target = cmd.TargetColumn is { } col && col is not (Column.Backlog or Column.Done)
-                ? col
+            if (cmd.TargetColumn is { } col && col is not (Column.Backlog or Column.Done) && col != Column.Explain)
+            {
+                if (!ctx.HasPassedExplain)
+                {
+                    return Decision.Reject(s, "explain_required",
+                        "A successful Explain for the current ticket version and revision is required before starting at a later column.");
+                }
+
+                if (StepGate(s.To(col, Substate.Idle), ctx.HasScope, ctx.HasApprovedPlan) is { } gated)
+                {
+                    return gated;
+                }
+            }
+
+            var target = cmd.TargetColumn is { } validCol && validCol is not (Column.Backlog or Column.Done)
+                ? validCol
                 : Column.Explain;
             return new Decision(s.To(target, Substate.Idle) with { InvalidRetries = 0 }, []);
         }
@@ -380,6 +396,13 @@ internal static class WorkflowDecider
             return handBack ? Decision.Ignore(s) : Decision.Reject(s, "not_idle", "Only an idle workflow step can be started.");
         }
 
+        // D16: once Explain has already passed for the current ticket version and revision, handing back a terminal
+        // must release the lease and stay idle for user reading — never re-run Explain automatically.
+        if (handBack && s.Column == Column.Explain && ctx.HasPassedExplain)
+        {
+            return Decision.Ignore(s);
+        }
+
         if (s.Column == Column.Testing)
         {
             return RunTests(s);
@@ -451,6 +474,12 @@ internal static class WorkflowDecider
         if (!r.Scope && RequirePlanForImplement(s, ctx) is { } rejected)
         {
             return rejected;
+        }
+
+        if (!r.Scope && s.Column == Column.Explain && !ctx.HasPassedExplain)
+        {
+            return Decision.Reject(s, "explain_required",
+                "A successful Explain for the current ticket version and revision is required before implementing.");
         }
 
         var target = r.Scope ? Column.Plan : Column.Implement;
@@ -610,6 +639,12 @@ internal static class WorkflowDecider
 
         // D27: a new ticket version is a new revision. The watcher must recheck eligibility before starting a plan.
         var next = NewRevision(s) with { PendingTicketVersion = null, AutoVersion = null };
+        if (s.Column == Column.Explain)
+        {
+            return new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged,
+                $"The Jira requirement changed (version {version}). Review the updated ticket, then continue to run Explain again."), effects);
+        }
+
         return new Decision(next.To(Column.Plan, Substate.AwaitingUser, WorkflowReasons.TicketChanged,
             $"The Jira requirement changed (version {version}). Review the ticket and acceptance criteria, then continue to plan again."), effects);
     }
@@ -619,6 +654,11 @@ internal static class WorkflowDecider
         if (s is not { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged })
         {
             return Decision.Reject(s, "not_awaiting_change", "This ticket is not waiting for a requirement change review.");
+        }
+
+        if (s.Column == Column.Explain)
+        {
+            return Run(s, Column.Explain, "The requirement changed. Explain the updated ticket version.");
         }
 
         return ctx.HasScope

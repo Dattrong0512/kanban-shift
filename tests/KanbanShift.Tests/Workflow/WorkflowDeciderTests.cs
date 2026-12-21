@@ -323,6 +323,64 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
+    public void Explain_gate_blocks_open_terminal_skip_ticket_change_jump_change_code_and_hand_back_rerun()
+    {
+        // Loophole A: Start(OpenTerminal=true) with TargetColumn in Plan..CodeReview must NOT bypass Explain.
+        foreach (var target in new[] { Column.Plan, Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview })
+        {
+            var rejected = WorkflowDecider.Decide(WorkflowState.New, new StartCommand(OpenTerminal: true, TargetColumn: target), WithAc);
+            Assert.Equal("explain_required", rejected.Error);
+            Assert.False(rejected.Changed);
+        }
+
+        var explainIdle = WorkflowDecider.Decide(WorkflowState.New, new StartCommand(OpenTerminal: true, TargetColumn: Column.Explain), WithAc);
+        Assert.Null(explainIdle.Error);
+        Assert.Equal((Column.Explain, Substate.Idle), (explainIdle.State.Column, explainIdle.State.Substate));
+
+        // Loophole B: TicketChanged from Explain stays in Explain/AwaitingUser and Continue runs a fresh Explain.
+        var changedFromExplainIdle = WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new TicketChangedCommand(2), WithAc);
+        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 2),
+            (changedFromExplainIdle.State.Column, changedFromExplainIdle.State.Substate, changedFromExplainIdle.State.Reason, changedFromExplainIdle.State.Revision));
+        Assert.Empty(changedFromExplainIdle.Effects);
+
+        var continuedExplain = WorkflowDecider.Decide(changedFromExplainIdle.State, new ContinueCommand(), WithAc);
+        Assert.Equal((Column.Explain, Substate.Running), (continuedExplain.State.Column, continuedExplain.State.Substate));
+        Assert.Equal(Column.Explain, Started(continuedExplain));
+
+        var autoPlanBlocked = WorkflowDecider.Decide(changedFromExplainIdle.State, new AutoPlanCommand(2), WithAc);
+        Assert.Equal("explain_required", autoPlanBlocked.Error);
+
+        var pendingDuringExplain = WorkflowDecider.Decide(At(Column.Explain, Substate.Running), new TicketChangedCommand(3), WithAc);
+        var explainCompletedWithPending = Done(pendingDuringExplain.State, OutcomeKind.Passed);
+        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged, 2),
+            (explainCompletedWithPending.State.Column, explainCompletedWithPending.State.Substate, explainCompletedWithPending.State.Reason, explainCompletedWithPending.State.Revision));
+
+        // Loophole C: Rework(changeCode) from Explain requires HasPassedExplain even if an approved plan already exists.
+        var changeCodeBlocked = WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new ReworkCommand(Scope: false, "Jump to code"), WithAc);
+        Assert.Equal("explain_required", changeCodeBlocked.Error);
+        Assert.DoesNotContain("changeCode", WorkflowDecider.AllowedActions(At(Column.Explain, Substate.Idle), hasConfirmedAc: true, hasApprovedPlan: true, hasPassedExplain: false));
+        Assert.Contains("changeCode", WorkflowDecider.AllowedActions(At(Column.Explain, Substate.Idle), hasConfirmedAc: true, hasApprovedPlan: true, hasPassedExplain: true));
+        var changeCodeAllowed = WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new ReworkCommand(Scope: false, "Adjust code"), WithAc with { HasPassedExplain = true });
+        Assert.Null(changeCodeAllowed.Error);
+        Assert.Equal(Column.Implement, Started(changeCodeAllowed));
+
+        // HandBack in completed Explain/Idle (HasPassedExplain = true) must stay idle and never re-run Explain.
+        var handBackAfterExplain = WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new RunStepCommand(HandBack: true), WithAc with { HasPassedExplain = true });
+        Assert.Null(handBackAfterExplain.Error);
+        Assert.False(handBackAfterExplain.Changed);
+        Assert.Empty(handBackAfterExplain.Effects);
+
+        // HandBack when Explain has NOT passed yet still runs Explain, and explicit RunStep still allows deliberate re-run.
+        var handBackBeforeExplain = WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new RunStepCommand(HandBack: true), WithAc);
+        Assert.True(handBackBeforeExplain.Changed);
+        Assert.Equal(Column.Explain, Started(handBackBeforeExplain));
+
+        var manualRerun = WorkflowDecider.Decide(At(Column.Explain, Substate.Idle), new RunStepCommand(HandBack: false), WithAc with { HasPassedExplain = true });
+        Assert.True(manualRerun.Changed);
+        Assert.Equal(Column.Explain, Started(manualRerun));
+    }
+
+    [Fact]
     public void Manual_revert_returns_to_done_only_from_manual_changes()
     {
         var manual = WorkflowDecider.Decide(At(Column.Done, Substate.Idle), new ManualChangesCommand(), WithAc).State;

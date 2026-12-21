@@ -58,6 +58,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
     private Task? _activeRead;
 
     private volatile bool _turnInterrupted;
+    private string? _model;
     private int _disposedState;
     private int? _lastExitCode;
 
@@ -86,6 +87,7 @@ internal sealed partial class GeminiCliAgent : IAgentSession
         _rpc = rpc;
         _redactor = redactor;
         _log = log;
+        _model = spec.Model;
         CliSessionId = cliSessionId;
     }
 
@@ -606,6 +608,44 @@ internal sealed partial class GeminiCliAgent : IAgentSession
         }
     }
 
+    public async Task<bool> UpdateSettingsAsync(string? model, bool updateModel, string? effort, bool updateEffort, CancellationToken ct = default)
+    {
+        if (!updateModel)
+        {
+            // Gemini CLI does not take a reasoning-effort CLI flag.
+            return true;
+        }
+
+        var normalized = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        if (_rpc is null)
+        {
+            Volatile.Write(ref _model, normalized);
+            return true;
+        }
+
+        if (normalized is null || string.IsNullOrWhiteSpace(CliSessionId))
+        {
+            Volatile.Write(ref _model, normalized);
+            return false;
+        }
+
+        try
+        {
+            await _rpc.RequestAsync("session/set_model", new JsonObject
+            {
+                ["sessionId"] = CliSessionId,
+                ["modelId"] = normalized,
+            }, ControlTimeout, ct).ConfigureAwait(false);
+            Volatile.Write(ref _model, normalized);
+            return true;
+        }
+        catch (Exception ex) when (ex is GeminiAcpRpcException or TimeoutException)
+        {
+            _log.LogDebug("Gemini CLI session/set_model fell back to session reload: {Message}", _redactor.Redact(ex.Message));
+            return false;
+        }
+    }
+
     // ================================================================ ACP turn & incoming handler
 
     private void StartIncomingPump()
@@ -807,6 +847,19 @@ internal sealed partial class GeminiCliAgent : IAgentSession
                         MessageId = msgId,
                         Text = text,
                     });
+                    break;
+                }
+            case "agent_thought_chunk":
+                {
+                    var thought = Str(update["content"]?["text"]) ?? Str(update["text"]);
+                    if (!string.IsNullOrEmpty(thought))
+                    {
+                        Emit(new AgentEvent(AgentEventKind.ReasoningDelta)
+                        {
+                            Text = thought,
+                        });
+                    }
+
                     break;
                 }
             case "tool_call":
@@ -1180,7 +1233,8 @@ internal sealed partial class GeminiCliAgent : IAgentSession
             }
 
             _turnInterrupted = false;
-            var args = BuildArguments(_spec, text, CliSessionId, _capabilities.Resume, _capabilities.StrictMcp);
+            var currentSpec = _spec with { Model = Volatile.Read(ref _model) };
+            var args = BuildArguments(currentSpec, text, CliSessionId, _capabilities.Resume, _capabilities.StrictMcp);
             var env = BuildEnvironment(_geminiHome, _settingsPath, _systemPromptPath);
 
             ManagedProcess process;
