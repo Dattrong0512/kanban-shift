@@ -34,6 +34,7 @@ internal sealed partial class ProviderService(
     public const string ApiKeyKind = "provider-key";
     internal const int CurrentProbeSchemaVersion = 2;
     internal static readonly TimeSpan CacheMaxAge = TimeSpan.FromHours(24);
+    internal static readonly TimeSpan RuntimeExpiryGuardWindow = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -52,6 +53,7 @@ internal sealed partial class ProviderService(
         public CancellationTokenSource Cts { get; } = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
         public Task Task { get; set; } = Task.CompletedTask;
         public bool Force { get; set; }
+        public bool AllowClearExpired { get; set; }
         public bool ProbingStarted { get; set; }
         public bool Superseded { get; set; }
         public int ExplicitWaiters { get; set; }
@@ -81,6 +83,8 @@ internal sealed partial class ProviderService(
 
     private sealed record Detection(string? Path, string? Version, AuthState Auth, string? Method, string? Plan, string? Account, string? Detail,
         IReadOnlyList<ModelDto> Models, string? Sandbox);
+
+    private sealed record AuthProbeResult(AuthState Auth, string? Method, string? Plan, string? Account, string? Detail);
 
     // ---------------------------------------------------------------- queries
 
@@ -288,7 +292,78 @@ internal sealed partial class ProviderService(
         return await GetAsync(kind, ct).ConfigureAwait(false);
     }
 
-    private async Task StartOrJoinProbeAsync(ProviderKind kind, bool force, bool isBackgroundStartup, CancellationToken ct)
+    /// <summary>
+    /// D5: lightweight auth check that queries only the CLI's own auth status command (skipping heavy model discovery
+    /// probes such as <c>claude -p</c> initialize). Never overwrites a recently observed runtime <c>expired</c> state
+    /// back to <c>loggedIn</c> in SQLite, while returning the live CLI auth result to the caller.
+    /// </summary>
+    public async Task<ProviderStatusDto> CheckAuthAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        await EnsureProfilesAsync(ct).ConfigureAwait(false);
+        if (kind == ProviderKind.GeminiCli)
+        {
+            return await GetAsync(kind, ct).ConfigureAwait(false);
+        }
+
+        var gate = _gates[kind];
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        AuthProbeResult? liveAuth = null;
+        var preservedExpired = false;
+        long checkedAtMs = time.GetUtcNow().ToUnixTimeMilliseconds();
+        try
+        {
+            var current = await ReadRowAsync(kind, ct).ConfigureAwait(false);
+            var path = ProviderLocator.Find(kind, current?.Path_Override, options);
+            if (path is not null)
+            {
+                try
+                {
+                    liveAuth = kind == ProviderKind.ClaudeCode
+                        ? await ProbeClaudeAuthAsync(path, Path.GetTempPath(), ct).ConfigureAwait(false)
+                        : await ProbeCodexAuthAsync(path, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    var reason = redactor.Redact(ex.Message);
+                    log.LogWarning("{Kind} auth check failed: {Reason}", ProviderCatalog.Db(kind), reason);
+                    liveAuth = new AuthProbeResult(AuthState.Unknown, null, null, null, "Auth check failed: " + reason);
+                }
+
+                checkedAtMs = time.GetUtcNow().ToUnixTimeMilliseconds();
+                preservedExpired = await SaveAuthCheckAsync(kind, liveAuth, allowClearExpired: false, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        var row = await ReadRowAsync(kind, ct).ConfigureAwait(false);
+        var profiles = await ReadAllProfilesAsync(ct).ConfigureAwait(false);
+        var dto = ToDto(kind, row, profiles);
+        if (liveAuth is not null && preservedExpired)
+        {
+            return dto with
+            {
+                Auth = new ProviderAuthDto(
+                    liveAuth.Auth,
+                    liveAuth.Method ?? dto.Auth.Method,
+                    liveAuth.Plan ?? dto.Auth.Plan,
+                    liveAuth.Account ?? dto.Auth.Account,
+                    liveAuth.Detail ?? dto.Auth.Detail,
+                    checkedAtMs),
+            };
+        }
+
+        return dto;
+    }
+
+    private async Task StartOrJoinProbeAsync(ProviderKind kind, bool force, bool isBackgroundStartup, CancellationToken ct,
+        bool allowClearExpired = false)
     {
         InFlightProbe probe;
         lock (_probeSync)
@@ -300,6 +375,11 @@ internal sealed partial class ProviderService(
                     existing.Force = true;
                 }
 
+                if (allowClearExpired)
+                {
+                    existing.AllowClearExpired = true;
+                }
+
                 probe = existing;
             }
             else
@@ -307,6 +387,7 @@ internal sealed partial class ProviderService(
                 probe = new InFlightProbe(_shutdown.Token)
                 {
                     Force = force,
+                    AllowClearExpired = allowClearExpired,
                 };
 
                 // Register first, then run on the thread pool. SQLite calls complete inline, so a probe that finds nothing to run
@@ -348,6 +429,7 @@ internal sealed partial class ProviderService(
             try
             {
                 var current = await ReadRowAsync(kind, token).ConfigureAwait(false);
+                bool allowClearExpired;
                 lock (_probeSync)
                 {
                     if (!probe.Force && current?.Detected_At is not null)
@@ -361,9 +443,10 @@ internal sealed partial class ProviderService(
                     }
 
                     probe.ProbingStarted = true;
+                    allowClearExpired = probe.AllowClearExpired;
                 }
 
-                await DetectAndSaveCoreAsync(kind, current?.Path_Override, token).ConfigureAwait(false);
+                await DetectAndSaveCoreAsync(kind, current?.Path_Override, token, allowClearExpired).ConfigureAwait(false);
             }
             finally
             {
@@ -392,7 +475,7 @@ internal sealed partial class ProviderService(
         }
     }
 
-    private async Task DetectAndSaveCoreAsync(ProviderKind kind, string? pathOverride, CancellationToken ct)
+    private async Task DetectAndSaveCoreAsync(ProviderKind kind, string? pathOverride, CancellationToken ct, bool allowClearExpired = false)
     {
         var path = ProviderLocator.Find(kind, pathOverride, options);
         Detection detection;
@@ -422,7 +505,7 @@ internal sealed partial class ProviderService(
             }
         }
 
-        await SaveDetectionAsync(kind, detection, ct).ConfigureAwait(false);
+        await SaveDetectionAsync(kind, detection, ct, allowClearExpired).ConfigureAwait(false);
     }
 
     private async Task<Detection> DetectClaudeAsync(string exe, CancellationToken ct)
@@ -430,6 +513,13 @@ internal sealed partial class ProviderService(
         var cwd = Path.GetTempPath();
         var version = await RunAsync(exe, ["--version"], cwd, null, ct).ConfigureAwait(false);
         var ver = ParseVersion(version.Stdout);
+        var auth = await ProbeClaudeAuthAsync(exe, cwd, ct).ConfigureAwait(false);
+        var models = await ClaudeModelsAsync(exe, cwd, ct).ConfigureAwait(false);
+        return new Detection(exe, ver, auth.Auth, auth.Method, auth.Plan, auth.Account, auth.Detail, models, null);
+    }
+
+    private async Task<AuthProbeResult> ProbeClaudeAuthAsync(string exe, string cwd, CancellationToken ct)
+    {
         var status = await RunAsync(exe, ["auth", "status"], cwd, null, ct).ConfigureAwait(false);
         AuthState auth;
         string? method = null;
@@ -451,8 +541,7 @@ internal sealed partial class ProviderService(
             detail = status.TimedOut ? "claude auth status timed out." : "Could not read claude auth status.";
         }
 
-        var models = await ClaudeModelsAsync(exe, cwd, ct).ConfigureAwait(false);
-        return new Detection(exe, ver, auth, method, plan, account, detail, models, null);
+        return new AuthProbeResult(auth, method, plan, account, detail);
     }
 
     private async Task<IReadOnlyList<ModelDto>> ClaudeModelsAsync(string exe, string cwd, CancellationToken ct)
@@ -550,10 +639,8 @@ internal sealed partial class ProviderService(
                 sandbox = "unknown";
             }
 
-            var acc = account?["account"] as JsonObject;
-            return new Detection(exe, ver, acc is null ? AuthState.LoggedOut : AuthState.LoggedIn, acc?["type"]?.GetValue<string>(),
-                acc?["planType"]?.GetValue<string>(), acc?["email"]?.GetValue<string>(),
-                acc is null ? "Not signed in for KanbanShift's isolated Codex home." : null, list, sandbox);
+            var auth = ParseCodexAccount(account);
+            return new Detection(exe, ver, auth.Auth, auth.Method, auth.Plan, auth.Account, auth.Detail, list, sandbox);
         }
         catch (Exception ex) when (ex is CodexRpcException or TimeoutException or IOException or InvalidOperationException
                                        or System.ComponentModel.Win32Exception)
@@ -562,6 +649,36 @@ internal sealed partial class ProviderService(
             return new Detection(exe, ver, AuthState.Unknown, null, null, null, "codex app-server did not answer: " + redactor.Redact(ex.Message), [],
                 null);
         }
+    }
+
+    private async Task<AuthProbeResult> ProbeCodexAuthAsync(string exe, CancellationToken ct)
+    {
+        var home = EnsureCodexHome();
+        var cwd = Path.GetTempPath();
+        try
+        {
+            await using var rpc = await CodexRpc.StartAsync(launcher, exe, home, cwd, null, null, ct).ConfigureAwait(false);
+            await rpc.InitializeAsync(ct).ConfigureAwait(false);
+            var account = await rpc.RequestAsync("account/read", new JsonObject(), ProbeTimeout, ct).ConfigureAwait(false);
+            return ParseCodexAccount(account);
+        }
+        catch (Exception ex) when (ex is CodexRpcException or TimeoutException or IOException or InvalidOperationException
+                                       or System.ComponentModel.Win32Exception)
+        {
+            log.LogWarning("Codex auth check failed: {Message}", redactor.Redact(ex.Message));
+            return new AuthProbeResult(AuthState.Unknown, null, null, null, "codex app-server did not answer: " + redactor.Redact(ex.Message));
+        }
+    }
+
+    private static AuthProbeResult ParseCodexAccount(JsonNode? account)
+    {
+        var acc = account?["account"] as JsonObject;
+        return new AuthProbeResult(
+            acc is null ? AuthState.LoggedOut : AuthState.LoggedIn,
+            acc?["type"]?.GetValue<string>(),
+            acc?["planType"]?.GetValue<string>(),
+            acc?["email"]?.GetValue<string>(),
+            acc is null ? "Not signed in for KanbanShift's isolated Codex home." : null);
     }
 
     /// <summary>PoC-Codex F6/F7: notify off and the unelevated Windows sandbox (otherwise sandboxing silently fails open).</summary>
@@ -593,17 +710,124 @@ internal sealed partial class ProviderService(
     private Task<CommandOutput> RunAsync(string exe, string[] args, string cwd, IReadOnlyDictionary<string, string>? env, CancellationToken ct) =>
         launcher.RunToEndAsync(new ProcessSpec(exe, args, cwd, "probe", env), ProbeTimeout, ct);
 
-    private async Task SaveDetectionAsync(ProviderKind kind, Detection d, CancellationToken ct)
+    internal static bool ShouldPreserveRuntimeExpiry(string? existingAuthState, long? existingAuthCheckedAtMs, AuthState detectedAuth,
+        bool allowClearExpired, long nowMs)
+    {
+        if (allowClearExpired || detectedAuth != AuthState.LoggedIn)
+        {
+            return false;
+        }
+
+        if (!string.Equals(existingAuthState, "expired", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (existingAuthCheckedAtMs is not { } checkedAt)
+        {
+            return true;
+        }
+
+        return nowMs - checkedAt < (long)RuntimeExpiryGuardWindow.TotalMilliseconds;
+    }
+
+    private async Task<bool> SaveAuthCheckAsync(ProviderKind kind, AuthProbeResult auth, bool allowClearExpired, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        var (cliFileSize, cliMtimeMs) = StatExecutable(d.Path);
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var kindDb = ProviderCatalog.Db(kind);
+        var preservedExpired = false;
+        var shouldNotify = false;
+
         await db.WriteAsync(async (c, tx) =>
         {
+            var existing = await c.QuerySingleOrDefaultAsync<ProviderRow>(new CommandDefinition(
+                "SELECT " + ProviderColumns + " FROM providers WHERE kind = @kind", new
+                {
+                    kind = kindDb,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (existing is null)
+            {
+                return;
+            }
+
+            if (ShouldPreserveRuntimeExpiry(existing.Auth_State, existing.Auth_Checked_At, auth.Auth, allowClearExpired, nowMs))
+            {
+                preservedExpired = true;
+                return;
+            }
+
+            var nextState = StateDb(auth.Auth);
+            var changed = !string.Equals(existing.Auth_State, nextState, StringComparison.Ordinal)
+                || !string.Equals(existing.Auth_Method, auth.Method, StringComparison.Ordinal)
+                || !string.Equals(existing.Auth_Plan, auth.Plan, StringComparison.Ordinal)
+                || !string.Equals(existing.Auth_Account, auth.Account, StringComparison.Ordinal)
+                || !string.Equals(existing.Auth_Detail, auth.Detail, StringComparison.Ordinal);
+
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE providers SET auth_state = @state, auth_method = @method, auth_plan = @plan,
+                    auth_account = @account, auth_detail = @detail, auth_checked_at = @at
+                WHERE kind = @kind
+                """, new
+                {
+                    kind = kindDb,
+                    state = nextState,
+                    method = auth.Method,
+                    plan = auth.Plan,
+                    account = auth.Account,
+                    detail = auth.Detail,
+                    at = nowMs,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+
+            if (changed)
+            {
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
+                {
+                    kind = kindDb,
+                }, at: now), ct).ConfigureAwait(false);
+                shouldNotify = true;
+            }
+        }, ct).ConfigureAwait(false);
+
+        if (shouldNotify)
+        {
+            outbox.Notify();
+        }
+
+        return preservedExpired;
+    }
+
+    private async Task SaveDetectionAsync(ProviderKind kind, Detection d, CancellationToken ct, bool allowClearExpired = false)
+    {
+        var now = time.GetUtcNow();
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var kindDb = ProviderCatalog.Db(kind);
+        var modelsJson = JsonSerializer.Serialize(d.Models, Json);
+        var (cliFileSize, cliMtimeMs) = StatExecutable(d.Path);
+        var shouldNotify = false;
+
+        await db.WriteAsync(async (c, tx) =>
+        {
+            var existing = await c.QuerySingleOrDefaultAsync<ProviderRow>(new CommandDefinition(
+                "SELECT " + ProviderColumns + " FROM providers WHERE kind = @kind", new
+                {
+                    kind = kindDb,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+
+            var preserveExpired = ShouldPreserveRuntimeExpiry(existing?.Auth_State, existing?.Auth_Checked_At, d.Auth, allowClearExpired, nowMs);
+            var effectiveState = preserveExpired ? existing!.Auth_State : StateDb(d.Auth);
+            var effectiveDetail = preserveExpired ? existing!.Auth_Detail : d.Detail;
+            var effectiveAuthCheckedAt = preserveExpired ? existing!.Auth_Checked_At ?? nowMs : nowMs;
+            var effectiveMethod = preserveExpired ? existing!.Auth_Method ?? d.Method : d.Method;
+            var effectivePlan = preserveExpired ? existing!.Auth_Plan ?? d.Plan : d.Plan;
+            var effectiveAccount = preserveExpired ? existing!.Auth_Account ?? d.Account : d.Account;
+
             await c.ExecuteAsync(new CommandDefinition(
                 """
                 INSERT INTO providers(kind, executable_path, version, detected_at, auth_state, auth_method, auth_plan, auth_account, auth_detail,
                                       auth_checked_at, models_json, sandbox_status, cli_file_size, cli_mtime_ms, probe_schema_version)
-                VALUES (@kind, @path, @version, @at, @state, @method, @plan, @account, @detail, @at, @models, @sandbox, @cliFileSize, @cliMtimeMs, @probeSchemaVersion)
+                VALUES (@kind, @path, @version, @at, @state, @method, @plan, @account, @detail, @authCheckedAt, @models, @sandbox, @cliFileSize, @cliMtimeMs, @probeSchemaVersion)
                 ON CONFLICT(kind) DO UPDATE SET executable_path = excluded.executable_path, version = excluded.version,
                     detected_at = excluded.detected_at, auth_state = excluded.auth_state, auth_method = excluded.auth_method,
                     auth_plan = excluded.auth_plan, auth_account = excluded.auth_account, auth_detail = excluded.auth_detail,
@@ -611,27 +835,93 @@ internal sealed partial class ProviderService(
                     cli_file_size = excluded.cli_file_size, cli_mtime_ms = excluded.cli_mtime_ms, probe_schema_version = excluded.probe_schema_version
                 """, new
                 {
-                    kind = ProviderCatalog.Db(kind),
+                    kind = kindDb,
                     path = d.Path,
                     version = d.Version,
-                    at = now.ToUnixTimeMilliseconds(),
-                    state = StateDb(d.Auth),
-                    method = d.Method,
-                    plan = d.Plan,
-                    account = d.Account,
-                    detail = d.Detail,
-                    models = JsonSerializer.Serialize(d.Models, Json),
+                    at = nowMs,
+                    state = effectiveState,
+                    method = effectiveMethod,
+                    plan = effectivePlan,
+                    account = effectiveAccount,
+                    detail = effectiveDetail,
+                    authCheckedAt = effectiveAuthCheckedAt,
+                    models = modelsJson,
                     sandbox = d.Sandbox,
                     cliFileSize,
                     cliMtimeMs,
                     probeSchemaVersion = CurrentProbeSchemaVersion,
                 }, tx, cancellationToken: ct)).ConfigureAwait(false);
+
+            var visibleChange = !preserveExpired
+                || existing is null
+                || !string.Equals(existing.Executable_Path, d.Path, StringComparison.Ordinal)
+                || !string.Equals(existing.Version, d.Version, StringComparison.Ordinal)
+                || !string.Equals(existing.Models_Json, modelsJson, StringComparison.Ordinal)
+                || !string.Equals(existing.Sandbox_Status, d.Sandbox, StringComparison.Ordinal);
+            if (visibleChange)
+            {
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
+                {
+                    kind = kindDb,
+                }, at: now), ct).ConfigureAwait(false);
+                shouldNotify = true;
+            }
+        }, ct).ConfigureAwait(false);
+
+        if (shouldNotify)
+        {
+            outbox.Notify();
+        }
+    }
+
+    public async Task MarkAuthConfirmedAsync(ProviderKind kind, CancellationToken ct = default)
+    {
+        if (kind == ProviderKind.GeminiCli)
+        {
+            return;
+        }
+
+        var kindDb = ProviderCatalog.Db(kind);
+        string? currentState;
+        await using (var readConn = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            currentState = await readConn.ExecuteScalarAsync<string?>(new CommandDefinition(
+                "SELECT auth_state FROM providers WHERE kind = @kind", new
+                {
+                    kind = kindDb,
+                }, cancellationToken: ct)).ConfigureAwait(false);
+        }
+
+        if (!string.Equals(currentState, "expired", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var now = time.GetUtcNow();
+        var cleared = await db.WriteAsync(async (c, tx) =>
+        {
+            var updated = await c.ExecuteAsync(new CommandDefinition(
+                "UPDATE providers SET auth_state = 'loggedIn', auth_detail = NULL, auth_checked_at = @at WHERE kind = @kind AND auth_state = 'expired'", new
+                {
+                    kind = kindDb,
+                    at = now.ToUnixTimeMilliseconds(),
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+            if (updated == 0)
+            {
+                return false;
+            }
+
             await EventStore.AppendAsync(c, tx, EventEnvelope.Create(ProviderEvents.Changed, new
             {
-                kind = ProviderCatalog.Db(kind),
+                kind = kindDb,
             }, at: now), ct).ConfigureAwait(false);
+            return true;
         }, ct).ConfigureAwait(false);
-        outbox.Notify();
+
+        if (cleared)
+        {
+            outbox.Notify();
+        }
     }
 
     public async Task MarkAuthExpiredAsync(ProviderKind kind, string detail, CancellationToken ct = default)
@@ -834,7 +1124,7 @@ internal sealed partial class ProviderService(
                 }
             }
 
-            await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, _shutdown.Token).ConfigureAwait(false);
+            await StartOrJoinProbeAsync(kind, force: true, isBackgroundStartup: true, _shutdown.Token, allowClearExpired: true).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
         {

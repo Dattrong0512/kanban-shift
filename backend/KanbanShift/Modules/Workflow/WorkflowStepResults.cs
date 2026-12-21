@@ -90,23 +90,26 @@ internal sealed partial class WorkflowEngine
                     }
 
                     var failedCode = status == "failed" ? StringProp(p, "code") : null;
+                    var failedDetail = StringProp(p, "detail");
                     var outcome = status == "failed"
                         ? failedCode == "auth_expired"
                             ? new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
-                                StringProp(p, "detail") ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry.")
+                                failedDetail ?? "The provider sign-in expired. Sign in again from Settings → Providers, then click Retry.")
                             : new StepOutcome(OutcomeKind.Failed, WorkflowReasons.ProviderUnavailable,
                                 failedCode ?? "The agent session failed.")
                         : new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The agent session ended before the step finished.");
 
-                    // Re-check the sign-in before closing the run, so the card keeps showing the step as running meanwhile.
+                    // Re-check the sign-in before closing the run, and retry in-place (staying Running) on a transient auth flake
+                    // so Activity and the UI never flash Blocked twice.
                     var retrySignIn = failedCode == "auth_expired"
-                                      && await ShouldAutoRetryAfterAuthFailureAsync(sessionId, run.Ticket_Id, (int)run.Revision, ColumnOf(run.Step))
+                                      && await ShouldAutoRetryAfterAuthFailureAsync(sessionId, run.Ticket_Id, (int)run.Revision, ColumnOf(run.Step), failedDetail)
                                           .ConfigureAwait(false);
-                    await CompleteAsync(run.Ticket_Id, ColumnOf(run.Step), (int)run.Revision, run.Id, outcome).ConfigureAwait(false);
                     if (retrySignIn)
                     {
-                        await AutoRetryAfterAuthFailureAsync(run.Ticket_Id).ConfigureAwait(false);
+                        outcome = new StepOutcome(OutcomeKind.AuthRetry, WorkflowReasons.AuthExpired, outcome.Detail);
                     }
+
+                    await CompleteAsync(run.Ticket_Id, ColumnOf(run.Step), (int)run.Revision, run.Id, outcome).ConfigureAwait(false);
                 }
             }
 
@@ -125,6 +128,7 @@ internal sealed partial class WorkflowEngine
         StepOutcome result;
         Learning[] learnings = [];
         string? failureCode = null;
+        string? failureMessage = null;
         if (turnStatus == "interrupted")
         {
             result = new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The step was interrupted.");
@@ -134,6 +138,7 @@ internal sealed partial class WorkflowEngine
             var code = StringProp(p, "code");
             failureCode = code;
             var message = StringProp(p, "message");
+            failureMessage = message;
             result = code switch
             {
                 "auth_expired" => new StepOutcome(OutcomeKind.Failed, WorkflowReasons.AuthExpired,
@@ -156,11 +161,17 @@ internal sealed partial class WorkflowEngine
             }
         }
 
-        // Re-check the sign-in before closing the run, so the card keeps showing the step as running meanwhile.
+        // Re-check the sign-in before closing the run, and retry in-place (staying Running) on a transient auth flake
+        // so Activity and the UI never flash Blocked twice.
         var retryAuth = false;
         if (failureCode == "auth_expired")
         {
-            retryAuth = await ShouldAutoRetryAfterAuthFailureAsync(sessionId, stepRun.Ticket_Id, (int)stepRun.Revision, step).ConfigureAwait(false);
+            retryAuth = await ShouldAutoRetryAfterAuthFailureAsync(sessionId, stepRun.Ticket_Id, (int)stepRun.Revision, step, failureMessage)
+                .ConfigureAwait(false);
+            if (retryAuth)
+            {
+                result = new StepOutcome(OutcomeKind.AuthRetry, WorkflowReasons.AuthExpired, result.Detail);
+            }
         }
         else
         {
@@ -171,10 +182,6 @@ internal sealed partial class WorkflowEngine
         // Its SessionChanged(completed) is handled after this event, when the run is already closed.
         await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
         await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result, learnings, (int)stepRun.Ticket_Version).ConfigureAwait(false);
-        if (retryAuth)
-        {
-            await AutoRetryAfterAuthFailureAsync(stepRun.Ticket_Id).ConfigureAwait(false);
-        }
     }
 
     private Learning[] ReadLearnings(JsonArray items)
@@ -775,6 +782,7 @@ internal sealed partial class WorkflowEngine
                         OutcomeKind.NeedsAnswer => "rejected",
                         OutcomeKind.Rejected => "rejected",
                         OutcomeKind.Invalid => "failed",
+                        OutcomeKind.AuthRetry => "failed",
                         OutcomeKind.Blocked => "blocked",
                         OutcomeKind.Interrupted => "interrupted",
                         _ => "failed",

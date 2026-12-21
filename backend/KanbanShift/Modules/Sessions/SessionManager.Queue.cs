@@ -255,7 +255,12 @@ internal sealed partial class SessionManager
                 return;
             }
 
-            await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, CancellationToken.None).ConfigureAwait(false);
+            // Avoid flashing a spurious Starting -> Idle -> Running transition when messages are already queued for dispatch.
+            if (!await HasQueuedMessagesAsync(live.Id).ConfigureAwait(false))
+            {
+                await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, CancellationToken.None).ConfigureAwait(false);
+            }
+
             if (!await ApplyPendingApprovalModeAsync(live, CancellationToken.None).ConfigureAwait(false))
             {
                 await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
@@ -333,7 +338,11 @@ internal sealed partial class SessionManager
             }
             else if (live.TurnActive || live.Status == SessionStatus.AwaitingApproval)
             {
-                (status, code, detail) = (SessionStatus.Failed, "process_exited", $"The agent process exited unexpectedly (exit code {exitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}).");
+                var exitDetail = !string.IsNullOrWhiteSpace(live.LastErrorDetail)
+                    ? live.LastErrorDetail
+                    : $"The agent process exited unexpectedly (exit code {exitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}).";
+                var exitCodeTag = !string.IsNullOrWhiteSpace(live.LastErrorCode) ? live.LastErrorCode : "process_exited";
+                (status, code, detail) = (SessionStatus.Failed, exitCodeTag, exitDetail);
             }
             else
             {

@@ -1,4 +1,8 @@
 using System.Text.Json;
+using Dapper;
+using KanbanShift.Infrastructure.Sqlite;
+using KanbanShift.Modules.Providers;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Workflow;
 using KanbanShift.Modules.Workflow.Contracts;
@@ -49,6 +53,179 @@ public sealed class WorkflowAuthRetryTests
 
         var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
+
+        // Bug B: attempt 1 retried in-place without flashing Blocked; only attempt 2 transitioned to Blocked.
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await using (var conn = await db.OpenReadAsync(TestContext.Current.CancellationToken))
+        {
+            var blockedTransitions = await conn.ExecuteScalarAsync<long>(
+                "SELECT COUNT(*) FROM workflow_transitions WHERE ticket_id = @ticketId AND to_substate = 'blocked'",
+                new
+                {
+                    ticketId = env.Tickets[0],
+                });
+            Assert.Equal(1, blockedTransitions);
+        }
+
+        // Bug A: lightweight CheckAuthAsync never spawns an extra heavy model discovery probe, and DB keeps expired.
+        var modelProbes = env.Claude.Log().Count(e =>
+        {
+            var args = e["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
+            return args.Contains("-p") && args.Contains("stream-json") && !args.Contains("--session-id") && !args.Contains("--resume");
+        });
+        Assert.Equal(1, modelProbes);
+
+        var providers = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claude = providers.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("expired", claude.GetProperty("auth").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Unrefreshable_oauth_expiry_does_not_auto_retry_or_overwrite_expired_state()
+    {
+        Assert.True(WorkflowEngine.IsUnrefreshableAuthError("OAuth session expired and could not be refreshed"));
+        Assert.True(WorkflowEngine.IsUnrefreshableAuthError("API Error 401: invalid refresh_token, please log in again"));
+        Assert.True(WorkflowEngine.IsUnrefreshableAuthError("Error: Not logged in"));
+        Assert.False(WorkflowEngine.IsUnrefreshableAuthError("x"));
+        Assert.False(WorkflowEngine.IsUnrefreshableAuthError("authentication_error"));
+
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+
+        // Claude reports an explicit unrefreshable OAuth expiry even though cached `claude auth status` still reports loggedIn: true.
+        WorkflowTests.Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            events = new object[]
+            {
+                new
+                {
+                    type = "system",
+                    subtype = "init",
+                    session_id = "oauth-expired-1",
+                    apiKeySource = "none",
+                },
+                new
+                {
+                    type = "result",
+                    subtype = "success",
+                    is_error = true,
+                    error = "authentication_failed",
+                    api_error_status = 401,
+                    api_error_type = "authentication_error",
+                    session_id = "oauth-expired-1",
+                    result = "OAuth session expired and could not be refreshed. Please log in again.",
+                },
+            },
+        });
+
+        await WorkflowTests.StartAsync(env);
+        var blocked = await WorkflowTests.WaitAsync(env, "explain/blocked");
+        Assert.Equal(WorkflowReasons.AuthExpired, blocked.GetProperty("reason").GetString());
+
+        await Task.Delay(300);
+        var wf = await WorkflowTests.GetAsync(env);
+        var explainRuns = wf.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        Assert.Single(explainRuns);
+
+        // Cached `claude auth status` refresh must NOT overwrite runtime auth_state='expired' back to 'loggedIn' or flip signInRestored.
+        var refreshed = await env.Ctx.JsonAsync(HttpMethod.Post, "/api/providers/claudeCode/refresh");
+        Assert.Equal("expired", refreshed.GetProperty("auth").GetProperty("state").GetString());
+
+        await Task.Delay(250);
+        wf = await WorkflowTests.GetAsync(env);
+        Assert.False(wf.GetProperty("signInRestored").GetBoolean());
+        Assert.NotEqual(WorkflowEngine.SignedInRetryDetail, wf.GetProperty("detail").GetString());
+    }
+
+    private sealed class InterceptingProviderRegistry(ProviderService inner, Action onCheckAuth) : IProviderRegistry
+    {
+        public Task<IReadOnlyList<ProviderStatusDto>> ListAsync(CancellationToken ct = default) => inner.ListAsync(ct);
+
+        public Task<ProviderStatusDto> RefreshAsync(ProviderKind kind, CancellationToken ct = default) => inner.RefreshAsync(kind, ct);
+
+        public Task<ResolvedProfile> ResolveAsync(ProviderKind kind, string? profileId, CancellationToken ct = default) =>
+            inner.ResolveAsync(kind, profileId, ct);
+
+        public Task MarkAuthExpiredAsync(ProviderKind kind, string detail, CancellationToken ct = default) =>
+            inner.MarkAuthExpiredAsync(kind, detail, ct);
+
+        public Task MarkAuthConfirmedAsync(ProviderKind kind, CancellationToken ct = default) =>
+            inner.MarkAuthConfirmedAsync(kind, ct);
+
+        public async Task<ProviderStatusDto> CheckAuthAsync(ProviderKind kind, CancellationToken ct = default)
+        {
+            var result = await inner.CheckAuthAsync(kind, ct).ConfigureAwait(false);
+            onCheckAuth();
+            return result;
+        }
+
+        public Task ReportQuotaAsync(ProviderKind kind, ProviderQuotaDto quota, CancellationToken ct = default) =>
+            inner.ReportQuotaAsync(kind, quota, ct);
+    }
+
+    [Fact]
+    public async Task Transient_auth_flake_retries_in_place_without_flashing_blocked_and_clears_expired_on_success()
+    {
+        FakeAgent? claudeRef = null;
+        var checkAuthCalls = 0;
+        await using var env = await SessionsTests.SetupAsync(
+            description: WorkflowTests.WithAc,
+            configure: services =>
+            {
+                services.AddSingleton<IProviderRegistry>(sp => new InterceptingProviderRegistry(
+                    sp.GetRequiredService<ProviderService>(),
+                    () =>
+                    {
+                        if (Interlocked.Increment(ref checkAuthCalls) == 1 && claudeRef is not null)
+                        {
+                            // Deterministic handoff: attempt 1 failed transiently; attempt 2 will succeed.
+                            WorkflowTests.Script(claudeRef, new
+                            {
+                                match = "Current step: Explain.",
+                                structured = new
+                                {
+                                    summary = "Recovered cleanly after transient auth flake.",
+                                    acceptanceCriteria = Array.Empty<string>(),
+                                    questions = Array.Empty<string>(),
+                                },
+                            });
+                        }
+                    }));
+            });
+        claudeRef = env.Claude;
+
+        var authError = JsonElement.Parse(
+            await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "claude-code-2.1.346-auth-error.json")));
+        WorkflowTests.Script(env.Claude, new
+        {
+            match = "Current step: Explain.",
+            events = authError,
+        });
+
+        await WorkflowTests.StartAsync(env);
+        var settled = await WorkflowTests.WaitAsync(env, "explain/idle");
+        Assert.Equal(1, Volatile.Read(ref checkAuthCalls));
+
+        var explainRuns = settled.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
+        Assert.Equal(2, explainRuns.Count);
+
+        // Zero Blocked transitions were ever emitted for the transient auth flake.
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await using (var conn = await db.OpenReadAsync(TestContext.Current.CancellationToken))
+        {
+            var blockedTransitions = await conn.ExecuteScalarAsync<long>(
+                "SELECT COUNT(*) FROM workflow_transitions WHERE ticket_id = @ticketId AND to_substate = 'blocked'",
+                new
+                {
+                    ticketId = env.Tickets[0],
+                });
+            Assert.Equal(0, blockedTransitions);
+        }
+
+        // Because the retry turn succeeded, MarkAuthConfirmedAsync cleared runtime auth_state='expired' back to 'loggedIn'.
+        var providers = await env.Ctx.JsonAsync(HttpMethod.Get, "/api/providers");
+        var claude = providers.EnumerateArray().Single(p => p.GetProperty("kind").GetString() == "claudeCode");
+        Assert.Equal("loggedIn", claude.GetProperty("auth").GetProperty("state").GetString());
     }
 
     [Fact]
