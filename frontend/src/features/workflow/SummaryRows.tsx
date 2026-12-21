@@ -158,7 +158,7 @@ export function SummaryRows({
   onMarkFinding,
   onOpenReviewInTerminal,
 }: Props) {
-  const [explainOpen, setExplainOpen] = useState(false)
+  const [explainToggle, setExplainToggle] = useState<{ id: string; open: boolean } | null>(null)
   const [planOpen, setPlanOpen] = useState(false)
   const [testsOpen, setTestsOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -176,6 +176,9 @@ export function SummaryRows({
   }
 
   const explain = workflow?.explain ?? null
+  const explainOpen = explainToggle?.id === explain?.id
+    ? explainToggle?.open ?? false
+    : workflow?.column === 'explain' && workflow.substate !== 'running'
   const planReviews = workflow?.reviews.filter((r) => r.kind === 'plan') ?? []
   const codeReviews = workflow?.reviews.filter((r) => r.kind === 'code') ?? []
   const explainStatus: RowStatus =
@@ -192,8 +195,8 @@ export function SummaryRows({
           title="Explain"
           regionLabel="Explain summary"
           status={explainStatus}
-          open={explainOpen || (workflow?.column === 'explain' && workflow.substate !== 'running')}
-          onToggle={() => setExplainOpen((o) => !o)}
+          open={explainOpen}
+          onToggle={() => setExplainToggle({ id: explain.id, open: !explainOpen })}
         >
           <div className="flex flex-col gap-3 text-[13px]">
             <section aria-label="Summary" className="flex flex-col gap-1">

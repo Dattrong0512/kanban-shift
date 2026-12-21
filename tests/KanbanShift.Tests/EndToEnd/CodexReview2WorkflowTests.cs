@@ -82,6 +82,7 @@ public sealed class CodexReview2WorkflowTests
             });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         await WaitAsync(env, "codeReview/running");
         var runId = await WaitForRunningStepIdAsync(env, "codeReview");
 
@@ -150,6 +151,7 @@ public sealed class CodexReview2WorkflowTests
         Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep, CodeReviewStep);
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var done = await WaitAsync(env, "done/idle");
         var workspace = done.GetProperty("workspacePath").GetString()!;
         var engine = env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>();
@@ -304,6 +306,7 @@ public sealed class CodexReview2WorkflowTests
             });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var blocked = await WaitAsync(env, "planReview/blocked");
         Assert.Equal(WorkflowReasons.InvalidStructuredOutput, blocked.GetProperty("reason").GetString());
         Assert.Equal("invalid", blocked.GetProperty("reviews")[0].GetProperty("effective").GetString());
@@ -317,6 +320,7 @@ public sealed class CodexReview2WorkflowTests
         Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep, CodeReviewStep);
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var blocked = await WaitAsync(env, "testing/blocked");
         Assert.Equal(WorkflowReasons.NoVerificationCommands, blocked.GetProperty("reason").GetString());
         var workspace = blocked.GetProperty("workspacePath").GetString()!;
@@ -446,6 +450,7 @@ public sealed class CodexReview2WorkflowTests
             codeProvider = "claudeCode",
         });
         var branch0 = started0.GetProperty("branch").GetString()!;
+        await MoveToPlanAfterExplainAsync(env, ticket: 0);
         await WaitAsync(env, "done/idle", ticket: 0);
 
         // Start Ticket 1 in localBranch mode on the SAME repository (checks out Ticket 1's branch) and edit files on it.
@@ -457,6 +462,7 @@ public sealed class CodexReview2WorkflowTests
         });
         var branch1 = started1.GetProperty("branch").GetString()!;
         Assert.NotEqual(branch0, branch1);
+        await MoveToPlanAfterExplainAsync(env, ticket: 1);
         await WaitAsync(env, "done/idle", ticket: 1);
 
         var ticket1File = Path.Combine(env.Repo.Path, "ticket1-work.txt");
@@ -545,6 +551,7 @@ public sealed class CodexReview2WorkflowTests
             });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var planning = await WaitAsync(env, "plan/running");
         Assert.Equal("Sign in.", planning.GetProperty("explain").GetProperty("summary").GetString());
         Assert.Contains("changeScope", planning.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
@@ -583,6 +590,7 @@ public sealed class CodexReview2WorkflowTests
         Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep, CodeReviewStep);
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var done = await WaitAsync(env, "done/idle");
         var workspace = done.GetProperty("workspacePath").GetString()!;
 
@@ -618,6 +626,7 @@ public sealed class CodexReview2WorkflowTests
 
         // Ticket 0: complete, write an uncommitted file, then remove the ticket.
         await StartAsync(env, ticket: 0);
+        await MoveToPlanAfterExplainAsync(env, ticket: 0);
         var done0 = await WaitAsync(env, "done/idle", ticket: 0);
         var wt0 = done0.GetProperty("workspacePath").GetString()!;
         var branch0 = done0.GetProperty("branch").GetString()!;
@@ -644,6 +653,7 @@ public sealed class CodexReview2WorkflowTests
 
         // Ticket 1: drag back to Backlog -> delivery commit and push reject with not_started without running Git.
         await StartAsync(env, ticket: 1);
+        await MoveToPlanAfterExplainAsync(env, ticket: 1);
         var done1 = await WaitAsync(env, "done/idle", ticket: 1);
         var wt1 = done1.GetProperty("workspacePath").GetString()!;
         await File.WriteAllTextAsync(Path.Combine(wt1, "backlog.txt"), "do not commit");
@@ -723,6 +733,7 @@ public sealed class CodexReview2WorkflowTests
 
         Script(env.Claude, ExplainStep, PlanStep, PlanReviewStep, ImplementStep);
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var blocked = await WaitAsync(env, "testing/blocked");
         Assert.Equal(WorkflowReasons.VerificationError, blocked.GetProperty("reason").GetString());
         Assert.Contains("always-denied", blocked.GetProperty("detail").GetString(), StringComparison.OrdinalIgnoreCase);

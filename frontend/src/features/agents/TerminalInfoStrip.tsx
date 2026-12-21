@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import {
   AlertTriangle,
+  BarChart3,
   Check,
   ChevronDown,
   Copy,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { formatShortModel, type AgentSummary } from './agentApi'
+import { formatCompactTokens, formatUsd } from '../usage/usageApi'
 import { listProviders, type ProviderKind, type ProviderModel, type ProviderQuota, type ProviderStatus } from '../providers/providerApi'
 import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {
@@ -65,7 +67,19 @@ export interface TerminalInfoStripProps {
   onStop?: (terminalId: string) => void
 }
 
-type StripMenuKind = 'model' | 'effort' | 'details' | 'overflow' | null
+type StripMenuKind = 'model' | 'effort' | 'tokens' | 'details' | 'overflow' | null
+
+function positiveFinite(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function nonNegativeFinite(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+function formatExactTokenCount(value: number): string {
+  return Math.round(value).toLocaleString()
+}
 
 interface PendingSwitch {
   kind: 'model' | 'effort'
@@ -271,12 +285,14 @@ export function TerminalInfoStrip({
   onStop,
 }: TerminalInfoStripProps) {
   const [openMenu, setOpenMenu] = useState<StripMenuKind>(null)
+  const [showTokensInDetails, setShowTokensInDetails] = useState(false)
   const [copiedWorkspace, setCopiedWorkspace] = useState(false)
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null)
   const [switching, setSwitching] = useState(false)
   const [measuredWidth, setMeasuredWidth] = useState(0)
 
   const stripRef = useRef<HTMLDivElement>(null)
+  const tokenTriggerRef = useRef<HTMLButtonElement>(null)
   const effectiveResumeState = useEffectiveResumeState(terminal, providerStatus, realtime)
 
   useEffect(() => {
@@ -321,13 +337,20 @@ export function TerminalInfoStrip({
     const onMouseDown = (e: globalThis.MouseEvent) => {
       if (stripRef.current && !stripRef.current.contains(e.target as Node)) {
         setOpenMenu(null)
+        setShowTokensInDetails(false)
       }
     }
 
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        const closingMenu = openMenu
         setOpenMenu(null)
+        setShowTokensInDetails(false)
+
+        if (closingMenu === 'tokens') {
+          tokenTriggerRef.current?.focus()
+        }
       }
     }
 
@@ -365,6 +388,21 @@ export function TerminalInfoStrip({
     roundedContext === null ? 0 : roundedContext === 0 ? 0 : Math.max(1, Math.min(4, Math.round((roundedContext / 100) * 4)))
   const contextIsHot = roundedContext !== null && roundedContext > 70
 
+  const tokenUsage = agentSummary?.tokenUsage ?? null
+  const inputTokens = positiveFinite(tokenUsage?.inputTokens)
+  const outputTokens = positiveFinite(tokenUsage?.outputTokens)
+  const cacheReadTokens = positiveFinite(tokenUsage?.cacheReadInputTokens)
+  const cacheCreationTokens = positiveFinite(tokenUsage?.cacheCreationInputTokens)
+  const totalTokens = positiveFinite(tokenUsage?.totalTokens)
+  const contextWindow = positiveFinite(tokenUsage?.contextWindow)
+  const reportedCostUsd = terminal.provider === 'claudeCode' ? nonNegativeFinite(tokenUsage?.reportedCostUsd) : null
+  const hasTokenUsage =
+    inputTokens !== null ||
+    outputTokens !== null ||
+    cacheReadTokens !== null ||
+    cacheCreationTokens !== null ||
+    totalTokens !== null
+
   const quota = providerStatus?.quota ?? null
   const hasQuota = Boolean(quota && (quota.limited || quota.windows.length > 0))
 
@@ -375,6 +413,7 @@ export function TerminalInfoStrip({
     1 + // permission mode
     (workspaceBadgeLabel ? 1 : 0) +
     (roundedContext !== null ? 1 : 0) +
+    (hasTokenUsage ? 1 : 0) +
     (hasQuota ? 1 : 0) +
     1 + // elapsed clock
     (isCompact && (effortText || canSwitchEffort) ? 1 : 0)
@@ -499,6 +538,127 @@ export function TerminalInfoStrip({
         </span>
         <span className="font-mono tabular-nums">{roundedContext}%</span>
       </span>
+    ) : null
+
+  const renderTokenBreakdown = () => {
+    const hasDetailRows =
+      inputTokens !== null || outputTokens !== null || cacheReadTokens !== null || cacheCreationTokens !== null
+
+    const contextText =
+      roundedContext !== null && contextWindow !== null
+        ? `${roundedContext}% · ${formatCompactTokens(contextWindow)} window`
+        : roundedContext !== null
+          ? `${roundedContext}%`
+          : contextWindow !== null
+            ? `${formatCompactTokens(contextWindow)} window`
+            : null
+
+    return (
+      <div data-testid="terminal-tokens-breakdown" className="flex flex-col gap-1.5 text-[12px]">
+        <dl className="m-0 flex flex-col gap-1">
+          {inputTokens !== null && (
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted-foreground">Input</dt>
+              <dd title={formatExactTokenCount(inputTokens)} className="m-0 font-mono tabular-nums text-foreground">
+                {formatCompactTokens(inputTokens)}
+              </dd>
+            </div>
+          )}
+          {outputTokens !== null && (
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted-foreground">Output</dt>
+              <dd title={formatExactTokenCount(outputTokens)} className="m-0 font-mono tabular-nums text-foreground">
+                {formatCompactTokens(outputTokens)}
+              </dd>
+            </div>
+          )}
+          {cacheReadTokens !== null && (
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted-foreground">Cache read</dt>
+              <dd title={formatExactTokenCount(cacheReadTokens)} className="m-0 font-mono tabular-nums text-foreground">
+                {formatCompactTokens(cacheReadTokens)}
+              </dd>
+            </div>
+          )}
+          {cacheCreationTokens !== null && (
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted-foreground">Cache write</dt>
+              <dd title={formatExactTokenCount(cacheCreationTokens)} className="m-0 font-mono tabular-nums text-foreground">
+                {formatCompactTokens(cacheCreationTokens)}
+              </dd>
+            </div>
+          )}
+          {totalTokens !== null && (
+            <div
+              className={`flex items-center justify-between gap-4 ${
+                hasDetailRows ? 'border-t border-border pt-1' : ''
+              }`}
+            >
+              <dt className="font-medium text-foreground">Total</dt>
+              <dd
+                title={formatExactTokenCount(totalTokens)}
+                className="m-0 font-mono font-medium tabular-nums text-foreground"
+              >
+                {formatCompactTokens(totalTokens)}
+              </dd>
+            </div>
+          )}
+          {contextText !== null && (
+            <div className="flex items-center justify-between gap-4 border-t border-border pt-1">
+              <dt className="text-muted-foreground">Context</dt>
+              <dd className="m-0 font-mono tabular-nums text-foreground">{contextText}</dd>
+            </div>
+          )}
+          {reportedCostUsd !== null && (
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted-foreground">Reported cost</dt>
+              <dd className="m-0 font-mono tabular-nums text-foreground">{formatUsd(reportedCostUsd)}</dd>
+            </div>
+          )}
+        </dl>
+        <div className="text-[12px] text-muted-foreground">Latest reported usage</div>
+      </div>
+    )
+  }
+
+  const renderTokensControl = () =>
+    hasTokenUsage ? (
+      <div className="relative">
+        <button
+          ref={tokenTriggerRef}
+          type="button"
+          data-testid="terminal-tokens-trigger"
+          aria-haspopup="dialog"
+          aria-expanded={openMenu === 'tokens'}
+          aria-label={
+            totalTokens !== null
+              ? `Session tokens ${formatCompactTokens(totalTokens)}`
+              : 'Session tokens'
+          }
+          title={
+            totalTokens !== null
+              ? `Latest session usage: ${formatExactTokenCount(totalTokens)} tokens`
+              : 'Show latest reported session tokens'
+          }
+          onClick={() => setOpenMenu((prev) => (prev === 'tokens' ? null : 'tokens'))}
+          className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-pill px-1.5 font-mono text-[12px] tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+        >
+          <BarChart3 aria-hidden="true" className="size-3 shrink-0" />
+          <span className="font-sans">Tokens</span>
+          {totalTokens !== null && <span>{formatCompactTokens(totalTokens)}</span>}
+          <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
+        </button>
+
+        {openMenu === 'tokens' && (
+          <div
+            role="dialog"
+            aria-label="Session tokens"
+            className="absolute bottom-full left-0 z-40 mb-1.5 min-w-[230px] rounded-card border border-border bg-card p-3 text-[12px] shadow-card-drag"
+          >
+            {renderTokenBreakdown()}
+          </div>
+        )}
+      </div>
     ) : null
 
   const renderQuotaMeter = () => {
@@ -697,6 +857,13 @@ export function TerminalInfoStrip({
             </>
           )}
 
+          {hasTokenUsage && (
+            <>
+              <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+              {renderTokensControl()}
+            </>
+          )}
+
           {hasQuota && (
             <>
               <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
@@ -722,7 +889,16 @@ export function TerminalInfoStrip({
             aria-expanded={openMenu === 'details'}
             aria-label={`Show ${secondaryItemCount} more session details`}
             title="Session details"
-            onClick={() => setOpenMenu((prev) => (prev === 'details' ? null : 'details'))}
+            onClick={() => {
+              setOpenMenu((prev) => {
+                if (prev === 'details') {
+                  setShowTokensInDetails(false)
+                  return null
+                }
+
+                return 'details'
+              })
+            }}
             className="inline-flex h-5 cursor-pointer items-center rounded-pill border border-border bg-card px-2 font-mono text-[12px] text-foreground transition-colors duration-150 hover:bg-muted"
           >
             +{secondaryItemCount}
@@ -760,6 +936,27 @@ export function TerminalInfoStrip({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">Context</span>
                   {renderContextMeter()}
+                </div>
+              )}
+              {hasTokenUsage && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Tokens</span>
+                    <button
+                      type="button"
+                      aria-expanded={showTokensInDetails}
+                      onClick={() => setShowTokensInDetails((prev) => !prev)}
+                      className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-pill px-1.5 font-mono text-[12px] tabular-nums text-foreground transition-colors duration-150 hover:bg-muted"
+                    >
+                      <span>{totalTokens !== null ? formatCompactTokens(totalTokens) : 'Details'}</span>
+                      <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+                    </button>
+                  </div>
+                  {showTokensInDetails && (
+                    <div className="rounded-input border border-border bg-surface p-2">
+                      {renderTokenBreakdown()}
+                    </div>
+                  )}
                 </div>
               )}
               {hasQuota && (

@@ -689,6 +689,7 @@ public sealed class CodexReviewSessionSecurityTests
             codeProvider = "claudeCode",
             reviewProvider = "claudeCode",
         });
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var worktreePath = wfStarted.GetProperty("workspacePath").GetString()!;
         Assert.NotEqual(Path.GetFullPath(env.Repo.Path), Path.GetFullPath(worktreePath), StringComparer.OrdinalIgnoreCase);
 
@@ -873,6 +874,7 @@ public sealed class CodexReviewSessionSecurityTests
             codeProvider = "claudeCode",
             reviewProvider = "claudeCode",
         });
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var worktreePath = wfStarted.GetProperty("workspacePath").GetString()!;
 
         // Wait until the Implement write session is running, then queue a follow-up message before turn 1 completes.
@@ -940,6 +942,7 @@ public sealed class CodexReviewSessionSecurityTests
             codeProvider = "claudeCode",
             reviewProvider = "claudeCode",
         });
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
 
         JsonElement wf = default;
         var deadline = DateTime.UtcNow + WaitLimit;

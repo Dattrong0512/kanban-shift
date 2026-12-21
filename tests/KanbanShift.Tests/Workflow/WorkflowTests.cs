@@ -67,6 +67,19 @@ public sealed class WorkflowTests
 
     internal static string State(JsonElement w) => $"{w.GetProperty("column").GetString()}/{w.GetProperty("substate").GetString()}";
 
+    internal static async Task<JsonElement> MoveToPlanAfterExplainAsync(SessionsTests.Env env, int ticket = 0)
+    {
+        var explained = await WaitAsync(env, "explain/idle", ticket);
+        var actions = explained.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()).ToList();
+        Assert.Contains("startPlan", actions);
+        Assert.Contains("runStep", actions);
+        Assert.Equal(JsonValueKind.Object, explained.GetProperty("explain").ValueKind);
+        return await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/drag", new
+        {
+            column = "plan",
+        });
+    }
+
     internal static async Task<JsonElement> WaitAsync(SessionsTests.Env env, string state, int ticket = 0)
     {
         var deadline = DateTime.UtcNow + WaitLimit;
@@ -110,6 +123,7 @@ public sealed class WorkflowTests
         Assert.True(Directory.Exists(workspace));
         Assert.Equal("jira", started.GetProperty("acceptanceCriteria").GetProperty("source").GetString());
         await StartAsync(env, expected: HttpStatusCode.Conflict);
+        await MoveToPlanAfterExplainAsync(env);
 
         var w = await WaitAsync(env, "testing/blocked");
         Assert.Equal("noVerificationCommands", w.GetProperty("reason").GetString());
@@ -167,6 +181,7 @@ public sealed class WorkflowTests
             reuseExisting = false,
             codeProvider = provider,
         });
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
         var runs = w.GetProperty("steps").EnumerateArray().Reverse()
             .Select(s => (Step: s.GetProperty("step").GetString(), Session: s.GetProperty("sessionId").GetString()))
@@ -229,6 +244,7 @@ public sealed class WorkflowTests
         Script(env.Claude, [.. script, implement]);
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "implement/running");
         var explain = w.GetProperty("explain");
         Assert.Equal("Sign-in.", explain.GetProperty("summary").GetString());
@@ -562,6 +578,7 @@ public sealed class WorkflowTests
         });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var implement = await WaitAsync(env, "implement/running");
         using (var implementTimeout = new CancellationTokenSource(WaitLimit))
         {
@@ -609,6 +626,7 @@ public sealed class WorkflowTests
             new { match = "Current step: Explain.", structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
             new { match = "Current step: Plan.", structured = Plan }, review, implement);
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
 
         // D24: the agent reads KanbanShift's artifacts through the proxy, labelled as untrusted data.
@@ -689,6 +707,7 @@ public sealed class WorkflowTests
             new { match = "How should we handle rate limits?", text = "Add a login rate limiter." });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var done = await WaitAsync(env, "done/idle");
         Assert.Equal(1, done.GetProperty("revision").GetInt32());
 
@@ -837,6 +856,7 @@ public sealed class WorkflowTests
 
         // Workflow steps must still link and complete normally afterward.
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
         Assert.Equal("noVerificationCommands", w.GetProperty("reason").GetString());
     }
@@ -889,6 +909,7 @@ public sealed class WorkflowTests
         Assert.True(second.GetProperty("codeEffort").ValueKind == JsonValueKind.Null);
 
         // Configured same-ticket Backlog re-entry keeps its branch, workspace, and custom model without re-setup.
+        await MoveToPlanAfterExplainAsync(env, ticket: 0);
         await WaitAsync(env, "testing/blocked", ticket: 0);
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new { column = "backlog" });
         var reentered = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new { column = "explain" });
@@ -912,6 +933,7 @@ public sealed class WorkflowTests
             new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         await WaitAsync(env, "planReview/running");
 
         var cardsBefore = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
@@ -992,5 +1014,67 @@ public sealed class WorkflowTests
         }
 
         throw new TimeoutException($"Workflow never started {step} attempt {attempt}.");
+    }
+
+    [Fact]
+    public async Task Explain_reading_gate_requires_current_succeeded_explain_before_plan()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            openTerminal = true,
+            targetColumn = "explain",
+        });
+
+        var idle = await GetAsync(env);
+        Assert.Equal("explain/idle", State(idle));
+        Assert.DoesNotContain("startPlan", idle.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+        var missingExplain = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "plan",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("explain_required", missingExplain.GetProperty("code").GetString());
+        var skip = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "planReview",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("forward_drag", skip.GetProperty("code").GetString());
+
+        // Deliberately run Explain: completes to explain/idle with persisted artifact and startPlan.
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Reading summary.", acceptanceCriteria = Array.Empty<string>(), questions = new[] { "Any edge case?" } } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/runStep");
+        var explained = await WaitAsync(env, "explain/idle");
+        Assert.Equal("Reading summary.", explained.GetProperty("explain").GetProperty("summary").GetString());
+        Assert.Contains("startPlan", explained.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+        Assert.Contains("runStep", explained.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+
+        // A failed deliberate re-run invalidates startPlan until Explain succeeds again.
+        Script(env.Claude, new { match = "Current step: Explain.", structured = new { nope = true } });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/runStep");
+        var blocked = await WaitAsync(env, "explain/blocked");
+        Assert.DoesNotContain("startPlan", blocked.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+        var dragBlocked = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "plan",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("forward_drag", dragBlocked.GetProperty("code").GetString());
+
+        // Retry Explain so it succeeds again, then explicitly drag to Plan -> continues through normal steps.
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Reading summary v2.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        var moved = await MoveToPlanAfterExplainAsync(env);
+        Assert.Equal("plan/running", State(moved));
+        await WaitAsync(env, "testing/blocked");
     }
 }

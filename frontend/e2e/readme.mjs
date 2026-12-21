@@ -96,6 +96,7 @@ try {
   await video.page.getByRole('combobox', { name: 'Code agent' }).selectOption('codex')
   await video.page.waitForTimeout(700)
   await video.page.getByRole('form', { name: 'Start ticket' }).getByRole('button', { name: 'Start', exact: true }).click()
+  await videoPanel.getByRole('button', { name: 'Start Plan' }).click()
   await videoPanel.getByRole('region', { name: 'Git delivery' }).waitFor({ timeout: 120000 })
   await video.page.waitForTimeout(1600)
   await video.context.close()

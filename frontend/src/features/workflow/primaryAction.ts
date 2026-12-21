@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { columnLabel, type Column, type Delivery, type Substate, type Workflow, type WorkflowAction } from './workflowApi'
 
-export type PrimaryActionId = 'start' | 'confirmAc' | 'approve' | 'answer' | 'continue' | 'runStep' | 'runTests' | 'retry' | 'commit' | 'push'
+export type PrimaryActionId = 'start' | 'startPlan' | 'confirmAc' | 'approve' | 'answer' | 'continue' | 'runStep' | 'runTests' | 'retry' | 'commit' | 'push'
 
 export interface PrimaryAction {
   id: PrimaryActionId
@@ -21,6 +21,7 @@ export interface PrimaryAction {
 
 const ACTIONS: Record<Exclude<PrimaryActionId, 'runStep'>, PrimaryAction> = {
   start: { id: 'start', label: 'Start', icon: Play },
+  startPlan: { id: 'startPlan', label: 'Start Plan', icon: FastForward },
   confirmAc: { id: 'confirmAc', label: 'Confirm AC', icon: CheckCircle2 },
   approve: { id: 'approve', label: 'Approve', icon: CheckCircle2 },
   answer: { id: 'answer', label: 'Answer', icon: Send },
@@ -81,6 +82,10 @@ export function resolvePrimaryAction({ column, substate, workflow, delivery, sta
 
   if (column === 'testing' && can('runTests')) {
     return ACTIONS.runTests
+  }
+
+  if (column === 'explain' && can('startPlan')) {
+    return ACTIONS.startPlan
   }
 
   if (workflow && substate === 'idle' && column !== 'done' && column !== 'testing') {

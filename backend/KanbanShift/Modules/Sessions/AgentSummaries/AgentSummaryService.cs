@@ -460,10 +460,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
         StructuredSessionTracker.StructuredSummarySnapshot? structuredSnap,
         bool hasTerminalLease)
     {
-        var isPausedWorkflow = hasTerminalLease && (
-            string.Equals(wf?.Waiting, WorkflowWaiting.WorkspaceBusy, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(structuredSnap?.StatusCode, SessionQueueCodes.WorkspaceBusy, StringComparison.OrdinalIgnoreCase)
-            || (wf is not null && wf.Column is not Column.Backlog and not Column.Explain and not Column.Done));
+        var isPausedWorkflow = IsWorkflowPausedForTerminal(hasTerminalLease, wf, structuredSnap);
 
         var needsUser = IsActiveTerminalStatus(d.Status) && (snap?.NeedsUser == true);
         var needsReason = needsUser ? (snap?.NeedsUserReason ?? "Needs your answer") : null;
@@ -504,6 +501,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
             IsTerminalPaused = isPausedWorkflow,
             Source = "terminal",
             TerminalId = d.TerminalId,
+            TokenUsage = ToAgentTokenUsage(snap?.LatestUsage),
         }, wf);
     }
 
@@ -571,6 +569,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
             IsTerminalPaused = isPausedTerminal,
             Source = "session",
             SessionId = p.SessionId,
+            TokenUsage = p.TokenUsage,
         }, wf);
     }
 
@@ -590,6 +589,22 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
             ReviewModel = wf.ReviewModel,
             ReviewEffort = wf.ReviewEffort,
         };
+    }
+
+    internal static bool IsWorkflowPausedForTerminal(
+        bool hasTerminalLease,
+        WorkflowCardDto? wf,
+        StructuredSessionTracker.StructuredSummarySnapshot? structuredSnap)
+    {
+        if (!hasTerminalLease)
+        {
+            return false;
+        }
+
+        var waitingWorkspace = structuredSnap is { Status: SessionStatus.Queued }
+            && string.Equals(structuredSnap.StatusCode, SessionQueueCodes.WorkspaceBusy, StringComparison.OrdinalIgnoreCase);
+        return waitingWorkspace
+            || string.Equals(wf?.Waiting, WorkflowWaiting.WorkspaceBusy, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string MapTerminalStatus(string terminalStatus, SessionLogSnapshot? snap, bool needsUser, bool isPausedWorkflow)
@@ -772,6 +787,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
         string? StatusCode,
         string? LastLine,
         int? ContextPercent,
+        AgentTokenUsageDto? TokenUsage,
         long UpdatedAt);
 
     private async Task<Dictionary<string, PersistedSessionSummary>> LoadLatestPersistedSessionsAsync(string projectId, CancellationToken ct)
@@ -859,6 +875,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
             }
 
             var pct = StructuredUsageCalculator.ComputeContextPercent(provider, row.Model, row.Usage_Json);
+            var tokenUsage = ParseStructuredUsageJson(provider, row.Usage_Json);
             var role = StructuredSessionTracker.RoleFor(mode, row.Workflow_Step);
             result[row.Ticket_Id] = new PersistedSessionSummary(
                 row.Id,
@@ -871,6 +888,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
                 row.Status_Code,
                 lastLine,
                 pct,
+                tokenUsage,
                 updatedAt);
         }
 
@@ -890,5 +908,155 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
             null,
             null);
         _realtime.Enqueue(envelope);
+    }
+
+    internal static AgentTokenUsageDto? ToAgentTokenUsage(SessionLogTokenUsage? usage)
+    {
+        if (usage is null)
+        {
+            return null;
+        }
+
+        var input = PositiveOrNull(usage.InputTokens);
+        var output = PositiveOrNull(usage.OutputTokens);
+        var cacheRead = PositiveOrNull(usage.CacheReadInputTokens);
+        var cacheCreation = PositiveOrNull(usage.CacheCreationInputTokens);
+        var total = PositiveOrNull(usage.TotalTokens);
+        if (input is null && output is null && cacheRead is null && cacheCreation is null && total is null)
+        {
+            return null;
+        }
+
+        var contextWindow = usage.ContextWindow is > 0 ? usage.ContextWindow : null;
+        var reportedCost = usage.ReportedCostUsd is >= 0 ? usage.ReportedCostUsd : null;
+        return new AgentTokenUsageDto(input, output, cacheRead, cacheCreation, total, contextWindow, reportedCost);
+    }
+
+    internal static AgentTokenUsageDto? ParseStructuredUsageJson(ProviderKind provider, string? usageJson)
+    {
+        if (string.IsNullOrWhiteSpace(usageJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(usageJson);
+            return ParseStructuredUsageElement(provider, doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static AgentTokenUsageDto? ParseStructuredUsageElement(ProviderKind provider, JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        long? input = null;
+        long? output = null;
+        long? cacheRead = null;
+        long? cacheCreation = null;
+        long? total = null;
+        long? contextWindow = null;
+        decimal? reportedCost = null;
+
+        if (provider == ProviderKind.ClaudeCode)
+        {
+            var usage = root.TryGetProperty("usage", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : root;
+            input = PositiveOrNull(ReadUsageLong(usage, "input_tokens", "inputTokens"));
+            cacheCreation = PositiveOrNull(ReadUsageLong(usage, "cache_creation_input_tokens", "cacheCreationInputTokens"));
+            cacheRead = PositiveOrNull(ReadUsageLong(usage, "cache_read_input_tokens", "cacheReadInputTokens"));
+            output = PositiveOrNull(ReadUsageLong(usage, "output_tokens", "outputTokens"));
+
+            var explicitTotal = PositiveOrNull(ReadUsageLong(usage, "total_tokens", "totalTokens"));
+            var sum = (input ?? 0) + (cacheCreation ?? 0) + (cacheRead ?? 0) + (output ?? 0);
+            total = explicitTotal ?? PositiveOrNull(sum);
+            contextWindow = PositiveOrNull(ReadUsageLong(root, "contextWindow", "context_window"))
+                ?? PositiveOrNull(ReadUsageLong(usage, "contextWindow", "context_window"));
+            reportedCost = ReadUsageDecimal(root, "costUsd", "total_cost_usd", "costUSD", "totalCostUSD");
+        }
+        else if (provider == ProviderKind.Codex)
+        {
+            var bucket = root;
+            if (root.TryGetProperty("last", out var lastObj) && lastObj.ValueKind == JsonValueKind.Object)
+            {
+                bucket = lastObj;
+            }
+            else if (root.TryGetProperty("last_token_usage", out var snakeLast) && snakeLast.ValueKind == JsonValueKind.Object)
+            {
+                bucket = snakeLast;
+            }
+            else if (root.TryGetProperty("total", out var totalObj) && totalObj.ValueKind == JsonValueKind.Object)
+            {
+                bucket = totalObj;
+            }
+            else if (root.TryGetProperty("total_token_usage", out var snakeTotal) && snakeTotal.ValueKind == JsonValueKind.Object)
+            {
+                bucket = snakeTotal;
+            }
+
+            input = PositiveOrNull(ReadUsageLong(bucket, "inputTokens", "input_tokens"));
+            output = PositiveOrNull(ReadUsageLong(bucket, "outputTokens", "output_tokens"));
+            cacheRead = PositiveOrNull(ReadUsageLong(bucket, "cachedInputTokens", "cached_input_tokens"));
+            cacheCreation = PositiveOrNull(ReadUsageLong(bucket, "cacheWriteInputTokens", "cache_write_input_tokens"));
+
+            var explicitTotal = PositiveOrNull(ReadUsageLong(bucket, "totalTokens", "total_tokens"));
+            var sum = (input ?? 0) + (output ?? 0);
+            total = explicitTotal ?? PositiveOrNull(sum);
+            contextWindow = PositiveOrNull(ReadUsageLong(root, "modelContextWindow", "model_context_window", "contextWindow", "context_window"));
+        }
+        else
+        {
+            var usage = root.TryGetProperty("usage", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : root;
+            input = PositiveOrNull(ReadUsageLong(usage, "inputTokens", "input_tokens", "promptTokenCount", "promptTokens", "prompt_tokens", "input"));
+            output = PositiveOrNull(ReadUsageLong(usage, "outputTokens", "output_tokens", "candidatesTokenCount", "completionTokens", "completion_tokens", "output"));
+            cacheRead = PositiveOrNull(ReadUsageLong(usage, "cachedReadTokens", "cached_tokens", "cached"));
+
+            var explicitTotal = PositiveOrNull(ReadUsageLong(usage, "totalTokens", "total_tokens", "totalTokenCount"));
+            var sum = (input ?? 0) + (output ?? 0);
+            total = explicitTotal ?? PositiveOrNull(sum);
+            contextWindow = PositiveOrNull(ReadUsageLong(root, "contextWindow", "modelContextWindow"))
+                ?? PositiveOrNull(ReadUsageLong(usage, "contextWindow", "modelContextWindow"));
+        }
+
+        if (input is null && output is null && cacheRead is null && cacheCreation is null && total is null)
+        {
+            return null;
+        }
+
+        return new AgentTokenUsageDto(input, output, cacheRead, cacheCreation, total, contextWindow, reportedCost);
+    }
+
+    private static long? PositiveOrNull(long? value) => value is > 0 ? value : null;
+
+    private static long? ReadUsageLong(JsonElement obj, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out var value))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    private static decimal? ReadUsageDecimal(JsonElement obj, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetDecimal(out var value) && value >= 0)
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 }

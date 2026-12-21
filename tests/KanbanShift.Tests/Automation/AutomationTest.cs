@@ -182,6 +182,7 @@ public sealed class AutomationTest
             new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         await WorkflowTests.WaitAsync(env, "testing/blocked");
 
         var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();

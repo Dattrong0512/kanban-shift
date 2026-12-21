@@ -374,6 +374,14 @@ public sealed class LiveProviderTest(ITestOutputHelper output)
                 break;
             }
 
+            if (state == "explain/idle" && workflow.GetProperty("allowedActions").EnumerateArray().Any(action => action.GetString() == "startPlan"))
+            {
+                await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/drag", new
+                {
+                    column = "plan",
+                });
+            }
+
             if (substate is "blocked" or "failed" or "interrupted" or "awaitingUser")
             {
                 Assert.Fail($"[{provider}] workflow stopped at {state} (reason={workflow.GetProperty("reason").GetRawText()}, detail={workflow.GetProperty("detail").GetRawText()}). Snapshot: {workflow.GetRawText()}");

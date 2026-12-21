@@ -47,7 +47,7 @@ try {
   await page.getByRole('checkbox', { name: 'Select PROJ-30' }).check()
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
-  await button('Board').click()
+  await button('Back to board').click()
   assert.equal(await page.getByRole('textbox', { name: 'Search board' }).count(), 0)
   const filterBox = await button('Filter').boundingBox()
   const modelBox = await button('Model · Default').boundingBox()
@@ -154,9 +154,8 @@ try {
   assert.ok(!liveText.includes('"summary"'), `Expected non-JSON summary during streaming, got: ${liveText}`)
   assert.ok(!liveText.includes('```json'), `Expected stripped JSON fence during streaming, got: ${liveText}`)
 
-  // 5. After Explain completes, verify NO forced Confirm AC pause; Explain reads cleanly and Plan starts.
-  await panel.getByRole('button', { name: /^Explain / }).waitFor()
-  await panel.getByRole('button', { name: /^Explain / }).click()
+  // Explain stays readable on its column until the user moves the ticket.
+  await panel.getByRole('button', { name: 'Start Plan' }).waitFor()
   const explainSummary = panel.getByRole('region', { name: 'Explain summary' })
   await explainSummary.waitFor()
   const explainText = await explainSummary.innerText()
@@ -165,7 +164,11 @@ try {
   assert.equal(await panel.getByRole('button', { name: 'Confirm AC' }).count(), 0, 'No-AC ticket must not pause on Confirm AC')
   assert.equal(await panel.getByText('Needs your input').count(), 0, 'No-AC ticket must not show Needs your input')
 
-  // Wait until workflow advances to Plan (running or stopped cleanly).
+  const explainedCard = page.locator('[data-column="explain"] [data-card]').filter({ hasText: 'PROJ-30' })
+  await explainedCard.waitFor()
+  assert.equal(await page.locator('[data-column="plan"] [data-card]').filter({ hasText: 'PROJ-30' }).count(), 0)
+  await dragCardToColumn(explainedCard, page.locator('[data-column="plan"]'), 'Plan')
+
   await page.waitForFunction(async () => {
     const res = await fetch('/api/projects')
     if (!res.ok) return false
@@ -192,9 +195,17 @@ try {
 
   // Clicking the configured board card reattaches the exact same terminalId with one click.
   await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
+  const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
+  await workspace.waitFor()
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  await workspace.getByRole('region', { name: 'Agent terminals' }).waitFor()
   const reattachedTab = dock.locator(`[data-terminal-tab="${firstTerminalId}"]`)
   await reattachedTab.waitFor()
   assert.equal(await reattachedTab.getAttribute('data-terminal-tab'), firstTerminalId)
+
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
+  await reattachedTab.waitFor()
 
   // 7. Forward drop guard: dragging directly to an adjacent later column must show a short actionable error and keep ticket out of it.
   await button('Collapse terminal dock').click()
@@ -217,6 +228,7 @@ try {
   await customModel.waitFor()
   await page.reload()
   await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
   await customModel.click()
   const savedModel = modelSettings.getByRole('combobox', { name: 'Model' }).first()
   await savedModel.waitFor()
@@ -226,6 +238,7 @@ try {
 
   await page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first().click()
   await panel.getByRole('button', { name: 'Start', exact: true }).click()
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
   await page.locator('[data-column="explain"] [data-card]').filter({ hasText: 'PROJ-1' }).waitFor()
   assert.equal(await page.getByRole('dialog', { name: /Set up PROJ-1/ }).count(), 0)
 

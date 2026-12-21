@@ -573,6 +573,7 @@ public sealed class ApprovalModesTest
             codeProvider = "claudeCode",
             reviewProvider = "claudeCode",
         });
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
 
         var deadline = DateTime.UtcNow + WaitLimit;
         JsonElement wf = default;

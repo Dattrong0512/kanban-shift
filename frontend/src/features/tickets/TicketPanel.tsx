@@ -592,7 +592,7 @@ export function TicketPanel({
     !activeTerminal.isReadOnly
 
   const canOpenTerminal = !!onOpenTerminal
-  const pausesWorkflow = hasEditingLease && column !== 'explain'
+  const pausesWorkflow = hasEditingLease && workflow?.waiting === 'workspaceBusy'
 
   const insertTicketBrief = async () => {
     if (!activeTerminal || activeTerminal.status !== 'running') {
@@ -634,6 +634,13 @@ export function TicketPanel({
         break
       case 'confirmAc':
         submitOverviewForm(acFormId)
+        break
+      case 'startPlan':
+        void runWorkflow(() => dragTicket(ticketId, 'plan')).then((ok) => {
+          if (ok) {
+            onStepStarted?.('plan')
+          }
+        })
         break
       case 'answer':
         submitOverviewForm(answerFormId)
@@ -732,8 +739,8 @@ export function TicketPanel({
                   <RotateCcw aria-hidden="true" className="size-3.5" />
                   Hand back to workflow
                 </Button>
-                {column === 'explain' && primaryAction?.id === 'runStep' && (
-                  <Button variant="primary" disabled={busy} onClick={() => runPrimary('runStep')} className="h-8 px-3 text-[13px]">
+                {column === 'explain' && (primaryAction?.id === 'runStep' || primaryAction?.id === 'startPlan') && (
+                  <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)} className="h-8 px-3 text-[13px]">
                     <primaryAction.icon aria-hidden="true" className="size-3.5" />
                     {primaryAction.label}
                   </Button>

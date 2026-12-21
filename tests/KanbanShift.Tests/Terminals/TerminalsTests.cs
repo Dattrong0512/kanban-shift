@@ -488,6 +488,7 @@ public sealed partial class TerminalsTests
             codeProvider = "claudeCode",
         });
         Assert.Equal(writer.GetProperty("workspacePath").GetString(), explain.GetProperty("workspacePath").GetString());
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env, ticket: 1);
 
         await WaitConditionAsync(async () =>
         {
@@ -514,6 +515,7 @@ public sealed partial class TerminalsTests
             new { match = "Current step: CodeReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var blocked = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var workspace = blocked.GetProperty("workspacePath").GetString()!;
 
@@ -1608,6 +1610,7 @@ public sealed partial class TerminalsTests
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } });
 
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var blocked = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var workspace = blocked.GetProperty("workspacePath").GetString()!;
 

@@ -83,6 +83,7 @@ public sealed class CodexReviewWorkflowTests
             });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var planning = await WaitAsync(env, "plan/running");
         Assert.Equal("Sign-in.", planning.GetProperty("explain").GetProperty("summary").GetString());
         Assert.DoesNotContain("changeCode", planning.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
@@ -153,6 +154,7 @@ public sealed class CodexReviewWorkflowTests
             new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var done = await WaitAsync(env, "done/idle");
         var workspace = done.GetProperty("workspacePath").GetString()!;
         var engine = env.Ctx.F.App.Services.GetRequiredService<WorkflowEngine>();
@@ -245,6 +247,7 @@ public sealed class CodexReviewWorkflowTests
             });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var blocked = await WaitAsync(env, "testing/blocked");
         Assert.Equal("verificationStale", blocked.GetProperty("reason").GetString());
         Assert.Equal("stale", blocked.GetProperty("tests")[0].GetProperty("status").GetString());
@@ -397,6 +400,7 @@ public sealed class CodexReviewWorkflowTests
                 structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")),
             });
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        await MoveToPlanAfterExplainAsync(env);
         var testingBlocked = await WaitAsync(env, "testing/blocked");
         Assert.Equal("noVerificationCommands", testingBlocked.GetProperty("reason").GetString());
 
@@ -473,8 +477,10 @@ public sealed class CodexReviewWorkflowTests
             });
 
         await StartAsync(env, ticket: 0);
+        await MoveToPlanAfterExplainAsync(env, ticket: 0);
         var done0 = await WaitAsync(env, "done/idle", ticket: 0);
         await StartAsync(env, ticket: 1);
+        await MoveToPlanAfterExplainAsync(env, ticket: 1);
         var done1 = await WaitAsync(env, "done/idle", ticket: 1);
 
         var wt0 = done0.GetProperty("workspacePath").GetString()!;
@@ -634,6 +640,7 @@ public sealed class CodexReviewWorkflowTests
         // Empty JSON object triggers invalid-output retry then blocks.
         Script(env.Claude, [.. baseSteps, new { match = "Current step: Implement.", structured = new { } }]);
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var blockedEmpty = await WaitAsync(env, "implement/blocked");
         Assert.Equal("invalidStructuredOutput", blockedEmpty.GetProperty("reason").GetString());
         Assert.Equal(2, blockedEmpty.GetProperty("steps").EnumerateArray().Count(s => s.GetProperty("step").GetString() == "implement"
