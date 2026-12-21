@@ -4,6 +4,7 @@ import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/
 import {
   defaultApprovalModeFor,
   listProjectApprovalModes,
+  supportedApprovalModesFor,
   type ApprovalMode,
   type ProjectApprovalModes,
 } from '../agents/approvals'
@@ -84,6 +85,7 @@ export interface UseTicketChatResult {
   ticket: TicketDetail | null
   workflow: Workflow | null
   providers: ProviderStatus[]
+  approvalDefaults: ProjectApprovalModes | null
   session: Session | null
   timeline: ChatTimelineEntry[]
   pendingApprovals: Array<{ sessionId: string; approval: PendingApproval }>
@@ -425,18 +427,35 @@ export function useTicketChat(
   const effectiveModel = selectedModel ?? session?.model ?? workflow?.codeModel ?? null
   const effectiveEffort = selectedEffort ?? session?.effort ?? workflow?.codeEffort ?? null
 
+  const sessionApprovalMode = session?.approvalMode ?? null
+
   const effectiveApprovalMode: ApprovalMode = useMemo(() => {
-    if (selectedApprovalMode) {
+    const activeProviderStatus = providers.find((item) => item.kind === effectiveProvider) ?? null
+    const supported = supportedApprovalModesFor(
+      effectiveProvider,
+      approvalDefaults,
+      activeProviderStatus?.supportedApprovalModes,
+    )
+
+    if (supported.length === 1 && supported[0] === 'readOnly') {
+      return 'readOnly'
+    }
+
+    if (selectedApprovalMode && supported.includes(selectedApprovalMode)) {
       return selectedApprovalMode
     }
 
-    if (session?.approvalMode && session.approvalMode !== 'readOnly') {
-      return session.approvalMode
+    if (sessionApprovalMode && sessionApprovalMode !== 'readOnly' && supported.includes(sessionApprovalMode)) {
+      return sessionApprovalMode
     }
 
-    const fromProject = defaultApprovalModeFor(effectiveProvider, approvalDefaults)
+    const fromProject = defaultApprovalModeFor(
+      effectiveProvider,
+      approvalDefaults,
+      activeProviderStatus?.supportedApprovalModes,
+    )
     return fromProject === 'readOnly' ? 'ask' : fromProject
-  }, [selectedApprovalMode, session?.approvalMode, effectiveProvider, approvalDefaults])
+  }, [providers, selectedApprovalMode, sessionApprovalMode, effectiveProvider, approvalDefaults])
 
   const fullAccessConfirmed = fullAccessConfirmedLocal || Boolean(approvalDefaults?.fullAccessConfirmed)
   const streaming = Boolean(
@@ -765,6 +784,7 @@ export function useTicketChat(
     ticket,
     workflow,
     providers,
+    approvalDefaults,
     session,
     timeline,
     pendingApprovals,

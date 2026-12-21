@@ -144,6 +144,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         sessionId={chat.session?.id ?? summary?.sessionId ?? null}
         provider={chat.provider}
         providers={chat.providers}
+        approvalDefaults={chat.approvalDefaults}
         model={chat.model}
         effort={chat.effort}
         approvalMode={chat.approvalMode}

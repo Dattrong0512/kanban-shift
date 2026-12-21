@@ -94,7 +94,11 @@ export function UsageView({ realtime = null, onOpenTicket, initialDays }: UsageV
   })
 
   const days = daysForPeriod(period)
-  const tzOffsetMinutes = useMemo(() => new Date().getTimezoneOffset(), [])
+  // Send local - UTC offset minutes (e.g. +420 for UTC+7) to match backend UsageService TimeSpan.FromMinutes(tzMinutes).
+  const tzOffsetMinutes = useMemo(() => {
+    const rawOffset = -new Date().getTimezoneOffset()
+    return rawOffset === 0 ? 0 : rawOffset
+  }, [])
   const requestKey = `${period}:${days}:${provider}:${projectId}:${reloadNonce}`
   const loading = result.key !== requestKey
   const data = result.data

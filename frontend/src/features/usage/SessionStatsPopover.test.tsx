@@ -63,6 +63,11 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
 
     const dialog = await screen.findByRole('dialog', { name: 'Session statistics' })
+    expect(dialog.className).toContain('max-h-[min(560px,calc(100vh-180px))]')
+    expect(dialog.className).toContain('overflow-y-auto')
+    expect(dialog.className).toContain('w-[348px]')
+    expect(dialog.className).toContain('max-w-[calc(100vw-32px)]')
+    expect(within(dialog).getByRole('heading', { name: 'Session statistics' })).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/sessions/sess-42/stats', expect.objectContaining({ method: 'GET' }))
 
     expect(await within(dialog).findByText('40 / 2076')).toBeInTheDocument()
@@ -75,7 +80,12 @@ describe('SessionStatsTrigger and SessionStatsPopover', () => {
     expect(within(dialog).getByText('94.4%')).toBeInTheDocument()
     expect(within(dialog).getByText('Stream')).toBeInTheDocument()
 
-    // Dual-series SVG sparkline rendered
+    // Dual-series SVG sparkline rendered with non-wrapping, non-truncating header
+    const sparklineTitle = within(dialog).getByText('Throughput & cache')
+    expect(sparklineTitle.className).toContain('whitespace-nowrap')
+    const sparklineAvg = within(dialog).getByText('Last 3 avg 279.2 tok/s')
+    expect(sparklineAvg.className).toContain('whitespace-nowrap')
+    expect(sparklineAvg.className).not.toContain('truncate')
     expect(within(dialog).getByTestId('throughput-cache-sparkline')).toBeInTheDocument()
     expect(within(dialog).getByText('Speed (tok/s)')).toBeInTheDocument()
     expect(within(dialog).getByText('Cache hit rate (%)')).toBeInTheDocument()

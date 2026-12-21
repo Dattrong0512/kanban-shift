@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import type { AgentTokenUsage } from '../agents/agentApi'
-import type { ApprovalMode } from '../agents/approvals'
+import { supportedApprovalModesFor, type ApprovalMode, type ProjectApprovalModes } from '../agents/approvals'
 import { terminalProviderLabel } from '../agents/terminalApi'
 import type { TicketDiffStats } from '../git/gitApi'
 import type { ProviderKind, ProviderStatus } from '../providers/providerApi'
@@ -37,6 +37,7 @@ export interface ChatComposerProps {
   sessionId: string | null
   provider: ProviderKind
   providers: readonly ProviderStatus[]
+  approvalDefaults?: ProjectApprovalModes | null
   model: string | null
   effort: string | null
   approvalMode: ApprovalMode
@@ -237,6 +238,7 @@ export function ChatComposer({
   sessionId,
   provider,
   providers,
+  approvalDefaults = null,
   model,
   effort,
   approvalMode,
@@ -346,6 +348,16 @@ export function ChatComposer({
 
   const fileCountLabel = `${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'}`
   const hasLineCounts = diffStats.linesAdded !== null || diffStats.linesRemoved !== null
+  const activeProviderStatus = providers.find((item) => item.kind === provider) ?? null
+  const supportedApprovalModes = supportedApprovalModesFor(
+    provider,
+    approvalDefaults,
+    activeProviderStatus?.supportedApprovalModes,
+  )
+  const providerReadOnlyOnly =
+    supportedApprovalModes.length === 1 && supportedApprovalModes[0] === 'readOnly'
+  const permissionReadOnlyLocked = intent === 'ask' || providerReadOnlyOnly
+  const supportsFullAccess = supportedApprovalModes.includes('fullAccess')
 
   return (
     <div className="shrink-0 bg-background px-4 pt-2 pb-3">
@@ -554,8 +566,13 @@ export function ChatComposer({
             />
             <PermissionModePopover
               mode={approvalMode}
-              readOnlyLocked={intent === 'ask'}
-              supportsFullAccess={provider === 'claudeCode' || provider === 'codex'}
+              readOnlyLocked={permissionReadOnlyLocked}
+              readOnlyReason={
+                intent === 'ask'
+                  ? undefined
+                  : 'This provider CLI only supports read-only mode.'
+              }
+              supportsFullAccess={supportsFullAccess}
               disabled={disabled}
               onSelect={onApprovalModeChange}
             />

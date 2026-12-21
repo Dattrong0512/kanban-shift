@@ -436,6 +436,7 @@ describe('usage formatters and derivations', () => {
 describe('UsageView', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it('renders Overview KPI cards, heatmap, model health timeline, donuts, and project/ticket breakdown', async () => {
@@ -462,9 +463,14 @@ describe('UsageView', () => {
     expect(within(overviewRegion).getByText('$18.75')).toBeInTheDocument()
     expect(within(overviewRegion).getByText('Priced 200 / 282 requests')).toBeInTheDocument()
 
-    // Usage heatmap + toggle
+    // Usage heatmap + toggle (renders compact square grid tiles without stretching)
     const heatmapRegion = screen.getByRole('region', { name: 'Usage heatmap' })
-    expect(within(heatmapRegion).getByRole('grid', { name: 'Usage heatmap by tokens' })).toBeInTheDocument()
+    const tokenHeatmapGrid = within(heatmapRegion).getByRole('grid', { name: 'Usage heatmap by tokens' })
+    expect(tokenHeatmapGrid).toBeInTheDocument()
+    expect(tokenHeatmapGrid.className).toContain('inline-grid')
+    expect(tokenHeatmapGrid.className).toContain('w-fit')
+    const firstHeatmapCell = within(tokenHeatmapGrid).getAllByRole('button')[0]
+    expect(firstHeatmapCell?.className).toContain('size-[14px]')
     fireEvent.click(within(heatmapRegion).getByRole('button', { name: 'Requests' }))
     expect(within(heatmapRegion).getByRole('grid', { name: 'Usage heatmap by requests' })).toBeInTheDocument()
 
@@ -559,6 +565,30 @@ describe('UsageView', () => {
       const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
       expect(usageCalls.some((u) => u.includes('projectId=proj-2'))).toBe(true)
     })
+  })
+
+  it('sends negated local - UTC tzOffsetMinutes to GET /api/usage for positive, negative, and zero offsets', async () => {
+    const cases: Array<{ browserOffset: number; expectedQuery: string }> = [
+      { browserOffset: -420, expectedQuery: 'tzOffsetMinutes=420' },
+      { browserOffset: 300, expectedQuery: 'tzOffsetMinutes=-300' },
+      { browserOffset: 0, expectedQuery: 'tzOffsetMinutes=0' },
+    ]
+
+    for (const testCase of cases) {
+      const tzSpy = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(testCase.browserOffset)
+      const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const { unmount } = render(<UsageView />)
+      await screen.findByRole('region', { name: 'Usage overview' })
+
+      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
+      expect(usageCalls.some((u) => u.includes(testCase.expectedQuery))).toBe(true)
+      expect(usageCalls.some((u) => u.includes('tzOffsetMinutes=-0'))).toBe(false)
+
+      unmount()
+      tzSpy.mockRestore()
+    }
   })
 
   it('renders graceful empty states and No pricing data when usage and cost are absent', async () => {

@@ -218,12 +218,16 @@ export function UsageOverviewTab({
     return max
   }, [heatmap, heatmapMetric])
 
+  const isDenseMatrix = heatmap.length >= 28
+
   const axisLabels = useMemo(() => {
     if (heatmap.length === 0) {
       return []
     }
 
-    const labelCount = Math.min(5, heatmap.length)
+    const columnCount = isDenseMatrix ? Math.ceil(heatmap.length / 7) : heatmap.length
+    const maxLabels = columnCount <= 8 ? 2 : Math.min(5, Math.max(2, Math.floor(columnCount / 3)))
+    const labelCount = Math.min(maxLabels, heatmap.length)
     const indices = new Set<number>()
 
     for (let i = 0; i < labelCount; i += 1) {
@@ -238,7 +242,7 @@ export function UsageOverviewTab({
         key: `${idx}:${heatmap[idx]?.bucketStartMs ?? idx}`,
         label: heatmap[idx]?.label ?? '',
       }))
-  }, [heatmap])
+  }, [heatmap, isDenseMatrix])
 
   const overallSuccessRate = useMemo(() => {
     let ok = 0
@@ -343,7 +347,6 @@ export function UsageOverviewTab({
   }, [byTicket, breakdownMetric])
 
   const inspectedBucket = hoveredCellIndex !== null ? heatmap[hoveredCellIndex] ?? null : null
-  const isDenseMatrix = heatmap.length >= 28
 
   return (
     <div className="flex flex-col gap-4">
@@ -462,15 +465,15 @@ export function UsageOverviewTab({
             No activity recorded in the selected period.
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
-            <div className="overflow-x-auto pb-1">
+          <div className="overflow-x-auto pb-1">
+            <div className="inline-flex flex-col gap-2">
               <div
                 role="grid"
                 aria-label={`Usage heatmap by ${heatmapMetric}`}
                 className={
                   isDenseMatrix
-                    ? 'grid grid-flow-col grid-rows-7 gap-[3px]'
-                    : 'grid grid-cols-7 gap-1.5 sm:grid-cols-14'
+                    ? 'inline-grid w-fit auto-cols-max grid-flow-col grid-rows-7 gap-[3px]'
+                    : 'inline-grid w-fit auto-cols-max grid-flow-col gap-1.5'
                 }
               >
                 {heatmap.map((bucket, idx) => {
@@ -488,24 +491,26 @@ export function UsageOverviewTab({
                       onFocus={() => setHoveredCellIndex(idx)}
                       onBlur={() => setHoveredCellIndex(null)}
                       className={`cursor-pointer rounded-[3px] transition-opacity duration-150 hover:opacity-85 ${
-                        isDenseMatrix ? 'h-[12px] min-w-[10px]' : 'h-7 w-full'
+                        isDenseMatrix ? 'size-[14px]' : 'size-6'
                       } ${intensityClass(value, maxHeatmapValue)}`}
                     />
                   )
                 })}
               </div>
-            </div>
 
-            {axisLabels.length > 0 && (
-              <div
-                aria-hidden="true"
-                className="flex items-center justify-between font-mono text-[12px] tabular-nums text-muted-foreground"
-              >
-                {axisLabels.map((item) => (
-                  <span key={item.key}>{item.label}</span>
-                ))}
-              </div>
-            )}
+              {axisLabels.length > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="flex items-center justify-between gap-3 font-mono text-[12px] tabular-nums text-muted-foreground"
+                >
+                  {axisLabels.map((item) => (
+                    <span key={item.key} className="whitespace-nowrap">
+                      {item.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </Card>

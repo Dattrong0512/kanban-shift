@@ -261,9 +261,9 @@ export function SessionStatsPopoverContent({
 
       {/* Embedded mini dual-series sparkline card */}
       <div className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
-        <div className="flex items-center justify-between gap-2 text-[12px]">
-          <span className="font-medium text-muted-foreground">Throughput &amp; cache</span>
-          <span className="truncate font-mono tabular-nums text-muted-foreground">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[12px]">
+          <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">Throughput &amp; cache</span>
+          <span className="whitespace-nowrap font-sans tabular-nums text-muted-foreground">
             {recentCount > 0 && recentAvgSpeed !== null
               ? `Last ${recentCount} avg ${formatSpeed(recentAvgSpeed)}`
               : recentCount > 0
@@ -565,7 +565,7 @@ export function SessionStatsTrigger({
   }
 
   const positionClass = [
-    'absolute z-50 w-[320px] max-w-[calc(100vw-24px)] rounded-[16px] border border-border bg-card p-4 shadow-card-drag',
+    'absolute z-50 max-h-[min(560px,calc(100vh-180px))] w-[348px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-[16px] border border-border bg-card p-4 shadow-card-drag',
     placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2',
     align === 'right' ? 'right-0' : 'left-0',
   ].join(' ')

@@ -923,6 +923,78 @@ public sealed class UsageTests
     }
 
     [Fact]
+    public async Task GetUsage_applies_local_minus_utc_tzOffsetMinutes_for_positive_and_negative_offsets()
+    {
+        await using var env = await CreateEnvAsync();
+        var ticketId = await env.InsertTicketAsync("t-tz-1", "DSDR-8050", "Timezone boundary check");
+
+        // FixedNow is 2026-12-18 12:00:00Z.
+        // Turn A (2026-12-17 18:00:00Z): 2026-12-18 01:00 in UTC+7 (+420), 2026-12-17 13:00 in UTC-5 (-300).
+        // Turn B (2026-12-18 02:00:00Z): 2026-12-18 09:00 in UTC+7 (+420), 2026-12-17 21:00 in UTC-5 (-300).
+        // Turn C (2026-12-18 08:00:00Z): 2026-12-18 15:00 in UTC+7 (+420), 2026-12-18 03:00 in UTC-5 (-300).
+        await env.InsertSessionAsync(
+            "s-tz-a",
+            ticketId,
+            "claudeCode",
+            "claude-sonnet-4-6",
+            "completed",
+            null,
+            """{"usage":{"input_tokens":800,"output_tokens":200}}""",
+            FixedNow.AddHours(-18));
+        await env.InsertSessionAsync(
+            "s-tz-b",
+            ticketId,
+            "claudeCode",
+            "claude-sonnet-4-6",
+            "completed",
+            null,
+            """{"usage":{"input_tokens":1600,"output_tokens":400}}""",
+            FixedNow.AddHours(-10));
+        await env.InsertSessionAsync(
+            "s-tz-c",
+            ticketId,
+            "claudeCode",
+            "claude-sonnet-4-6",
+            "completed",
+            null,
+            """{"usage":{"input_tokens":3200,"output_tokens":800}}""",
+            FixedNow.AddHours(-4));
+
+        // UTC+7 (local - UTC = +420 minutes): all 3 turns belong to local 2026-12-18.
+        var plus7 = await env.GetUsageAsync("?period=7d&tzOffsetMinutes=420");
+        Assert.Equal(7000, plus7.GetProperty("summary").GetProperty("tokensToday").GetInt64());
+        Assert.Equal(3, plus7.GetProperty("summary").GetProperty("turnsToday").GetInt32());
+
+        var plus7Daily = Assert.Single(plus7.GetProperty("daily").EnumerateArray());
+        Assert.Equal("2026-12-18", plus7Daily.GetProperty("day").GetString());
+        Assert.Equal(7000, plus7Daily.GetProperty("totalTokens").GetInt64());
+
+        var expectedPlus7StartMs = new DateTimeOffset(2026, 12, 12, 0, 0, 0, TimeSpan.FromMinutes(420)).ToUnixTimeMilliseconds();
+        Assert.Equal(expectedPlus7StartMs, plus7.GetProperty("overview").GetProperty("periodStartMs").GetInt64());
+        var plus7FirstBucket = plus7.GetProperty("heatmap")[0];
+        Assert.Equal(expectedPlus7StartMs, plus7FirstBucket.GetProperty("bucketStartMs").GetInt64());
+        Assert.Equal("12/12 00:00", plus7FirstBucket.GetProperty("label").GetString());
+
+        // UTC-5 (local - UTC = -300 minutes): Turns A + B belong to local 2026-12-17, only Turn C belongs to 2026-12-18.
+        var minus5 = await env.GetUsageAsync("?period=7d&tzOffsetMinutes=-300");
+        Assert.Equal(4000, minus5.GetProperty("summary").GetProperty("tokensToday").GetInt64());
+        Assert.Equal(1, minus5.GetProperty("summary").GetProperty("turnsToday").GetInt32());
+
+        var minus5Daily = minus5.GetProperty("daily").EnumerateArray().ToList();
+        Assert.Equal(2, minus5Daily.Count);
+        Assert.Equal("2026-12-17", minus5Daily[0].GetProperty("day").GetString());
+        Assert.Equal(3000, minus5Daily[0].GetProperty("totalTokens").GetInt64());
+        Assert.Equal("2026-12-18", minus5Daily[1].GetProperty("day").GetString());
+        Assert.Equal(4000, minus5Daily[1].GetProperty("totalTokens").GetInt64());
+
+        var expectedMinus5StartMs = new DateTimeOffset(2026, 12, 12, 0, 0, 0, TimeSpan.FromMinutes(-300)).ToUnixTimeMilliseconds();
+        Assert.Equal(expectedMinus5StartMs, minus5.GetProperty("overview").GetProperty("periodStartMs").GetInt64());
+        var minus5FirstBucket = minus5.GetProperty("heatmap")[0];
+        Assert.Equal(expectedMinus5StartMs, minus5FirstBucket.GetProperty("bucketStartMs").GetInt64());
+        Assert.Equal("12/12 00:00", minus5FirstBucket.GetProperty("label").GetString());
+    }
+
+    [Fact]
     public async Task Codex_rollout_rate_limits_populate_quota_passively_and_via_quota_refresh_endpoint()
     {
         await using var env = await CreateEnvAsync();

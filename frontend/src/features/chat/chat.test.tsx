@@ -523,6 +523,78 @@ describe('ChatComposer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop response' }))
     expect(onStop).toHaveBeenCalledTimes(1)
   })
+
+  it('supports Full access for ACP Gemini CLI and locks Read-only for legacy Gemini CLI (D15)', () => {
+    const onApprovalModeChange = vi.fn()
+    const acpGemini = makeProvider({
+      kind: 'geminiCli',
+      displayName: 'Gemini CLI',
+      supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
+    })
+    const legacyGemini = makeProvider({
+      kind: 'geminiCli',
+      displayName: 'Gemini CLI',
+      supportedApprovalModes: ['readOnly'],
+    })
+
+    const { rerender } = render(
+      <ChatComposer
+        ticketId="t1"
+        sessionId="sess-1"
+        provider="geminiCli"
+        providers={[acpGemini]}
+        model="gemini-2.5-pro"
+        effort={null}
+        approvalMode="autoEdits"
+        intent="changeCode"
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        tokenUsage={null}
+        contextPercent={null}
+        streaming={false}
+        busy={false}
+        onSend={vi.fn()}
+        onIntentChange={vi.fn()}
+        onModelEffortChange={vi.fn()}
+        onApprovalModeChange={onApprovalModeChange}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    // ACP Gemini CLI 0.74.0+ exposes Full access in the permission popover.
+    fireEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Permission mode' })
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Full access/ }))
+    expect(onApprovalModeChange).toHaveBeenCalledWith('fullAccess')
+
+    // Legacy Gemini CLI without --acp locks the permission control to non-interactive Read-only.
+    rerender(
+      <ChatComposer
+        ticketId="t1"
+        sessionId="sess-1"
+        provider="geminiCli"
+        providers={[legacyGemini]}
+        model="gemini-2.5-pro"
+        effort={null}
+        approvalMode="readOnly"
+        intent="changeCode"
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        tokenUsage={null}
+        contextPercent={null}
+        streaming={false}
+        busy={false}
+        onSend={vi.fn()}
+        onIntentChange={vi.fn()}
+        onModelEffortChange={vi.fn()}
+        onApprovalModeChange={onApprovalModeChange}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByLabelText('Permission mode: Read-only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Permission mode/ })).not.toBeInTheDocument()
+  })
 })
 
 describe('TicketChatPane integration', () => {

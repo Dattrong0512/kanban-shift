@@ -5,6 +5,7 @@ import type { ApprovalMode } from '../agents/approvals'
 export interface PermissionModePopoverProps {
   mode: ApprovalMode
   readOnlyLocked?: boolean
+  readOnlyReason?: string
   supportsFullAccess?: boolean
   disabled?: boolean
   onSelect: (mode: ApprovalMode) => void
@@ -33,6 +34,7 @@ function triggerLabelFor(mode: ApprovalMode, readOnlyLocked: boolean): string {
 export function PermissionModePopover({
   mode,
   readOnlyLocked = false,
+  readOnlyReason = 'Ask intent runs read-only without mutating files or workflow state.',
   supportsFullAccess = true,
   disabled = false,
   onSelect,
@@ -74,7 +76,7 @@ export function PermissionModePopover({
     return (
       <span
         aria-label="Permission mode: Read-only"
-        title="Ask intent runs read-only without mutating files or workflow state."
+        title={readOnlyReason}
         className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[12.5px] font-medium text-muted-foreground"
       >
         <Lock aria-hidden="true" className="size-3 shrink-0" />
