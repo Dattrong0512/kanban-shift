@@ -5,6 +5,7 @@ using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Modules.Providers;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.Contracts;
+using KanbanShift.Modules.Terminals.Contracts;
 using KanbanShift.Modules.Usage;
 using KanbanShift.Modules.Usage.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -1039,5 +1040,94 @@ public sealed class UsageTests
 
         var (unknownStatus, _) = await env.PostJsonAsync("/api/providers/notAProvider/quota/refresh", env.Csrf);
         Assert.Equal(HttpStatusCode.NotFound, unknownStatus);
+    }
+
+    [Fact]
+    public void TerminalUsageSourceAdapter_excludes_workspace_shell_terminals()
+    {
+        var agentTerminal = new TerminalDescriptor(
+            "term-agent-1",
+            "proj-1",
+            "t-1",
+            "PROJ-1",
+            ProviderKind.ClaudeCode,
+            null,
+            "sonnet",
+            null,
+            TerminalRole.Code,
+            false,
+            TerminalPermissionMode.Default,
+            "cli-1",
+            null,
+            @"C:\repo",
+            null,
+            TerminalStatus.Exited,
+            null,
+            null,
+            false,
+            0,
+            null,
+            120,
+            30,
+            1000,
+            1000,
+            2000)
+        {
+            Kind = TerminalKind.Agent,
+        };
+        var shellTerminal = agentTerminal with
+        {
+            TerminalId = "term-shell-1",
+            CliSessionId = null,
+            Model = "pwsh",
+            Kind = TerminalKind.Shell,
+        };
+
+        var adapter = new TerminalUsageSourceAdapter(new ListOnlyTerminalsModule([agentTerminal, shellTerminal]));
+        var listed = adapter.ListTerminals();
+        var only = Assert.Single(listed);
+        Assert.Equal("term-agent-1", only.TerminalId);
+    }
+
+    private sealed class ListOnlyTerminalsModule(IReadOnlyList<TerminalDescriptor> items) : ITerminalsModule
+    {
+        public event Action<TerminalDescriptor>? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public IReadOnlyList<TerminalDescriptor> ListAll(bool includeEnded = true) => items;
+
+        public IReadOnlyList<TerminalDescriptor> ListForProject(string projectId, bool includeEnded = true) => items;
+
+        public IReadOnlyList<TerminalDescriptor> ListForTicket(string ticketId, bool includeEnded = true) => items;
+
+        public TerminalDescriptor? GetTerminal(string terminalId) => items.FirstOrDefault(i => i.TerminalId == terminalId);
+
+        public TerminalSnapshotDto? GetSnapshot(string terminalId, long? afterOffset = null, int? tailBytes = null) => null;
+
+        public Task<TerminalDescriptor> StartAsync(string ticketId, StartTerminalRequest request, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task SendInputAsync(string terminalId, string data, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task ResizeAsync(string terminalId, int cols, int rows, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<TerminalDescriptor> HandBackAsync(string terminalId, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<TerminalDescriptor?> DismissAsync(string terminalId, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<TerminalDescriptor?> ShowAsync(string terminalId, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<TerminalDescriptor?> HideAsync(string terminalId, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ResumableSessionDto>> ListResumableSessionsAsync(string ticketId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ResumableSessionDto>>([]);
+
+        public (int Active, int Queued) GetLiveCounts() => (0, 0);
     }
 }

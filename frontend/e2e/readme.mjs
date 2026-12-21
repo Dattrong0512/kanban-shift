@@ -52,10 +52,9 @@ try {
   await shot(wide.page, 'board-dark')
   await wide.context.close()
 
-  // Focused Ticket Workspace and chat Permission mode popover in both light and dark themes.
+  // Focused 4-zone Ticket Workspace (defaulting to Code Changes) and chat Permission mode popover in both light and dark themes.
   const { context, page } = await open({ viewport: { width: 1600, height: 960 } })
   let workspace = await openWorkspace(page, 'PROJ-1')
-  await workspace.getByRole('group', { name: 'Workspace pane mode' }).getByRole('button', { name: /^Changes/ }).click()
   await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
   await shot(page, 'ticket-light')
 
@@ -64,17 +63,14 @@ try {
   await shot(page, 'approval-menu-light')
   await page.keyboard.press('Escape')
 
-  await workspace.getByRole('button', { name: 'Back to board' }).click()
-  await workspace.waitFor({ state: 'detached' })
-  await setDark(page)
-  workspace = await openWorkspace(page, 'PROJ-1')
+  await workspace.locator('header[aria-label="Workspace navigation"]').getByRole('button', { name: 'Switch to dark theme' }).click()
+  await page.locator('html.dark').waitFor()
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  await shot(page, 'ticket-dark')
   await workspace.getByRole('button', { name: /^Permission mode:/ }).click()
   await workspace.getByRole('dialog', { name: 'Permission mode' }).waitFor()
   await shot(page, 'approval-menu-dark')
   await page.keyboard.press('Escape')
-  await workspace.getByRole('group', { name: 'Workspace pane mode' }).getByRole('button', { name: /^Changes/ }).click()
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
-  await shot(page, 'ticket-dark')
   await context.close()
 
   // A short recording in light theme: PROJ-4 starts with Codex and moves through the columns to Done.

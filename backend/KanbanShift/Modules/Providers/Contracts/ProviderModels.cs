@@ -102,6 +102,12 @@ public interface IProviderRegistry
     /// <summary>A running session saw an authentication failure: show Re-login until the next successful check.</summary>
     Task MarkAuthExpiredAsync(ProviderKind kind, string detail, CancellationToken ct = default);
 
+    /// <summary>Lightweight sign-in check without running heavy model discovery probes (D5).</summary>
+    Task<ProviderStatusDto> CheckAuthAsync(ProviderKind kind, CancellationToken ct = default) => RefreshAsync(kind, ct);
+
+    /// <summary>A real agent turn succeeded: clears a previously observed runtime auth expiry.</summary>
+    Task MarkAuthConfirmedAsync(ProviderKind kind, CancellationToken ct = default) => Task.CompletedTask;
+
     /// <summary>A running session reported the subscription quota; kept so Settings and the chat can show it.</summary>
     Task ReportQuotaAsync(ProviderKind kind, ProviderQuotaDto quota, CancellationToken ct = default);
 }

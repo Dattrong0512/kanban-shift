@@ -94,6 +94,36 @@ public enum FileDiffKind
 public sealed record FileDiff(string Path, string? OldPath, bool Binary, bool TooLarge, bool Untracked, string Patch, int Lines,
     FileDiffKind Kind = FileDiffKind.File);
 
+public sealed record WorkspaceFileChangeDto(
+    string Path,
+    string? OldPath,
+    string Status,
+    FileDiffKind Kind,
+    bool Untracked,
+    bool Staged,
+    bool Unstaged,
+    bool Binary,
+    bool TooLarge,
+    bool ContentOmitted,
+    int Additions,
+    int Deletions,
+    string? OldContent,
+    string? NewContent,
+    string? Patch);
+
+public sealed record WorkspaceChangesDto(
+    DiffMode Mode,
+    string BaseRef,
+    string? MergeBaseSha,
+    string? HeadSha,
+    long Generation,
+    int TotalFiles,
+    int TotalAdditions,
+    int TotalDeletions,
+    long ContentBudgetBytes,
+    long ContentUsedBytes,
+    IReadOnlyList<WorkspaceFileChangeDto> Files);
+
 public sealed record LargeFile(string Path, long Bytes);
 
 public sealed record Fingerprint(string Tree, long ComputedAt, IReadOnlyList<LargeFile> LargeUntracked);

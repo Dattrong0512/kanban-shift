@@ -222,6 +222,18 @@ public sealed class RealtimeBatcher(IHubContext<AppHub> hub) : BackgroundService
         }
     }
 
+    /// <summary>Delivers an envelope strictly to its ticket SignalR group (<c>ticket:{ticketId}</c>) without broadcasting to the project group.</summary>
+    public void EnqueueTicketOnly(EventEnvelope e)
+    {
+        if (e.TicketId is not null)
+        {
+            _queue.Writer.TryWrite((AppHub.TicketGroup(e.TicketId), e));
+            return;
+        }
+
+        Enqueue(e);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var batch = new Dictionary<string, List<EventEnvelope>>(StringComparer.Ordinal);

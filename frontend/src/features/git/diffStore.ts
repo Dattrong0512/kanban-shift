@@ -1,0 +1,950 @@
+import { apiErrorMessage } from '../../lib/api'
+import { createStore, preserveArrayItems, preserveItem, shallowEqual, useStore, type Store } from '../../lib/store'
+import { shouldAutoCollapse, sortDiffs } from './fileTreeModel'
+import {
+  getTicketChanges,
+  normalizeRepoPathKey,
+  type DiffMode,
+  type TicketDiffStats,
+  type WorkspaceChangesDto,
+  type WorkspaceFileChangeDto,
+} from './gitApi'
+
+export type DiffDisplayMode = 'split' | 'unified'
+
+export interface DiffViewPrefs {
+  mode: DiffDisplayMode
+  wrapText: boolean
+  ignoreWhitespace: boolean
+}
+
+export const DIFF_VIEW_PREFS_STORAGE_KEY = 'kanbanshift.diffViewPrefs.v1'
+const WIDE_VIEWPORT_MIN_WIDTH = 900
+
+function defaultDiffDisplayMode(): DiffDisplayMode {
+  if (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < WIDE_VIEWPORT_MIN_WIDTH) {
+    return 'unified'
+  }
+
+  return 'split'
+}
+
+function createDefaultPrefs(): DiffViewPrefs {
+  return {
+    mode: defaultDiffDisplayMode(),
+    wrapText: true,
+    ignoreWhitespace: true,
+  }
+}
+
+function loadPersistedPrefs(): DiffViewPrefs {
+  const defaults = createDefaultPrefs()
+
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return defaults
+  }
+
+  try {
+    const raw = window.localStorage.getItem(DIFF_VIEW_PREFS_STORAGE_KEY)
+
+    if (!raw) {
+      return defaults
+    }
+
+    const parsed = JSON.parse(raw) as Partial<DiffViewPrefs> | null
+
+    if (!parsed || typeof parsed !== 'object') {
+      return defaults
+    }
+
+    return {
+      mode: parsed.mode === 'split' || parsed.mode === 'unified' ? parsed.mode : defaults.mode,
+      wrapText: typeof parsed.wrapText === 'boolean' ? parsed.wrapText : defaults.wrapText,
+      ignoreWhitespace: typeof parsed.ignoreWhitespace === 'boolean' ? parsed.ignoreWhitespace : defaults.ignoreWhitespace,
+    }
+  } catch {
+    return defaults
+  }
+}
+
+function persistPrefs(prefs: DiffViewPrefs): void {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return
+  }
+
+  try {
+    window.localStorage.setItem(DIFF_VIEW_PREFS_STORAGE_KEY, JSON.stringify(prefs))
+  } catch {
+    // Storage quota or private mode: keep in-memory state cleanly.
+  }
+}
+
+const diffPrefsStore = createStore<DiffViewPrefs>(loadPersistedPrefs())
+
+export function getDiffViewPrefs(): DiffViewPrefs {
+  return diffPrefsStore.getState()
+}
+
+export function useDiffViewPrefs(): DiffViewPrefs {
+  return useStore(diffPrefsStore, (state) => state, shallowEqual)
+}
+
+export function setDiffViewMode(mode: DiffDisplayMode): void {
+  diffPrefsStore.setState((prev) => {
+    if (prev.mode === mode) {
+      return prev
+    }
+
+    const next: DiffViewPrefs = { ...prev, mode }
+    persistPrefs(next)
+    return next
+  })
+}
+
+export function setDiffWrapText(wrapText: boolean): void {
+  diffPrefsStore.setState((prev) => {
+    if (prev.wrapText === wrapText) {
+      return prev
+    }
+
+    const next: DiffViewPrefs = { ...prev, wrapText }
+    persistPrefs(next)
+    return next
+  })
+}
+
+export function setDiffIgnoreWhitespace(ignoreWhitespace: boolean): void {
+  diffPrefsStore.setState((prev) => {
+    if (prev.ignoreWhitespace === ignoreWhitespace) {
+      return prev
+    }
+
+    const next: DiffViewPrefs = { ...prev, ignoreWhitespace }
+    persistPrefs(next)
+    return next
+  })
+}
+
+export function resetDiffViewPrefs(): void {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(DIFF_VIEW_PREFS_STORAGE_KEY)
+    } catch {
+      // Ignore storage failures during reset.
+    }
+  }
+
+  diffPrefsStore.setState(createDefaultPrefs())
+}
+
+export interface TicketDiffState {
+  changes: WorkspaceChangesDto | null
+  files: readonly WorkspaceFileChangeDto[]
+  loading: boolean
+  refreshing: boolean
+  error: string | null
+  mode: DiffMode
+  baseRef: string
+  activeFilePath: string | null
+  collapsedPaths: ReadonlySet<string>
+  userToggledPaths: ReadonlyMap<string, boolean>
+  loadingPaths: ReadonlySet<string>
+  lastUpdatedAt: number
+}
+
+export interface WorkspaceChangesSlice {
+  changes: WorkspaceChangesDto | null
+  files: readonly WorkspaceFileChangeDto[]
+  loading: boolean
+  refreshing: boolean
+  error: string | null
+  mode: DiffMode
+  baseRef: string
+  loadingPaths: ReadonlySet<string>
+}
+
+const EMPTY_FILES: readonly WorkspaceFileChangeDto[] = []
+const EMPTY_COLLAPSED: ReadonlySet<string> = new Set<string>()
+const EMPTY_LOADING_PATHS: ReadonlySet<string> = new Set<string>()
+const EMPTY_USER_TOGGLED: ReadonlyMap<string, boolean> = new Map<string, boolean>()
+
+function createInitialTicketDiffState(): TicketDiffState {
+  return {
+    changes: null,
+    files: EMPTY_FILES,
+    loading: false,
+    refreshing: false,
+    error: null,
+    mode: 'current',
+    baseRef: '',
+    activeFilePath: null,
+    collapsedPaths: EMPTY_COLLAPSED,
+    userToggledPaths: EMPTY_USER_TOGGLED,
+    loadingPaths: EMPTY_LOADING_PATHS,
+    lastUpdatedAt: 0,
+  }
+}
+
+interface PendingRefreshBatch {
+  full: boolean
+  paths: Set<string>
+  promise: Promise<void>
+  resolve: () => void
+}
+
+interface TicketDiffEntry {
+  store: Store<TicketDiffState>
+  requestId: number
+  abortController: AbortController | null
+  pendingUpdaters: Array<(prev: TicketDiffState) => TicketDiffState>
+  rafHandle: number | null
+  pendingRefresh: PendingRefreshBatch | null
+}
+
+export const MAX_CACHED_TICKET_DIFF_ENTRIES = 8
+
+const emptyTicketStore = createStore<TicketDiffState>(createInitialTicketDiffState())
+const ticketEntries = new Map<string, TicketDiffEntry>()
+
+function touchEntry(ticketId: string, entry: TicketDiffEntry): void {
+  ticketEntries.delete(ticketId)
+  ticketEntries.set(ticketId, entry)
+}
+
+function disposeEntry(entry: TicketDiffEntry): void {
+  entry.abortController?.abort()
+  entry.abortController = null
+
+  if (entry.rafHandle !== null) {
+    cancelFrame(entry.rafHandle)
+    entry.rafHandle = null
+  }
+
+  if (entry.pendingRefresh) {
+    entry.pendingRefresh.resolve()
+    entry.pendingRefresh = null
+  }
+
+  entry.pendingUpdaters = []
+  entry.requestId += 1
+  entry.store.setState(createInitialTicketDiffState())
+}
+
+function evictExcessEntries(protectedTicketId: string): void {
+  if (ticketEntries.size <= MAX_CACHED_TICKET_DIFF_ENTRIES) {
+    return
+  }
+
+  for (const [id, candidate] of ticketEntries) {
+    if (ticketEntries.size <= MAX_CACHED_TICKET_DIFF_ENTRIES) {
+      break
+    }
+
+    if (id === protectedTicketId) {
+      continue
+    }
+
+    if (candidate.store.getListenerCount() > 0) {
+      continue
+    }
+
+    ticketEntries.delete(id)
+    disposeEntry(candidate)
+  }
+}
+
+function getOrCreateEntry(ticketId: string): TicketDiffEntry {
+  let entry = ticketEntries.get(ticketId)
+
+  if (entry) {
+    touchEntry(ticketId, entry)
+    return entry
+  }
+
+  entry = {
+    store: createStore<TicketDiffState>(createInitialTicketDiffState(), () => {
+      evictExcessEntries('')
+    }),
+    requestId: 0,
+    abortController: null,
+    pendingUpdaters: [],
+    rafHandle: null,
+    pendingRefresh: null,
+  }
+  ticketEntries.set(ticketId, entry)
+  evictExcessEntries(ticketId)
+  return entry
+}
+
+/** Returns the number of per-ticket diff stores currently cached (bounded by LRU eviction). */
+export function getCachedDiffTicketCount(): number {
+  return ticketEntries.size
+}
+
+function getTicketStore(ticketId: string | null): Store<TicketDiffState> {
+  if (!ticketId) {
+    return emptyTicketStore
+  }
+
+  return getOrCreateEntry(ticketId).store
+}
+
+function scheduleFrame(cb: () => void): number {
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    return window.requestAnimationFrame(cb)
+  }
+
+  return globalThis.setTimeout(cb, 16) as unknown as number
+}
+
+function cancelFrame(handle: number): void {
+  if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(handle)
+    return
+  }
+
+  globalThis.clearTimeout(handle as unknown as ReturnType<typeof setTimeout>)
+}
+
+function flushEntry(entry: TicketDiffEntry): void {
+  if (entry.rafHandle !== null) {
+    cancelFrame(entry.rafHandle)
+    entry.rafHandle = null
+  }
+
+  if (entry.pendingUpdaters.length === 0) {
+    return
+  }
+
+  const queue = entry.pendingUpdaters
+  entry.pendingUpdaters = []
+  entry.store.setState((prev) => {
+    let current = prev
+
+    for (const updater of queue) {
+      current = updater(current)
+    }
+
+    return current
+  })
+}
+
+/** Coalesces rapid per-ticket diff store mutations into a single animation frame commit. */
+function enqueueCoalescedUpdate(ticketId: string, updater: (prev: TicketDiffState) => TicketDiffState): void {
+  const entry = getOrCreateEntry(ticketId)
+  entry.pendingUpdaters.push(updater)
+
+  if (entry.rafHandle === null) {
+    entry.rafHandle = scheduleFrame(() => {
+      entry.rafHandle = null
+      flushEntry(entry)
+    })
+  }
+}
+
+/** Flushes queued rAF-coalesced diff store updates immediately (useful in tests or synchronous handoffs). */
+export function flushDiffStoreUpdates(ticketId?: string): void {
+  if (ticketId) {
+    const entry = ticketEntries.get(ticketId)
+
+    if (entry) {
+      flushEntry(entry)
+    }
+
+    return
+  }
+
+  for (const entry of ticketEntries.values()) {
+    flushEntry(entry)
+  }
+}
+
+function computeNextCollapsedPaths(
+  files: readonly WorkspaceFileChangeDto[],
+  prevCollapsed: ReadonlySet<string>,
+  userToggled: ReadonlyMap<string, boolean>,
+): ReadonlySet<string> {
+  const next = new Set<string>()
+
+  for (const file of files) {
+    const explicit = userToggled.get(file.path)
+
+    if (explicit !== undefined) {
+      if (explicit) {
+        next.add(file.path)
+      }
+
+      continue
+    }
+
+    if (shouldAutoCollapse(file)) {
+      next.add(file.path)
+    }
+  }
+
+  if (next.size === prevCollapsed.size) {
+    let identical = true
+
+    for (const p of next) {
+      if (!prevCollapsed.has(p)) {
+        identical = false
+        break
+      }
+    }
+
+    if (identical) {
+      return prevCollapsed
+    }
+  }
+
+  return next
+}
+
+function applySnapshotToState(
+  prev: TicketDiffState,
+  incoming: WorkspaceChangesDto,
+  mode: DiffMode,
+  baseRef: string,
+): TicketDiffState {
+  const sortedIncoming = sortDiffs(incoming.files)
+  const files = preserveArrayItems(prev.files, sortedIncoming, (file) => file.path)
+  const normalizedChanges: WorkspaceChangesDto = {
+    ...incoming,
+    files: [...files],
+  }
+  const nextChanges = preserveItem(prev.changes, normalizedChanges)
+  const collapsedPaths = computeNextCollapsedPaths(files, prev.collapsedPaths, prev.userToggledPaths)
+
+  let activeFilePath = prev.activeFilePath
+
+  if (activeFilePath && !files.some((f) => f.path === activeFilePath)) {
+    activeFilePath = files[0]?.path ?? null
+  } else if (!activeFilePath && files.length > 0) {
+    activeFilePath = files[0]!.path
+  }
+
+  return {
+    ...prev,
+    changes: nextChanges,
+    files,
+    loading: false,
+    refreshing: false,
+    error: null,
+    mode,
+    baseRef,
+    activeFilePath,
+    collapsedPaths,
+    lastUpdatedAt: Date.now(),
+  }
+}
+
+function mergePartialIntoState(
+  prev: TicketDiffState,
+  partial: WorkspaceChangesDto,
+  requestedPaths: readonly string[],
+): TicketDiffState {
+  const byKey = new Map<string, WorkspaceFileChangeDto>()
+
+  for (const file of prev.files) {
+    byKey.set(normalizeRepoPathKey(file.path).toLowerCase(), file)
+  }
+
+  for (const requested of requestedPaths) {
+    byKey.delete(normalizeRepoPathKey(requested).toLowerCase())
+  }
+
+  for (const incoming of partial.files) {
+    const key = normalizeRepoPathKey(incoming.path).toLowerCase()
+    const existing = prev.files.find((f) => normalizeRepoPathKey(f.path).toLowerCase() === key)
+    byKey.set(key, preserveItem(existing, incoming))
+  }
+
+  const mergedSorted = sortDiffs([...byKey.values()])
+  const files = preserveArrayItems(prev.files, mergedSorted, (file) => file.path)
+  let totalAdditions = 0
+  let totalDeletions = 0
+
+  for (const file of files) {
+    totalAdditions += file.additions
+    totalDeletions += file.deletions
+  }
+
+  const mergedChanges: WorkspaceChangesDto = {
+    mode: partial.mode,
+    baseRef: partial.baseRef,
+    mergeBaseSha: partial.mergeBaseSha ?? prev.changes?.mergeBaseSha ?? null,
+    headSha: partial.headSha ?? prev.changes?.headSha ?? null,
+    generation: Math.max(partial.generation, prev.changes?.generation ?? 0),
+    totalFiles: files.length,
+    totalAdditions,
+    totalDeletions,
+    contentBudgetBytes: partial.contentBudgetBytes || prev.changes?.contentBudgetBytes || 0,
+    contentUsedBytes: partial.contentUsedBytes || prev.changes?.contentUsedBytes || 0,
+    files: [...files],
+  }
+
+  const collapsedPaths = computeNextCollapsedPaths(files, prev.collapsedPaths, prev.userToggledPaths)
+
+  let activeFilePath = prev.activeFilePath
+
+  if (activeFilePath && !files.some((f) => f.path === activeFilePath)) {
+    activeFilePath = files[0]?.path ?? null
+  } else if (!activeFilePath && files.length > 0) {
+    activeFilePath = files[0]!.path
+  }
+
+  return {
+    ...prev,
+    changes: preserveItem(prev.changes, mergedChanges),
+    files,
+    loading: false,
+    refreshing: false,
+    error: null,
+    activeFilePath,
+    collapsedPaths,
+    lastUpdatedAt: Date.now(),
+  }
+}
+
+/** Returns true when a ticket currently has active subscribers or loaded diff data in the store. */
+export function hasActiveTicketDiffStore(ticketId: string | null): boolean {
+  if (!ticketId) {
+    return false
+  }
+
+  const entry = ticketEntries.get(ticketId)
+
+  if (!entry) {
+    return false
+  }
+
+  return entry.store.getListenerCount() > 0 || entry.store.getState().changes !== null
+}
+
+/** Directly injects or updates a ticket's changes snapshot using rAF-coalesced state updates. */
+export function setTicketChangesSnapshot(
+  ticketId: string,
+  changes: WorkspaceChangesDto,
+  opts?: { immediate?: boolean },
+): void {
+  const updater = (prev: TicketDiffState) =>
+    applySnapshotToState(prev, changes, changes.mode, changes.baseRef)
+
+  if (opts?.immediate) {
+    const entry = getOrCreateEntry(ticketId)
+    flushEntry(entry)
+    entry.store.setState(updater)
+    return
+  }
+
+  enqueueCoalescedUpdate(ticketId, updater)
+}
+
+/** Loads the full batched diff snapshot for a ticket via `GET /api/tickets/{ticketId}/workflow/git/changes`. */
+export async function loadTicketChanges(
+  ticketId: string,
+  opts?: {
+    mode?: DiffMode
+    base?: string
+    includeContent?: boolean
+    force?: boolean
+    silent?: boolean
+  },
+): Promise<WorkspaceChangesDto | null> {
+  const entry = getOrCreateEntry(ticketId)
+  const current = entry.store.getState()
+  const mode: DiffMode = opts?.mode ?? current.mode ?? 'current'
+  const baseRef = opts?.base ?? (opts?.mode !== undefined ? '' : current.baseRef)
+
+  entry.abortController?.abort()
+  const controller = new AbortController()
+  entry.abortController = controller
+  const requestId = ++entry.requestId
+
+  entry.store.setState((prev) => ({
+    ...prev,
+    loading: !opts?.silent && prev.changes === null,
+    refreshing: prev.changes !== null,
+    error: prev.changes === null ? null : prev.error,
+    mode,
+    baseRef,
+  }))
+
+  try {
+    const incoming = await getTicketChanges(ticketId, {
+      mode,
+      base: baseRef || undefined,
+      includeContent: opts?.includeContent ?? true,
+      force: opts?.force,
+      signal: controller.signal,
+    })
+
+    if (requestId !== entry.requestId || controller.signal.aborted) {
+      return null
+    }
+
+    if (entry.abortController === controller) {
+      entry.abortController = null
+    }
+
+    enqueueCoalescedUpdate(ticketId, (prev) => applySnapshotToState(prev, incoming, mode, baseRef))
+    return incoming
+  } catch (error) {
+    if (requestId !== entry.requestId || controller.signal.aborted) {
+      return null
+    }
+
+    if (entry.abortController === controller) {
+      entry.abortController = null
+    }
+
+    const message = apiErrorMessage(error, 'Could not load workspace changes.')
+    enqueueCoalescedUpdate(ticketId, (prev) => ({
+      ...prev,
+      loading: false,
+      refreshing: false,
+      error: message,
+    }))
+    return null
+  }
+}
+
+async function executeRefreshTicketChangesForPaths(
+  ticketId: string,
+  paths: readonly string[] | null,
+): Promise<void> {
+  const entry = ticketEntries.get(ticketId)
+
+  if (!entry) {
+    return
+  }
+
+  const state = entry.store.getState()
+
+  if (!paths || paths.length === 0 || state.changes === null) {
+    await loadTicketChanges(ticketId, {
+      mode: state.mode,
+      base: state.baseRef || undefined,
+      silent: true,
+    })
+    return
+  }
+
+  const uniquePaths = [...new Set(paths.map((p) => normalizeRepoPathKey(p)).filter(Boolean))]
+
+  if (uniquePaths.length === 0) {
+    await loadTicketChanges(ticketId, {
+      mode: state.mode,
+      base: state.baseRef || undefined,
+      silent: true,
+    })
+    return
+  }
+
+  const requestId = entry.requestId
+
+  try {
+    const partial = await getTicketChanges(ticketId, {
+      mode: state.mode,
+      base: state.baseRef || undefined,
+      includeContent: true,
+      paths: uniquePaths,
+    })
+
+    if (requestId !== entry.requestId) {
+      return
+    }
+
+    // If HEAD or merge-base moved, run a full refresh so committed/rebased files stay accurate.
+    if (
+      (state.changes.headSha && partial.headSha && state.changes.headSha !== partial.headSha) ||
+      (state.changes.mergeBaseSha && partial.mergeBaseSha && state.changes.mergeBaseSha !== partial.mergeBaseSha)
+    ) {
+      await loadTicketChanges(ticketId, {
+        mode: state.mode,
+        base: state.baseRef || undefined,
+        silent: true,
+      })
+      return
+    }
+
+    enqueueCoalescedUpdate(ticketId, (prev) => mergePartialIntoState(prev, partial, uniquePaths))
+  } catch {
+    // Keep existing snapshot visible on transient incremental failure.
+  }
+}
+
+/**
+ * Refreshes a ticket's diff store from a `GitChanged` signal.
+ * Coalesces duplicate calls emitted in the same tick (e.g. multiple subscribers receiving the same SignalR batch)
+ * into a single incremental `?paths=...` fetch (or full silent refresh when `paths` is omitted).
+ */
+export function refreshTicketChangesForPaths(
+  ticketId: string,
+  paths: readonly string[] | null,
+): Promise<void> {
+  const entry = ticketEntries.get(ticketId)
+
+  if (!entry) {
+    return Promise.resolve()
+  }
+
+  if (entry.pendingRefresh) {
+    if (!paths || paths.length === 0) {
+      entry.pendingRefresh.full = true
+      entry.pendingRefresh.paths.clear()
+    } else if (!entry.pendingRefresh.full) {
+      for (const path of paths) {
+        const normalized = normalizeRepoPathKey(path)
+
+        if (normalized) {
+          entry.pendingRefresh.paths.add(normalized)
+        }
+      }
+    }
+
+    return entry.pendingRefresh.promise
+  }
+
+  let resolveBatch!: () => void
+  const promise = new Promise<void>((resolve) => {
+    resolveBatch = resolve
+  })
+  const batch: PendingRefreshBatch = {
+    full: !paths || paths.length === 0,
+    paths: new Set<string>(),
+    promise,
+    resolve: resolveBatch,
+  }
+
+  if (paths && paths.length > 0) {
+    for (const path of paths) {
+      const normalized = normalizeRepoPathKey(path)
+
+      if (normalized) {
+        batch.paths.add(normalized)
+      }
+    }
+  }
+
+  entry.pendingRefresh = batch
+  queueMicrotask(() => {
+    if (entry.pendingRefresh === batch) {
+      entry.pendingRefresh = null
+    }
+
+    const effectivePaths = batch.full || batch.paths.size === 0 ? null : [...batch.paths]
+    void executeRefreshTicketChangesForPaths(ticketId, effectivePaths).finally(() => {
+      batch.resolve()
+    })
+  })
+
+  return promise
+}
+
+/** Loads full content for a single file whose content was omitted by the batch byte budget (`force=true`). */
+export async function loadOmittedFileContent(ticketId: string, path: string): Promise<void> {
+  const entry = getOrCreateEntry(ticketId)
+  const state = entry.store.getState()
+
+  entry.store.setState((prev) => {
+    const nextLoading = new Set(prev.loadingPaths)
+    nextLoading.add(path)
+    return {
+      ...prev,
+      loadingPaths: nextLoading,
+    }
+  })
+
+  try {
+    const partial = await getTicketChanges(ticketId, {
+      mode: state.mode,
+      base: state.baseRef || undefined,
+      includeContent: true,
+      paths: [path],
+      force: true,
+    })
+
+    entry.store.setState((prev) => {
+      const nextLoading = new Set(prev.loadingPaths)
+      nextLoading.delete(path)
+      const merged = mergePartialIntoState(prev, partial, [path])
+      const nextUserToggled = new Map(merged.userToggledPaths)
+      nextUserToggled.set(path, false)
+      const nextCollapsed = new Set(merged.collapsedPaths)
+      nextCollapsed.delete(path)
+
+      return {
+        ...merged,
+        loadingPaths: nextLoading,
+        userToggledPaths: nextUserToggled,
+        collapsedPaths: nextCollapsed,
+      }
+    })
+  } catch (error) {
+    const message = apiErrorMessage(error, `Could not load full diff for ${path}.`)
+    entry.store.setState((prev) => {
+      const nextLoading = new Set(prev.loadingPaths)
+      nextLoading.delete(path)
+      return {
+        ...prev,
+        loadingPaths: nextLoading,
+        error: message,
+      }
+    })
+  }
+}
+
+export function setActiveFileInView(ticketId: string, path: string | null, opts?: { immediate?: boolean }): void {
+  const updater = (prev: TicketDiffState): TicketDiffState => {
+    if (prev.activeFilePath === path) {
+      return prev
+    }
+
+    return {
+      ...prev,
+      activeFilePath: path,
+    }
+  }
+
+  if (opts?.immediate) {
+    const entry = getOrCreateEntry(ticketId)
+    entry.store.setState(updater)
+    return
+  }
+
+  enqueueCoalescedUpdate(ticketId, updater)
+}
+
+export function setDiffPathCollapsed(ticketId: string, path: string, collapsed: boolean): void {
+  const entry = getOrCreateEntry(ticketId)
+  entry.store.setState((prev) => {
+    const isCurrentlyCollapsed = prev.collapsedPaths.has(path)
+    const nextUserToggled = new Map(prev.userToggledPaths)
+    nextUserToggled.set(path, collapsed)
+
+    if (isCurrentlyCollapsed === collapsed && prev.userToggledPaths.get(path) === collapsed) {
+      return prev
+    }
+
+    const nextCollapsed = new Set(prev.collapsedPaths)
+
+    if (collapsed) {
+      nextCollapsed.add(path)
+    } else {
+      nextCollapsed.delete(path)
+    }
+
+    return {
+      ...prev,
+      collapsedPaths: nextCollapsed,
+      userToggledPaths: nextUserToggled,
+    }
+  })
+}
+
+export function toggleDiffPathCollapsed(ticketId: string, path: string): void {
+  const entry = getOrCreateEntry(ticketId)
+  const currentlyCollapsed = entry.store.getState().collapsedPaths.has(path)
+  setDiffPathCollapsed(ticketId, path, !currentlyCollapsed)
+}
+
+export function expandAllDiffPaths(ticketId: string): void {
+  const entry = getOrCreateEntry(ticketId)
+  entry.store.setState((prev) => {
+    const nextUserToggled = new Map(prev.userToggledPaths)
+
+    for (const file of prev.files) {
+      nextUserToggled.set(file.path, false)
+    }
+
+    return {
+      ...prev,
+      collapsedPaths: new Set<string>(),
+      userToggledPaths: nextUserToggled,
+    }
+  })
+}
+
+export function collapseAllDiffPaths(ticketId: string): void {
+  const entry = getOrCreateEntry(ticketId)
+  entry.store.setState((prev) => {
+    const nextCollapsed = new Set<string>()
+    const nextUserToggled = new Map(prev.userToggledPaths)
+
+    for (const file of prev.files) {
+      nextCollapsed.add(file.path)
+      nextUserToggled.set(file.path, true)
+    }
+
+    return {
+      ...prev,
+      collapsedPaths: nextCollapsed,
+      userToggledPaths: nextUserToggled,
+    }
+  })
+}
+
+/** Atomic selector for a ticket's workspace changes and file list. */
+export function useWorkspaceChanges(ticketId: string | null): WorkspaceChangesSlice {
+  const store = getTicketStore(ticketId)
+  return useStore(
+    store,
+    (state): WorkspaceChangesSlice => ({
+      changes: state.changes,
+      files: state.files,
+      loading: state.loading,
+      refreshing: state.refreshing,
+      error: state.error,
+      mode: state.mode,
+      baseRef: state.baseRef,
+      loadingPaths: state.loadingPaths,
+    }),
+    shallowEqual,
+  )
+}
+
+/** Atomic selector for aggregate diff stats (`filesChanged`, `linesAdded`, `linesRemoved`). */
+export function useWorkspaceDiffStats(ticketId: string | null): TicketDiffStats {
+  const store = getTicketStore(ticketId)
+  return useStore(
+    store,
+    (state): TicketDiffStats => {
+      if (!state.changes) {
+        return {
+          filesChanged: 0,
+          linesAdded: null,
+          linesRemoved: null,
+        }
+      }
+
+      return {
+        filesChanged: state.changes.totalFiles,
+        linesAdded: state.changes.totalAdditions,
+        linesRemoved: state.changes.totalDeletions,
+      }
+    },
+    shallowEqual,
+  )
+}
+
+/** Atomic selector for the file path currently centered/active in the MultiFileDiffFeed viewport. */
+export function useActiveFileInView(ticketId: string | null): string | null {
+  const store = getTicketStore(ticketId)
+  return useStore(store, (state) => state.activeFilePath)
+}
+
+/** Atomic selector for the set of currently collapsed diff file paths. */
+export function useCollapsedDiffPaths(ticketId: string | null): ReadonlySet<string> {
+  const store = getTicketStore(ticketId)
+  return useStore(store, (state) => state.collapsedPaths)
+}
+
+/** Clears all per-ticket diff stores and pending rAF handles (for test isolation). */
+export function resetDiffStore(): void {
+  for (const entry of ticketEntries.values()) {
+    disposeEntry(entry)
+  }
+
+  ticketEntries.clear()
+}

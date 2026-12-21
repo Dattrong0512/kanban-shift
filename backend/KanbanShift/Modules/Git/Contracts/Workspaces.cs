@@ -28,6 +28,16 @@ public interface IWorkspaces
 
     Task<DiffSummary> DiffSummaryAsync(string workspacePath, DiffMode mode, string? baseRef, CancellationToken ct = default);
 
+    /// <summary>Batched tracked and untracked changes with bounded inline before/after content.</summary>
+    Task<WorkspaceChangesDto> ChangesAsync(
+        string workspacePath,
+        DiffMode mode,
+        string? baseRef,
+        bool includeContent = true,
+        IReadOnlyList<string>? paths = null,
+        bool force = false,
+        CancellationToken ct = default);
+
     /// <summary>Working-tree status of a ticket workspace (D26 delivery).</summary>
     Task<WorkingTreeStatus> StatusAsync(string workspacePath, CancellationToken ct = default);
 

@@ -1787,6 +1787,327 @@ public sealed partial class TerminalsTests
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
     }
 
+    [Fact]
+    public void Shell_command_builder_prefers_pwsh_on_path_and_falls_back_to_windows_powershell_with_no_logo()
+    {
+        using var tmp = new TempDir();
+        var pwshDir = Path.Combine(tmp.Path, "pwsh-bin");
+        Directory.CreateDirectory(pwshDir);
+        var fakePwsh = Path.Combine(pwshDir, "pwsh.exe");
+        File.WriteAllText(fakePwsh, string.Empty);
+
+        var fakeWinRoot = Path.Combine(tmp.Path, "Windows");
+        var psDir = Path.Combine(fakeWinRoot, "System32", "WindowsPowerShell", "v1.0");
+        Directory.CreateDirectory(psDir);
+        var fakePowerShell = Path.Combine(psDir, "powershell.exe");
+        File.WriteAllText(fakePowerShell, string.Empty);
+
+        var preferred = TerminalCommandBuilder.BuildShell(pathVariable: pwshDir, systemRoot: fakeWinRoot);
+        Assert.Equal(fakePwsh, preferred.ExecutablePath);
+        Assert.Equal(["-NoLogo"], preferred.Arguments);
+        Assert.Empty(preferred.Environment);
+        Assert.Null(preferred.CliSessionId);
+        Assert.Null(preferred.McpConfigPath);
+
+        var emptyPathDir = Path.Combine(tmp.Path, "empty-bin");
+        Directory.CreateDirectory(emptyPathDir);
+        var fallback = TerminalCommandBuilder.BuildShell(pathVariable: emptyPathDir, systemRoot: fakeWinRoot);
+        Assert.Equal(fakePowerShell, fallback.ExecutablePath);
+        Assert.Equal(["-NoLogo"], fallback.Arguments);
+        Assert.Empty(fallback.Environment);
+        Assert.Null(fallback.CliSessionId);
+        Assert.Null(fallback.McpConfigPath);
+
+        var missingRoot = Path.Combine(tmp.Path, "missing-windows");
+        var ex = Assert.Throws<TerminalException>(() => TerminalCommandBuilder.BuildShell(pathVariable: emptyPathDir, systemRoot: missingRoot));
+        Assert.Equal("shell_unavailable", ex.Code);
+
+        // Relative PATH entries (., .\sub, .., \rel) must be ignored so CWD binaries cannot hijack shell resolution.
+        var relativeWithValidLater = string.Join(Path.PathSeparator, [".", ".\\pwsh-bin", "..", "\\pwsh-bin", pwshDir]);
+        var resolved = TerminalCommandBuilder.ResolveShellExecutable(pathVariable: relativeWithValidLater, systemRoot: fakeWinRoot);
+        Assert.Equal(fakePwsh, resolved);
+
+        var relativeOnly = string.Join(Path.PathSeparator, [".", ".\\pwsh-bin", "..", "\\pwsh-bin"]);
+        var relativeFallback = TerminalCommandBuilder.ResolveShellExecutable(pathVariable: relativeOnly, systemRoot: fakeWinRoot);
+        Assert.Equal(fakePowerShell, relativeFallback);
+    }
+
+    [Fact]
+    public async Task Workspace_shell_runs_command_receives_output_scrubs_secrets_and_cleans_up_job_object_on_stop_and_exit()
+    {
+        var previousLeak = Environment.GetEnvironmentVariable("KANBANSHIFT_SECRET_SHELL_LEAK");
+        Environment.SetEnvironmentVariable("KANBANSHIFT_SECRET_SHELL_LEAK", "must-not-reach-shell");
+        try
+        {
+            await using var env = await SessionsTests.SetupAsync();
+            var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+            var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+            var terminalChunks = new ConcurrentQueue<JsonElement>();
+
+            await using var terminalHub = CreateHub(env);
+            terminalHub.On<JsonElement>(TerminalEventTypes.OutputMethod, chunk => terminalChunks.Enqueue(chunk));
+            await terminalHub.StartAsync(TestContext.Current.CancellationToken);
+
+            // Launch kind: "shell" with NO provider, NO model, and NO permissionMode.
+            var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+            {
+                kind = "shell",
+                cols = 100,
+                rows = 30,
+            });
+            var terminalId = started.GetProperty("terminalId").GetString()!;
+            Assert.Equal("shell", started.GetProperty("kind").GetString());
+            Assert.Equal("running", started.GetProperty("status").GetString());
+            Assert.False(started.GetProperty("isReadOnly").GetBoolean());
+            Assert.False(started.GetProperty("holdsWorkspaceLease").GetBoolean());
+            Assert.Equal(env.Repo.Path, started.GetProperty("workspacePath").GetString(), StringComparer.OrdinalIgnoreCase);
+            Assert.False(started.TryGetProperty("profileId", out var profProp) && profProp.ValueKind == JsonValueKind.String);
+            Assert.False(started.TryGetProperty("cliSessionId", out var cliProp) && cliProp.ValueKind == JsonValueKind.String);
+            Assert.False(started.TryGetProperty("resume", out var resumeProp) && resumeProp.ValueKind == JsonValueKind.Object);
+            var shellModel = started.GetProperty("model").GetString();
+            Assert.True(shellModel is "pwsh" or "powershell", $"Expected shell model pwsh or powershell, got '{shellModel}'.");
+            Assert.Null(await leases.HolderAsync(env.Repo.Path));
+
+            await terminalHub.InvokeAsync("SubscribeTerminal", terminalId, TestContext.Current.CancellationToken);
+
+            // Run a command, check working directory, and confirm secret & MCP token env vars never leak into shell PTYs.
+            // Split marker literals so ConPTY input echo cannot satisfy output assertions before PowerShell executes the command.
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
+            {
+                data = "echo ('hello-' + 'workspace-shell')\r",
+            }, HttpStatusCode.NoContent);
+            await WaitScrollbackContainsAsync(env, terminalId, "hello-workspace-shell");
+            await WaitConditionAsync(() => !terminalChunks.IsEmpty, "SignalR terminalOutput chunk for workspace shell");
+
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
+            {
+                data = "Write-Output ('CWD' + '=' + (Get-Location).Path); Write-Output ('LEAK' + '=' + $env:KANBANSHIFT_SECRET_SHELL_LEAK + '|MCP=' + $env:KANBANSHIFT_MCP_TOKEN + '=END')\r",
+            }, HttpStatusCode.NoContent);
+            await WaitScrollbackContainsAsync(env, terminalId, "LEAK=|MCP==END");
+            var envSnap = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
+            var snapText = envSnap.GetProperty("scrollback").GetString()!;
+            Assert.Contains("CWD=" + env.Repo.Path, snapText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("must-not-reach-shell", snapText, StringComparison.Ordinal);
+
+            // Clean natural exit updates terminal status and ProcessRegistry.
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
+            {
+                data = "exit 0\r",
+            }, HttpStatusCode.NoContent);
+            await WaitConditionAsync(async () =>
+            {
+                var snap = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
+                return snap.GetProperty("terminal").GetProperty("status").GetString() == "exited";
+            }, "workspace shell natural exit");
+
+            var exitedSnap = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
+            Assert.Equal(0, exitedSnap.GetProperty("terminal").GetProperty("exitCode").GetInt32());
+
+            await using (var read = await db.OpenReadAsync(TestContext.Current.CancellationToken))
+            {
+                var procStatus = await read.QuerySingleAsync<string>(
+                    "SELECT status FROM processes WHERE session_id = @id",
+                    new { id = terminalId });
+                Assert.Equal("exited", procStatus);
+            }
+
+            // Spawn a long-running grandchild process inside a second shell (UseShellExecute=false via -NoNewWindow)
+            // and verify Stop kills the entire Job Object process tree.
+            var shell2 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+            {
+                kind = "shell",
+            });
+            var shell2Id = shell2.GetProperty("terminalId").GetString()!;
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{shell2Id}/input", new
+            {
+                data = "$p = Start-Process -NoNewWindow -FilePath cmd.exe -ArgumentList '/c','ping -n 60 127.0.0.1 >nul' -PassThru; Write-Output ('SHELL_CHILD_' + 'PID:' + $p.Id)\r",
+            }, HttpStatusCode.NoContent);
+            int childPid = 0;
+            await WaitConditionAsync(async () =>
+            {
+                var snap = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{shell2Id}");
+                var scrollback = snap.GetProperty("scrollback").GetString() ?? string.Empty;
+                var m = ShellChildPidPattern().Match(scrollback);
+                if (!m.Success)
+                {
+                    return false;
+                }
+
+                childPid = int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                return childPid > 0;
+            }, "SHELL_CHILD_PID in workspace shell output");
+            Assert.True(ProcessInfo.IsAlive(childPid), "Grandchild spawned by workspace shell should be alive before Stop.");
+
+            var stopped = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{shell2Id}/stop", new
+            {
+                reason = "stopped_by_user",
+            });
+            Assert.Equal("stopped", stopped.GetProperty("status").GetString());
+            Assert.False(stopped.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+            await WaitConditionAsync(() => !ProcessInfo.IsAlive(childPid), "workspace shell grandchild killed by Job Object");
+            await using (var read = await db.OpenReadAsync(TestContext.Current.CancellationToken))
+            {
+                var procStatus = await read.QuerySingleAsync<string>(
+                    "SELECT status FROM processes WHERE session_id = @id",
+                    new { id = shell2Id });
+                Assert.Equal("killed", procStatus);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("KANBANSHIFT_SECRET_SHELL_LEAK", previousLeak);
+        }
+    }
+
+    [Fact]
+    public async Task Workspace_shell_takes_no_lease_no_agent_slot_never_pauses_workflow_allows_four_per_ticket_and_isolates_tickets()
+    {
+        var limits = new MutableLimitsProvider(maxConcurrent: 1, maxPerSubscription: 1);
+        await using var env = await SessionsTests.SetupAsync(
+            tickets: 2,
+            description: WorkflowTests.WithAc,
+            configure: services =>
+            {
+                services.AddSingleton<IAgentLimitsProvider>(limits);
+            });
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan },
+            new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "app.txt" } }, writeFiles = new Dictionary<string, string> { ["app.txt"] = "v1" } });
+
+        await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
+        var blocked = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        var workspace0 = blocked.GetProperty("workspacePath").GetString()!;
+
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+        var terminalsFacade = env.Ctx.F.App.Services.GetRequiredService<ITerminalsModule>();
+
+        // Open 4 active workspace shells on Tickets[0] even though maxConcurrentAgents == 1.
+        var shellIds0 = new List<string>(4);
+        for (var i = 0; i < 4; i++)
+        {
+            var shell = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+            {
+                kind = "shell",
+            });
+            Assert.Equal("shell", shell.GetProperty("kind").GetString());
+            Assert.Equal("running", shell.GetProperty("status").GetString());
+            Assert.False(shell.GetProperty("holdsWorkspaceLease").GetBoolean());
+            Assert.Equal(workspace0, shell.GetProperty("workspacePath").GetString(), StringComparer.OrdinalIgnoreCase);
+            shellIds0.Add(shell.GetProperty("terminalId").GetString()!);
+        }
+
+        // 5th shell on the same ticket is rejected with 409 terminal_limit_reached.
+        var fifthShell = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            kind = "shell",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("terminal_limit_reached", fifthShell.GetProperty("code").GetString());
+
+        // ZERO workspace leases, ZERO agent slots consumed, and shells never leak into resumable-sessions.
+        Assert.Null(await leases.HolderAsync(workspace0));
+        Assert.Equal((0, 0), terminalsFacade.GetLiveCounts());
+        var resumable = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/resumable-sessions");
+        foreach (var item in resumable.EnumerateArray())
+        {
+            Assert.DoesNotContain(item.GetProperty("id").GetString()!, shellIds0);
+        }
+
+        // Workflow rework MUST proceed immediately to completion while all 4 shells are open (never "Terminal open · workflow paused").
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
+        {
+            text = "Adjust message while 4 workspace shells are open.",
+        });
+        var reworked = await WorkflowTests.WaitAsync(env, "testing/blocked");
+        Assert.False(reworked.TryGetProperty("waiting", out var waitingProp) && waitingProp.ValueKind == JsonValueKind.String);
+
+        // An opt-in interactive agent CLI terminal (kind: "agent") still opens cleanly alongside the 4 shells and takes the 1 agent slot.
+        var agentTerm = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "default",
+        });
+        var agentTermId = agentTerm.GetProperty("terminalId").GetString()!;
+        Assert.Equal("agent", agentTerm.GetProperty("kind").GetString());
+        Assert.Equal("running", agentTerm.GetProperty("status").GetString());
+        Assert.True(agentTerm.GetProperty("holdsWorkspaceLease").GetBoolean());
+        Assert.Equal((1, 0), terminalsFacade.GetLiveCounts());
+        await WaitScrollbackContainsAsync(env, agentTermId, "FAKE_TERM_READY");
+
+        // Even with 1/1 agent slots full, launching a workspace shell on Tickets[1] starts immediately without queueing.
+        var shellTicket1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/terminals", new
+        {
+            kind = "shell",
+        });
+        var shellTicket1Id = shellTicket1.GetProperty("terminalId").GetString()!;
+        Assert.Equal("shell", shellTicket1.GetProperty("kind").GetString());
+        Assert.Equal("running", shellTicket1.GetProperty("status").GetString());
+        Assert.False(shellTicket1.GetProperty("holdsWorkspaceLease").GetBoolean());
+        Assert.Equal((1, 0), terminalsFacade.GetLiveCounts());
+
+        // Strict ticket scoping on GET /api/tickets/{id}/terminals: Tickets[0] sees its 4 shells + 1 agent; Tickets[1] sees ONLY its shell.
+        var list0 = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[0]}/terminals");
+        var items0 = list0.EnumerateArray().ToList();
+        Assert.Equal(5, items0.Count);
+        Assert.All(items0, item => Assert.Equal(env.Tickets[0], item.GetProperty("ticketId").GetString()));
+        Assert.Equal(4, items0.Count(item => item.GetProperty("kind").GetString() == "shell"));
+        Assert.Equal(1, items0.Count(item => item.GetProperty("kind").GetString() == "agent"));
+        Assert.DoesNotContain(items0, item => item.GetProperty("terminalId").GetString() == shellTicket1Id);
+
+        var list1 = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{env.Tickets[1]}/terminals");
+        var items1 = list1.EnumerateArray().ToList();
+        var onlyItem1 = Assert.Single(items1);
+        Assert.Equal(env.Tickets[1], onlyItem1.GetProperty("ticketId").GetString());
+        Assert.Equal(shellTicket1Id, onlyItem1.GetProperty("terminalId").GetString());
+        Assert.Equal("shell", onlyItem1.GetProperty("kind").GetString());
+
+        // Validation guards: shells cannot resume CLI sessions or replace agent terminals.
+        var badResume = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            kind = "shell",
+            cliSessionId = "some-session-id",
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_request", badResume.GetProperty("code").GetString());
+
+        var badReplace = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            kind = "shell",
+            replaceTerminalId = agentTermId,
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_request", badReplace.GetProperty("code").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{agentTermId}/stop");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{shellTicket1Id}/stop");
+        foreach (var id in shellIds0)
+        {
+            await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{id}/stop");
+        }
+    }
+
+    [Fact]
+    public async Task Workspace_shell_persists_kind_in_terminal_sessions_without_leaking_internal_profile_marker()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        var store = env.Ctx.F.App.Services.GetRequiredService<TerminalStore>();
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            kind = "shell",
+        });
+        var terminalId = started.GetProperty("terminalId").GetString()!;
+
+        var persisted = await store.GetAsync(terminalId, TestContext.Current.CancellationToken);
+        Assert.NotNull(persisted);
+        Assert.Equal(TerminalKind.Shell, persisted!.Kind);
+        Assert.Null(persisted.ProfileId);
+        Assert.Null(persisted.CliSessionId);
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
+    }
+
     private static async Task<JsonElement> WaitScrollbackContainsAsync(SessionsTests.Env env, string terminalId, string expected)
     {
         var deadline = DateTime.UtcNow + WaitLimit;
@@ -1839,6 +2160,9 @@ public sealed partial class TerminalsTests
 
     [GeneratedRegex(@"CHILD_PID:(\d+)")]
     private static partial Regex ChildPidPattern();
+
+    [GeneratedRegex(@"SHELL_CHILD_PID:(\d+)")]
+    private static partial Regex ShellChildPidPattern();
 
     [GeneratedRegex(@"style-src 'self' 'nonce-([^']+)'")]
     private static partial Regex CspNoncePattern();

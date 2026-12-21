@@ -1,10 +1,19 @@
 using System.Collections;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using KanbanShift.Infrastructure.Diagnostics;
 using KanbanShift.Infrastructure.Processes;
 
 namespace KanbanShift.Modules.Git;
+
+internal sealed record BatchBlobResult(
+    bool Found,
+    bool TooLarge,
+    bool BudgetExceeded,
+    bool IsBlob,
+    long Size,
+    byte[]? Content);
 
 internal sealed record GitResult(int ExitCode, string Stdout, string Stderr)
 {
@@ -178,6 +187,427 @@ internal static class GitRunner
         }
 
         return result.Stdout;
+    }
+
+    /// <summary>
+    /// Fetches multiple Git objects in a single <c>git cat-file --batch</c> subprocess using raw binary stream I/O
+    /// and concurrent stdin/stdout pipes (zero N+1 spawns, bounded memory for oversized or over-budget blobs).
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, BatchBlobResult>> CatFileBatchAsync(
+        string workingDirectory,
+        IReadOnlyList<string> objectSpecs,
+        long maxBlobBytes,
+        long maxTotalBytes = long.MaxValue,
+        TimeSpan? timeout = null,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var results = new Dictionary<string, BatchBlobResult>(StringComparer.Ordinal);
+
+        if (objectSpecs.Count == 0)
+        {
+            return results;
+        }
+
+        var uniqueSpecs = new List<string>(objectSpecs.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var spec in objectSpecs)
+        {
+            if (string.IsNullOrEmpty(spec)
+                || spec.Contains('\n', StringComparison.Ordinal)
+                || spec.Contains('\r', StringComparison.Ordinal)
+                || spec.Contains('\0', StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (seen.Add(spec))
+            {
+                uniqueSpecs.Add(spec);
+            }
+        }
+
+        if (uniqueSpecs.Count == 0)
+        {
+            return results;
+        }
+
+        var git = GitPath.Value ?? throw new GitOperationException("git_missing", "Git is not installed or not on PATH.");
+        string[] observerArgs = ["cat-file", "--batch"];
+        string[] processArgs =
+        [
+            "--no-optional-locks",
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "color.ui=never",
+            "-c",
+            "core.longpaths=true",
+            "cat-file",
+            "--batch",
+        ];
+
+        return await CatFileBatchCoreAsync(
+            git,
+            processArgs,
+            observerArgs,
+            workingDirectory,
+            uniqueSpecs,
+            maxBlobBytes,
+            maxTotalBytes,
+            timeout,
+            ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<Dictionary<string, BatchBlobResult>> CatFileBatchCoreAsync(
+        string executable,
+        IReadOnlyList<string> processArgs,
+        IReadOnlyList<string>? observerArgs,
+        string workingDirectory,
+        List<string> uniqueSpecs,
+        long maxBlobBytes = long.MaxValue,
+        long maxTotalBytes = long.MaxValue,
+        TimeSpan? timeout = null,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<string, BatchBlobResult>(StringComparer.Ordinal);
+        var psi = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardErrorEncoding = new UTF8Encoding(false),
+        };
+
+        foreach (var arg in processArgs)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        psi.Environment.Clear();
+        foreach (var (key, value) in BuildEnvironment(null))
+        {
+            psi.Environment[key] = value;
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        using var process = Process.Start(psi) ?? throw new GitOperationException("git_failed", "Could not start git.");
+        if (observerArgs is not null)
+        {
+            SpawnObserver.Value?.Invoke(workingDirectory, observerArgs);
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout ?? DefaultTimeout);
+        var token = cts.Token;
+
+        var writeTask = WriteBatchSpecsAsync(process.StandardInput, uniqueSpecs, token);
+        var readTask = ReadBatchResponsesAsync(process.StandardOutput.BaseStream, uniqueSpecs, maxBlobBytes, maxTotalBytes, results, token);
+        var stderrTask = process.StandardError.ReadToEndAsync(token);
+
+        try
+        {
+            await Task.WhenAll(writeTask, readTask, stderrTask).ConfigureAwait(false);
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(process);
+            ObserveCancelledTask(writeTask);
+            ObserveCancelledTask(readTask);
+            ObserveCancelledRead(stderrTask);
+
+            if (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new GitOperationException("git_timeout", "Git did not finish in time.");
+        }
+        catch (IOException ex)
+        {
+            TryKill(process);
+            ObserveCancelledTask(writeTask);
+            ObserveCancelledTask(readTask);
+            ObserveCancelledRead(stderrTask);
+
+            var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : null;
+            var message = !string.IsNullOrWhiteSpace(stderr)
+                ? stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? ex.Message
+                : ex.Message;
+            throw new GitOperationException("diff_failed", message, stderr);
+        }
+
+        if (process.ExitCode != 0)
+        {
+            var stderr = await stderrTask.ConfigureAwait(false);
+            var message = stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0)
+                ?? $"git exited with code {process.ExitCode}";
+            throw new GitOperationException("diff_failed", message, stderr);
+        }
+
+        return results;
+    }
+
+    private static async Task WriteBatchSpecsAsync(StreamWriter stdin, List<string> specs, CancellationToken ct)
+    {
+        try
+        {
+            var stream = stdin.BaseStream;
+            byte[] newline = [(byte)'\n'];
+
+            foreach (var spec in specs)
+            {
+                var bytes = Encoding.UTF8.GetBytes(spec);
+                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+                await stream.WriteAsync(newline, ct).ConfigureAwait(false);
+            }
+
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            // Child process exited early; exit code and stderr are reported by caller.
+        }
+        finally
+        {
+            try
+            {
+                stdin.Close();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already closed.
+            }
+        }
+    }
+
+    private static async Task ReadBatchResponsesAsync(
+        Stream stdout,
+        List<string> specs,
+        long maxBlobBytes,
+        long maxTotalBytes,
+        Dictionary<string, BatchBlobResult> results,
+        CancellationToken ct)
+    {
+        var reader = new BinaryStreamReader(stdout);
+        long totalRead = 0;
+
+        foreach (var spec in specs)
+        {
+            var header = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+
+            if (header is null)
+            {
+                break;
+            }
+
+            if (IsMissingHeader(header, spec))
+            {
+                results[spec] = new BatchBlobResult(false, false, false, false, 0, null);
+                continue;
+            }
+
+            if (!TryParseBatchHeader(header, out var objectType, out var size))
+            {
+                results[spec] = new BatchBlobResult(false, false, false, false, 0, null);
+                continue;
+            }
+
+            var isBlob = string.Equals(objectType, "blob", StringComparison.Ordinal);
+
+            if (!isBlob)
+            {
+                await reader.DiscardExactAsync(size + 1, ct).ConfigureAwait(false);
+                results[spec] = new BatchBlobResult(true, false, false, false, size, null);
+                continue;
+            }
+
+            if (size > maxBlobBytes)
+            {
+                await reader.DiscardExactAsync(size + 1, ct).ConfigureAwait(false);
+                results[spec] = new BatchBlobResult(true, true, false, true, size, null);
+                continue;
+            }
+
+            if (size > maxTotalBytes - totalRead)
+            {
+                await reader.DiscardExactAsync(size + 1, ct).ConfigureAwait(false);
+                results[spec] = new BatchBlobResult(true, false, true, true, size, null);
+                continue;
+            }
+
+            var content = size == 0 ? [] : new byte[size];
+
+            if (size > 0)
+            {
+                await reader.ReadExactAsync(content, ct).ConfigureAwait(false);
+            }
+
+            await reader.DiscardExactAsync(1, ct).ConfigureAwait(false);
+            totalRead += size;
+            results[spec] = new BatchBlobResult(true, false, false, true, size, content);
+        }
+    }
+
+    private static bool IsMissingHeader(string header, string spec)
+    {
+        if (header.Equals(spec + " missing", StringComparison.Ordinal)
+            || header.Equals(spec + " ambiguous", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return header.EndsWith(" missing", StringComparison.Ordinal)
+            || header.EndsWith(" ambiguous", StringComparison.Ordinal);
+    }
+
+    private static bool TryParseBatchHeader(string header, out string objectType, out long size)
+    {
+        objectType = "";
+        size = 0;
+
+        var firstSpace = header.IndexOf(' ', StringComparison.Ordinal);
+        if (firstSpace <= 0)
+        {
+            return false;
+        }
+
+        var secondSpace = header.IndexOf(' ', firstSpace + 1);
+        if (secondSpace <= firstSpace + 1)
+        {
+            return false;
+        }
+
+        var oid = header.AsSpan(0, firstSpace);
+        if (oid.Length is not (40 or 64))
+        {
+            return false;
+        }
+
+        foreach (var ch in oid)
+        {
+            if (!Uri.IsHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        objectType = header[(firstSpace + 1)..secondSpace];
+        return long.TryParse(header.AsSpan(secondSpace + 1), NumberStyles.None, CultureInfo.InvariantCulture, out size);
+    }
+
+    private static void ObserveCancelledTask(Task task) =>
+        _ = task.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+
+    private sealed class BinaryStreamReader(Stream stream)
+    {
+        private readonly byte[] _buffer = new byte[16 * 1024];
+        private int _offset;
+        private int _count;
+
+        public async Task<string?> ReadLineAsync(CancellationToken ct)
+        {
+            using var line = new MemoryStream(128);
+
+            while (true)
+            {
+                if (_offset >= _count)
+                {
+                    _count = await stream.ReadAsync(_buffer, ct).ConfigureAwait(false);
+                    _offset = 0;
+
+                    if (_count == 0)
+                    {
+                        return line.Length == 0 ? null : DecodeHeader(line);
+                    }
+                }
+
+                var span = _buffer.AsSpan(_offset, _count - _offset);
+                var nl = span.IndexOf((byte)'\n');
+
+                if (nl >= 0)
+                {
+                    if (nl > 0)
+                    {
+                        line.Write(span[..nl]);
+                    }
+
+                    _offset += nl + 1;
+                    return DecodeHeader(line);
+                }
+
+                line.Write(span);
+                _offset = _count;
+            }
+        }
+
+        public async Task ReadExactAsync(byte[] destination, CancellationToken ct)
+        {
+            var written = 0;
+
+            while (written < destination.Length)
+            {
+                if (_offset < _count)
+                {
+                    var take = Math.Min(_count - _offset, destination.Length - written);
+                    Buffer.BlockCopy(_buffer, _offset, destination, written, take);
+                    _offset += take;
+                    written += take;
+                    continue;
+                }
+
+                var read = await stream.ReadAsync(destination.AsMemory(written, destination.Length - written), ct).ConfigureAwait(false);
+
+                if (read == 0)
+                {
+                    throw new EndOfStreamException("Unexpected end of stream while reading git cat-file --batch output.");
+                }
+
+                written += read;
+            }
+        }
+
+        public async Task DiscardExactAsync(long remaining, CancellationToken ct)
+        {
+            while (remaining > 0)
+            {
+                if (_offset < _count)
+                {
+                    var take = (int)Math.Min(_count - _offset, remaining);
+                    _offset += take;
+                    remaining -= take;
+                    continue;
+                }
+
+                _count = await stream.ReadAsync(_buffer, ct).ConfigureAwait(false);
+                _offset = 0;
+
+                if (_count == 0)
+                {
+                    return;
+                }
+            }
+        }
+
+        private static string DecodeHeader(MemoryStream line)
+        {
+            var length = (int)line.Length;
+            var raw = line.GetBuffer();
+
+            if (length > 0 && raw[length - 1] == (byte)'\r')
+            {
+                length--;
+            }
+
+            return Encoding.UTF8.GetString(raw, 0, length);
+        }
     }
 
     private static Dictionary<string, string> BuildEnvironment(IReadOnlyDictionary<string, string>? environment)

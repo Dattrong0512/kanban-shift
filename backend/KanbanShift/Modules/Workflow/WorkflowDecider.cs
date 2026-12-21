@@ -49,6 +49,9 @@ internal enum OutcomeKind
     /// <summary>Structured output missing or invalid: retried once, then Blocked (D11).</summary>
     Invalid,
 
+    /// <summary>D5: transient auth failure while the CLI still reports signed in; retry in-place without flashing Blocked.</summary>
+    AuthRetry,
+
     /// <summary>The step could not run or produce a result through no fault of the code (provider, verification setup…).</summary>
     Blocked,
 
@@ -310,6 +313,8 @@ internal static class WorkflowDecider
                         [new StartStepEffect(s.Column, $"Your previous answer was not accepted: {o.Detail ?? "it did not match the required JSON schema."} "
                                                        + "Answer again with valid JSON only.")])
                     : new Decision(s.To(s.Column, Substate.Blocked, WorkflowReasons.InvalidStructuredOutput, o.Detail), []);
+            case OutcomeKind.AuthRetry:
+                return new Decision(s, [new StartStepEffect(s.Column)]);
             default:
                 break;
         }

@@ -14,6 +14,10 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
 {
     public const long MaxFileBytes = 1024 * 1024;
     public const long ForcedMaxFileBytes = 20L * 1024 * 1024;
+    public const long MaxInlineFileBytes = 512 * 1024;
+    public const long ForcedMaxInlineFileBytes = 2L * 1024 * 1024;
+    public const long MaxBatchContentBytes = 8L * 1024 * 1024;
+    internal const long MaxUntrackedStatsBudgetBytes = MaxBatchContentBytes;
     public const int MaxPatchLines = 5000;
     internal const int MaxUntrackedFilesForLineCount = 50;
     internal const long MaxUntrackedFileBytesForLineCount = 256 * 1024;
@@ -43,6 +47,26 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         var trimmedBase = baseRef?.Trim() ?? "";
         var key = $"diff:file:{mode}:{trimmedBase}:{relative}:{(force ? "1" : "0")}";
         return _cache.CoalesceAsync(repo, key, innerCt => ComputeFileDiffAsync(repo, mode, baseRef, relative, force, innerCt), ct);
+    }
+
+    public Task<WorkspaceChangesDto> GetChangesAsync(
+        string repo,
+        DiffMode mode,
+        string? baseRef,
+        bool includeContent = true,
+        IReadOnlyList<string>? paths = null,
+        bool force = false,
+        CancellationToken ct = default)
+    {
+        var normalizedPaths = NormalizeRequestedPaths(repo, paths);
+        var trimmedBase = baseRef?.Trim() ?? "";
+        var pathsKey = normalizedPaths is null ? "*" : string.Join('\0', normalizedPaths);
+        var key = $"diff:changes:{mode}:{trimmedBase}:{(includeContent ? "1" : "0")}:{(force ? "1" : "0")}:{pathsKey}";
+        return _cache.CoalesceAsync(
+            repo,
+            key,
+            innerCt => ComputeChangesAsync(repo, mode, baseRef, includeContent, normalizedPaths, force, innerCt),
+            ct);
     }
 
     /// <summary>Default base branch: optional project override, else remote HEAD (e.g. origin/main), else main, else master.</summary>
@@ -116,6 +140,446 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             .ToList();
 
         return new DiffSummary(mode, label, mergeBase, files, untracked);
+    }
+
+    private sealed class ChangeCandidate
+    {
+        public required string Path { get; init; }
+
+        public string? OldPath { get; init; }
+
+        public required string Status { get; set; }
+
+        public FileDiffKind Kind { get; set; } = FileDiffKind.File;
+
+        public required bool Untracked { get; init; }
+
+        public required bool Staged { get; init; }
+
+        public required bool Unstaged { get; init; }
+
+        public bool Binary { get; set; }
+
+        public bool TooLarge { get; set; }
+
+        public bool ContentOmitted { get; set; }
+
+        public int Additions { get; set; }
+
+        public int Deletions { get; set; }
+
+        public byte[]? OldBytes { get; set; }
+
+        public byte[]? NewBytes { get; set; }
+
+        public string? OldBlobSpec { get; set; }
+    }
+
+    private async Task<WorkspaceChangesDto> ComputeChangesAsync(
+        string repo,
+        DiffMode mode,
+        string? baseRef,
+        bool includeContent,
+        IReadOnlyList<string>? normalizedPaths,
+        bool force,
+        CancellationToken ct)
+    {
+        var generation = _cache.GetGeneration(repo);
+        var head = await GetHeadAsync(repo, generation, ct).ConfigureAwait(false);
+        var (baseRevision, baseLabel, mergeBaseSha) = await ResolveBaseAsync(repo, mode, baseRef, generation, ct).ConfigureAwait(false);
+
+        var numstatTask = GitRunner.RunCheckedAsync(repo, ["diff", "--numstat", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct);
+        var nameStatusTask = GitRunner.RunCheckedAsync(repo, ["diff", "--name-status", "-z", "--find-renames", baseRevision, "--"], "diff_failed", readOnly: true, ct: ct);
+        var statusTask = GetStatusFlagsAndUntrackedAsync(repo, generation, ct);
+
+        await Task.WhenAll(numstatTask, nameStatusTask, statusTask).ConfigureAwait(false);
+
+        var numstat = await numstatTask.ConfigureAwait(false);
+        var nameStatus = await nameStatusTask.ConfigureAwait(false);
+        var (statusFlags, untrackedSet) = await statusTask.ConfigureAwait(false);
+
+        var renameMap = ParseRenameMap(nameStatus);
+        _cache.SetRenameMap(repo, generation, baseRevision, renameMap);
+
+        var nameStatusDetails = ParseNameStatusDetailed(nameStatus);
+        var candidates = new Dictionary<string, ChangeCandidate>(StringComparer.Ordinal);
+
+        foreach (var file in ParseNumstat(numstat))
+        {
+            var hasDetails = nameStatusDetails.TryGetValue(file.Path, out var details);
+            var code = hasDetails ? details.Code : file.Status;
+            var oldPath = (hasDetails ? details.OldPath : null) ?? file.OldPath;
+            var flags = LookupStatusFlags(statusFlags, file.Path);
+            var status = flags.Conflicted ? "conflicted" : MapDiffStatusName(code);
+            var staged = !flags.Conflicted && flags.Staged;
+            var unstaged = !flags.Conflicted && flags.Unstaged;
+
+            candidates[file.Path] = new ChangeCandidate
+            {
+                Path = file.Path,
+                OldPath = oldPath,
+                Status = status,
+                Untracked = false,
+                Staged = staged,
+                Unstaged = unstaged,
+                Binary = file.Binary,
+                Additions = file.Additions,
+                Deletions = file.Deletions,
+            };
+        }
+
+        foreach (var (rawPath, flags) in statusFlags)
+        {
+            if (!flags.Conflicted)
+            {
+                continue;
+            }
+
+            var key = rawPath.TrimEnd('/');
+            if (key.Length == 0 || candidates.ContainsKey(key))
+            {
+                continue;
+            }
+
+            candidates[key] = new ChangeCandidate
+            {
+                Path = key,
+                OldPath = null,
+                Status = "conflicted",
+                Untracked = false,
+                Staged = false,
+                Unstaged = false,
+            };
+        }
+
+        foreach (var rawUntracked in untrackedSet)
+        {
+            var trimmed = rawUntracked.TrimEnd('/');
+            if (trimmed.Length == 0 || candidates.ContainsKey(trimmed) || candidates.ContainsKey(rawUntracked))
+            {
+                continue;
+            }
+
+            candidates[trimmed] = new ChangeCandidate
+            {
+                Path = trimmed,
+                OldPath = null,
+                Status = "untracked",
+                Untracked = true,
+                Staged = false,
+                Unstaged = false,
+            };
+        }
+
+        List<ChangeCandidate> targetCandidates;
+
+        if (normalizedPaths is { Count: > 0 })
+        {
+            var filter = new HashSet<string>(normalizedPaths, StringComparer.Ordinal);
+            targetCandidates = candidates.Values
+                .Where(c => filter.Contains(c.Path) || (c.OldPath is not null && filter.Contains(c.OldPath)))
+                .OrderBy(c => c.Path, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.Path, StringComparer.Ordinal)
+                .ToList();
+        }
+        else
+        {
+            targetCandidates = candidates.Values
+                .OrderBy(c => c.Path, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.Path, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        var allowForcedLimit = force && (normalizedPaths is { Count: 1 } || targetCandidates.Count == 1);
+        var maxFileBytes = allowForcedLimit ? ForcedMaxInlineFileBytes : MaxInlineFileBytes;
+        const long batchBudgetBytes = MaxBatchContentBytes;
+        long tentativeNewBytes = 0;
+        long untrackedStatsBytesRead = 0;
+
+        foreach (var candidate in targetCandidates)
+        {
+            if (candidate.Status == "deleted")
+            {
+                if (!includeContent && !candidate.Binary)
+                {
+                    candidate.ContentOmitted = true;
+                }
+
+                continue;
+            }
+
+            var fullPath = Path.Combine(repo, candidate.Path.Replace('/', Path.DirectorySeparatorChar));
+
+            if (!PathContainment.TryResolveInsideRoot(repo, fullPath, out var safePath, allowRoot: false))
+            {
+                if (IsSymlinkLeafInsideRoot(repo, fullPath))
+                {
+                    candidate.Kind = FileDiffKind.Symlink;
+                }
+                else if (includeContent)
+                {
+                    candidate.ContentOmitted = true;
+                }
+
+                continue;
+            }
+
+            if (Directory.Exists(safePath))
+            {
+                candidate.Kind = GitRefs.HasGitMarker(safePath) ? FileDiffKind.NestedRepository : FileDiffKind.Directory;
+                continue;
+            }
+
+            var info = new FileInfo(safePath);
+
+            if (!info.Exists)
+            {
+                continue;
+            }
+
+            if (candidate.Binary)
+            {
+                continue;
+            }
+
+            if (!includeContent)
+            {
+                if (candidate.Untracked)
+                {
+                    untrackedStatsBytesRead = await PopulateUntrackedStatsAsync(
+                        candidate,
+                        safePath,
+                        info.Length,
+                        untrackedStatsBytesRead,
+                        ct).ConfigureAwait(false);
+                    if (candidate.Binary)
+                    {
+                        continue;
+                    }
+                }
+
+                if (info.Length > maxFileBytes)
+                {
+                    candidate.TooLarge = true;
+                }
+
+                candidate.ContentOmitted = true;
+                continue;
+            }
+
+            if (info.Length > maxFileBytes)
+            {
+                if (candidate.Untracked)
+                {
+                    untrackedStatsBytesRead = await PopulateUntrackedStatsAsync(
+                        candidate,
+                        safePath,
+                        info.Length,
+                        untrackedStatsBytesRead,
+                        ct).ConfigureAwait(false);
+                    if (candidate.Binary)
+                    {
+                        continue;
+                    }
+                }
+
+                candidate.TooLarge = true;
+                candidate.ContentOmitted = true;
+                continue;
+            }
+
+            if (tentativeNewBytes + info.Length > batchBudgetBytes)
+            {
+                if (candidate.Untracked)
+                {
+                    untrackedStatsBytesRead = await PopulateUntrackedStatsAsync(
+                        candidate,
+                        safePath,
+                        info.Length,
+                        untrackedStatsBytesRead,
+                        ct).ConfigureAwait(false);
+                    if (candidate.Binary)
+                    {
+                        continue;
+                    }
+                }
+
+                candidate.ContentOmitted = true;
+                continue;
+            }
+
+            byte[] bytes;
+            try
+            {
+                bytes = await File.ReadAllBytesAsync(safePath, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                candidate.ContentOmitted = true;
+                continue;
+            }
+
+            if (IsBinaryBytes(bytes))
+            {
+                candidate.Binary = true;
+                candidate.Additions = 0;
+                candidate.Deletions = 0;
+                continue;
+            }
+
+            if (candidate.Untracked)
+            {
+                candidate.Additions = CountLogicalLines(bytes);
+            }
+
+            candidate.NewBytes = bytes;
+            tentativeNewBytes += bytes.Length;
+        }
+
+        if (includeContent && !string.Equals(baseRevision, EmptyTree, StringComparison.Ordinal))
+        {
+            var specs = new List<string>();
+
+            foreach (var candidate in targetCandidates)
+            {
+                if (candidate.Untracked
+                    || candidate.Status == "added"
+                    || candidate.Kind != FileDiffKind.File
+                    || candidate.Binary
+                    || candidate.TooLarge
+                    || candidate.ContentOmitted)
+                {
+                    continue;
+                }
+
+                var oldPath = candidate.OldPath ?? candidate.Path;
+                var spec = $"{baseRevision}:{oldPath}";
+                candidate.OldBlobSpec = spec;
+                specs.Add(spec);
+            }
+
+            if (specs.Count > 0)
+            {
+                var blobs = await GitRunner
+                    .CatFileBatchAsync(repo, specs, maxFileBytes, batchBudgetBytes, ct: ct)
+                    .ConfigureAwait(false);
+
+                foreach (var candidate in targetCandidates)
+                {
+                    if (candidate.OldBlobSpec is null || !blobs.TryGetValue(candidate.OldBlobSpec, out var blob))
+                    {
+                        continue;
+                    }
+
+                    if (!blob.Found || !blob.IsBlob)
+                    {
+                        continue;
+                    }
+
+                    if (blob.TooLarge)
+                    {
+                        candidate.TooLarge = true;
+                        candidate.ContentOmitted = true;
+                        candidate.NewBytes = null;
+                        continue;
+                    }
+
+                    if (blob.BudgetExceeded)
+                    {
+                        candidate.ContentOmitted = true;
+                        candidate.NewBytes = null;
+                        continue;
+                    }
+
+                    if (blob.Content is null)
+                    {
+                        continue;
+                    }
+
+                    if (IsBinaryBytes(blob.Content))
+                    {
+                        candidate.Binary = true;
+                        candidate.NewBytes = null;
+                        candidate.OldBytes = null;
+                        continue;
+                    }
+
+                    candidate.OldBytes = blob.Content;
+                }
+            }
+        }
+
+        long contentUsedBytes = 0;
+        var totalAdditions = 0;
+        var totalDeletions = 0;
+        var files = new List<WorkspaceFileChangeDto>(targetCandidates.Count);
+
+        foreach (var candidate in targetCandidates)
+        {
+            totalAdditions += candidate.Additions;
+            totalDeletions += candidate.Deletions;
+
+            string? oldContent = null;
+            string? newContent = null;
+            var contentOmitted = false;
+
+            if (candidate.Binary || candidate.Kind != FileDiffKind.File)
+            {
+                contentOmitted = false;
+            }
+            else if (!includeContent || candidate.TooLarge || candidate.ContentOmitted)
+            {
+                contentOmitted = true;
+            }
+            else
+            {
+                var decodedOld = candidate.OldBytes is null ? null : DecodeText(candidate.OldBytes);
+                var decodedNew = candidate.NewBytes is null ? null : DecodeText(candidate.NewBytes);
+                var fileContentBytes = (decodedOld is null ? 0L : Encoding.UTF8.GetByteCount(decodedOld))
+                    + (decodedNew is null ? 0L : Encoding.UTF8.GetByteCount(decodedNew));
+
+                if (contentUsedBytes + fileContentBytes <= batchBudgetBytes)
+                {
+                    contentUsedBytes += fileContentBytes;
+                    oldContent = decodedOld;
+                    newContent = decodedNew;
+                }
+                else
+                {
+                    contentOmitted = true;
+                }
+            }
+
+            files.Add(new WorkspaceFileChangeDto(
+                candidate.Path,
+                candidate.OldPath,
+                candidate.Status,
+                candidate.Kind,
+                candidate.Untracked,
+                candidate.Staged,
+                candidate.Unstaged,
+                candidate.Binary,
+                candidate.TooLarge,
+                contentOmitted,
+                candidate.Additions,
+                candidate.Deletions,
+                oldContent,
+                newContent,
+                Patch: null));
+        }
+
+        return new WorkspaceChangesDto(
+            mode,
+            baseLabel,
+            mergeBaseSha,
+            head.HeadSha,
+            generation,
+            files.Count,
+            totalAdditions,
+            totalDeletions,
+            batchBudgetBytes,
+            contentUsedBytes,
+            files);
     }
 
     private async Task<FileDiff> ComputeFileDiffAsync(
@@ -308,6 +772,334 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
             _cache.SetUntrackedFiles(repo, generation, set);
             return (IReadOnlySet<string>)set;
         }, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(IReadOnlyDictionary<string, WorkspaceGitCache.FileStatusFlags> StatusFlags, IReadOnlySet<string> Untracked)>
+        GetStatusFlagsAndUntrackedAsync(string repo, long generation, CancellationToken ct)
+    {
+        var hasFlags = _cache.TryGetStatusFlags(repo, out var cachedFlags);
+        var hasUntracked = _cache.TryGetUntrackedFiles(repo, out var cachedUntracked);
+
+        if (hasFlags && hasUntracked)
+        {
+            return (cachedFlags, cachedUntracked);
+        }
+
+        if (hasFlags)
+        {
+            var untracked = await GetUntrackedFilesAsync(repo, generation, ct).ConfigureAwait(false);
+            return (cachedFlags, untracked);
+        }
+
+        if (hasUntracked)
+        {
+            var flags = await _cache.CoalesceAsync(repo, "meta:status-flags:no-untracked", async innerCt =>
+            {
+                var output = await GitRunner
+                    .RunCheckedAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=no"], "status_failed", readOnly: true, ct: innerCt)
+                    .ConfigureAwait(false);
+                var (parsedFlags, _) = ParsePorcelainV1Status(output);
+                _cache.SetStatusFlags(repo, generation, parsedFlags);
+                return (IReadOnlyDictionary<string, WorkspaceGitCache.FileStatusFlags>)parsedFlags;
+            }, ct).ConfigureAwait(false);
+
+            return (flags, cachedUntracked);
+        }
+
+        return await _cache.CoalesceAsync(repo, "meta:status-flags:all", async innerCt =>
+        {
+            var output = await GitRunner
+                .RunCheckedAsync(repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], "status_failed", readOnly: true, ct: innerCt)
+                .ConfigureAwait(false);
+            var (parsedFlags, parsedUntracked) = ParsePorcelainV1Status(output);
+            _cache.SetStatusFlags(repo, generation, parsedFlags);
+            _cache.SetUntrackedFiles(repo, generation, parsedUntracked);
+            return ((IReadOnlyDictionary<string, WorkspaceGitCache.FileStatusFlags>)parsedFlags, (IReadOnlySet<string>)parsedUntracked);
+        }, ct).ConfigureAwait(false);
+    }
+
+    private static List<string>? NormalizeRequestedPaths(string repo, IReadOnlyList<string>? paths)
+    {
+        if (paths is null || paths.Count == 0)
+        {
+            return null;
+        }
+
+        var normalized = new List<string>(paths.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var raw in paths)
+        {
+            var relative = GitRefs.NormalizeRelativePath(repo, raw);
+            if (seen.Add(relative))
+            {
+                normalized.Add(relative);
+            }
+        }
+
+        normalized.Sort(StringComparer.Ordinal);
+        return normalized;
+    }
+
+    private static WorkspaceGitCache.FileStatusFlags LookupStatusFlags(
+        IReadOnlyDictionary<string, WorkspaceGitCache.FileStatusFlags> statusFlags,
+        string path)
+    {
+        if (statusFlags.TryGetValue(path, out var exact))
+        {
+            return exact;
+        }
+
+        var trimmed = path.TrimEnd('/');
+        if (!string.Equals(trimmed, path, StringComparison.Ordinal) && statusFlags.TryGetValue(trimmed, out var trimmedMatch))
+        {
+            return trimmedMatch;
+        }
+
+        if (statusFlags.TryGetValue(trimmed + "/", out var slashedMatch))
+        {
+            return slashedMatch;
+        }
+
+        return default;
+    }
+
+    private static string MapDiffStatusName(char code) => code switch
+    {
+        'A' => "added",
+        'D' => "deleted",
+        'R' => "renamed",
+        'C' => "copied",
+        'U' => "conflicted",
+        _ => "modified",
+    };
+
+    private static bool IsBinaryBytes(byte[] bytes) =>
+        bytes.AsSpan(0, Math.Min(bytes.Length, 8000)).IndexOf((byte)0) >= 0;
+
+    private static string DecodeText(byte[] bytes) =>
+        Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    private static bool IsSymlinkLeafInsideRoot(string repo, string fullPath)
+    {
+        try
+        {
+            var rootTrimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo));
+            var targetTrimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(fullPath));
+
+            var rootWithSep = rootTrimmed.EndsWith(Path.DirectorySeparatorChar)
+                ? rootTrimmed
+                : rootTrimmed + Path.DirectorySeparatorChar;
+            if (!targetTrimmed.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var relative = targetTrimmed[rootWithSep.Length..];
+            var segments = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+            var current = rootTrimmed;
+
+            for (var i = 0; i < segments.Length; i++)
+            {
+                if (segments[i].Contains(':', StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                current = Path.Combine(current, segments[i]);
+                var attributes = File.GetAttributes(current);
+                var isLast = i == segments.Length - 1;
+
+                if (!isLast && (attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    return false;
+                }
+
+                if (isLast)
+                {
+                    return (attributes & FileAttributes.ReparsePoint) != 0;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<long> PopulateUntrackedStatsAsync(
+        ChangeCandidate candidate,
+        string safePath,
+        long fileLength,
+        long untrackedStatsBytesRead,
+        CancellationToken ct)
+    {
+        var remaining = MaxUntrackedStatsBudgetBytes - untrackedStatsBytesRead;
+        if (remaining <= 0 || fileLength > remaining)
+        {
+            return untrackedStatsBytesRead;
+        }
+
+        var (isBinary, lineCount, bytesRead) = await InspectUntrackedStatsAsync(safePath, remaining, ct).ConfigureAwait(false);
+        untrackedStatsBytesRead += bytesRead;
+        if (isBinary)
+        {
+            candidate.Binary = true;
+            candidate.Additions = 0;
+        }
+        else
+        {
+            candidate.Additions = lineCount;
+        }
+
+        return untrackedStatsBytesRead;
+    }
+
+    private static async Task<(bool IsBinary, int LineCount, long BytesRead)> InspectUntrackedStatsAsync(
+        string safePath,
+        long maxBytesToRead,
+        CancellationToken ct)
+    {
+        var readLimit = Math.Min(ForcedMaxFileBytes, maxBytesToRead);
+        if (readLimit <= 0)
+        {
+            return (false, 0, 0);
+        }
+
+        try
+        {
+            await using var stream = new FileStream(safePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 16 * 1024, useAsync: true);
+            var buffer = new byte[16 * 1024];
+            long totalRead = 0;
+            var lines = 0;
+            byte lastByte = 0;
+
+            while (totalRead < readLimit)
+            {
+                var toRead = (int)Math.Min(buffer.Length, readLimit - totalRead);
+                var read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+
+                if (read == 0)
+                {
+                    break;
+                }
+
+                if (totalRead < 8000)
+                {
+                    var checkLen = (int)Math.Min(read, 8000 - totalRead);
+                    if (buffer.AsSpan(0, checkLen).IndexOf((byte)0) >= 0)
+                    {
+                        return (true, 0, totalRead + read);
+                    }
+                }
+
+                for (var i = 0; i < read; i++)
+                {
+                    if (buffer[i] == (byte)'\n')
+                    {
+                        lines++;
+                    }
+                }
+
+                lastByte = buffer[read - 1];
+                totalRead += read;
+            }
+
+            if (totalRead > 0 && lastByte != (byte)'\n')
+            {
+                lines++;
+            }
+
+            return (false, lines, totalRead);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (false, 0, 0);
+        }
+    }
+
+    internal static Dictionary<string, (char Code, string? OldPath)> ParseNameStatusDetailed(string output)
+    {
+        var map = new Dictionary<string, (char Code, string? OldPath)>(StringComparer.Ordinal);
+        var parts = output.Split('\0');
+
+        for (var i = 0; i + 1 < parts.Length; i++)
+        {
+            var code = parts[i];
+
+            if (code.Length == 0)
+            {
+                continue;
+            }
+
+            if (code[0] is 'R' or 'C' && i + 2 < parts.Length)
+            {
+                map[parts[i + 2]] = (code[0], parts[i + 1]);
+                i += 2;
+            }
+            else
+            {
+                map[parts[i + 1]] = (code[0], null);
+                i += 1;
+            }
+        }
+
+        return map;
+    }
+
+    internal static (Dictionary<string, WorkspaceGitCache.FileStatusFlags> StatusFlags, HashSet<string> Untracked)
+        ParsePorcelainV1Status(string output)
+    {
+        var flags = new Dictionary<string, WorkspaceGitCache.FileStatusFlags>(StringComparer.Ordinal);
+        var untracked = new HashSet<string>(StringComparer.Ordinal);
+        var records = output.Split('\0');
+
+        for (var i = 0; i < records.Length; i++)
+        {
+            var record = records[i];
+
+            if (record.Length < 4 || record[2] != ' ')
+            {
+                continue;
+            }
+
+            var x = record[0];
+            var y = record[1];
+            var path = record[3..];
+
+            if (x is 'R' or 'C' || y is 'R' or 'C')
+            {
+                if (i + 1 < records.Length)
+                {
+                    i++;
+                }
+            }
+
+            if (x == '?' && y == '?')
+            {
+                untracked.Add(path);
+                continue;
+            }
+
+            if (x == '!' && y == '!')
+            {
+                continue;
+            }
+
+            var conflicted = x == 'U' || y == 'U' || (x == 'D' && y == 'D') || (x == 'A' && y == 'A');
+            var staged = !conflicted && x != ' ' && x != '?';
+            var unstaged = !conflicted && y != ' ' && y != '?';
+
+            flags.TryGetValue(path, out var existing);
+            flags[path] = new WorkspaceGitCache.FileStatusFlags(
+                existing.Staged || staged,
+                existing.Unstaged || unstaged,
+                existing.Conflicted || conflicted);
+        }
+
+        return (flags, untracked);
     }
 
     private static async Task<FileDiff> DiffUntrackedAsync(string repo, string relative, string fullPath, bool force, CancellationToken ct)

@@ -94,6 +94,10 @@ public sealed class SessionsModule : IAppModule
             await sessions.GetDetailAsync(sessionId, ct).ConfigureAwait(false) is { } detail ? Results.Ok(detail) : NotFound());
         session.MapGet("/events", async (string sessionId, long? afterSeq, SessionManager sessions, CancellationToken ct) =>
             await sessions.ReplayAsync(sessionId, afterSeq ?? 0, ct).ConfigureAwait(false) is { } replay ? Results.Ok(replay) : NotFound());
+        session.MapGet("/queue", async (string sessionId, SessionManager sessions, CancellationToken ct) =>
+            await sessions.ListQueuedMessagesAsync(sessionId, ct).ConfigureAwait(false) is { } queue ? Results.Ok(queue) : NotFound());
+        session.MapDelete("/queue/{messageId}", (string sessionId, string messageId, SessionManager sessions, CancellationToken ct) =>
+            Run(() => sessions.CancelQueuedMessageAsync(sessionId, messageId, ct)));
         session.MapPost("/messages", (string sessionId, SendSessionMessageRequest body, SessionManager sessions, CancellationToken ct) =>
             Run(async () =>
             {
@@ -255,8 +259,8 @@ public sealed class SessionsModule : IAppModule
         var status = ex.Code switch
         {
             "not_found" or "unknown_rule" => StatusCodes.Status404NotFound,
-            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "full_access_confirmation_required"
-                or "confirmation_required" => StatusCodes.Status409Conflict,
+            "ticket_busy" or "busy" or "not_running" or "unknown_approval" or "not_queued" or "already_dispatched"
+                or "not_cancellable" or "full_access_confirmation_required" or "confirmation_required" => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
         return Results.Json(new

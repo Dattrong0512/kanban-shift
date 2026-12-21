@@ -113,7 +113,7 @@ export function PermissionModePopover({
         <div
           role="dialog"
           aria-label="Permission mode"
-          className="absolute right-0 bottom-full z-40 mb-2 w-[304px] max-w-[calc(100vw-24px)] rounded-[16px] border border-border bg-card p-2 shadow-card-drag"
+          className="absolute bottom-full left-0 z-40 mb-2 w-[304px] max-w-[calc(100vw-24px)] rounded-[16px] border border-border bg-card p-2 shadow-card-drag"
         >
           <p className="px-2.5 pt-1 pb-1.5 text-[12.5px] font-medium text-muted-foreground">Permission mode</p>
 

@@ -211,6 +211,22 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
+    public void Auth_retry_keeps_step_running_and_starts_again_in_place_without_flashing_blocked()
+    {
+        var running = At(Column.Explain, Substate.Running);
+        var decision = Done(running, OutcomeKind.AuthRetry, code: WorkflowReasons.AuthExpired);
+        Assert.Equal((Column.Explain, Substate.Running, (string?)null), (decision.State.Column, decision.State.Substate, decision.State.Reason));
+        Assert.Equal(Column.Explain, Started(decision));
+
+        // D23 still wins at the step boundary if a ticket version arrived while the step ran.
+        var withPending = WorkflowDecider.Decide(running, new TicketChangedCommand(2), WithAc).State;
+        var pendingDecision = Done(withPending, OutcomeKind.AuthRetry, code: WorkflowReasons.AuthExpired);
+        Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.TicketChanged),
+            (pendingDecision.State.Column, pendingDecision.State.Substate, pendingDecision.State.Reason));
+        Assert.Null(Started(pendingDecision));
+    }
+
+    [Fact]
     public void Failures_block_and_cancel_interrupts_with_a_stop_effect()
     {
         var failed = Done(At(Column.Implement), OutcomeKind.Failed, code: WorkflowReasons.ProviderUnavailable);

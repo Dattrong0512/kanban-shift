@@ -80,6 +80,25 @@ internal static class GitEndpoints
             WithProjectAsync(projectId, projects, async p =>
                 Results.Ok(await git.MergeAsync(p.RepoPath, body.SourceBranch ?? "", ct).ConfigureAwait(false)), ct));
 
+        g.MapGet("/changes", (string projectId, string? mode, string? @base, bool? includeContent, bool? force, HttpRequest request,
+            IProjectsFacade projects, GitDiffService diff, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+            {
+                var diffMode = ParseMode(mode);
+                var resolvedBase = string.IsNullOrWhiteSpace(@base) && diffMode == DiffMode.Base && !string.IsNullOrWhiteSpace(p.DefaultBaseBranch)
+                    ? await GitDiffService.DetectDefaultBaseAsync(p.RepoPath, p.DefaultBaseBranch, ct).ConfigureAwait(false)
+                    : @base;
+                var requestedPaths = ReadQueryPaths(request);
+                return Results.Ok(await diff.GetChangesAsync(
+                    p.RepoPath,
+                    diffMode,
+                    resolvedBase,
+                    includeContent ?? true,
+                    requestedPaths,
+                    force == true,
+                    ct).ConfigureAwait(false));
+            }, ct));
+
         g.MapGet("/diff", (string projectId, string? mode, string? @base, IProjectsFacade projects, GitDiffService diff, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
             {
@@ -134,6 +153,26 @@ internal static class GitEndpoints
 
     /// <summary>Folder name under the worktree root: the random tail of the project ULID (short, stable, unique enough).</summary>
     internal static string ShortId(string projectId) => projectId[^6..].ToLowerInvariant();
+
+    private static List<string>? ReadQueryPaths(HttpRequest request)
+    {
+        if (!request.Query.TryGetValue("paths", out var values) || values.Count == 0)
+        {
+            return null;
+        }
+
+        var list = new List<string>(values.Count);
+
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                list.Add(value);
+            }
+        }
+
+        return list.Count == 0 ? null : list;
+    }
 
     private static DiffMode ParseMode(string? mode)
     {

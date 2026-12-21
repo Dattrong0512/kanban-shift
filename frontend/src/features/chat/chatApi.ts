@@ -46,6 +46,12 @@ export interface SessionEventsReplay {
   truncated?: boolean
 }
 
+export interface QueuedFollowUpMessage {
+  id: string
+  text: string
+  createdAt: number
+}
+
 export { getSession, listTicketSessions, resolveApproval }
 export type { AgentMode, ApprovalChoice, ApprovalMode, Session, SessionDetail, SessionEvent }
 
@@ -101,4 +107,66 @@ export function stopSession(sessionId: string): Promise<Session> {
     method: 'POST',
     body: {},
   })
+}
+
+export async function listSessionQueue(sessionId: string): Promise<QueuedFollowUpMessage[]> {
+  try {
+    const raw = await api<unknown>(`/api/sessions/${encodeURIComponent(sessionId)}/queue`)
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === 'object' && Array.isArray((raw as { messages?: unknown }).messages)
+        ? (raw as { messages: unknown[] }).messages
+        : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
+          ? (raw as { items: unknown[] }).items
+          : []
+
+    const parsed: QueuedFollowUpMessage[] = []
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') {
+        continue
+      }
+
+      const record = item as Record<string, unknown>
+      const id = typeof record.id === 'string' ? record.id : typeof record.messageId === 'string' ? record.messageId : ''
+      const text =
+        typeof record.text === 'string'
+          ? record.text
+          : typeof record.content === 'string'
+            ? record.content
+            : ''
+      const createdAt = typeof record.createdAt === 'number' ? record.createdAt : 0
+
+      if (id && text) {
+        parsed.push({ id, text, createdAt })
+      }
+    }
+
+    return parsed
+  } catch {
+    return []
+  }
+}
+
+export async function cancelQueuedMessage(
+  sessionId: string,
+  messageId: string,
+): Promise<{ text: string | null } | null> {
+  const res = await api<unknown>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}`,
+    { method: 'DELETE' },
+  )
+
+  if (res && typeof res === 'object') {
+    const record = res as Record<string, unknown>
+    const text =
+      typeof record.text === 'string'
+        ? record.text
+        : typeof record.content === 'string'
+          ? record.content
+          : null
+    return { text }
+  }
+
+  return { text: null }
 }

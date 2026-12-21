@@ -1,4 +1,5 @@
-import { memo, useCallback, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { apiErrorMessage } from '../../lib/api'
 import type { Realtime } from '../../lib/realtime'
 import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog'
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../agents/terminalApi'
@@ -10,6 +11,31 @@ import { ChatComposer, type SessionStatsSlotProps } from './ChatComposer'
 import { ChatStream } from './ChatStream'
 import { useTicketChat } from './useTicketChat'
 
+const DRAFT_STORAGE_PREFIX = 'kanbanshift.chatDraft.'
+const DRAFT_DEBOUNCE_MS = 300
+
+function loadDraft(ticketId: string): string {
+  try {
+    return localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${ticketId}`) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function saveDraft(ticketId: string, text: string): void {
+  try {
+    const key = `${DRAFT_STORAGE_PREFIX}${ticketId}`
+
+    if (text.length === 0) {
+      localStorage.removeItem(key)
+    } else {
+      localStorage.setItem(key, text)
+    }
+  } catch {
+    // Storage unavailable.
+  }
+}
+
 export interface TicketChatPaneProps {
   projectId: string
   projectName?: string | null
@@ -19,15 +45,17 @@ export interface TicketChatPaneProps {
   activeTerminal: TerminalDescriptor | null
   onFocusChanges: () => void
   onFocusTerminal: () => void
+  /** Purely promotes/focuses the terminal pane without launching a new terminal (used after session resume succeeds). */
+  onPromoteTerminal?: () => void
   onRequestStart?: (ticketId: string) => void
   onStepStarted?: (ticketId: string, column: Column) => void
-  onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<void>
+  onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<boolean | void>
   renderStatsTrigger?: (props: SessionStatsSlotProps) => ReactNode
 }
 
 /**
- * Left primary pane of `TicketWorkspaceOverlay`: composes the Claude-style borderless stream,
- * workflow banners (Explain ready -> Move to Plan, single LiveStepStream, approvals), and rounded pill composer.
+ * Zone 2 Center-Left pane of the 4-zone workspace: composes the pure-white Claude-style stream,
+ * workflow banners, queued follow-up banner, and 2-tier unified composer card with debounced draft persistence.
  */
 export const TicketChatPane = memo(function TicketChatPane({
   projectId,
@@ -38,13 +66,55 @@ export const TicketChatPane = memo(function TicketChatPane({
   activeTerminal,
   onFocusChanges,
   onFocusTerminal,
+  onPromoteTerminal,
   onRequestStart,
   onStepStarted,
   onResumeSessionInTerminal,
   renderStatsTrigger,
 }: TicketChatPaneProps) {
-  const [draft, setDraft] = useState('')
+  const [draftState, setDraftState] = useState<{ ticketId: string; text: string }>(() => ({
+    ticketId,
+    text: loadDraft(ticketId),
+  }))
+  const [resumeErrorState, setResumeErrorState] = useState<{ ticketId: string; message: string | null }>({
+    ticketId,
+    message: null,
+  })
+  const composerRef = useRef<HTMLDivElement | null>(null)
   const summary = useAgentSummary(projectId, ticketId)
+  const resumeError = resumeErrorState.ticketId === ticketId ? resumeErrorState.message : null
+
+  if (draftState.ticketId !== ticketId) {
+    setDraftState({ ticketId, text: loadDraft(ticketId) })
+  }
+
+  const draft = draftState.text
+
+  const setDraft = useCallback(
+    (updater: string | ((prev: string) => string)) => {
+      setDraftState((prev) => {
+        const currentText = prev.ticketId === ticketId ? prev.text : loadDraft(ticketId)
+        const nextText = typeof updater === 'function' ? updater(currentText) : updater
+        return { ticketId, text: nextText }
+      })
+    },
+    [ticketId],
+  )
+
+  useEffect(() => {
+    if (draft.length === 0) {
+      saveDraft(ticketId, '')
+      return undefined
+    }
+
+    const timer = window.setTimeout(() => {
+      saveDraft(ticketId, draft)
+    }, DRAFT_DEBOUNCE_MS)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [ticketId, draft])
 
   const handleStepStarted = useCallback(
     (column: Column) => {
@@ -55,7 +125,12 @@ export const TicketChatPane = memo(function TicketChatPane({
 
   const chat = useTicketChat(projectId, ticketId, realtime, handleStepStarted)
 
-  const hasActiveTerminal = Boolean(activeTerminal && isTerminalActive(activeTerminal.status))
+  const hasActiveTerminal = Boolean(
+    activeTerminal &&
+      activeTerminal.kind !== 'shell' &&
+      activeTerminal.role !== 'shell' &&
+      isTerminalActive(activeTerminal.status),
+  )
   const isUnconfiguredBacklog = (!chat.workflow || chat.workflow.column === 'backlog') && !chat.workflow?.branch
 
   const handleInsertBrief = useCallback(() => {
@@ -66,11 +141,15 @@ export const TicketChatPane = memo(function TicketChatPane({
     }
 
     setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()}\n\n${brief}` : brief))
-  }, [chat])
+  }, [chat, setDraft])
 
   const handleOpenChatInTerminal = useCallback(() => {
+    setResumeErrorState({ ticketId, message: null })
+
     if (chat.session && chat.session.cliSessionId && onResumeSessionInTerminal) {
-      void onResumeSessionInTerminal(ticketId, {
+      const targetTicketId = ticketId
+      void onResumeSessionInTerminal(targetTicketId, {
+        kind: 'agent',
         provider: chat.session.provider,
         model: chat.session.model ?? undefined,
         effort: chat.session.effort ?? undefined,
@@ -78,14 +157,29 @@ export const TicketChatPane = memo(function TicketChatPane({
         permissionMode: chat.session.mode === 'ask' || chat.session.mode === 'review' ? 'readOnly' : undefined,
         resumeSessionId: chat.session.id,
         cliSessionId: chat.session.cliSessionId,
-      }).finally(() => {
-        onFocusTerminal()
       })
+        .then((resumed) => {
+          if (resumed === false) {
+            return
+          }
+
+          if (onPromoteTerminal) {
+            onPromoteTerminal()
+          } else {
+            onFocusTerminal()
+          }
+        })
+        .catch((error: unknown) => {
+          setResumeErrorState({
+            ticketId: targetTicketId,
+            message: apiErrorMessage(error, 'Could not open this session in terminal.'),
+          })
+        })
       return
     }
 
     onFocusTerminal()
-  }, [chat.session, onResumeSessionInTerminal, ticketId, onFocusTerminal])
+  }, [chat.session, onResumeSessionInTerminal, ticketId, onPromoteTerminal, onFocusTerminal])
 
   const handlePromoteAskToCode = useCallback(
     (assistantText: string) => {
@@ -93,7 +187,18 @@ export const TicketChatPane = memo(function TicketChatPane({
       const excerpt = assistantText.length > 600 ? `${assistantText.slice(0, 600)}…` : assistantText
       setDraft(`Apply the recommended changes:\n\n${excerpt}`)
     },
-    [chat],
+    [chat, setDraft],
+  )
+
+  const handleCancelQueuedMessage = useCallback(
+    (messageId: string) => {
+      void chat.cancelQueuedFollowUp(messageId).then((restoredText) => {
+        if (restoredText && restoredText.trim().length > 0) {
+          setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()}\n${restoredText}` : restoredText))
+        }
+      })
+    },
+    [chat, setDraft],
   )
 
   const defaultRenderStatsTrigger = useCallback(
@@ -124,7 +229,8 @@ export const TicketChatPane = memo(function TicketChatPane({
         approvalBusyId={chat.approvalBusyId}
         approvalError={chat.approvalError}
         workflowBusy={chat.workflowBusy}
-        streamError={chat.streamError}
+        streamError={chat.streamError ?? resumeError}
+        composerRef={composerRef}
         onMoveToPlan={() => void chat.moveToPlan()}
         onStartTicket={onRequestStart ? () => onRequestStart(ticketId) : undefined}
         onRunWorkflowAction={(action) => void chat.runAction(action)}
@@ -155,13 +261,25 @@ export const TicketChatPane = memo(function TicketChatPane({
         streaming={chat.streaming}
         busy={chat.busy}
         disabled={isUnconfiguredBacklog}
-        disabledHint={isUnconfiguredBacklog ? 'Start this ticket first to chat with its workspace…' : null}
+        disabledHint={isUnconfiguredBacklog ? 'Start this ticket first to chat with its workspace...' : null}
         canInsertBrief={Boolean(chat.ticket)}
         hasActiveTerminal={hasActiveTerminal}
+        queuedMessages={chat.queuedMessages}
         draftValue={draft}
+        containerRef={composerRef}
         onDraftChange={setDraft}
-        onSend={(text) => void chat.sendMessage(text)}
+        onSend={async (text) => {
+          const submittedTicketId = ticketId
+          const accepted = await chat.sendMessage(text)
+
+          if (accepted) {
+            saveDraft(submittedTicketId, '')
+          }
+
+          return accepted
+        }}
         onStop={() => void chat.stopStreaming()}
+        onCancelQueuedMessage={handleCancelQueuedMessage}
         onIntentChange={chat.setIntent}
         onInsertTicketBrief={handleInsertBrief}
         onContinueFromTerminal={
@@ -181,7 +299,15 @@ export const TicketChatPane = memo(function TicketChatPane({
         projectName={projectName}
         busy={chat.busy}
         onCancel={chat.cancelFullAccess}
-        onConfirm={() => void chat.confirmFullAccess()}
+        onConfirm={() => {
+          const submittedTicketId = ticketId
+          void chat.confirmFullAccess().then((sentPending) => {
+            if (sentPending) {
+              saveDraft(submittedTicketId, '')
+              setDraft('')
+            }
+          })
+        }}
       />
     </div>
   )

@@ -1,26 +1,35 @@
 @import 'tailwindcss';
 
-/* Design tokens — D3, UI guidelines. Claude-style pure white light (`:root`) is the primary default; `.dark` provides warm charcoal dark. */
+/* Design tokens — D3, UI guidelines. Crisp 3-surface Claude / vibe-kanban pure white light (`:root`) is the primary default; `.dark` provides clean neutral engineering dark. */
 
 :root {
   --background: #FFFFFF;
-  --surface: #F9F8F6;
+  --surface: #F3F3F1;
   --card: #FFFFFF;
-  --muted: #F3F2EE;
-  --border: #E8E6E0;
-  --input: #78756E;
-  --foreground: #1A1918;
-  --muted-foreground: #5C5A55;
+  --muted: #E7E6E2;
+  --border: #DCDBD6;
+  --input: #76746E;
+  --foreground: #0F0F0E;
+  --text-normal: #2B2A27;
+  --muted-foreground: #5B5953;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #78756E;
+  --subtle-foreground: #74716A;
   --primary: #4B4FC0;
   --ring: #4B4FC0;
   --primary-foreground: #FFFFFF;
   --link: #4B4FC0;
-  --status-success: #2A7044;
-  --status-danger: #B4382F;
-  --status-warning: #8C5810;
+  --status-success: #1C7541;
+  --status-danger: #BF2C2C;
+  --status-warning: #95570A;
   --status-running: #1F6F86;
+
+  /* CSP-safe diff highlight tokens (D12: class-driven, zero inline style colors). */
+  --diff-add-bg: #DCFCE7;
+  --diff-add-gutter: #CCF5DC;
+  --diff-add-word: #A7F3C4;
+  --diff-del-bg: #FEE2E2;
+  --diff-del-gutter: #FAD1D1;
+  --diff-del-word: #FCA5A5;
 
   --font-sans: 'Inter', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
   --font-serif: 'Inter', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
@@ -36,16 +45,17 @@
 }
 
 .dark {
-  --background: #1B1A17;
-  --surface: #22211D;
-  --card: #292823;
-  --muted: #302E29;
-  --border: #3A3832;
-  --input: #7D786C;
-  --foreground: #F2EFE6;
-  --muted-foreground: #B3AEA2;
+  --background: #1E1E1E;
+  --surface: #181818;
+  --card: #242424;
+  --muted: #2C2C2C;
+  --border: #333333;
+  --input: #7C7C7C;
+  --foreground: #F5F5F4;
+  --text-normal: #D4D3CE;
+  --muted-foreground: #A8A6A0;
   /* Icons or non-essential text >= 14px only. */
-  --subtle-foreground: #8E897E;
+  --subtle-foreground: #85837D;
   --primary: #8E92F0;
   --ring: #8E92F0;
   --primary-foreground: #16152A;
@@ -54,6 +64,14 @@
   --status-danger: #F08A80;
   --status-warning: #E3B25C;
   --status-running: #6CC3D9;
+
+  --diff-add-bg: #152E20;
+  --diff-add-gutter: #12261B;
+  --diff-add-word: #1E4D33;
+  --diff-del-bg: #361A1A;
+  --diff-del-gutter: #2D1515;
+  --diff-del-word: #5C2626;
+
   color-scheme: dark;
 }
 
@@ -64,6 +82,7 @@
   --color-muted: var(--muted);
   --color-border: var(--border);
   --color-foreground: var(--foreground);
+  --color-text-normal: var(--text-normal);
   --color-muted-foreground: var(--muted-foreground);
   --color-subtle-foreground: var(--subtle-foreground);
   --color-primary: var(--primary);
@@ -75,13 +94,20 @@
   --color-danger: var(--status-danger);
   --color-warning: var(--status-warning);
   --color-running: var(--status-running);
+  --color-diff-add-bg: var(--diff-add-bg);
+  --color-diff-add-gutter: var(--diff-add-gutter);
+  --color-diff-add-word: var(--diff-add-word);
+  --color-diff-del-bg: var(--diff-del-bg);
+  --color-diff-del-gutter: var(--diff-del-gutter);
+  --color-diff-del-word: var(--diff-del-word);
 
   --font-sans: 'Inter', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
   --font-serif: 'Inter', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-  --radius-card: 12px;
-  --radius-input: 10px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-input: 8px;
   --radius-pill: 9999px;
   --radius-badge: 9999px;
   --radius-dialog: 16px;
@@ -201,4 +227,183 @@ input[type='radio'] {
 
 .dock-info-strip {
   height: 28px;
+}
+
+/* D12 CSP-safe syntax highlighting (GitHub Light default + GitHub Dark in .dark; class-based, zero inline styles). */
+:root .hljs {
+  color: var(--foreground);
+  background: transparent;
+}
+
+:root .hljs-keyword,
+:root .hljs-template-tag,
+:root .hljs-doctag {
+  color: #C61E2A;
+}
+
+:root .hljs-title,
+:root .hljs-title.class_,
+:root .hljs-title.class_.inherited__ {
+  color: #733FD1;
+}
+
+:root .hljs-title.function_ {
+  color: #6639BA;
+}
+
+:root .hljs-built_in,
+:root .hljs-type,
+:root .hljs-variable,
+:root .hljs-template-variable,
+:root .hljs-symbol {
+  color: #953800;
+}
+
+:root .hljs-literal,
+:root .hljs-number,
+:root .hljs-attr,
+:root .hljs-attribute,
+:root .hljs-meta,
+:root .hljs-property,
+:root .hljs-selector-attr,
+:root .hljs-selector-class,
+:root .hljs-selector-id,
+:root .hljs-selector-pseudo {
+  color: #0550AE;
+}
+
+:root .hljs-string,
+:root .hljs-regexp,
+:root .hljs-link {
+  color: #0A3069;
+}
+
+:root .hljs-comment,
+:root .hljs-code,
+:root .hljs-quote {
+  color: #57606A;
+}
+
+:root .hljs-tag,
+:root .hljs-name,
+:root .hljs-selector-tag {
+  color: #116329;
+}
+
+:root .hljs-punctuation,
+:root .hljs-subst,
+:root .hljs-params {
+  color: #24292F;
+}
+
+:root .hljs-section {
+  color: #0550AE;
+  font-weight: 600;
+}
+
+:root .hljs-bullet {
+  color: #953800;
+}
+
+:root .hljs-emphasis {
+  font-style: italic;
+}
+
+:root .hljs-strong {
+  font-weight: 600;
+}
+
+:root .hljs-addition {
+  color: #116329;
+  background-color: var(--diff-add-bg);
+}
+
+:root .hljs-deletion {
+  color: #82071E;
+  background-color: var(--diff-del-bg);
+}
+
+.dark .hljs {
+  color: var(--foreground);
+  background: transparent;
+}
+
+.dark .hljs-keyword,
+.dark .hljs-template-tag,
+.dark .hljs-doctag {
+  color: #FF7B72;
+}
+
+.dark .hljs-title,
+.dark .hljs-title.class_,
+.dark .hljs-title.class_.inherited__ {
+  color: #D2A8FF;
+}
+
+.dark .hljs-title.function_ {
+  color: #D2A8FF;
+}
+
+.dark .hljs-built_in,
+.dark .hljs-type,
+.dark .hljs-variable,
+.dark .hljs-template-variable,
+.dark .hljs-symbol {
+  color: #FFA657;
+}
+
+.dark .hljs-literal,
+.dark .hljs-number,
+.dark .hljs-attr,
+.dark .hljs-attribute,
+.dark .hljs-meta,
+.dark .hljs-property,
+.dark .hljs-selector-attr,
+.dark .hljs-selector-class,
+.dark .hljs-selector-id,
+.dark .hljs-selector-pseudo {
+  color: #79C0FF;
+}
+
+.dark .hljs-string,
+.dark .hljs-regexp,
+.dark .hljs-link {
+  color: #A5D6FF;
+}
+
+.dark .hljs-comment,
+.dark .hljs-code,
+.dark .hljs-quote {
+  color: #8B949E;
+}
+
+.dark .hljs-tag,
+.dark .hljs-name,
+.dark .hljs-selector-tag {
+  color: #7EE787;
+}
+
+.dark .hljs-punctuation,
+.dark .hljs-subst,
+.dark .hljs-params {
+  color: #C9D1D9;
+}
+
+.dark .hljs-section {
+  color: #79C0FF;
+  font-weight: 600;
+}
+
+.dark .hljs-bullet {
+  color: #FFA657;
+}
+
+.dark .hljs-addition {
+  color: #AFF5B4;
+  background-color: var(--diff-add-bg);
+}
+
+.dark .hljs-deletion {
+  color: #FFDCD7;
+  background-color: var(--diff-del-bg);
 }

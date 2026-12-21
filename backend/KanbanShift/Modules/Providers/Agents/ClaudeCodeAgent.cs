@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -116,6 +117,9 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             .ToArray();
 
     private static readonly TimeSpan ControlTimeout = TimeSpan.FromSeconds(15);
+    private const int MaxStderrLines = 20;
+    internal const int MaxStderrChars = 2000;
+    private const int MaxReportedStderrChars = 1000;
 
     /// <summary>Read-only steps (D8, D11): only reading tools, never a permission prompt.</summary>
     private static readonly string[] ReadOnlyTools = ["Read", "Grep", "Glob"];
@@ -128,12 +132,18 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Dictionary<string, JsonNode?> _approvalInputs = [];
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonObject>> _pendingControls = new();
+    private readonly Lock _stderrLock = new();
+    private readonly Queue<string> _stderrLines = new();
+    private readonly Task _stderrTask;
+    private int _stderrChars;
+    private volatile bool _disposing;
+    private volatile bool _turnResultSeen;
     private string? _messageId;
     private string? _turnAssistantError;
     private string? _turnApiErrorType;
     private int? _turnApiErrorStatus;
     private bool _turnRateLimitRejected;
-    private bool _interruptRequested;
+    private volatile bool _interruptRequested;
     private int _controlId;
     private readonly string? _mcpConfigPath;
     private readonly string? _settingsPath;
@@ -148,8 +158,8 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         _redactor = redactor;
         _log = log;
         CliSessionId = cliSessionId;
+        _stderrTask = Task.Run(DrainStderrAsync);
         _ = Task.Run(ReadLoopAsync);
-        _ = Task.Run(DrainStderrAsync);
     }
 
     public AgentCapabilities Capabilities => Caps;
@@ -354,6 +364,7 @@ internal sealed class ClaudeCodeAgent : IAgentSession
     public Task SendAsync(string text, CancellationToken ct = default)
     {
         _interruptRequested = false;
+        _turnResultSeen = false;
         _turnAssistantError = null;
         _turnApiErrorType = null;
         _turnApiErrorStatus = null;
@@ -575,6 +586,28 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             // Still exiting; the session is ending anyway.
         }
 
+        try
+        {
+            await _stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Keep whatever stderr lines were already drained.
+        }
+
+        if (!_disposing && !_interruptRequested && !_turnResultSeen && exitCode is not null and not 0)
+        {
+            var stderrDiag = FormatActionableStderr(DrainCapturedStderr(), includeFallback: true);
+            if (!string.IsNullOrWhiteSpace(stderrDiag))
+            {
+                Emit(new AgentEvent(AgentEventKind.Error)
+                {
+                    Code = ProviderSignals.Classify(stderrDiag, null),
+                    Text = stderrDiag,
+                });
+            }
+        }
+
         foreach (var (_, pending) in _pendingControls)
         {
             pending.TrySetException(new AgentStartException("process_exited", "Claude Code exited before answering the control request."));
@@ -776,6 +809,8 @@ internal sealed class ClaudeCodeAgent : IAgentSession
 
     private void HandleResult(JsonObject msg)
     {
+        _turnResultSeen = true;
+        var stderrLines = DrainCapturedStderr();
         var isError = msg["is_error"] is JsonValue v && v.TryGetValue<bool>(out var e) && e;
         var text = ProviderSignals.ExtractClaudeErrorMessage(msg);
         string? code = null;
@@ -787,7 +822,24 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         else if (isError)
         {
             status = "failed";
+            var stderrDiag = FormatActionableStderr(stderrLines, includeFallback: string.IsNullOrWhiteSpace(text));
+            if (!string.IsNullOrWhiteSpace(stderrDiag))
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    text = stderrDiag;
+                }
+                else if (!text.Contains(stderrDiag, StringComparison.OrdinalIgnoreCase))
+                {
+                    text = text + "\n" + stderrDiag;
+                }
+            }
+
             code = ProviderSignals.ClassifyClaude(msg, _turnAssistantError, _turnApiErrorType, _turnApiErrorStatus, _turnRateLimitRejected);
+            if (code == ProviderSignals.AgentError && !string.IsNullOrWhiteSpace(stderrDiag))
+            {
+                code = ProviderSignals.Classify(stderrDiag, null);
+            }
         }
         else
         {
@@ -838,10 +890,27 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         {
             while (await _process.Process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
-                if (line.Length > 0)
+                if (string.IsNullOrWhiteSpace(line))
                 {
-                    _log.LogDebug("claude stderr: {Line}", _redactor.Redact(line));
+                    continue;
                 }
+
+                var cleaned = SanitizeStderrLine(line, _redactor);
+                if (string.IsNullOrEmpty(cleaned))
+                {
+                    continue;
+                }
+
+                if (IsActionableStderrLine(cleaned))
+                {
+                    _log.LogWarning("claude stderr: {Line}", cleaned);
+                }
+                else
+                {
+                    _log.LogDebug("claude stderr: {Line}", cleaned);
+                }
+
+                CaptureStderrLine(cleaned);
             }
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
@@ -850,8 +919,231 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         }
     }
 
+    internal static string SanitizeStderrLine(string? line, SecretRedactor redactor)
+    {
+        var stripped = CleanStderrLine(line);
+        if (string.IsNullOrEmpty(stripped))
+        {
+            return string.Empty;
+        }
+
+        return redactor.Redact(stripped);
+    }
+
+    internal static string TruncateStderrLine(string line) =>
+        line.Length <= MaxStderrChars ? line : line[..(MaxStderrChars - 1)] + "…";
+
+    private void CaptureStderrLine(string line)
+    {
+        var bounded = TruncateStderrLine(line);
+        lock (_stderrLock)
+        {
+            _stderrLines.Enqueue(bounded);
+            _stderrChars += bounded.Length;
+            while (_stderrLines.Count > MaxStderrLines || (_stderrChars > MaxStderrChars && _stderrLines.Count > 1))
+            {
+                _stderrChars -= _stderrLines.Dequeue().Length;
+            }
+        }
+    }
+
+    private List<string> DrainCapturedStderr()
+    {
+        lock (_stderrLock)
+        {
+            if (_stderrLines.Count == 0)
+            {
+                return [];
+            }
+
+            var snapshot = new List<string>(_stderrLines);
+            _stderrLines.Clear();
+            _stderrChars = 0;
+            return snapshot;
+        }
+    }
+
+    private static readonly string[] ActionableStderrMarkers =
+    [
+        "error",
+        "failed",
+        "fatal",
+        "exception",
+        "oauth",
+        "auth",
+        "login",
+        "log in",
+        "logged in",
+        "logged out",
+        "token",
+        "refresh",
+        "401",
+        "403",
+        "429",
+        "unauthorized",
+        "unauthenticated",
+        "expired",
+        "permission",
+        "denied",
+        "invalid",
+        "missing",
+        "not found",
+        "cannot",
+        "unable to",
+        "refused",
+        "timeout",
+        "timed out",
+        "econnrefused",
+        "enotfound",
+        "mcp",
+        "rate limit",
+        "rate_limit",
+        "usage limit",
+    ];
+
+    internal static string CleanStderrLine(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return string.Empty;
+        }
+
+        if (!line.Contains('\x1B'))
+        {
+            return line.Trim();
+        }
+
+        var sb = new StringBuilder(line.Length);
+        for (var i = 0; i < line.Length; i++)
+        {
+            if (line[i] == '\x1B' && i + 1 < line.Length && line[i + 1] == '[')
+            {
+                i += 2;
+                while (i < line.Length && (line[i] < '@' || line[i] > '~'))
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            sb.Append(line[i]);
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    internal static bool IsNoiseStderrLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return true;
+        }
+
+        return line.Contains("ExperimentalWarning", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("DeprecationWarning", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("MaxListenersExceededWarning", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("trace-deprecation", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("Debugger listening", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("[DEBUG]", StringComparison.OrdinalIgnoreCase)
+            || line.StartsWith("DEBUG:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsActionableStderrLine(string line)
+    {
+        if (IsNoiseStderrLine(line))
+        {
+            return false;
+        }
+
+        foreach (var marker in ActionableStderrMarkers)
+        {
+            if (line.Contains(marker, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static string? FormatActionableStderr(IReadOnlyList<string> lines, bool includeFallback = false)
+    {
+        if (lines.Count == 0)
+        {
+            return null;
+        }
+
+        var selected = new List<string>();
+        foreach (var raw in lines)
+        {
+            var cleaned = CleanStderrLine(raw);
+            if (!IsActionableStderrLine(cleaned))
+            {
+                continue;
+            }
+
+            if (selected.Count == 0 || !string.Equals(selected[^1], cleaned, StringComparison.Ordinal))
+            {
+                selected.Add(cleaned);
+            }
+        }
+
+        if (selected.Count == 0 && includeFallback)
+        {
+            foreach (var raw in lines)
+            {
+                var cleaned = CleanStderrLine(raw);
+                if (IsNoiseStderrLine(cleaned))
+                {
+                    continue;
+                }
+
+                if (selected.Count == 0 || !string.Equals(selected[^1], cleaned, StringComparison.Ordinal))
+                {
+                    selected.Add(cleaned);
+                }
+            }
+
+            if (selected.Count > 5)
+            {
+                selected = selected.GetRange(selected.Count - 5, 5);
+            }
+        }
+
+        if (selected.Count == 0)
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder();
+        foreach (var item in selected)
+        {
+            if (sb.Length > 0)
+            {
+                sb.Append('\n');
+            }
+
+            if (sb.Length + item.Length > MaxReportedStderrChars)
+            {
+                var remaining = MaxReportedStderrChars - sb.Length;
+                if (remaining > 1)
+                {
+                    sb.Append(item.AsSpan(0, remaining - 1)).Append('…');
+                }
+
+                break;
+            }
+
+            sb.Append(item);
+        }
+
+        return sb.Length > 0 ? sb.ToString() : null;
+    }
+
     public async ValueTask DisposeAsync()
     {
+        _disposing = true;
         try
         {
             _process.Process.StandardInput.Close();

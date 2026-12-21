@@ -118,8 +118,11 @@ internal sealed partial class SessionManager(
         public long? TurnStartedAtMs { get; set; }
         public long? TurnFirstTokenAtMs { get; set; }
         public Dictionary<string, long> ActiveTools { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, ToolActionTypeDto> ActiveToolActions { get; } = new(StringComparer.Ordinal);
         public List<(long Start, long End)> ToolIntervals { get; } = [];
         public int TurnToolCalls { get; set; }
+        public string? LastErrorCode { get; set; }
+        public string? LastErrorDetail { get; set; }
         public SessionStatus? StopStatus { get; set; }
         public string? StopCode { get; set; }
         public string? StopDetail { get; set; }
@@ -141,8 +144,11 @@ internal sealed partial class SessionManager(
             TurnStartedAtMs = startedAtMs;
             TurnFirstTokenAtMs = null;
             ActiveTools.Clear();
+            ActiveToolActions.Clear();
             ToolIntervals.Clear();
             TurnToolCalls = 0;
+            LastErrorCode = null;
+            LastErrorDetail = null;
             ReasoningRedactor.Reset();
         }
 
@@ -1313,6 +1319,118 @@ internal sealed partial class SessionManager(
         }
 
         return (await GetAsync(sessionId, ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>Returns currently queued user follow-up messages for <paramref name="sessionId"/> in dispatch order, or null if not found.</summary>
+    public async Task<IReadOnlyList<QueuedSessionMessageDto>?> ListQueuedMessagesAsync(string sessionId, CancellationToken ct = default)
+    {
+        var gate = Gate(sessionId);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
+        try
+        {
+            var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false);
+            if (row is null)
+            {
+                return null;
+            }
+
+            if (row.Workflow_Step is not null)
+            {
+                return [];
+            }
+
+            await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+            var queued = await c.QueryAsync<MessageRow>(new CommandDefinition(
+                """
+                SELECT id, seq_first, seq_last, role, content, status, created_at, completed_at
+                FROM session_messages
+                WHERE session_id = @sessionId AND role = 'user' AND status = 'queued' AND seq_first > 1
+                ORDER BY seq_first, created_at
+                """, new
+                {
+                    sessionId,
+                }, cancellationToken: ct)).ConfigureAwait(false);
+            return [.. queued.Select(m => new QueuedSessionMessageDto(m.Id, m.Seq_First, redactor.Redact(m.Content), m.Created_At))];
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Cancels a queued user follow-up message before dispatch and returns its text so the UI can restore it into the composer.
+    /// Serialized under the session gate so a message cannot be simultaneously cancelled and dispatched.
+    /// </summary>
+    public async Task<CancelledQueuedMessageDto> CancelQueuedMessageAsync(string sessionId, string messageId, CancellationToken ct = default)
+    {
+        var gate = Gate(sessionId);
+        await RequestTiming.WaitForLockAsync(gate, ct).ConfigureAwait(false);
+        try
+        {
+            var row = await ReadRowAsync(sessionId, ct).ConfigureAwait(false)
+                      ?? throw new SessionException("not_found", "Session not found.");
+
+            var cancelledText = await db.WriteAsync(async (c, tx) =>
+            {
+                var target = await c.QueryFirstOrDefaultAsync<MessageRow>(new CommandDefinition(
+                    """
+                    SELECT id, seq_first, seq_last, role, content, status, created_at, completed_at
+                    FROM session_messages
+                    WHERE id = @messageId AND session_id = @sessionId AND role = 'user'
+                    """, new
+                    {
+                        messageId,
+                        sessionId,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (target is null)
+                {
+                    throw new SessionException("not_found", "Queued message not found.");
+                }
+
+                if (!string.Equals(target.Status, "queued", StringComparison.Ordinal))
+                {
+                    throw new SessionException("already_dispatched", "That message has already been sent and can no longer be cancelled.");
+                }
+
+                if (row.Workflow_Step is not null || target.Seq_First <= 1)
+                {
+                    throw new SessionException("not_cancellable", "The opening prompt or workflow step prompt cannot be cancelled; stop the session instead.");
+                }
+
+                var deleted = await c.ExecuteAsync(new CommandDefinition(
+                    "DELETE FROM session_messages WHERE id = @messageId AND session_id = @sessionId AND status = 'queued'", new
+                    {
+                        messageId,
+                        sessionId,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (deleted != 1)
+                {
+                    throw new SessionException("already_dispatched", "That message has already been sent and can no longer be cancelled.");
+                }
+
+                return redactor.Redact(target.Content);
+            }, ct).ConfigureAwait(false);
+
+            if (_live.TryGetValue(sessionId, out var live) && !live.Finished)
+            {
+                await EmitAsync(live, "userMessageCancelled", new
+                {
+                    messageId,
+                }, persist: false, ct).ConfigureAwait(false);
+
+                if (live.WaitingForLease && !await HasQueuedMessagesAsync(sessionId).ConfigureAwait(false))
+                {
+                    await DispatchNextAsync(live, ct).ConfigureAwait(false);
+                }
+            }
+
+            return new CancelledQueuedMessageDto(messageId, cancelledText);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     /// <summary>D17 "Run next": move a queued session to the front of the queue. Limits and leases still apply.</summary>

@@ -5,7 +5,7 @@ import type { ProviderStatus } from '../providers/providerApi'
 import type { Workflow } from '../workflow/workflowApi'
 import { ChatComposer } from './ChatComposer'
 import { ChatStream } from './ChatStream'
-import { buildChatTimeline } from './chatStreamModel'
+import { buildChatTimeline, buildDisplayTimeline } from './chatStreamModel'
 import { ModelEffortPopover } from './ModelEffortPopover'
 import { PermissionModePopover } from './PermissionModePopover'
 import { TicketChatPane } from './TicketChatPane'
@@ -181,6 +181,30 @@ describe('buildChatTimeline', () => {
     expect(assistantReplies[1]?.text).toBe('Follow-up streaming chunk')
     expect(assistantReplies[1]?.streaming).toBe(true)
   })
+
+  it('aggregates >= 2 consecutive fileRead / search / commandRun rows into 1-line summary groups and consumes backend actionType', () => {
+    const timeline = buildChatTimeline(
+      [],
+      [
+        { seq: 1, type: 'reasoningDelta', at: 1000, data: { delta: 'Previous turn thought' } },
+        { seq: 2, type: 'toolStarted', at: 1001, data: { callId: 'r1', name: 'Read', actionType: { kind: 'fileRead', path: 'a.ts' } } },
+        { seq: 3, type: 'toolCompleted', at: 1002, data: { callId: 'r1', name: 'Read', output: 'ok' } },
+        { seq: 4, type: 'toolStarted', at: 1003, data: { callId: 'r2', name: 'Read', actionType: { kind: 'fileRead', path: 'b.ts' } } },
+        { seq: 5, type: 'toolCompleted', at: 1004, data: { callId: 'r2', name: 'Read', output: 'ok' } },
+        { seq: 6, type: 'toolStarted', at: 1005, data: { callId: 'r3', name: 'Read', input: { file_path: 'c.ts' } } },
+        { seq: 7, type: 'toolCompleted', at: 1006, data: { callId: 'r3', name: 'Read', output: 'ok' } },
+        { seq: 8, type: 'toolStarted', at: 1007, data: { callId: 'r4', name: 'Read', input: { file_path: 'd.ts' } } },
+        { seq: 9, type: 'toolCompleted', at: 1008, data: { callId: 'r4', name: 'Read', output: 'ok' } },
+        { seq: 10, type: 'message', at: 1009, data: { text: 'Checked all 4 files.' } },
+      ],
+      false,
+    )
+
+    const display = buildDisplayTimeline(timeline)
+    expect(display.map((d) => d.kind)).toEqual(['reasoning', 'toolGroup', 'assistant'])
+    expect(display[0]?.kind === 'reasoning' && display[0].isPreviousTurn).toBe(true)
+    expect(display[1]?.kind === 'toolGroup' && display[1].label).toBe('Read · 4 files')
+  })
 })
 
 describe('ChatStream', () => {
@@ -329,6 +353,70 @@ describe('ChatStream', () => {
 
     expect(screen.getAllByRole('region', { name: 'Live Implement output' })).toHaveLength(1)
   })
+
+  it('renders calm authExpired card with Sign in as primary CTA, Retry as secondary, and keeps ticket brief header visible with 0 turns', () => {
+    const onRunWorkflowAction = vi.fn()
+
+    render(
+      <ChatStream
+        ticketId="t1"
+        ticket={{
+          id: 't1',
+          projectId: 'p1',
+          issueKey: 'DSDR-2469',
+          title: '[Equifax Kount Canada] Update FirstName matching logic',
+          type: 'Story',
+          priority: 'High',
+          labels: [],
+          jiraStatus: 'In Progress',
+          jiraUrl: null,
+          column: 'explain',
+          substate: 'blocked',
+          version: 1,
+          description: 'Normalize accented FirstName values before matching.',
+          acFound: true,
+          acceptanceCriteria: [],
+          versions: [],
+          lastRefreshedAt: 1,
+          createdAt: 1,
+          links: [],
+          commentCount: 0,
+        }}
+        workflow={makeWorkflow({
+          column: 'explain',
+          substate: 'blocked',
+          reason: 'authExpired',
+          signInRestored: false,
+          detail: 'Failed to authenticate: OAuth session expired and could not be refreshed',
+          allowedActions: ['retry'],
+        })}
+        realtime={null}
+        session={null}
+        timeline={[]}
+        pendingApprovals={[]}
+        approvalBusyId={null}
+        approvalError={null}
+        workflowBusy={false}
+        streamError={null}
+        onRunWorkflowAction={onRunWorkflowAction}
+      />,
+    )
+
+    // Ticket brief header remains visible with 0 turns (no dead void).
+    const brief = screen.getByTestId('chat-ticket-brief-header')
+    expect(brief).toHaveTextContent('DSDR-2469')
+    expect(brief).toHaveTextContent('[Equifax Kount Canada] Update FirstName matching logic')
+
+    // Sign in is PRIMARY CTA (bg-primary) and Retry is SECONDARY (bg-card), styled calmly inline.
+    const authCard = screen.getByTestId('auth-expired-card')
+    const signInBtn = within(authCard).getByRole('button', { name: 'Sign in' })
+    const retryBtn = within(authCard).getByRole('button', { name: 'Retry' })
+    expect(signInBtn.className).toContain('bg-primary')
+    expect(retryBtn.className).not.toContain('bg-primary')
+
+    fireEvent.click(retryBtn)
+    expect(onRunWorkflowAction).toHaveBeenCalledWith('retry')
+  })
 })
 
 describe('ModelEffortPopover & PermissionModePopover', () => {
@@ -351,6 +439,8 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
 
     fireEvent.click(trigger)
     const dialog = screen.getByRole('dialog', { name: 'Model and effort' })
+    expect(dialog.className).toContain('left-0')
+    expect(dialog.className).not.toContain('right-0')
     expect(within(dialog).getByText('Opus 5.5')).toBeInTheDocument()
     expect(within(dialog).getByText('Max')).toBeInTheDocument()
     expect(within(dialog).getByText('For complex work and everyday tasks')).toBeInTheDocument()
@@ -383,6 +473,34 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('strips redundant parenthesized slug and leading Claude prefix so model renders cleanly as Opus 5.5', () => {
+    render(
+      <ModelEffortPopover
+        provider="claudeCode"
+        providers={[
+          makeProvider({
+            models: [
+              {
+                id: 'claude-opus-5-5',
+                displayName: 'Claude Opus 5.5 (claude-opus-5-5)',
+                isDefault: true,
+                efforts: ['low', 'medium', 'high'],
+                defaultEffort: 'medium',
+              },
+            ],
+          }),
+        ]}
+        model="Claude Opus 5.5 (claude-opus-5-5)"
+        effort="medium"
+        onChange={vi.fn()}
+      />,
+    )
+
+    const trigger = screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })
+    expect(trigger).toHaveTextContent('Opus 5.5')
+    expect(trigger).not.toHaveTextContent('claude-opus-5-5')
+  })
+
   it('opens Claude-style Permission mode popover with Manual vs Auto and optional Full access', () => {
     const onSelect = vi.fn()
 
@@ -394,6 +512,8 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
     fireEvent.click(trigger)
 
     const dialog = screen.getByRole('dialog', { name: 'Permission mode' })
+    expect(dialog.className).toContain('left-0')
+    expect(dialog.className).not.toContain('right-0')
     expect(within(dialog).getByText('Permission mode')).toBeInTheDocument()
     expect(within(dialog).getByText('Asks before using new tools or editing workspace files.')).toBeInTheDocument()
     expect(within(dialog).getByText('Runs edits on its own and pauses to ask if anything looks unsafe.')).toBeInTheDocument()
@@ -415,9 +535,10 @@ describe('ModelEffortPopover & PermissionModePopover', () => {
 })
 
 describe('ChatComposer', () => {
-  it('renders diff pill, stats slot, Terminal switch, + menu (brief & intents), pill input, and Stop button while streaming', () => {
+  it('renders 2-tier unified composer card with diff summary, stats slot, Open in CLI icon, queued follow-up banner, + menu, and Stop/Queue buttons', () => {
     const onSend = vi.fn()
     const onStop = vi.fn()
+    const onCancelQueuedMessage = vi.fn()
     const onFocusChanges = vi.fn()
     const onFocusTerminal = vi.fn()
     const onIntentChange = vi.fn()
@@ -441,8 +562,10 @@ describe('ChatComposer', () => {
         busy={false}
         canInsertBrief
         hasActiveTerminal
+        queuedMessages={[{ id: 'q1', text: 'Also add snapshot tests', createdAt: 2000 }]}
         onSend={onSend}
         onStop={onStop}
+        onCancelQueuedMessage={onCancelQueuedMessage}
         onIntentChange={onIntentChange}
         onInsertTicketBrief={onInsertTicketBrief}
         onContinueFromTerminal={onContinueFromTerminal}
@@ -458,19 +581,27 @@ describe('ChatComposer', () => {
       />,
     )
 
-    // Diff pill shows exact counts and focuses Changes.
+    // Queued follow-up banner renders with Cancel action.
+    const queueBanner = screen.getByTestId('queued-followup-banner')
+    expect(queueBanner).toHaveTextContent('Also add snapshot tests')
+    fireEvent.click(within(queueBanner).getByRole('button', { name: 'Cancel queued message' }))
+    expect(onCancelQueuedMessage).toHaveBeenCalledWith('q1')
+
+    // Tier 1 diff summary shows exact counts and focuses Changes.
     const diffPill = screen.getByRole('button', { name: 'View 2 files changed' })
-    expect(diffPill).toHaveTextContent('2 files')
+    expect(diffPill).toHaveTextContent('2 files changed')
     expect(diffPill).toHaveTextContent('+61')
     expect(diffPill).toHaveTextContent('-3')
     fireEvent.click(diffPill)
     expect(onFocusChanges).toHaveBeenCalledTimes(1)
 
-    // Stats slot receives ticketId/sessionId for fe-usage-stats integration.
+    // Stats slot receives ticketId/sessionId for integration.
     expect(screen.getByTestId('custom-stats-slot')).toHaveTextContent('Stats t1:sess-1')
 
-    // Terminal switch focuses Terminal pane.
-    fireEvent.click(screen.getByRole('button', { name: 'Open or focus live terminal' }))
+    // Compact Open in CLI icon button (no redundant "Terminal" text pill).
+    const cliBtn = screen.getByRole('button', { name: 'Open in CLI' })
+    expect(cliBtn).toHaveTextContent('')
+    fireEvent.click(cliBtn)
     expect(onFocusTerminal).toHaveBeenCalledTimes(1)
 
     // + menu exposes Insert ticket brief, Continue terminal in chat, and D8 intent options.
@@ -492,7 +623,7 @@ describe('ChatComposer', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' })
     expect(onSend).toHaveBeenCalledWith('Add unit tests for mapper')
 
-    // Streaming switches primary button to Stop.
+    // Streaming switches primary button to Stop (and shows Queue when text is entered).
     rerender(
       <ChatComposer
         ticketId="t1"
@@ -738,5 +869,471 @@ describe('TicketChatPane integration', () => {
     const statsTrigger = screen.getByTestId('session-stats-trigger')
     fireEvent.click(statsTrigger)
     expect(await screen.findByRole('dialog', { name: 'Session statistics' })).toBeInTheDocument()
+  })
+
+  it('persists per-ticket composer draft to localStorage (debounced) and cancels queued follow-up messages restoring text into composer', async () => {
+    localStorage.clear()
+    const calls: Array<{ method: string; url: string }> = []
+    const runningSession = makeSession({ id: 'sess-queue', status: 'running', approvalMode: 'autoEdits' })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+        calls.push({ method, url })
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-draft')) {
+          return Promise.resolve(
+            Response.json({
+              id: 't-draft',
+              projectId: 'p1',
+              issueKey: 'DSDR-2470',
+              title: 'Queue follow-up test',
+              type: 'Story',
+              priority: 'Medium',
+              labels: [],
+              jiraStatus: 'In Progress',
+              jiraUrl: null,
+              column: 'implement',
+              substate: 'running',
+              version: 1,
+              description: '',
+              acFound: false,
+              acceptanceCriteria: [],
+              versions: [],
+              lastRefreshedAt: 1,
+              createdAt: 1,
+              links: [],
+              commentCount: 0,
+            }),
+          )
+        }
+
+        if (url.endsWith('/tickets/t-draft/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-draft', column: 'implement', substate: 'running' })))
+        }
+
+        if (url.endsWith('/tickets/t-draft/sessions')) {
+          return Promise.resolve(Response.json([runningSession]))
+        }
+
+        if (url.endsWith('/sessions/sess-queue')) {
+          return Promise.resolve(Response.json({ session: runningSession, messages: [], events: [] }))
+        }
+
+        if (method === 'GET' && url.endsWith('/sessions/sess-queue/queue')) {
+          return Promise.resolve(
+            Response.json([{ id: 'q-msg-1', seq: 9, text: 'Run integration checks next', createdAt: 2000 }]),
+          )
+        }
+
+        if (method === 'DELETE' && url.endsWith('/sessions/sess-queue/queue/q-msg-1')) {
+          return Promise.resolve(Response.json({ id: 'q-msg-1', text: 'Run integration checks next' }))
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-draft"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    // Queued follow-up banner hydrates from GET /api/sessions/{id}/queue.
+    const banner = await screen.findByTestId('queued-followup-banner')
+    expect(banner).toHaveTextContent('Run integration checks next')
+
+    // Cancelling calls DELETE /api/sessions/{id}/queue/{messageId} and restores text into composer + persists draft!
+    fireEvent.click(within(banner).getByRole('button', { name: 'Cancel queued message' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({ method: 'DELETE', url: '/api/sessions/sess-queue/queue/q-msg-1' }),
+    )
+
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' }) as HTMLTextAreaElement
+    await waitFor(() => expect(textarea.value).toBe('Run integration checks next'))
+    await waitFor(() => expect(localStorage.getItem('kanbanshift.chatDraft.t-draft')).toBe('Run integration checks next'))
+  })
+
+  it('preserves composer draft on send failure and Full-Access confirmation gate, and clears draft only once accepted', async () => {
+    localStorage.clear()
+    let sendAttempt = 0
+    let sessionHydrated = false
+    const activeSession = makeSession({ id: 'sess-err', status: 'idle', approvalMode: 'fullAccess' })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(
+            Response.json({
+              projectId: 'p1',
+              fullAccessConfirmed: false,
+              providers: [
+                {
+                  provider: 'claudeCode',
+                  approvalMode: 'fullAccess',
+                  supportedModes: ['ask', 'autoEdits', 'fullAccess'],
+                  updatedAt: 1,
+                },
+              ],
+            }),
+          )
+        }
+
+        if (url.endsWith('/tickets/t-err')) {
+          return Promise.resolve(Response.json({ id: 't-err', projectId: 'p1', issueKey: 'PROJ-99', title: 'Draft preserve' }))
+        }
+
+        if (url.endsWith('/tickets/t-err/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-err', column: 'implement', substate: 'idle' })))
+        }
+
+        if (method === 'GET' && url.endsWith('/tickets/t-err/sessions')) {
+          return Promise.resolve(Response.json([activeSession]))
+        }
+
+        if (method === 'GET' && url.endsWith('/sessions/sess-err')) {
+          sessionHydrated = true
+          return Promise.resolve(Response.json({ session: activeSession, messages: [], events: [] }))
+        }
+
+        if (method === 'GET' && url.endsWith('/sessions/sess-err/queue')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (method === 'POST' && url.endsWith('/sessions/sess-err/messages')) {
+          sendAttempt += 1
+
+          if (sendAttempt === 1) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ code: 'internal_error', error: 'Temporary backend failure' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+
+          if (sendAttempt === 2) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ code: 'full_access_confirmation_required', error: 'Confirm full access' }), {
+                status: 409,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+
+          return Promise.resolve(Response.json(activeSession))
+        }
+
+        if (method === 'PATCH' && url.endsWith('/sessions/sess-err/approval-mode')) {
+          return Promise.resolve(Response.json(activeSession))
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-err"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(sessionHydrated).toBe(true))
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' }) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: 'Keep my typed prompt safe' } })
+
+    // Attempt 1 fails (500): draft remains in textarea!
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(screen.getByText('Temporary backend failure')).toBeInTheDocument())
+    expect(textarea.value).toBe('Keep my typed prompt safe')
+
+    // Attempt 2 triggers full_access_confirmation_required: dialog opens and draft stays intact on Cancel.
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(textarea.value).toBe('Keep my typed prompt safe')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(textarea.value).toBe('Keep my typed prompt safe')
+
+    // Attempt 3 succeeds (accepted): draft clears from textarea and localStorage!
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(textarea.value).toBe(''))
+    expect(localStorage.getItem('kanbanshift.chatDraft.t-err')).toBeNull()
+  })
+
+  it('does not overwrite saved ticket workflow models when picking a model from another provider', async () => {
+    const modelPatches: Array<{ url: string; body: unknown }> = []
+    const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
+    const codexProvider = makeProvider({
+      kind: 'codex',
+      displayName: 'Codex',
+      models: [
+        {
+          id: 'gpt-5.4',
+          displayName: 'GPT-5.4',
+          isDefault: true,
+          efforts: ['low', 'medium', 'high'],
+          defaultEffort: 'medium',
+        },
+      ],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (method === 'PATCH' && url.endsWith('/workflow/models')) {
+          modelPatches.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-cross', column: 'implement' })))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([claudeProvider, codexProvider]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-cross')) {
+          return Promise.resolve(Response.json({ id: 't-cross', projectId: 'p1', issueKey: 'PROJ-77', title: 'Cross provider' }))
+        }
+
+        if (url.endsWith('/tickets/t-cross/workflow')) {
+          return Promise.resolve(
+            Response.json(
+              makeWorkflow({
+                ticketId: 't-cross',
+                column: 'implement',
+                substate: 'idle',
+                codeProvider: 'claudeCode',
+                codeModel: 'claude-opus-5-5',
+              }),
+            ),
+          )
+        }
+
+        if (url.endsWith('/tickets/t-cross/sessions')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-cross"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    const trigger = await screen.findByRole('button', { name: 'Model Opus 5.5, effort Medium' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
+    fireEvent.click(screen.getByRole('button', { name: /GPT-5\.4/ }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Model GPT-5\.4/ })).toBeInTheDocument())
+    expect(modelPatches).toHaveLength(0)
+  })
+
+  it('reloads session queue when cancelQueuedFollowUp fails with 404/409 so already-dequeued prompts clear', async () => {
+    let queueReads = 0
+    const runningSession = makeSession({ id: 'sess-stale-q', status: 'running' })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-stale-q')) {
+          return Promise.resolve(Response.json({ id: 't-stale-q', projectId: 'p1', issueKey: 'PROJ-88', title: 'Stale queue' }))
+        }
+
+        if (url.endsWith('/tickets/t-stale-q/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-stale-q', column: 'implement', substate: 'running' })))
+        }
+
+        if (url.endsWith('/tickets/t-stale-q/sessions')) {
+          return Promise.resolve(Response.json([runningSession]))
+        }
+
+        if (url.endsWith('/sessions/sess-stale-q')) {
+          return Promise.resolve(Response.json({ session: runningSession, messages: [], events: [] }))
+        }
+
+        if (method === 'GET' && url.endsWith('/sessions/sess-stale-q/queue')) {
+          queueReads += 1
+          return Promise.resolve(
+            Response.json(queueReads === 1 ? [{ id: 'q-gone', seq: 2, text: 'Already sent', createdAt: 2000 }] : []),
+          )
+        }
+
+        if (method === 'DELETE' && url.endsWith('/sessions/sess-stale-q/queue/q-gone')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ code: 'not_found', message: 'Queued message already dequeued' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-stale-q"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    const banner = await screen.findByTestId('queued-followup-banner')
+    fireEvent.click(within(banner).getByRole('button', { name: 'Cancel queued message' }))
+
+    await waitFor(() => expect(screen.queryByTestId('queued-followup-banner')).not.toBeInTheDocument())
+    expect(queueReads).toBeGreaterThanOrEqual(2)
+  })
+
+  it('does not double-launch or focus terminal when handleOpenChatInTerminal fails or hits 409 conflict', async () => {
+    const activeSession = makeSession({ id: 'sess-term', status: 'completed', cliSessionId: 'cli-abc' })
+    const onFocusTerminal = vi.fn()
+    const onPromoteTerminal = vi.fn()
+    const onResumeSessionInTerminal = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('Terminal failed'))
+      .mockResolvedValueOnce(true)
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-term')) {
+          return Promise.resolve(Response.json({ id: 't-term', projectId: 'p1', issueKey: 'PROJ-55', title: 'Term handoff' }))
+        }
+
+        if (url.endsWith('/tickets/t-term/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-term', column: 'implement', substate: 'idle' })))
+        }
+
+        if (url.endsWith('/tickets/t-term/sessions')) {
+          return Promise.resolve(Response.json([activeSession]))
+        }
+
+        if (url.endsWith('/sessions/sess-term')) {
+          return Promise.resolve(
+            Response.json({
+              session: activeSession,
+              messages: [
+                { id: 'm1', role: 'assistant', content: 'Ready for handoff', seq: 1, seqLast: 1, status: 'complete', createdAt: 1000, completedAt: 1000 },
+              ],
+              events: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-term"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={onFocusTerminal}
+        onPromoteTerminal={onPromoteTerminal}
+        onResumeSessionInTerminal={onResumeSessionInTerminal}
+      />,
+    )
+
+    const openBtn = await screen.findByRole('button', { name: 'Open in terminal' })
+
+    // 1. 409 conflict returns false -> neither onPromoteTerminal nor onFocusTerminal is called!
+    fireEvent.click(openBtn)
+    await waitFor(() => expect(onResumeSessionInTerminal).toHaveBeenCalledTimes(1))
+    expect(onFocusTerminal).not.toHaveBeenCalled()
+    expect(onPromoteTerminal).not.toHaveBeenCalled()
+
+    // 2. Rejection -> neither onPromoteTerminal nor onFocusTerminal is called!
+    fireEvent.click(openBtn)
+    await waitFor(() => expect(onResumeSessionInTerminal).toHaveBeenCalledTimes(2))
+    expect(onFocusTerminal).not.toHaveBeenCalled()
+    expect(onPromoteTerminal).not.toHaveBeenCalled()
+
+    // 3. Success returns true -> promotes terminal cleanly without double-launching onFocusTerminal!
+    fireEvent.click(openBtn)
+    await waitFor(() => expect(onPromoteTerminal).toHaveBeenCalledTimes(1))
+    expect(onFocusTerminal).not.toHaveBeenCalled()
   })
 })

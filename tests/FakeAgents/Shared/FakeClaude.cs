@@ -37,8 +37,7 @@ internal static class FakeClaude
             return await FakeTerminal.RunAsync("claude", args).ConfigureAwait(false);
         }
 
-        await new Session(args).RunAsync().ConfigureAwait(false);
-        return 0;
+        return await new Session(args).RunAsync().ConfigureAwait(false);
     }
 
     private sealed class Session(string[] args)
@@ -52,6 +51,7 @@ internal static class FakeClaude
         private string _permissionMode = FakeIo.ArgValue(args, "--permission-mode") ?? "manual";
         private bool _initSent;
         private int _permission;
+        private int _exitCode;
 
         private static HashSet<string> ParseDisallowed(string[] args)
         {
@@ -130,14 +130,14 @@ internal static class FakeClaude
             return false;
         }
 
-        public async Task RunAsync()
+        public async Task<int> RunAsync()
         {
             while (true)
             {
                 var msg = _pending.Count > 0 ? _pending.Dequeue() : await ReadAsync().ConfigureAwait(false);
                 if (msg is null)
                 {
-                    return;
+                    return _exitCode;
                 }
 
                 var type = msg["type"]?.GetValue<string>();
@@ -148,6 +148,10 @@ internal static class FakeClaude
                 else if (type == "user")
                 {
                     await TurnAsync(PromptOf(msg)).ConfigureAwait(false);
+                    if (_exitCode != 0)
+                    {
+                        return _exitCode;
+                    }
                 }
             }
         }
@@ -249,6 +253,18 @@ internal static class FakeClaude
         {
             var system = FakeIo.ArgValue(args, "--append-system-prompt") ?? "";
             var scenario = FakeIo.Scenario(system + "\n" + prompt);
+            if (scenario?["stderr"] is JsonValue stderrVal && stderrVal.TryGetValue<string>(out var stderrText))
+            {
+                Console.Error.WriteLine(stderrText);
+                Console.Error.Flush();
+            }
+
+            if (scenario?["exitCode"] is JsonValue exitVal && exitVal.TryGetValue<int>(out var exitCode) && exitCode != 0)
+            {
+                _exitCode = exitCode;
+                return;
+            }
+
             if (FakeIo.Replay(scenario))
             {
                 return;

@@ -27,7 +27,8 @@ internal sealed record TerminalSessionRecord(
     long CreatedAt,
     long? StartedAt,
     long? EndedAt,
-    long? HiddenAt);
+    long? HiddenAt,
+    TerminalKind Kind = TerminalKind.Agent);
 
 /// <summary>
 /// Sole SQLite store for <c>terminal_sessions</c> (D21: owned exclusively by <c>Modules/Terminals</c>).
@@ -35,6 +36,12 @@ internal sealed record TerminalSessionRecord(
 /// </summary>
 internal sealed class TerminalStore(SqliteDatabase db)
 {
+    /// <summary>
+    /// Internal marker persisted in <c>profile_id</c> for <see cref="TerminalKind.Shell"/> sessions so shell
+    /// metadata survives restarts without altering the existing <c>0037_terminal_sessions.sql</c> CHECK constraints.
+    /// Mapped back to <c>ProfileId = null</c> on read so callers never observe this sentinel.
+    /// </summary>
+    internal const string ShellKindProfileMarker = "__kanbanshift_shell__";
     private const string Columns = """
         id, project_id, ticket_id, provider_kind, profile_id, model, effort, role, permission_mode,
         cli_session_id, resumed_from_session_id, replaced_terminal_id, workspace_path, codex_home_path,
@@ -83,7 +90,7 @@ internal sealed class TerminalStore(SqliteDatabase db)
                 projectId = record.ProjectId,
                 ticketId = record.TicketId,
                 providerKind = ProviderDb(record.Provider),
-                profileId = record.ProfileId,
+                profileId = record.Kind == TerminalKind.Shell ? ShellKindProfileMarker : record.ProfileId,
                 model = record.Model,
                 effort = record.Effort,
                 role = RoleDb(record.Role),
@@ -229,28 +236,33 @@ internal sealed class TerminalStore(SqliteDatabase db)
         return new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static TerminalSessionRecord Map(DbRow r) => new(
-        r.Id,
-        r.Project_Id,
-        r.Ticket_Id,
-        ProviderOf(r.Provider_Kind),
-        r.Profile_Id,
-        r.Model,
-        r.Effort,
-        RoleOf(r.Role),
-        PermissionModeOf(r.Permission_Mode),
-        r.Cli_Session_Id,
-        r.Resumed_From_Session_Id,
-        r.Replaced_Terminal_Id,
-        r.Workspace_Path,
-        r.Codex_Home_Path,
-        StatusOf(r.Status),
-        r.Exit_Code is { } code ? (int)code : null,
-        r.Error_Detail,
-        r.Created_At,
-        r.Started_At,
-        r.Ended_At,
-        r.Hidden_At);
+    private static TerminalSessionRecord Map(DbRow r)
+    {
+        var isShell = string.Equals(r.Profile_Id, ShellKindProfileMarker, StringComparison.Ordinal);
+        return new TerminalSessionRecord(
+            r.Id,
+            r.Project_Id,
+            r.Ticket_Id,
+            ProviderOf(r.Provider_Kind),
+            isShell ? null : r.Profile_Id,
+            r.Model,
+            r.Effort,
+            RoleOf(r.Role),
+            PermissionModeOf(r.Permission_Mode),
+            r.Cli_Session_Id,
+            r.Resumed_From_Session_Id,
+            r.Replaced_Terminal_Id,
+            r.Workspace_Path,
+            r.Codex_Home_Path,
+            StatusOf(r.Status),
+            r.Exit_Code is { } code ? (int)code : null,
+            r.Error_Detail,
+            r.Created_At,
+            r.Started_At,
+            r.Ended_At,
+            r.Hidden_At,
+            isShell ? TerminalKind.Shell : TerminalKind.Agent);
+    }
 
     internal static string ProviderDb(ProviderKind kind) => kind switch
     {
