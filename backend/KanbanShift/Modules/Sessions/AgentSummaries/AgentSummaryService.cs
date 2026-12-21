@@ -463,7 +463,7 @@ internal sealed class AgentSummaryService : IAgentSummaries, IHostedService, IDi
         var isPausedWorkflow = hasTerminalLease && (
             string.Equals(wf?.Waiting, WorkflowWaiting.WorkspaceBusy, StringComparison.OrdinalIgnoreCase)
             || string.Equals(structuredSnap?.StatusCode, SessionQueueCodes.WorkspaceBusy, StringComparison.OrdinalIgnoreCase)
-            || (wf is not null && wf.Column is not Column.Backlog and not Column.Done));
+            || (wf is not null && wf.Column is not Column.Backlog and not Column.Explain and not Column.Done));
 
         var needsUser = IsActiveTerminalStatus(d.Status) && (snap?.NeedsUser == true);
         var needsReason = needsUser ? (snap?.NeedsUserReason ?? "Needs your answer") : null;

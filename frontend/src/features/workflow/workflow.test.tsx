@@ -112,18 +112,19 @@ const startForm = () => screen.getByRole('form', { name: 'Start ticket' })
 const startButton = () => within(startForm()).getByRole('button', { name: 'Start' })
 
 describe('WorkflowPanel', () => {
-  it('restores worktree mode when reuse is cleared and omits the unused base from the preview', async () => {
+  it('restores worktree mode when reuse is cleared and omits the workspace preview and git commands blocks', async () => {
     stub(() => workflow(), {})
     render(<WorkflowPanel ticketId="t1" projectId="p1" realtime={null} />)
     fireEvent.click(await screen.findByRole('button', { name: /Workspace options/ }))
     const reuse = screen.getByRole('checkbox', { name: /Reuse existing branch/ })
     fireEvent.click(reuse)
     expect(screen.getByRole('radio', { name: /Use current folder/ })).toBeChecked()
-    await screen.findByText('Folder')
-    expect(screen.queryByText('Base')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Workspace preview' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Git commands/ })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Base branch')).not.toBeInTheDocument()
     fireEvent.click(reuse)
     expect(screen.getByRole('radio', { name: /Create new worktree/ })).toBeChecked()
-    expect(await screen.findByText('Base')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Base branch')).toBeInTheDocument()
   })
 
   it('keeps signed-out providers visible but disabled in both selectors and opens CLI login', async () => {
@@ -779,6 +780,7 @@ describe('Board', () => {
 
     fireEvent.change(codeSelect, { target: { value: 'geminiCli' } })
     fireEvent.change(reviewSelect, { target: { value: 'geminiCli' } })
+    fireEvent.click(within(form).getByRole('button', { name: /Model & reasoning/ }))
     expect(within(form).getAllByRole('option', { name: 'Set by Gemini CLI' }).length).toBeGreaterThan(0)
     await waitFor(() => expect(startButton()).not.toBeDisabled())
     fireEvent.click(startButton())
@@ -835,7 +837,7 @@ describe('Board', () => {
     expect(permissionSelect.value).toBe('acceptEdits')
     fireEvent.change(permissionSelect, { target: { value: 'bypassPermissions' } })
 
-    // Review ModelEffortPicker is rendered even when Review agent is "Same as code agent".
+    fireEvent.click(within(form).getByRole('button', { name: /Model & reasoning/ }))
     const modelSelects = within(form).getAllByLabelText('Model') as HTMLSelectElement[]
     const effortSelects = within(form).getAllByLabelText('Reasoning') as HTMLSelectElement[]
     expect(modelSelects).toHaveLength(2)

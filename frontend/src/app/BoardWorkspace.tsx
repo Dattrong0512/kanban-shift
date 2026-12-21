@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Filter, Search, X } from 'lucide-react'
+import { Filter } from 'lucide-react'
 import { Button } from '../shared/ui/Button'
 import { InlineCodeText } from '../shared/ui/InlineCodeText'
 import { Tabs, type TabItem } from '../shared/ui/Tabs'
@@ -8,6 +8,7 @@ import { getAgentSummariesSnapshot, getAgentSummariesStore } from '../features/b
 import { getWorkflowCardsSnapshot, getWorkflowCardsStore, useWorkflowCard } from '../features/board/useWorkflowCards'
 import { useGitChangedFileCount } from '../features/git/useGitStatus'
 import { getTicketsSnapshot, getTicketsStore, useTicket } from '../features/tickets/useTickets'
+import { TicketModelControl } from '../features/workflow/TicketModelControl'
 import type { TicketCard } from '../features/jira/jiraApi'
 import { shallowEqual, useMultiStore, type ReadonlyStore } from '../lib/store'
 import type { Project } from '../lib/types'
@@ -25,7 +26,7 @@ const FILTER_OPTIONS: readonly { id: BoardFilter; label: string }[] = [
 
 const LazyChangesWorkspace = lazy(() => import('./ChangesWorkspace').then((m) => ({ default: m.ChangesWorkspace })))
 
-function useFilteredTickets(projectId: string | null, query: string, filter: BoardFilter): TicketCard[] {
+function useFilteredTickets(projectId: string | null, filter: BoardFilter): TicketCard[] {
   const ticketsStore = getTicketsStore(projectId)
   const workflowsStore = getWorkflowCardsStore(projectId)
   const summariesStore = getAgentSummariesStore(projectId)
@@ -36,26 +37,17 @@ function useFilteredTickets(projectId: string | null, query: string, filter: Boa
 
   const select = useCallback(() => {
     const tickets = getTicketsSnapshot(projectId).tickets
-    const q = query.trim().toLowerCase()
 
-    if (q.length === 0 && filter === 'all') {
+    if (filter === 'all') {
       return tickets
     }
 
-    const workflows = filter === 'all' ? null : getWorkflowCardsSnapshot(projectId)
-    const summaries = filter === 'all' ? null : getAgentSummariesSnapshot(projectId)
+    const workflows = getWorkflowCardsSnapshot(projectId)
+    const summaries = getAgentSummariesSnapshot(projectId)
 
     return tickets.filter((t) => {
-      if (q.length > 0 && !`${t.issueKey} ${t.title}`.toLowerCase().includes(q)) {
-        return false
-      }
-
-      if (filter === 'all') {
-        return true
-      }
-
-      const substate = workflows?.get(t.id)?.substate ?? t.substate
-      const summary = summaries?.get(t.id)
+      const substate = workflows.get(t.id)?.substate ?? t.substate
+      const summary = summaries.get(t.id)
 
       if (filter === 'needsAttention') {
         return (
@@ -72,7 +64,7 @@ function useFilteredTickets(projectId: string | null, query: string, filter: Boa
 
       return substate === 'blocked'
     })
-  }, [projectId, query, filter])
+  }, [projectId, filter])
 
   return useMultiStore(stores, select, shallowEqual)
 }
@@ -82,8 +74,6 @@ interface BoardToolbarProps {
   mainTab: MainTab
   onMainTabChange: (tab: MainTab) => void
   selectedTicketId: string | null
-  boardQuery: string
-  onBoardQueryChange: (query: string) => void
   boardFilter: BoardFilter
   onBoardFilterChange: (filter: BoardFilter) => void
   focusedColumn: Column | null
@@ -95,8 +85,6 @@ const BoardToolbar = memo(function BoardToolbar({
   mainTab,
   onMainTabChange,
   selectedTicketId,
-  boardQuery,
-  onBoardQueryChange,
   boardFilter,
   onBoardFilterChange,
   focusedColumn,
@@ -140,34 +128,6 @@ const BoardToolbar = memo(function BoardToolbar({
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
       <Tabs label="Board view" idPrefix="main" items={mainTabItems} value={mainTab} onChange={onMainTabChange} className="shrink-0 border-b-0" />
-
-      <label className="flex h-8 min-w-0 max-w-56 flex-1 items-center gap-1.5 rounded-pill border border-input bg-card px-2 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/40">
-        <Search aria-hidden="true" className="size-3.5 shrink-0" />
-        <input
-          type="search"
-          value={boardQuery}
-          onChange={(e) => {
-            onBoardQueryChange(e.target.value)
-
-            if (mainTab !== 'board') {
-              onMainTabChange('board')
-            }
-          }}
-          placeholder="Search board…"
-          aria-label="Search board"
-          className="w-full min-w-0 border-0 bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
-        />
-        {boardQuery.length > 0 && (
-          <button
-            type="button"
-            aria-label="Clear board search"
-            onClick={() => onBoardQueryChange('')}
-            className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted-foreground hover:text-foreground"
-          >
-            <X aria-hidden="true" className="size-3" />
-          </button>
-        )}
-      </label>
 
       <div ref={filterMenuRef} className="relative shrink-0">
         <Button
@@ -236,6 +196,14 @@ const BoardToolbar = memo(function BoardToolbar({
         )}
       </div>
 
+      {selectedTicketId && (
+        <TicketModelControl
+          projectId={projectId}
+          ticketId={selectedTicketId}
+          workflow={selectedWorkflow}
+        />
+      )}
+
       {selectedTicket && mainTab === 'changes' && (
         <span className="ml-auto min-w-0 truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
           {selectedTicket.issueKey}
@@ -263,7 +231,7 @@ export interface BoardWorkspaceProps {
   onAddProject?: () => void
 }
 
-/** Board view canvas above the terminal dock: toolbar (Board · Changes, search, filter) + Kanban Board or lazy Changes workspace. */
+/** Board view canvas above the terminal dock: toolbar (Board · Changes, filter, selected ticket model control) + Kanban Board or lazy Changes workspace. */
 export const BoardWorkspace = memo(function BoardWorkspace({
   projectId,
   currentProject,
@@ -281,11 +249,10 @@ export const BoardWorkspace = memo(function BoardWorkspace({
   onConnectJira,
   onAddProject,
 }: BoardWorkspaceProps) {
-  const [boardQuery, setBoardQuery] = useState('')
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
   const [focusedColumn, setFocusedColumn] = useState<Column | null>(null)
 
-  const filteredTickets = useFilteredTickets(projectId, boardQuery, boardFilter)
+  const filteredTickets = useFilteredTickets(projectId, boardFilter)
 
   const handleResetFilters = useCallback(() => {
     setBoardFilter('all')
@@ -299,8 +266,6 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         mainTab={mainTab}
         onMainTabChange={onMainTabChange}
         selectedTicketId={selectedTicketId}
-        boardQuery={boardQuery}
-        onBoardQueryChange={setBoardQuery}
         boardFilter={boardFilter}
         onBoardFilterChange={setBoardFilter}
         focusedColumn={focusedColumn}

@@ -239,6 +239,7 @@ try {
     `(backend ${initialBackendSize.cols}x${initialBackendSize.rows} -> ${compactBackendSize.cols}x${compactBackendSize.rows} -> ${restoredBackendSize.cols}x${restoredBackendSize.rows}, events=${resizes.length})`,
   )
 
+  await panel.getByRole('button', { name: 'Run Explain' }).waitFor()
   await panel.getByRole('button', { name: 'Hand back to workflow' }).click()
   // Git delivery appears only at Done.
   await panel.getByRole('region', { name: 'Git delivery' }).waitFor({ timeout: 90000 })

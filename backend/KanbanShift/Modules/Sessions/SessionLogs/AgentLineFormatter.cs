@@ -52,11 +52,16 @@ internal static partial class AgentLineFormatter
         }
 
         var stripped = StripAnsi(text);
+        if (TryExtractStructuredSummary(stripped) is { } structuredSummary)
+        {
+            return Format(structuredSummary, redactor);
+        }
+
         var lines = stripped.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         for (var i = lines.Length - 1; i >= 0; i--)
         {
             var candidate = lines[i].Trim();
-            if (candidate.Length == 0 || IsDecorativeFence(candidate))
+            if (candidate.Length == 0 || IsDecorativeFence(candidate) || IsBareJsonNoise(candidate))
             {
                 continue;
             }
@@ -68,8 +73,39 @@ internal static partial class AgentLineFormatter
             }
         }
 
-        return Format(stripped, redactor);
+        return IsBareJsonNoise(stripped.Trim()) ? null : Format(stripped, redactor);
     }
+
+    private static string? TryExtractStructuredSummary(string text)
+    {
+        var trimmed = text.Trim();
+        if (!trimmed.StartsWith('{'))
+        {
+            return null;
+        }
+
+        var match = StructuredSummaryRegex().Match(trimmed);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        try
+        {
+            var raw = System.Text.Json.JsonSerializer.Deserialize<string>($"\"{match.Groups[1].Value}\"");
+            return string.IsNullOrWhiteSpace(raw) ? null : raw;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsBareJsonNoise(string line) =>
+        line.Length <= 2 && line.All(ch => ch is '{' or '}' or '[' or ']' or ',' or ':' or '"');
+
+    [GeneratedRegex("\"summary\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"", RegexOptions.CultureInvariant)]
+    private static partial Regex StructuredSummaryRegex();
 
     internal static string ShortPath(string? path)
     {

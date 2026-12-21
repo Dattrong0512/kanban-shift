@@ -2,6 +2,11 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.5.2 — 2026-12-21
+
+- Live Explain, project setup defaults, and per-ticket model overrides.
+- Jira linked context, readable JSON comments, and image links.
+
 ## v0.5.1 — 2026-12-21
 
 - Improved terminal recovery, resume, and workspace switching.

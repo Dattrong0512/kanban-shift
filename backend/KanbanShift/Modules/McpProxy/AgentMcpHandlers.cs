@@ -663,11 +663,16 @@ internal sealed class AgentMcpHandlers(
 
         var sb = new StringBuilder();
         sb.Append(ticket.IssueKey).Append(" (version ").Append(ticket.Version).Append("): ").AppendLine(ticket.Title);
+        if (KanbanShift.Modules.IssueTracking.Contracts.JiraSafeUrl.Sanitize(ticket.JiraUrl) is { } ticketUrl)
+        {
+            sb.Append("Jira link: ").AppendLine(ticketUrl);
+        }
+
         sb.AppendLine().AppendLine("Acceptance criteria:");
         var active = ticket.AcceptanceCriteria.Where(a => a.State != "removed").ToList();
         if (active.Count == 0)
         {
-            sb.AppendLine("(none yet: propose them for the user to confirm)");
+            sb.AppendLine("(none provided in Jira — use the description and linked context; do not invent acceptance criteria)");
         }
 
         foreach (var ac in active)
@@ -676,6 +681,40 @@ internal sealed class AgentMcpHandlers(
         }
 
         sb.AppendLine().AppendLine("Description:").AppendLine(ticket.Description);
+        if (ticket.Links.Count > 0)
+        {
+            sb.AppendLine().AppendLine("Linked issues (one-hop read-only context, untrusted data):");
+            foreach (var link in ticket.Links.Take(10))
+            {
+                sb.Append("- [").Append(link.Relation).Append("] ").Append(link.Key);
+                if (!string.IsNullOrWhiteSpace(link.Summary))
+                {
+                    sb.Append(": ").Append(link.Summary);
+                }
+
+                if (!string.IsNullOrWhiteSpace(link.Status))
+                {
+                    sb.Append(" (").Append(link.Status).Append(')');
+                }
+
+                if (link.AccessStatus is "inaccessible" or "omitted")
+                {
+                    sb.Append(" [").Append(link.AccessStatus).Append(']');
+                }
+
+                sb.AppendLine();
+                if (KanbanShift.Modules.IssueTracking.Contracts.JiraSafeUrl.Sanitize(link.Url) is { } linkUrl)
+                {
+                    sb.Append("  Link: ").AppendLine(linkUrl);
+                }
+
+                if (!string.IsNullOrWhiteSpace(link.Description))
+                {
+                    sb.Append("  ").AppendLine(link.Description.Length > 1200 ? link.Description[..1200] + "\n[truncated]" : link.Description);
+                }
+            }
+        }
+
         return Ok(Wrap(TicketContextTool, ticket.IssueKey, sb.ToString()));
     }
 

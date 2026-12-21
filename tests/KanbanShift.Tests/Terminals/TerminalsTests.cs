@@ -459,6 +459,50 @@ public sealed partial class TerminalsTests
     }
 
     [Fact]
+    public async Task Explain_can_read_while_another_ticket_holds_the_shared_workspace()
+    {
+        await using var env = await SessionsTests.SetupAsync(tickets: 2, description: WorkflowTests.WithAc);
+        WorkflowTests.Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Add a sign-in form.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = WorkflowTests.Plan });
+
+        var writerTicket = $"/api/tickets/{env.Tickets[0]}";
+        var explainTicket = $"/api/tickets/{env.Tickets[1]}";
+        var writer = await env.Ctx.JsonAsync(HttpMethod.Post, $"{writerTicket}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = true,
+            branchName = "main",
+            codeProvider = "claudeCode",
+            openTerminal = true,
+        });
+        var terminal = await env.Ctx.JsonAsync(HttpMethod.Post, $"{writerTicket}/terminals", new { provider = "claudeCode" });
+        var terminalId = terminal.GetProperty("terminalId").GetString()!;
+        Assert.True(terminal.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        var explain = await env.Ctx.JsonAsync(HttpMethod.Post, $"{explainTicket}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = true,
+            branchName = "main",
+            codeProvider = "claudeCode",
+        });
+        Assert.Equal(writer.GetProperty("workspacePath").GetString(), explain.GetProperty("workspacePath").GetString());
+
+        await WaitConditionAsync(async () =>
+        {
+            var workflow = await WorkflowTests.GetAsync(env, ticket: 1);
+            return workflow.GetProperty("column").GetString() == "plan"
+                   && workflow.GetProperty("waiting").GetString() == WorkflowWaiting.WorkspaceBusy;
+        }, "Explain finishes and Plan waits for the shared workspace writer");
+        var workflow = await WorkflowTests.GetAsync(env, ticket: 1);
+        Assert.Equal("Add a sign-in form.", workflow.GetProperty("explain").GetProperty("summary").GetString());
+
+        var active = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{terminalId}");
+        Assert.True(active.GetProperty("terminal").GetProperty("holdsWorkspaceLease").GetBoolean());
+    }
+
+    [Fact]
     public async Task Editing_terminal_holds_workspace_lease_pausing_workflow_until_hand_back()
     {
         await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);

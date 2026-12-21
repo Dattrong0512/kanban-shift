@@ -545,25 +545,8 @@ public sealed class CodexReview2WorkflowTests
             });
 
         await StartAsync(env);
-        var explain = await WaitAsync(env, "explain/awaitingUser");
-        Assert.Equal(WorkflowReasons.ConfirmAc, explain.GetProperty("reason").GetString());
-        Assert.DoesNotContain("changeScope", explain.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
-
-        var rejected = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeScope", new
-        {
-            text = "Try to jump to Plan without confirmed AC",
-        }, HttpStatusCode.Conflict);
-        Assert.Equal("ac_required", rejected.GetProperty("code").GetString());
-
-        var afterReject = await GetAsync(env);
-        Assert.Equal("explain/awaitingUser", State(afterReject));
-        Assert.DoesNotContain(afterReject.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "plan");
-
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
-        {
-            items = new[] { "Sign in works", "Wrong password shows an error" },
-        });
         var planning = await WaitAsync(env, "plan/running");
+        Assert.Equal("Sign in.", planning.GetProperty("explain").GetProperty("summary").GetString());
         Assert.Contains("changeScope", planning.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
 
         var accepted = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeScope", new

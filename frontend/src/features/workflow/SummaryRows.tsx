@@ -10,6 +10,7 @@ import {
   XCircle,
   type LucideIcon,
 } from 'lucide-react'
+import { Markdown } from '../../shared/ui/Markdown'
 import type { ReviewResult, StepRun, Workflow } from './workflowApi'
 import { PlanSection } from './PlanSection'
 import { REVIEW_EFFECTIVE, REVIEW_NEEDS_ANSWER, ReviewRunList, TEST_STATUS, TestRunList } from './WorkflowResults'
@@ -157,6 +158,7 @@ export function SummaryRows({
   onMarkFinding,
   onOpenReviewInTerminal,
 }: Props) {
+  const [explainOpen, setExplainOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
   const [testsOpen, setTestsOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -173,11 +175,55 @@ export function SummaryRows({
     }
   }
 
+  const explain = workflow?.explain ?? null
   const planReviews = workflow?.reviews.filter((r) => r.kind === 'plan') ?? []
   const codeReviews = workflow?.reviews.filter((r) => r.kind === 'code') ?? []
+  const explainStatus: RowStatus =
+    workflow?.column === 'explain' && workflow.substate === 'running'
+      ? { icon: Loader2, label: 'Running', tone: 'text-running', spin: true }
+      : explain
+        ? { icon: CheckCircle2, label: explain.questions.length > 0 ? `${explain.questions.length} ${explain.questions.length === 1 ? 'question' : 'questions'}` : 'Done', tone: explain.questions.length > 0 ? 'text-warning' : 'text-success' }
+        : { icon: MinusCircle, label: 'Not started', tone: 'text-muted-foreground' }
 
   return (
     <section aria-label="Workflow results" className="flex flex-col gap-2">
+      {explain && (
+        <SummaryRow
+          title="Explain"
+          regionLabel="Explain summary"
+          status={explainStatus}
+          open={explainOpen || (workflow?.column === 'explain' && workflow.substate !== 'running')}
+          onToggle={() => setExplainOpen((o) => !o)}
+        >
+          <div className="flex flex-col gap-3 text-[13px]">
+            <section aria-label="Summary" className="flex flex-col gap-1">
+              <h4 className="text-[12px] font-semibold text-muted-foreground">Summary</h4>
+              <Markdown text={explain.summary} className="text-[13px]" />
+            </section>
+            {explain.questions.length > 0 && (
+              <section aria-label="Open questions" className="flex flex-col gap-1 border-t border-border pt-2.5">
+                <h4 className="text-[12px] font-semibold text-muted-foreground">Questions</h4>
+                <ul className="list-disc space-y-1 pl-4 text-foreground">
+                  {explain.questions.map((q) => (
+                    <li key={q}>{q}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {explain.notes.length > 0 && (!workflow?.acceptanceCriteria || workflow.acceptanceCriteria.items.length === 0) && (
+              <section aria-label="Notes" className="flex flex-col gap-1 border-t border-border pt-2.5">
+                <h4 className="text-[12px] font-semibold text-muted-foreground">Notes (not approved acceptance criteria)</h4>
+                <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
+                  {explain.notes.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        </SummaryRow>
+      )}
+
       <SummaryRow
         title="Plan"
         regionLabel="Plan details"

@@ -21,7 +21,7 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react'
 import { CommandPalette, type Command } from '../shared/ui/CommandPalette'
-import { ACTIVITY_TAB_ID } from '../features/agents/AgentDock'
+import { LOGS_TAB_ID } from '../features/agents/AgentDock'
 import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../features/agents/TerminalConflictDialog'
 import {
   findProjectTicketTerminal,
@@ -34,7 +34,7 @@ import {
 } from '../features/agents/useProjectTerminals'
 import { announcement } from '../features/board/announce'
 import { useSyncAgentSummaries } from '../features/board/useAgentSummaries'
-import { getWorkflowCardSnapshot, useSyncWorkflowCards, useWorkflowCard, useWorkflowCardsMap } from '../features/board/useWorkflowCards'
+import { getWorkflowCardSnapshot, refreshWorkflowCards, useSyncWorkflowCards, useWorkflowCard, useWorkflowCardsMap } from '../features/board/useWorkflowCards'
 import { useSyncGitStatus } from '../features/git/useGitStatus'
 import { useJiraConnection } from '../features/jira/useJiraConnection'
 import type { ResumeConversationRequest } from '../features/memory/ConversationsTab'
@@ -48,12 +48,12 @@ import {
   useTicket,
   useTicketsList,
 } from '../features/tickets/useTickets'
-import { apiErrorMessage } from '../lib/api'
+import { ApiError, apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../features/agents/terminalApi'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
-import { dragTicket, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
+import { dragTicket, getProjectWorkflowDefaults, startTicket, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
 import { BoardWorkspace, type MainTab } from './BoardWorkspace'
 import { DockContainer } from './DockContainer'
 import { ALL_NAV, IconRail, TOP_NAV, type View } from './IconRail'
@@ -401,6 +401,7 @@ export function AppShell({
   })
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const startingDefaultsRef = useRef<Set<string>>(new Set())
 
   const projectId = currentProject?.id ?? null
 
@@ -502,6 +503,14 @@ export function AppShell({
     [projectId],
   )
 
+  const isConfiguredTicket = useCallback(
+    (ticketId: string): boolean => {
+      const card = getWorkflowCardSnapshot(projectId, ticketId)
+      return Boolean(card?.codeProvider && card?.branch)
+    },
+    [projectId],
+  )
+
   const openSetupModal = useCallback(
     (ticketId: string, opts?: { targetColumn?: Column; defaultOpenTerminal?: boolean }) => {
       if (!projectId) {
@@ -519,11 +528,58 @@ export function AppShell({
     [projectId],
   )
 
-  const requestStartFromPanel = useCallback(
+  const reenterExplain = useCallback(
     (ticketId: string) => {
-      openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: true })
+      if (!projectId) {
+        return
+      }
+
+      setBoardError(null)
+      dragTicket(ticketId, 'explain')
+        .then(() => {
+          setView('board')
+          setSelection({ projectId, ticketId })
+          setRightPanelOpen(true)
+          setWorkflowRefreshKey((n) => n + 1)
+          refreshWorkflowCards(projectId)
+          refreshTickets(projectId)
+          expandDock()
+
+          const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
+          focusProjectTab(projectId, existingTerminal && isTerminalActive(existingTerminal.status) ? existingTerminal.terminalId : LOGS_TAB_ID)
+        })
+        .catch((e: unknown) => {
+          const message = apiErrorMessage(e, 'Could not restart Explain for this ticket.')
+          const code = e instanceof ApiError ? e.code : null
+
+          if (code === 'workspace_missing' || code === 'workspace_invalid' || code === 'branch_changed' || code === 'not_started') {
+            setBoardError(message)
+            openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
+            return
+          }
+
+          setBoardError(message)
+        })
     },
-    [openSetupModal],
+    [projectId, setRightPanelOpen, expandDock, openSetupModal],
+  )
+
+  const handleStepStarted = useCallback(
+    (ticketId: string, column: Column) => {
+      if (!projectId) {
+        return
+      }
+
+      const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
+
+      if (column !== 'explain' && existingTerminal && isTerminalActive(existingTerminal.status)) {
+        return
+      }
+
+      expandDock()
+      focusProjectTab(projectId, LOGS_TAB_ID)
+    },
+    [projectId, expandDock],
   )
 
   const selectTicket = useCallback(
@@ -541,9 +597,15 @@ export function AppShell({
       if (existingTerminal) {
         expandDock()
         focusProjectTab(projectId, existingTerminal.terminalId)
+        return
+      }
+
+      if (!isBacklogTicket(ticketId) || isConfiguredTicket(ticketId)) {
+        expandDock()
+        focusProjectTab(projectId, LOGS_TAB_ID)
       }
     },
-    [projectId, setRightPanelOpen, expandDock],
+    [projectId, isBacklogTicket, isConfiguredTicket, setRightPanelOpen, expandDock],
   )
 
   const openTicketTerminal = useCallback(
@@ -552,7 +614,7 @@ export function AppShell({
         return
       }
 
-      if (isBacklogTicket(ticketId)) {
+      if (isBacklogTicket(ticketId) && !isConfiguredTicket(ticketId)) {
         openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: true })
         return
       }
@@ -571,7 +633,7 @@ export function AppShell({
 
       setLaunchDialog({ ticketId, previous: previous ?? existingTerminal })
     },
-    [projectId, isBacklogTicket, openSetupModal, setRightPanelOpen, expandDock],
+    [projectId, isBacklogTicket, isConfiguredTicket, openSetupModal, setRightPanelOpen, expandDock],
   )
 
   const [conflict, setConflict] = useState<(BusyConflict & { ticketId: string; projectId: string }) | null>(null)
@@ -638,6 +700,7 @@ export function AppShell({
       setSelection({ projectId, ticketId })
       setRightPanelOpen(true)
       setWorkflowRefreshKey((n) => n + 1)
+      refreshWorkflowCards(projectId)
       refreshTickets(projectId)
       expandDock()
 
@@ -653,13 +716,13 @@ export function AppShell({
         }).catch((e: unknown) => {
           setBoardError(apiErrorMessage(e, 'Could not launch the interactive terminal.'))
           const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
-          focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : ACTIVITY_TAB_ID)
+          focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : LOGS_TAB_ID)
         })
         return
       }
 
       const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
-      focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : ACTIVITY_TAB_ID)
+      focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : LOGS_TAB_ID)
     },
     [projectId, setRightPanelOpen, expandDock, launchTerminal],
   )
@@ -714,18 +777,93 @@ export function AppShell({
     [projectId],
   )
 
-  // Drag-and-drop and "Move to…" both go through the workflow engine; Backlog cards must complete setup in StartTicketModal first.
+  const startWithProjectDefaults = useCallback(
+    (ticketId: string) => {
+      if (!projectId || startingDefaultsRef.current.has(ticketId)) {
+        return
+      }
+
+      startingDefaultsRef.current.add(ticketId)
+      setBoardError(null)
+
+      void getProjectWorkflowDefaults(projectId)
+        .catch(() => null)
+        .then(async (defaults) => {
+          if (!defaults) {
+            openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
+            return
+          }
+
+          // Safe defaults for subsequent unconfigured tickets: isolated worktree on project default base,
+          // generated branch name, no branch reuse, no auto writable terminal, and no copied custom models.
+          const body: StartTicketBody = {
+            workspaceMode: 'worktree',
+            reuseExisting: false,
+            codeProvider: defaults.codeProvider,
+            codeProfileId: defaults.codeProfileId ?? undefined,
+            reviewProvider: defaults.reviewProvider ?? undefined,
+            reviewProfileId: defaults.reviewProfileId ?? undefined,
+          }
+
+          try {
+            const wf = await startTicket(ticketId, body)
+            handleTicketStarted(ticketId, wf, body)
+          } catch (e: unknown) {
+            const code = e instanceof ApiError ? e.code : null
+
+            if (code === 'already_started') {
+              refreshWorkflowCards(projectId)
+              refreshTickets(projectId)
+              setSelection({ projectId, ticketId })
+              return
+            }
+
+            setBoardError(apiErrorMessage(e, 'Could not start the ticket with project defaults.'))
+            openSetupModal(ticketId, { targetColumn: 'explain', defaultOpenTerminal: false })
+          }
+        })
+        .finally(() => {
+          startingDefaultsRef.current.delete(ticketId)
+        })
+    },
+    [projectId, openSetupModal, handleTicketStarted],
+  )
+
+  const requestStartFromPanel = useCallback(
+    (ticketId: string) => {
+      if (isConfiguredTicket(ticketId)) {
+        reenterExplain(ticketId)
+        return
+      }
+
+      startWithProjectDefaults(ticketId)
+    },
+    [isConfiguredTicket, reenterExplain, startWithProjectDefaults],
+  )
+
+  // Drag-and-drop and "Move to…" both go through the workflow engine; Backlog uses saved project defaults after first setup.
   const moveTicket = useCallback(
     (ticketId: string, target: Column) => {
       if (isBacklogTicket(ticketId)) {
-        openSetupModal(ticketId, { targetColumn: target, defaultOpenTerminal: true })
+        if (target !== 'explain') {
+          setBoardError('Start the ticket in Explain first; Testing and Code Review are never skipped.')
+          return
+        }
+
+        if (isConfiguredTicket(ticketId)) {
+          reenterExplain(ticketId)
+          return
+        }
+
+        setBoardError(null)
+        startWithProjectDefaults(ticketId)
         return
       }
 
       setBoardError(null)
       dragTicket(ticketId, target).catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
     },
-    [isBacklogTicket, openSetupModal],
+    [isBacklogTicket, isConfiguredTicket, reenterExplain, startWithProjectDefaults],
   )
 
   const closeStartModal = useCallback(() => {
@@ -930,6 +1068,7 @@ export function AppShell({
               onRemoved={clearSelection}
               onTicketRefreshed={refreshCurrentTickets}
               onRequestStart={requestStartFromPanel}
+              onStepStarted={handleStepStarted}
               onOpenTerminal={openTicketTerminal}
               onResumeSessionInTerminal={handleResumeSessionInTerminal}
               onHandBackTerminal={handleHandBackTerminal}

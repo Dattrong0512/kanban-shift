@@ -9,7 +9,7 @@ import {
   type ReadonlyStore,
   type Store,
 } from '../../lib/store'
-import { COLUMNS, listWorkflowCards, type Column, type WorkflowCard } from '../workflow/workflowApi'
+import { COLUMNS, listWorkflowCards, type Column, type Workflow, type WorkflowCard } from '../workflow/workflowApi'
 import { getTicketsSnapshot, getTicketsStore } from '../tickets/useTickets'
 
 const EVENTS = ['WorkflowChanged', 'WorkflowDeliveryChanged', 'WorkflowWaitingChanged'] as const
@@ -34,6 +34,33 @@ export function getWorkflowCardsSnapshot(projectId: string | null): Map<string, 
 
 export function getWorkflowCardSnapshot(projectId: string | null, ticketId: string): WorkflowCard | undefined {
   return workflowCardsRegistry.getState(projectId).cards.get(ticketId)
+}
+
+/** Updates a single ticket's cached model/effort fields immediately after saving or resetting ticket models. */
+export function patchWorkflowCardModels(projectId: string | null, workflow: Workflow): void {
+  if (!projectId) {
+    return
+  }
+
+  const entry = workflowCardsRegistry.getEntry(projectId)
+  entry.store.setState((prev) => {
+    const existing = prev.cards.get(workflow.ticketId)
+
+    if (!existing) {
+      return prev
+    }
+
+    const updated: WorkflowCard = {
+      ...existing,
+      codeModel: workflow.codeModel ?? null,
+      codeEffort: workflow.codeEffort ?? null,
+      reviewModel: workflow.reviewModel ?? null,
+      reviewEffort: workflow.reviewEffort ?? null,
+    }
+    const nextCards = new Map(prev.cards)
+    nextCards.set(workflow.ticketId, updated)
+    return { cards: nextCards }
+  })
 }
 
 /** Triggers a REST refresh of the project's workflow cards with structural sharing per ticket. */

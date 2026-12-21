@@ -169,6 +169,17 @@ export interface VerificationCommand {
   status: 'proposed' | 'approved'
 }
 
+export interface ExplainResult {
+  id: string
+  stepRunId: string
+  ticketVersion: number
+  revision: number
+  summary: string
+  questions: string[]
+  notes: string[]
+  createdAt: number
+}
+
 export interface Workflow {
   ticketId: string
   projectId: string
@@ -192,6 +203,7 @@ export interface Workflow {
   reviewProvider: ProviderKind | null
   steps: StepRun[]
   acceptanceCriteria: WorkflowAc | null
+  explain?: ExplainResult | null
   plan: Plan | null
   reviews: ReviewResult[]
   tests: TestResult[]
@@ -283,7 +295,17 @@ export const approveVerification = (id: string) =>
 
 export const removeVerification = (id: string) => api<void>(`/api/verification-commands/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
+export interface UpdateTicketModelsBody {
+  codeModel: string | null
+  codeEffort: string | null
+  reviewModel: string | null
+  reviewEffort: string | null
+}
+
 export const editPlan = (ticketId: string, markdown: string) => api<Workflow>(`${base(ticketId)}/plan`, { method: 'PUT', body: { markdown } })
+
+export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBody) =>
+  api<Workflow>(`${base(ticketId)}/models`, { method: 'PUT', body })
 
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 
@@ -359,6 +381,45 @@ export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, prev
     method: 'POST',
     body: previewToken !== undefined ? { acknowledgeSecrets, previewToken } : { acknowledgeSecrets },
   })
+
+export interface ProjectWorkflowDefaults {
+  codeProvider: ProviderKind
+  codeProfileId?: string | null
+  reviewProvider?: ProviderKind | null
+  reviewProfileId?: string | null
+}
+
+export async function getProjectWorkflowDefaults(projectId: string): Promise<ProjectWorkflowDefaults | null> {
+  const data = await api<unknown>(`/api/projects/${encodeURIComponent(projectId)}/workflow-defaults`)
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return null
+  }
+
+  const candidate = data as Partial<ProjectWorkflowDefaults>
+
+  if (
+    candidate.codeProvider !== 'claudeCode' &&
+    candidate.codeProvider !== 'codex' &&
+    candidate.codeProvider !== 'geminiCli'
+  ) {
+    return null
+  }
+
+  const reviewProvider =
+    candidate.reviewProvider === 'claudeCode' ||
+    candidate.reviewProvider === 'codex' ||
+    candidate.reviewProvider === 'geminiCli'
+      ? candidate.reviewProvider
+      : null
+
+  return {
+    codeProvider: candidate.codeProvider,
+    codeProfileId: typeof candidate.codeProfileId === 'string' && candidate.codeProfileId.length > 0 ? candidate.codeProfileId : null,
+    reviewProvider,
+    reviewProfileId: typeof candidate.reviewProfileId === 'string' && candidate.reviewProfileId.length > 0 ? candidate.reviewProfileId : null,
+  }
+}
 
 export const listWorkflowCards = (projectId: string) => api<WorkflowCard[]>(`/api/projects/${encodeURIComponent(projectId)}/workflows`)
 

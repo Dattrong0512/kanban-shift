@@ -36,7 +36,7 @@ export function StartTicketModal({
   ticketTitle,
   jiraConnected = false,
   targetColumn,
-  defaultOpenTerminal = true,
+  defaultOpenTerminal = false,
   onClose,
   onTicketRefreshed,
   onStarted,

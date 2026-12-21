@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>kanban-shift</AssemblyName>
     <RootNamespace>KanbanShift</RootNamespace>
-    <Version>0.5.1</Version>
+    <Version>0.5.2</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- D2 / D31: Windows x64, self-contained single-file, no compression, no R2R, no trimming -->

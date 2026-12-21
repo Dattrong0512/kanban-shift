@@ -407,15 +407,18 @@ internal static class FakeClaude
 
             FakeIo.WriteFiles(scenario);
             var slow = prompt.Contains("[slow]", StringComparison.Ordinal);
+            var streamDelayMs = scenario?["streamDelayMs"] is JsonValue sdv && sdv.TryGetValue<int>(out var sd) ? sd : 0;
+            var streamChunkSize = scenario?["streamChunkSize"] is JsonValue scv && scv.TryGetValue<int>(out var sc) && sc > 0 ? sc : (slow ? 8 : 16);
+            var afterStreamDelayMs = scenario?["afterStreamDelayMs"] is JsonValue asv && asv.TryGetValue<int>(out var asd) ? asd : 0;
             var messageId = "msg_" + Guid.NewGuid().ToString("N")[..12];
             Stream(new JsonObject { ["type"] = "message_start", ["message"] = new JsonObject { ["id"] = messageId, ["model"] = _model } });
             Stream(new JsonObject { ["type"] = "content_block_start", ["index"] = 0, ["content_block"] = new JsonObject { ["type"] = "text", ["text"] = "" } });
             var sent = new System.Text.StringBuilder();
-            foreach (var chunk in FakeIo.Chunks(slow ? string.Concat(Enumerable.Repeat(reply + " ", 30)) : reply, slow ? 8 : 16))
+            foreach (var chunk in FakeIo.Chunks(slow ? string.Concat(Enumerable.Repeat(reply + " ", 30)) : reply, streamChunkSize))
             {
-                if (slow)
+                if (slow || streamDelayMs > 0)
                 {
-                    await Task.Delay(100).ConfigureAwait(false);
+                    await Task.Delay(streamDelayMs > 0 ? streamDelayMs : 100).ConfigureAwait(false);
                     if (InterruptRequested())
                     {
                         Assistant(sent.ToString());
@@ -431,6 +434,20 @@ internal static class FakeClaude
                     ["index"] = 0,
                     ["delta"] = new JsonObject { ["type"] = "text_delta", ["text"] = chunk },
                 });
+            }
+
+            if (afterStreamDelayMs > 0)
+            {
+                for (var waited = 0; waited < afterStreamDelayMs; waited += 100)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    if (InterruptRequested())
+                    {
+                        Assistant(sent.ToString());
+                        Result("error_during_execution", true, null, null);
+                        return;
+                    }
+                }
             }
 
             Stream(new JsonObject { ["type"] = "content_block_stop", ["index"] = 0 });

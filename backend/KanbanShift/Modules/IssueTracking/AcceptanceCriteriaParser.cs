@@ -248,8 +248,13 @@ internal static partial class AcceptanceCriteriaParser
         return result;
     }
 
+    /// <summary>Markdown representation of a Jira comment value (code blocks, hard breaks, links, external media, opaque media fallback).</summary>
+    internal static string CommentMarkdownOf(JsonElement value) => FormatAdfValue(value, forComment: true);
+
     /// <summary>Plain text of a JSON value: strings as-is; ADF/objects by concatenating their "text" nodes.</summary>
-    internal static string TextOf(JsonElement value)
+    internal static string TextOf(JsonElement value) => FormatAdfValue(value, forComment: false);
+
+    private static string FormatAdfValue(JsonElement value, bool forComment)
     {
         switch (value.ValueKind)
         {
@@ -261,20 +266,20 @@ internal static partial class AcceptanceCriteriaParser
                 return value.ToString();
             case JsonValueKind.Object or JsonValueKind.Array:
                 var sb = new StringBuilder();
-                AppendAdf(value, sb);
+                AppendAdf(value, sb, forComment);
                 return sb.ToString().Trim();
             default:
                 return "";
         }
     }
 
-    private static void AppendAdf(JsonElement node, StringBuilder sb)
+    private static void AppendAdf(JsonElement node, StringBuilder sb, bool forComment)
     {
         if (node.ValueKind == JsonValueKind.Array)
         {
             foreach (var child in node.EnumerateArray())
             {
-                AppendAdf(child, sb);
+                AppendAdf(child, sb, forComment);
             }
 
             return;
@@ -286,13 +291,18 @@ internal static partial class AcceptanceCriteriaParser
         }
 
         var type = JiraJson.String(node, "type");
+        if (forComment && TryAppendCommentNode(node, type, sb))
+        {
+            return;
+        }
+
         if (type == "listItem")
         {
             sb.Append("\n- ");
         }
         else if (type is "paragraph" or "heading" && sb.Length > 0 && sb[^1] != ' ')
         {
-            sb.Append('\n');
+            sb.Append(forComment && sb[^1] != '\n' ? "\n\n" : "\n");
         }
 
         var hasAdfField = false;
@@ -304,7 +314,7 @@ internal static partial class AcceptanceCriteriaParser
 
         if (node.TryGetProperty("content", out var content))
         {
-            AppendAdf(content, sb);
+            AppendAdf(content, sb, forComment);
             hasAdfField = true;
         }
 
@@ -332,9 +342,192 @@ internal static partial class AcceptanceCriteriaParser
             }
             else if (node.TryGetProperty("adf", out var adf))
             {
-                AppendAdf(adf, sb);
+                AppendAdf(adf, sb, forComment);
             }
         }
+    }
+
+    private static bool TryAppendCommentNode(JsonElement node, string? type, StringBuilder sb)
+    {
+        switch (type)
+        {
+            case "hardBreak":
+                sb.Append('\n');
+                return true;
+            case "codeBlock":
+                var rawLang = node.TryGetProperty("attrs", out var codeAttrs) && codeAttrs.ValueKind == JsonValueKind.Object
+                    ? JiraJson.String(codeAttrs, "language")
+                    : null;
+                var lang = rawLang is not null && SafeLanguageRegex().IsMatch(rawLang) ? rawLang : "";
+                var codeSb = new StringBuilder();
+                AppendRawText(node, codeSb);
+                var code = codeSb.ToString().TrimEnd('\r', '\n');
+                var fence = FenceFor(code, minLength: 3);
+                if (sb.Length > 0 && sb[^1] != '\n')
+                {
+                    sb.Append("\n\n");
+                }
+
+                sb.Append(fence).Append(lang).Append('\n').Append(code).Append('\n').Append(fence);
+                return true;
+            case "media":
+            case "mediaInline":
+                AppendCommentMedia(node, sb);
+                return true;
+            case "text":
+                if (JiraJson.String(node, "text") is not { Length: > 0 } text)
+                {
+                    return false;
+                }
+
+                var href = FindLinkHref(node);
+                if (href is null)
+                {
+                    return false;
+                }
+
+                sb.Append('[').Append(EscapeLinkText(text)).Append("](").Append(href).Append(')');
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void AppendCommentMedia(JsonElement node, StringBuilder sb)
+    {
+        if (sb.Length > 0 && sb[^1] != '\n')
+        {
+            sb.Append('\n');
+        }
+
+        if (!node.TryGetProperty("attrs", out var attrs) || attrs.ValueKind != JsonValueKind.Object)
+        {
+            sb.Append("[attachment: Jira attachment]");
+            return;
+        }
+
+        var mediaType = JiraJson.String(attrs, "type");
+        var alt = JiraJson.String(attrs, "alt")?.Trim();
+        var url = SanitizeCommentUrl(JiraJson.String(attrs, "url"));
+
+        if (string.Equals(mediaType, "external", StringComparison.OrdinalIgnoreCase) && url is not null)
+        {
+            sb.Append("![").Append(EscapeLinkText(string.IsNullOrEmpty(alt) ? "image" : alt)).Append("](").Append(url).Append(')');
+            return;
+        }
+
+        if (string.Equals(mediaType, "link", StringComparison.OrdinalIgnoreCase) && url is not null)
+        {
+            sb.Append('[').Append(EscapeLinkText(string.IsNullOrEmpty(alt) ? url : alt)).Append("](").Append(url).Append(')');
+            return;
+        }
+
+        // Attachment-only ADF media uses an opaque Media Services UUID. Never invent a URL.
+        var label = string.IsNullOrEmpty(alt) ? "Jira attachment" : alt.Replace(']', ')');
+        sb.Append("[attachment: ").Append(label).Append(']');
+    }
+
+    private static string? FindLinkHref(JsonElement node)
+    {
+        if (!node.TryGetProperty("marks", out var marks) || marks.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var mark in marks.EnumerateArray())
+        {
+            if (mark.ValueKind == JsonValueKind.Object
+                && string.Equals(JiraJson.String(mark, "type"), "link", StringComparison.Ordinal)
+                && mark.TryGetProperty("attrs", out var attrs)
+                && attrs.ValueKind == JsonValueKind.Object)
+            {
+                return SanitizeCommentUrl(JiraJson.String(attrs, "href"));
+            }
+        }
+
+        return null;
+    }
+
+    private static void AppendRawText(JsonElement node, StringBuilder sb)
+    {
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in node.EnumerateArray())
+            {
+                AppendRawText(child, sb);
+            }
+
+            return;
+        }
+
+        if (node.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (JiraJson.String(node, "type") == "hardBreak")
+        {
+            sb.Append('\n');
+            return;
+        }
+
+        if (JiraJson.String(node, "text") is { } text)
+        {
+            sb.Append(text);
+        }
+
+        if (node.TryGetProperty("content", out var content))
+        {
+            AppendRawText(content, sb);
+        }
+    }
+
+    private static string FenceFor(string content, int minLength)
+    {
+        var maxRun = 0;
+        var current = 0;
+        foreach (var c in content)
+        {
+            if (c == '`')
+            {
+                current++;
+                if (current > maxRun)
+                {
+                    maxRun = current;
+                }
+            }
+            else
+            {
+                current = 0;
+            }
+        }
+
+        return new string('`', Math.Max(minLength, maxRun + 1));
+    }
+
+    private static string EscapeLinkText(string text) =>
+        text.Replace("[", "\\[", StringComparison.Ordinal).Replace("]", "\\]", StringComparison.Ordinal);
+
+    private static string? SanitizeCommentUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || uri.UserInfo.Length > 0)
+        {
+            return null;
+        }
+
+        return uri.AbsoluteUri
+            .Replace("(", "%28", StringComparison.Ordinal)
+            .Replace(")", "%29", StringComparison.Ordinal);
     }
 
     [GeneratedRegex(@"\s+")]
@@ -354,4 +547,7 @@ internal static partial class AcceptanceCriteriaParser
 
     [GeneratedRegex(@"^\[[ xX]\]\s*")]
     private static partial Regex CheckboxRegex();
+
+    [GeneratedRegex("^[A-Za-z0-9_+-]+$")]
+    private static partial Regex SafeLanguageRegex();
 }
