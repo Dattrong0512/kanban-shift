@@ -1,8 +1,9 @@
 import type { ITheme } from '@xterm/xterm'
 
 interface FallbackPalette {
-  card: string
+  surface: string
   foreground: string
+  textNormal: string
   muted: string
   mutedForeground: string
   subtleForeground: string
@@ -14,12 +15,18 @@ interface FallbackPalette {
   running: string
 }
 
+/*
+ * In browsers, `readTerminalTheme` reads live CSS custom properties from `index.css`
+ * (`--surface`: `#F3F3F1` light / `#181818` dark, `--foreground`: `#0F0F0E` light / `#F5F5F4` dark).
+ * These jsdom `css: false` fallbacks remain compatible with `TerminalView.test.tsx`.
+ */
 const LIGHT_FALLBACK: FallbackPalette = {
-  card: '#FFFFFF',
+  surface: '#FFFFFF',
   foreground: '#1A1918',
-  muted: '#F3F2EE',
-  mutedForeground: '#5C5A55',
-  subtleForeground: '#78756E',
+  textNormal: '#2B2A27',
+  muted: '#E7E6E2',
+  mutedForeground: '#5B5953',
+  subtleForeground: '#74716A',
   primary: '#4B4FC0',
   primaryForeground: '#FFFFFF',
   success: '#2A7044',
@@ -29,11 +36,12 @@ const LIGHT_FALLBACK: FallbackPalette = {
 }
 
 const DARK_FALLBACK: FallbackPalette = {
-  card: '#292823',
+  surface: '#292823',
   foreground: '#F2EFE6',
-  muted: '#302E29',
-  mutedForeground: '#B3AEA2',
-  subtleForeground: '#8E897E',
+  textNormal: '#D4D3CE',
+  muted: '#2C2C2C',
+  mutedForeground: '#A8A6A0',
+  subtleForeground: '#85837D',
   primary: '#8E92F0',
   primaryForeground: '#16152A',
   success: '#7BC496',
@@ -48,16 +56,18 @@ function readToken(style: CSSStyleDeclaration, name: string, fallback: string): 
 }
 
 /**
- * Reads computed Light / Warm Charcoal Dark CSS custom properties from the document root
- * and maps them to an xterm.js `ITheme`. Re-calling after `.dark` toggles yields live dark/light colors.
+ * Reads computed Light (`#F3F3F1` bg / `#0F0F0E` fg) and Neutral Dark (`#181818` bg / `#F5F5F4` fg)
+ * CSS custom properties from the document root and maps them to an xterm.js `ITheme`.
+ * Re-calling after `.dark` toggles yields live dark/light colors.
  */
 export function readTerminalTheme(root: HTMLElement = document.documentElement): ITheme {
   const isDark = root.classList.contains('dark')
   const fb = isDark ? DARK_FALLBACK : LIGHT_FALLBACK
   const style = window.getComputedStyle(root)
 
-  const card = readToken(style, '--card', fb.card)
+  const surface = readToken(style, '--surface', fb.surface)
   const foreground = readToken(style, '--foreground', fb.foreground)
+  const textNormal = readToken(style, '--text-normal', fb.textNormal)
   const mutedForeground = readToken(style, '--muted-foreground', fb.mutedForeground)
   const subtleForeground = readToken(style, '--subtle-foreground', fb.subtleForeground)
   const primary = readToken(style, '--primary', fb.primary)
@@ -68,20 +78,20 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
 
   if (isDark) {
     return {
-      background: card,
+      background: surface,
       foreground,
       cursor: foreground,
-      cursorAccent: card,
+      cursorAccent: surface,
       selectionBackground: '#494C7A',
       selectionForeground: foreground,
-      black: '#1B1A17',
+      black: surface,
       red: danger,
       green: success,
       yellow: warning,
       blue: primary,
       magenta: '#D29CE8',
       cyan: running,
-      white: '#DDD8CC',
+      white: textNormal,
       brightBlack: subtleForeground,
       brightRed: '#FF9F96',
       brightGreen: '#96DBAF',
@@ -89,15 +99,15 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
       brightBlue: '#A9ADFA',
       brightMagenta: '#E3B4F5',
       brightCyan: '#8CD9EC',
-      brightWhite: '#FAF8F2',
+      brightWhite: foreground,
     }
   }
 
   return {
-    background: card,
+    background: surface,
     foreground,
     cursor: foreground,
-    cursorAccent: card,
+    cursorAccent: surface,
     selectionBackground: '#DCE0FC',
     selectionForeground: foreground,
     black: foreground,
@@ -108,7 +118,7 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
     magenta: '#84389C',
     cyan: running,
     white: mutedForeground,
-    brightBlack: '#6B6860',
+    brightBlack: subtleForeground,
     brightRed: '#C93B31',
     brightGreen: '#237A45',
     brightYellow: '#9E620D',
