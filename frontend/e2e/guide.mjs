@@ -32,10 +32,10 @@ try {
   assert.equal(await page.locator('#arch-detail-host').count(), 0)
   assert.equal(await page.locator('#arch-detail-database').isVisible(), true)
 
-  const terminal = page.locator('[data-flow="terminal"]')
-  await terminal.getByRole('button', { name: 'Play', exact: true }).press('Enter')
-  await terminal.getByRole('status').filter({ hasText: 'Complete' }).waitFor()
-  assert.equal(await terminal.locator('[aria-current="step"]').count(), 0)
+  assert.equal(await page.locator('#runtime-flows').count(), 0)
+  await page.locator('[data-route="terminal"]').press('Enter')
+  assert.equal(await page.locator('#arch-svg.has-route').count(), 1)
+  assert.match(await page.locator('#route-caption').innerText(), /Terminal I\/O/)
 
   assert.deepEqual(errors, [])
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true)
