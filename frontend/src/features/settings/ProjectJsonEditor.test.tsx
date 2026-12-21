@@ -200,7 +200,15 @@ describe('Project settings JSON editor integrations', () => {
     render(<ProjectSettings project={sampleProject} section="verification" />)
 
     expect(await screen.findByText('Old check')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Verification JSON' })).not.toBeInTheDocument()
 
+    const toggleButton = screen.getByRole('button', { name: 'Edit JSON' })
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggleButton)
+    expect(screen.getByRole('button', { name: 'Hide JSON' })).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide JSON' }))
+    expect(screen.queryByRole('textbox', { name: 'Verification JSON' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const editor = screen.getByRole('textbox', { name: 'Verification JSON' })
     const nextJson = JSON.stringify(
       {
@@ -356,6 +364,9 @@ describe('Project settings JSON editor integrations', () => {
 
     expect(await screen.findByText('npm test')).toBeInTheDocument()
     expect(await screen.findByText('get_status')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Tools & permissions JSON' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     expect(screen.getByText(/Built-in D15 rules are always enforced/)).toBeInTheDocument()
 
     const editor = screen.getByRole('textbox', { name: 'Tools & permissions JSON' }) as HTMLTextAreaElement
@@ -564,7 +575,9 @@ describe('Project settings JSON editor integrations', () => {
     expect(await within(skillsCard).findByText('keep-skill')).toBeInTheDocument()
     expect(within(skillsCard).getByText('old-skill')).toBeInTheDocument()
     expect(within(skillsCard).queryByText('untouched-hook')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Skills JSON' })).not.toBeInTheDocument()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const editor = screen.getByRole('textbox', { name: 'Skills JSON' })
     fireEvent.change(editor, {
       target: {
@@ -684,7 +697,9 @@ describe('Project settings JSON editor integrations', () => {
     const hooksCard = screen.getByRole('region', { name: 'Hooks' })
     expect(await within(hooksCard).findByText('old-hook')).toBeInTheDocument()
     expect(within(hooksCard).queryByText('untouched-skill')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Hooks JSON' })).not.toBeInTheDocument()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const editor = screen.getByRole('textbox', { name: 'Hooks JSON' })
     fireEvent.change(editor, {
       target: {
@@ -754,6 +769,7 @@ describe('Project settings JSON editor integrations', () => {
 
     expect(await screen.findByRole('article', { name: 'shared-skill (Global)' })).toBeInTheDocument()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const editor = screen.getByRole('textbox', { name: 'Skills JSON' }) as HTMLTextAreaElement
     expect(editor.value).toBe(JSON.stringify({ skills: [] }, null, 2))
 

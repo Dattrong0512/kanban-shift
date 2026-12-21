@@ -50,10 +50,10 @@ describe('theme', () => {
     vi.unstubAllGlobals()
   })
 
-  it('defaults to warm charcoal dark theme when nothing is stored', () => {
-    expect(loadTheme()).toBe('dark')
+  it('defaults to light theme when nothing is stored', () => {
+    expect(loadTheme()).toBe('light')
     vi.stubGlobal('matchMedia', undefined)
-    expect(resolveTheme('system')).toBe('dark')
+    expect(resolveTheme('system')).toBe('light')
   })
 
   it('persists and applies light and dark themes via the .dark root class', () => {

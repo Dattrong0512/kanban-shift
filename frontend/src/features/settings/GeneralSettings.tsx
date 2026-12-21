@@ -7,8 +7,8 @@ import type { Theme } from '../../lib/theme'
 import type { Project } from '../../lib/types'
 
 const THEME_OPTIONS: { id: Theme; label: string; description: string; icon: LucideIcon }[] = [
-  { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces (default).', icon: Moon },
-  { id: 'light', label: 'Light', description: 'Warm paper surfaces for bright environments.', icon: Sun },
+  { id: 'light', label: 'Light', description: 'Clean white surfaces (default).', icon: Sun },
+  { id: 'dark', label: 'Dark', description: 'Warm charcoal surfaces for low-light environments.', icon: Moon },
   { id: 'system', label: 'System', description: 'Follow your operating system color preference.', icon: Monitor },
 ]
 

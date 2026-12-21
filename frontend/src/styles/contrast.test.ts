@@ -87,11 +87,11 @@ const darkTokens = extractBlock(css, '.dark')
 const themeTokens = extractBlock(css, '@theme inline')
 
 const SURFACES = ['--background', '--surface', '--card', '--muted'] as const
-const INPUT_SURFACES = ['--card', '--background', '--surface'] as const
+const INPUT_SURFACES = ['--card', '--background', '--surface', '--muted'] as const
 const STATUS_TOKENS = ['--status-success', '--status-danger', '--status-warning', '--status-running'] as const
 
 const THEMES = [
-  { name: 'light (warm paper :root)', tokens: lightTokens },
+  { name: 'light (Claude white :root)', tokens: lightTokens },
   { name: 'dark (warm charcoal .dark)', tokens: darkTokens },
 ] as const
 
@@ -167,13 +167,22 @@ describe('WCAG 2.x design token contrast', () => {
     })
   }
 
-  it('defines warm paper typography, radii, shadows, and layout tokens without a status bar', () => {
+  it('defines Claude light canvas, Inter typography, radii, shadows, and layout tokens without a status bar', () => {
+    expect(lightTokens['--background']).toBe('#FFFFFF')
+    expect(lightTokens['--surface']).toBe('#F9F8F6')
+    expect(lightTokens['--card']).toBe('#FFFFFF')
+    expect(lightTokens['--muted']).toBe('#F3F2EE')
+    expect(lightTokens['--border']).toBe('#E8E6E0')
+    expect(lightTokens['--foreground']).toBe('#1A1918')
+
     expect(lightTokens['--layout-topbar']).toBe('52px')
     expect(lightTokens['--layout-rail']).toBe('64px')
     expect(lightTokens['--layout-column']).toBe('296px')
     expect(lightTokens['--layout-statusbar']).toBeUndefined()
 
-    expect(themeTokens['--font-serif']).toContain('Source Serif 4')
+    expect(themeTokens['--font-sans']).toContain('Inter')
+    expect(themeTokens['--font-serif']).toContain('Inter')
+    expect(themeTokens['--font-mono']).toContain('JetBrains Mono')
     expect(themeTokens['--radius-card']).toBe('12px')
     expect(themeTokens['--radius-input']).toBe('10px')
     expect(themeTokens['--radius-pill']).toBe('9999px')

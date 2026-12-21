@@ -303,10 +303,10 @@ describe('readTerminalTheme', () => {
     document.documentElement.style.cssText = ''
   })
 
-  it('reads Warm Paper light tokens and switches to Warm Charcoal dark tokens when .dark toggles', () => {
+  it('reads Claude light tokens and switches to Warm Charcoal dark tokens when .dark toggles', () => {
     const light = readTerminalTheme()
     expect(light.background).toBe('#FFFFFF')
-    expect(light.foreground).toBe('#1C1B18')
+    expect(light.foreground).toBe('#1A1918')
     expect(light.green).toBe('#2A7044')
     expect(light.red).toBe('#B4382F')
     expect(light.yellow).toBe('#8C5810')

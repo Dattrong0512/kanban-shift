@@ -44,7 +44,7 @@ export interface CardHeaderProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 export function CardHeader({ className, children, ...rest }: CardHeaderProps) {
-  const classes = ['flex items-center justify-between gap-3 border-b border-border px-4 py-3', className].filter(Boolean).join(' ')
+  const classes = ['flex items-center justify-between gap-3 border-b border-border/80 px-4 py-3', className].filter(Boolean).join(' ')
   return (
     <div {...rest} className={classes}>
       {children}
@@ -58,10 +58,12 @@ export interface CardTitleProps extends HTMLAttributes<HTMLHeadingElement> {
   children: ReactNode
 }
 
-/** Card heading; when `serif` is enabled, uses Source Serif 4 at weight 500 (never synthetic bold). */
+/** Card heading; uses Inter clean display tracking (preserves `serif` prop for compatibility). */
 export function CardTitle({ as = 'h2', serif = false, className, children, ...rest }: CardTitleProps) {
   const Tag = as
-  const typography = serif ? 'font-serif text-[18px] font-medium leading-snug text-foreground' : 'text-[15px] font-semibold text-foreground'
+  const typography = serif
+    ? 'font-serif text-[18px] font-medium leading-snug tracking-[-0.015em] text-foreground'
+    : 'text-[15px] font-semibold tracking-[-0.01em] text-foreground'
   const classes = [typography, className].filter(Boolean).join(' ')
   return (
     <Tag {...rest} className={classes}>
