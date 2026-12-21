@@ -1,4 +1,5 @@
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
+import { Terminal } from 'lucide-react'
 import { AgentDock, DOCK } from '../features/agents/AgentDock'
 import { loadPersistedDockState, savePersistedDockState } from '../features/agents/dockPersistence'
 import {
@@ -27,6 +28,13 @@ export interface DockContainerProps {
   expandRequest: number
   /** When true (inside the ticket workspace overlay), fill the available pane height without changing saved dock height. */
   fillHeight?: boolean
+  /**
+   * When true (Board view with workspace overlay closed), hides the full bottom AgentDock so the Board stays unobstructed,
+   * showing only a compact floating pill when background PTYs are active while keeping them alive.
+   */
+  boardHidden?: boolean
+  /** Suppresses duplicate LiveStepStream inside Logs when ChatStream is already rendering it. */
+  suppressLiveStream?: boolean
   onSelectTicket: (ticketId: string) => void
   onOpenTerminal: (ticketId: string, previous?: TerminalDescriptor) => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
@@ -51,9 +59,10 @@ function readLayoutForProject(projectId: string | null): DockLayoutState {
 }
 
 /**
- * Isolated bottom terminal dock container.
+ * Isolated terminal dock container.
  * Owns per-project persisted dock height and collapsed state locally (B26) so resizing or toggling
- * the dock never re-renders BoardWorkspace or Board.
+ * the dock never re-renders BoardWorkspace or Board. When `boardHidden` is true on the Board view,
+ * collapses visually into a slim floating pill (`N terminals running`) while keeping active PTYs alive.
  */
 export const DockContainer = memo(function DockContainer({
   projectId,
@@ -61,6 +70,8 @@ export const DockContainer = memo(function DockContainer({
   selectedTicketId,
   expandRequest,
   fillHeight = false,
+  boardHidden = false,
+  suppressLiveStream = false,
   onSelectTicket,
   onOpenTerminal,
   onResumeSessionInTerminal,
@@ -105,6 +116,11 @@ export const DockContainer = memo(function DockContainer({
   const activeTab = useActiveTerminalTab(projectId)
   const focusRequest = useTerminalFocusRequest(projectId)
   const selectedTicket = useTicket(projectId, selectedTicketId)
+
+  const activeTerminals = useMemo(
+    () => terminals.filter((t) => isTerminalActive(t.status)),
+    [terminals],
+  )
 
   const handleSelectTab = useCallback(
     (tabId: string) => {
@@ -177,43 +193,78 @@ export const DockContainer = memo(function DockContainer({
     await openProviderLogin(provider)
   }, [])
 
+  const handleJumpToRunning = useCallback(() => {
+    const preferred =
+      activeTerminals.find((t) => t.terminalId === activeTab) ??
+      activeTerminals[0]
+
+    if (preferred) {
+      onSelectTicket(preferred.ticketId)
+    }
+  }, [activeTerminals, activeTab, onSelectTicket])
+
+  const effectiveCollapsed = boardHidden ? true : fillHeight ? false : layout.collapsed
+
   return (
-    <div
-      className={
-        fillHeight && !layout.collapsed
-          ? 'flex min-h-0 flex-1 flex-col [&>section]:h-full! [&>section]:min-h-0 [&>section]:flex-1 [&>section>[role=separator]]:hidden'
-          : 'contents'
-      }
-    >
-      <AgentDock
-        terminals={terminals}
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-        collapsed={layout.collapsed}
-        onCollapsedChange={handleCollapsedChange}
-        height={layout.height}
-        onHeightChange={handleHeightChange}
-        activities={activities}
-        realtime={realtime}
-        projectId={projectId}
-        selectedTicketId={selectedTicketId}
-        selectedTicketKey={selectedTicket?.issueKey ?? null}
-        focusRequest={focusRequest}
-        onSelectTicket={onSelectTicket}
-        onOpenTerminalForSelected={handleOpenTerminalForSelected}
-        onOpenTerminalForTicket={onOpenTerminal}
-        onResumeSessionInTerminal={onResumeSessionInTerminal}
-        onRestartTerminal={onRestartTerminal}
-        onSwitchModelEffort={handleSwitchModelEffort}
-        onNewSession={handleNewSession}
-        onSignInProvider={handleSignInProvider}
-        onTerminalInput={handleTerminalInput}
-        onTerminalResize={handleTerminalResize}
-        onHandBack={handleHandBack}
-        onStopTerminal={onStopTerminal}
-        onDismissTerminal={handleDismissTerminal}
-        onHideTerminal={handleHideTerminal}
-      />
-    </div>
+    <>
+      <div
+        className={
+          boardHidden
+            ? 'hidden'
+            : fillHeight
+              ? 'flex min-h-0 flex-1 flex-col [&>section]:h-full! [&>section]:min-h-0 [&>section]:flex-1 [&>section>[role=separator]]:hidden'
+              : 'contents'
+        }
+      >
+        <AgentDock
+          terminals={terminals}
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          collapsed={effectiveCollapsed}
+          onCollapsedChange={handleCollapsedChange}
+          height={layout.height}
+          onHeightChange={handleHeightChange}
+          activities={activities}
+          realtime={realtime}
+          projectId={projectId}
+          selectedTicketId={selectedTicketId}
+          selectedTicketKey={selectedTicket?.issueKey ?? null}
+          focusRequest={focusRequest}
+          suppressLiveStream={suppressLiveStream}
+          onSelectTicket={onSelectTicket}
+          onOpenTerminalForSelected={handleOpenTerminalForSelected}
+          onOpenTerminalForTicket={onOpenTerminal}
+          onResumeSessionInTerminal={onResumeSessionInTerminal}
+          onRestartTerminal={onRestartTerminal}
+          onSwitchModelEffort={handleSwitchModelEffort}
+          onNewSession={handleNewSession}
+          onSignInProvider={handleSignInProvider}
+          onTerminalInput={handleTerminalInput}
+          onTerminalResize={handleTerminalResize}
+          onHandBack={handleHandBack}
+          onStopTerminal={onStopTerminal}
+          onDismissTerminal={handleDismissTerminal}
+          onHideTerminal={handleHideTerminal}
+        />
+      </div>
+
+      {boardHidden && activeTerminals.length > 0 && (
+        <div className="pointer-events-none fixed right-5 bottom-4 z-20 flex justify-end">
+          <button
+            type="button"
+            data-testid="running-terminals-pill"
+            onClick={handleJumpToRunning}
+            aria-label={`${activeTerminals.length} ${activeTerminals.length === 1 ? 'terminal' : 'terminals'} running — jump back into workspace`}
+            className="pointer-events-auto inline-flex h-9 cursor-pointer items-center gap-2 rounded-pill border border-border bg-card px-3.5 text-[12.5px] font-medium text-foreground shadow-card-drag transition-colors duration-150 hover:bg-muted"
+          >
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
+            <Terminal aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>
+              {activeTerminals.length} {activeTerminals.length === 1 ? 'terminal' : 'terminals'} running
+            </span>
+          </button>
+        </div>
+      )}
+    </>
   )
 })

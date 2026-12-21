@@ -212,10 +212,12 @@ internal sealed partial class SessionManager
             pendingApproval = await ReadPendingApprovalAsync(row.Id, ct).ConfigureAwait(false);
         }
 
-        return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, row.Model, mode, StatusOf(row.Status),
+        var model = isLive ? live!.Model : row.Model;
+        var effort = isLive ? live!.Effort : row.Effort;
+        return new SessionDto(row.Id, row.Project_Id, row.Ticket_Id, kind, row.Profile_Id, model, mode, StatusOf(row.Status),
             row.Status_Code, row.Status_Detail, lastSeq, launcher.CapabilitiesOf(kind).LiveSteering,
             row.Usage_Json is null ? null : JsonElement.Parse(row.Usage_Json), row.Created_At, row.Started_At, row.Ended_At, position,
-            approvalMode, pendingApprovalMode, row.Effort, cliSessionId, row.Workflow_Step, pendingApproval);
+            approvalMode, pendingApprovalMode, effort, cliSessionId, row.Workflow_Step, pendingApproval);
     }
 
     private sealed record PendingApprovalRow(string Request_Id, string? Tool_Name, string Payload_Json, string? Policy_Reason, long Created_At);

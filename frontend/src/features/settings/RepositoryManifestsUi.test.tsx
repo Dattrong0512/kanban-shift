@@ -910,6 +910,7 @@ describe('Shared JSON Schema validation (kanbanshift.schema.json)', () => {
 
     const { rerender } = render(<ProjectSettings project={sampleProject} section="hooks" />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const hooksEditor = screen.getByRole('textbox', { name: 'Hooks JSON' })
     fireEvent.change(hooksEditor, {
       target: {
@@ -922,6 +923,7 @@ describe('Shared JSON Schema validation (kanbanshift.schema.json)', () => {
 
     rerender(<ProjectSettings project={sampleProject} section="tools" />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const toolsEditor = screen.getByRole('textbox', { name: 'Tools & permissions JSON' })
     fireEvent.change(toolsEditor, {
       target: {
@@ -935,6 +937,7 @@ describe('Shared JSON Schema validation (kanbanshift.schema.json)', () => {
 
     rerender(<ProjectSettings project={sampleProject} section="skills" />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const skillsEditor = screen.getByRole('textbox', { name: 'Skills JSON' })
     fireEvent.change(skillsEditor, {
       target: {

@@ -15,6 +15,7 @@ namespace KanbanShift.Modules.Git;
 internal sealed class RepoWatcher : BackgroundService, IEventHandler
 {
     public const string ChangedEvent = "GitChanged";
+    public const string TicketDiffStatsChangedEvent = "TicketDiffStatsChanged";
 
     public static readonly TimeSpan DefaultDebounce = TimeSpan.FromMilliseconds(500);
     public static readonly TimeSpan DefaultMaxWait = TimeSpan.FromMilliseconds(2000);
@@ -42,6 +43,8 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
     private readonly Lock _lock = new();
     private readonly Dictionary<string, PathWatch> _watchesByPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IDisposable> _projectHandles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _diffStatsCtsByPath = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CancellationTokenSource _shutdownCts = new();
     private long _nextTokenId;
 
     [ActivatorUtilitiesConstructor]
@@ -108,6 +111,16 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
     {
         List<PathWatch> toDispose;
         List<IDisposable> handles;
+        List<CancellationTokenSource> diffCtsList;
+
+        try
+        {
+            await _shutdownCts.CancelAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed.
+        }
 
         lock (_lock)
         {
@@ -115,6 +128,13 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
             _projectHandles.Clear();
             toDispose = [.. _watchesByPath.Values];
             _watchesByPath.Clear();
+            diffCtsList = [.. _diffStatsCtsByPath.Values];
+            _diffStatsCtsByPath.Clear();
+        }
+
+        foreach (var cts in diffCtsList)
+        {
+            CancelAndDispose(cts);
         }
 
         foreach (var handle in handles)
@@ -128,6 +148,33 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
         }
 
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public override void Dispose()
+    {
+        try
+        {
+            _shutdownCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed.
+        }
+
+        List<CancellationTokenSource> diffCtsList;
+        lock (_lock)
+        {
+            diffCtsList = [.. _diffStatsCtsByPath.Values];
+            _diffStatsCtsByPath.Clear();
+        }
+
+        foreach (var cts in diffCtsList)
+        {
+            CancelAndDispose(cts);
+        }
+
+        _shutdownCts.Dispose();
+        base.Dispose();
     }
 
     /// <summary>
@@ -514,6 +561,122 @@ internal sealed class RepoWatcher : BackgroundService, IEventHandler
                     paths,
                 },
                 projectId: projectId));
+        }
+
+        var ticketTargets = targets
+            .Where(t => !string.Equals(t.WorkspaceId, t.ProjectId, StringComparison.Ordinal))
+            .ToList();
+
+        if (ticketTargets.Count > 0 && WorkspaceGitCache.TryResolveGitDirs(watch.RootPath, out _, out _))
+        {
+            ScheduleTicketDiffStatsPublish(watch.RootPath, ticketTargets);
+        }
+    }
+
+    private void ScheduleTicketDiffStatsPublish(string rootPath, List<(string ProjectId, string WorkspaceId)> ticketTargets)
+    {
+        if (_shutdownCts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        CancellationTokenSource nextCts;
+        CancellationTokenSource? previousCts;
+
+        lock (_lock)
+        {
+            if (_shutdownCts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _diffStatsCtsByPath.TryGetValue(rootPath, out previousCts);
+            nextCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+            _diffStatsCtsByPath[rootPath] = nextCts;
+        }
+
+        if (previousCts is not null)
+        {
+            CancelAndDispose(previousCts);
+        }
+
+        _ = Task.Run(() => ComputeAndPublishTicketDiffStatsAsync(rootPath, ticketTargets, nextCts), CancellationToken.None);
+    }
+
+    private async Task ComputeAndPublishTicketDiffStatsAsync(
+        string rootPath,
+        List<(string ProjectId, string WorkspaceId)> ticketTargets,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            var stats = await GitDiffService.ComputeLightweightDiffStatsAsync(rootPath, cts.Token).ConfigureAwait(false);
+            if (stats is null || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            foreach (var (projectId, ticketId) in ticketTargets)
+            {
+                _realtime.Enqueue(EventEnvelope.Create(
+                    TicketDiffStatsChangedEvent,
+                    new
+                    {
+                        projectId,
+                        ticketId,
+                        filesChanged = stats.FilesChanged,
+                        linesAdded = stats.LinesAdded,
+                        linesRemoved = stats.LinesRemoved,
+                    },
+                    projectId: projectId,
+                    ticketId: ticketId));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer change or host shutdown.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Lightweight diff stats calculation failed for {Path}.", rootPath);
+        }
+        finally
+        {
+            var removed = false;
+            lock (_lock)
+            {
+                if (_diffStatsCtsByPath.TryGetValue(rootPath, out var current) && ReferenceEquals(current, cts))
+                {
+                    _diffStatsCtsByPath.Remove(rootPath);
+                    removed = true;
+                }
+            }
+
+            if (removed)
+            {
+                cts.Dispose();
+            }
+        }
+    }
+
+    private static void CancelAndDispose(CancellationTokenSource cts)
+    {
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed.
+        }
+
+        try
+        {
+            cts.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed.
         }
     }
 

@@ -24,7 +24,7 @@ KanbanShift is licensed under Apache-2.0. It includes or depends on the followin
 | tslib (dependency of @dnd-kit) | 0BSD |
 | react-markdown, remark-gfm and their unified/remark/micromark/mdast/hast dependencies | MIT (some ISC) |
 | Tailwind CSS | MIT |
-| @fontsource/ibm-plex-sans, @fontsource/jetbrains-mono, @fontsource/source-serif-4 (font files) | OFL-1.1 |
+| @fontsource/inter, @fontsource/jetbrains-mono (font files) | OFL-1.1 |
 | Transitive npm deps of @microsoft/signalr (fetch-cookie, tough-cookie, ws, eventsource, …) | Unlicense / BSD-3-Clause / MIT |
 | sqlite-vec-windows-x64 0.1.9 (Alex Garcia, extracted on demand) | MIT OR Apache-2.0 |
 | [Model2Vec potion-multilingual-128M](https://huggingface.co/minishlab/potion-multilingual-128M) (MinishLab, separate opt-in download) | MIT |

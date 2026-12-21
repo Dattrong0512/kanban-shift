@@ -1,3 +1,4 @@
+using System.Text.Json;
 using KanbanShift.Infrastructure.Hosting;
 using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Sessions.AgentSummaries;
@@ -12,14 +13,16 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace KanbanShift.Modules.Sessions;
 
 public sealed record StartTicketSessionRequest(
-    ProviderKind Provider,
+    ProviderKind? Provider,
     AgentMode? Mode,
     string Text,
     string? ProfileId,
     string? Model,
     ApprovalMode? ApprovalMode = null,
     bool ConfirmFullAccess = false,
-    string? Effort = null);
+    string? Effort = null,
+    string? ResumeCliSessionId = null,
+    string? ResumeTerminalId = null);
 
 public sealed record SendSessionMessageRequest(
     string Text,
@@ -67,13 +70,24 @@ public sealed class SessionsModule : IAppModule
         ticket.MapGet("", async (string ticketId, SessionManager sessions, CancellationToken ct) =>
             Results.Ok(await sessions.ListForTicketAsync(ticketId, ct).ConfigureAwait(false)));
         ticket.MapPost("", (string ticketId, StartTicketSessionRequest body, SessionManager sessions, CancellationToken ct) =>
-            Run(() => sessions.StartAsync(new StartSessionRequest(ticketId, body.Provider, body.Mode ?? AgentMode.Ask, body.Text, body.ProfileId,
-                body.Model)
+            Run(() =>
             {
-                ApprovalMode = body.ApprovalMode,
-                ConfirmFullAccess = body.ConfirmFullAccess,
-                Effort = body.Effort,
-            }, ct)));
+                if (body.Provider is null && string.IsNullOrWhiteSpace(body.ResumeTerminalId))
+                {
+                    throw new SessionException("invalid_request", "Provider is required.");
+                }
+
+                return sessions.StartAsync(new StartSessionRequest(ticketId, body.Provider ?? ProviderKind.ClaudeCode, body.Mode ?? AgentMode.Ask, body.Text,
+                    body.ProfileId, body.Model)
+                {
+                    ApprovalMode = body.ApprovalMode,
+                    ConfirmFullAccess = body.ConfirmFullAccess,
+                    Effort = body.Effort,
+                    ResumeCliSessionId = body.ResumeCliSessionId,
+                    ResumeTerminalId = body.ResumeTerminalId,
+                    InferProviderFromTerminal = body.Provider is null,
+                }, ct);
+            }));
 
         var session = api.MapGroup("/sessions/{sessionId}");
         session.MapGet("", async (string sessionId, SessionManager sessions, CancellationToken ct) =>
@@ -92,6 +106,8 @@ public sealed class SessionsModule : IAppModule
             }));
         session.MapPatch("/approval-mode", (string sessionId, UpdateApprovalModeRequest body, SessionManager sessions, CancellationToken ct) =>
             Run(() => sessions.SetApprovalModeAsync(sessionId, body.ApprovalMode, body.ConfirmFullAccess, ct)));
+        session.MapPatch("/settings", (string sessionId, JsonElement body, SessionManager sessions, CancellationToken ct) =>
+            Run(() => sessions.UpdateSettingsAsync(sessionId, ParseSettingsRequest(body), ct)));
         session.MapPost("/interrupt", async (string sessionId, SessionManager sessions, CancellationToken ct) =>
         {
             try
@@ -182,6 +198,44 @@ public sealed class SessionsModule : IAppModule
                 await sessions.ReevaluateQueueAsync().ConfigureAwait(false);
                 return updated;
             }));
+    }
+
+    private static UpdateSessionSettingsRequest ParseSettingsRequest(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            throw new SessionException("invalid_request", "Settings payload must be a JSON object.");
+        }
+
+        string? model = null;
+        var updateModel = body.TryGetProperty("model", out var modelProp);
+        if (updateModel)
+        {
+            if (modelProp.ValueKind == JsonValueKind.String)
+            {
+                model = modelProp.GetString();
+            }
+            else if (modelProp.ValueKind != JsonValueKind.Null)
+            {
+                throw new SessionException("invalid_model", "The requested model identifier must be a string or null.");
+            }
+        }
+
+        string? effort = null;
+        var updateEffort = body.TryGetProperty("effort", out var effortProp);
+        if (updateEffort)
+        {
+            if (effortProp.ValueKind == JsonValueKind.String)
+            {
+                effort = effortProp.GetString();
+            }
+            else if (effortProp.ValueKind != JsonValueKind.Null)
+            {
+                throw new SessionException("invalid_effort", "The requested reasoning effort must be a string or null.");
+            }
+        }
+
+        return new UpdateSessionSettingsRequest(model, effort, updateModel, updateEffort);
     }
 
     private static async Task<IResult> Run<T>(Func<Task<T>> action)

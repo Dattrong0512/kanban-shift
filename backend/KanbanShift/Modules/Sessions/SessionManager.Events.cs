@@ -39,10 +39,15 @@ internal sealed partial class SessionManager
             case AgentEventKind.MessageDelta:
                 await OnDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
                 break;
+            case AgentEventKind.ReasoningDelta:
+                await OnReasoningDeltaAsync(live, e.Text ?? string.Empty).ConfigureAwait(false);
+                break;
             case AgentEventKind.MessageCompleted:
                 await OnMessageCompletedAsync(live, redactor.Redact(e.Text)).ConfigureAwait(false);
                 break;
             case AgentEventKind.ToolStarted:
+                live.TurnToolCalls++;
+                live.ActiveTools[e.CallId ?? ("anon-" + live.TurnToolCalls)] = Now();
                 var redactedInput = RedactJson(e.Input);
                 if (live.Agent?.Capabilities.ApprovalRequests == false
                     || (live.Kind == ProviderKind.GeminiCli && live.ApprovalMode == ApprovalMode.ReadOnly))
@@ -79,6 +84,7 @@ internal sealed partial class SessionManager
                     e.ToolName, redactedInput);
                 break;
             case AgentEventKind.ToolCompleted:
+                RecordToolCompleted(live, e.CallId, Now());
                 var toolOutput = Truncate(redactor.Redact(e.Text), ToolOutputLimit);
                 await EmitAsync(live, "toolCompleted", new
                 {
@@ -130,12 +136,68 @@ internal sealed partial class SessionManager
         }
     }
 
+    private static void RecordToolCompleted(Live live, string? callId, long completedAtMs)
+    {
+        if (callId is not null && live.ActiveTools.Remove(callId, out var startedAtMs))
+        {
+            if (completedAtMs >= startedAtMs)
+            {
+                live.ToolIntervals.Add((startedAtMs, completedAtMs));
+            }
+
+            return;
+        }
+
+        if (callId is null && live.ActiveTools.Count == 1)
+        {
+            var only = live.ActiveTools.First();
+            live.ActiveTools.Remove(only.Key);
+            if (completedAtMs >= only.Value)
+            {
+                live.ToolIntervals.Add((only.Value, completedAtMs));
+            }
+        }
+    }
+
+    private async Task OnReasoningDeltaAsync(Live live, string rawText)
+    {
+        if (string.IsNullOrEmpty(rawText))
+        {
+            return;
+        }
+
+        live.TurnFirstTokenAtMs ??= Now();
+        var safeDelta = live.ReasoningRedactor.Feed(rawText);
+        if (safeDelta.Length > 0)
+        {
+            await EmitAsync(live, "reasoningDelta", new
+            {
+                text = safeDelta,
+            }, persist: false, default).ConfigureAwait(false);
+        }
+    }
+
+    private async Task FlushReasoningTailAsync(Live live, CancellationToken ct)
+    {
+        var tail = live.ReasoningRedactor.Flush();
+        if (tail.Length > 0)
+        {
+            await EmitAsync(live, "reasoningDelta", new
+            {
+                text = tail,
+            }, persist: false, ct).ConfigureAwait(false);
+        }
+    }
+
     private async Task OnDeltaAsync(Live live, string rawText)
     {
         if (string.IsNullOrEmpty(rawText))
         {
             return;
         }
+
+        await FlushReasoningTailAsync(live, default).ConfigureAwait(false);
+        live.TurnFirstTokenAtMs ??= Now();
 
         if (live.PartialId is null)
         {
@@ -336,14 +398,95 @@ internal sealed partial class SessionManager
         return new PolicyContext(live.Workspace, approved, rules, effectiveMode, disabledBuiltInRules);
     }
 
+    private sealed record TurnTelemetry(
+        long? StartedAtMs,
+        long? FirstTokenAtMs,
+        long EndedAtMs,
+        long? DurationApiMs,
+        long? ModelMs,
+        long? ToolMs,
+        int ToolCalls,
+        string OutcomeStatus,
+        string? ErrorCode,
+        string? Model);
+
+    private static long? ExtractDurationApiMs(JsonNode? usage)
+    {
+        if (usage is not JsonObject obj)
+        {
+            return null;
+        }
+
+        var node = obj["durationApiMs"] ?? obj["duration_api_ms"];
+        if (node is JsonValue v)
+        {
+            if (v.TryGetValue<long>(out var l))
+            {
+                return l;
+            }
+
+            if (v.TryGetValue<double>(out var d))
+            {
+                return (long)Math.Round(d);
+            }
+        }
+
+        return null;
+    }
+
+    private static string ClassifyOutcomeStatus(AgentEvent e)
+    {
+        if (e.Status == "interrupted")
+        {
+            return "interrupted";
+        }
+
+        if (e.Code == "rate_limited")
+        {
+            return "rate_limited";
+        }
+
+        if (e.IsError == true || e.Status is not ("completed" or "success" or null))
+        {
+            return "error";
+        }
+
+        return "ok";
+    }
+
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)
     {
+        await FlushReasoningTailAsync(live, default).ConfigureAwait(false);
         await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
         live.TurnActive = false;
+        var endedAtMs = Now();
         var usage = RedactJson(e.Usage);
         var message = e.IsError == true ? redactor.Redact(e.Text) : null;
         var structured = RedactJson(e.Structured);
+        var startedAtMs = live.TurnStartedAtMs;
+        var firstTokenAtMs = live.TurnFirstTokenAtMs;
+        var durationApiMs = e.DurationApiMs ?? ExtractDurationApiMs(usage);
+        var toolCalls = live.TurnToolCalls;
+        long? toolMs = startedAtMs is not null ? live.ComputeToolMs(endedAtMs) : null;
+        long? modelMs = durationApiMs ?? (startedAtMs is { } sAt ? Math.Max(0L, (endedAtMs - sAt) - (toolMs ?? 0L)) : null);
+        var outcomeStatus = ClassifyOutcomeStatus(e);
+        var errorCode = outcomeStatus is "error" or "rate_limited" ? e.Code : null;
+        var telemetry = new TurnTelemetry(
+            startedAtMs,
+            firstTokenAtMs,
+            endedAtMs,
+            durationApiMs,
+            modelMs,
+            toolMs,
+            toolCalls,
+            outcomeStatus,
+            errorCode,
+            live.Model);
+        live.TurnStartedAtMs = null;
+        live.TurnFirstTokenAtMs = null;
+        live.TurnToolCalls = 0;
+
         await EmitAsync(live, "turnCompleted", new
         {
             status = e.Status,
@@ -351,6 +494,16 @@ internal sealed partial class SessionManager
             message,
             structured,
             usage,
+            startedAtMs = telemetry.StartedAtMs,
+            firstTokenAtMs = telemetry.FirstTokenAtMs,
+            endedAtMs = telemetry.EndedAtMs,
+            durationApiMs = telemetry.DurationApiMs,
+            modelMs = telemetry.ModelMs,
+            toolMs = telemetry.ToolMs,
+            toolCalls = telemetry.ToolCalls,
+            outcomeStatus = telemetry.OutcomeStatus,
+            errorCode = telemetry.ErrorCode,
+            model = telemetry.Model,
         }, persist: true, default).ConfigureAwait(false);
 
         if (usage is not null)
@@ -368,7 +521,7 @@ internal sealed partial class SessionManager
             // D5: stop this session. Mark the provider first: the workflow then re-checks the sign-in with the provider's own
             // status command and retries the step only if the CLI still reports signed in; otherwise the user signs in again.
             await providers.MarkAuthExpiredAsync(live.Kind, e.Text ?? "Sign-in expired.").ConfigureAwait(false);
-            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
+            await PublishTurnCompletedAsync(live, e, message, structured, telemetry).ConfigureAwait(false);
             live.StopStatus = SessionStatus.Failed;
             live.StopCode = "auth_expired";
             live.StopDetail = StopDetailFor(live.Kind, "auth_expired");
@@ -378,7 +531,7 @@ internal sealed partial class SessionManager
 
         if (e.Code is "rate_limited" or "provider_policy")
         {
-            await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
+            await PublishTurnCompletedAsync(live, e, message, structured, telemetry).ConfigureAwait(false);
             // D5: a usage limit or a refusal by the provider stops the session and waits for the user. Never retried,
             // never switched to API billing behind the user's back; queued messages stay queued.
             live.StopStatus = SessionStatus.Failed;
@@ -388,12 +541,24 @@ internal sealed partial class SessionManager
             return;
         }
 
+        await ApplyPendingSettingsAsync(live, default).ConfigureAwait(false);
+
         // F-11: if a user queued a follow-up (or Stop & send interrupted the turn with a queued replacement),
         // dispatch that follow-up BEFORE publishing SessionEventTypes.TurnCompleted so the workflow engine does not
         // close the session mid-turn.
         var canDrainQueue = e.Status == "interrupted" || (e.IsError != true && e.Status is "completed" or "success" or null);
         if (canDrainQueue && await HasQueuedMessagesAsync(live.Id).ConfigureAwait(false))
         {
+            if (live.NeedsRestartForSettings)
+            {
+                live.StopStatus = SessionStatus.Completed;
+                live.StopCode = "settings_restart";
+                live.NeedsRestartForSettings = false;
+                live.RequeueOnFinish = true;
+                _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
+                return;
+            }
+
             if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
             {
                 const string modeDetail = "Could not apply the requested approval mode; queued turns were held back.";
@@ -403,8 +568,9 @@ internal sealed partial class SessionManager
                     IsError = true,
                     Code = "approval_mode_failed",
                     Text = modeDetail,
-                }, modeDetail, null).ConfigureAwait(false);
+                }, modeDetail, null, null).ConfigureAwait(false);
                 await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed", modeDetail, default).ConfigureAwait(false);
+                await ReleaseIdleChatLeaseAsync(live).ConfigureAwait(false);
                 ArmIdleTimer(live);
                 return;
             }
@@ -413,11 +579,12 @@ internal sealed partial class SessionManager
             return;
         }
 
-        await PublishTurnCompletedAsync(live, e, message, structured).ConfigureAwait(false);
+        await PublishTurnCompletedAsync(live, e, message, structured, telemetry).ConfigureAwait(false);
         if (!await ApplyPendingApprovalModeAsync(live, default).ConfigureAwait(false))
         {
             await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
                 "Could not apply the requested approval mode; queued turns were held back.", default).ConfigureAwait(false);
+            await ReleaseIdleChatLeaseAsync(live).ConfigureAwait(false);
             ArmIdleTimer(live);
             return;
         }
@@ -435,7 +602,7 @@ internal sealed partial class SessionManager
             })).ConfigureAwait(false);
     }
 
-    private async Task PublishTurnCompletedAsync(Live live, AgentEvent e, string? redactedErrorMessage, JsonNode? redactedStructured)
+    private async Task PublishTurnCompletedAsync(Live live, AgentEvent e, string? redactedErrorMessage, JsonNode? redactedStructured, TurnTelemetry? telemetry)
     {
         // Persisted (outbox) so the workflow engine gets the step result even if it is busy or the app restarts.
         await db.WriteAsync((c, tx) => EventStore.AppendAsync(c, tx, EventEnvelope.Create(SessionEventTypes.TurnCompleted, new
@@ -446,6 +613,16 @@ internal sealed partial class SessionManager
             code = e.Code,
             message = redactedErrorMessage,
             structured = redactedStructured,
+            startedAtMs = telemetry?.StartedAtMs,
+            firstTokenAtMs = telemetry?.FirstTokenAtMs,
+            endedAtMs = telemetry?.EndedAtMs,
+            durationApiMs = telemetry?.DurationApiMs,
+            modelMs = telemetry?.ModelMs,
+            toolMs = telemetry?.ToolMs,
+            toolCalls = telemetry?.ToolCalls,
+            outcomeStatus = telemetry?.OutcomeStatus,
+            errorCode = telemetry?.ErrorCode,
+            model = telemetry?.Model,
         }, live.ProjectId, live.TicketId, live.Id, at: time.GetUtcNow()))).ConfigureAwait(false);
         outbox.Notify();
     }
@@ -485,6 +662,7 @@ internal sealed partial class SessionManager
         {
             await SetLiveStatusAsync(live, SessionStatus.Idle, "approval_mode_failed",
                 "Could not apply the requested approval mode; queued turns were held back.", ct).ConfigureAwait(false);
+            await ReleaseIdleChatLeaseAsync(live).ConfigureAwait(false);
             ArmIdleTimer(live);
             return;
         }
@@ -504,13 +682,50 @@ internal sealed partial class SessionManager
 
         if (next is null)
         {
+            live.WaitingForLease = false;
             await SetLiveStatusAsync(live, SessionStatus.Idle, null, null, ct).ConfigureAwait(false);
+            await ReleaseIdleChatLeaseAsync(live).ConfigureAwait(false);
             ArmIdleTimer(live);
             return;
         }
 
+        if (live.NeedsRestartForSettings)
+        {
+            live.StopStatus = SessionStatus.Completed;
+            live.StopCode = "settings_restart";
+            live.NeedsRestartForSettings = false;
+            live.RequeueOnFinish = true;
+            _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
+            return;
+        }
+
+        // Re-acquire the workspace writer lease when an Idle standalone Write Chat session starts a new turn.
+        if (live.Mode == AgentMode.Write && !live.HoldsWorkspaceLease)
+        {
+            var conflict = await leases.TryAcquireAsync(live.Workspace, "session", live.Id, live.TicketId, ct).ConfigureAwait(false);
+            if (conflict is not null)
+            {
+                live.IdleTimer?.Dispose();
+                var leaseDetail = WorkspaceLeaseHolders.IsTerminal(conflict)
+                    ? "Terminal open · workflow paused"
+                    : "Waiting for the workspace: another run is writing in it.";
+                var shouldAnnounce = !live.WaitingForLease || live.Status != SessionStatus.Queued;
+                live.WaitingForLease = true;
+                if (shouldAnnounce)
+                {
+                    await SetLiveStatusAsync(live, SessionStatus.Queued, SessionQueueCodes.WorkspaceBusy, leaseDetail, ct).ConfigureAwait(false);
+                }
+
+                return;
+            }
+
+            live.WaitingForLease = false;
+            live.HoldsWorkspaceLease = true;
+        }
+
         live.IdleTimer?.Dispose();
         live.TurnActive = true;
+        live.ResetTurnTelemetry(Now());
         await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);
         try
         {
@@ -542,6 +757,21 @@ internal sealed partial class SessionManager
         {
             messageId = next.Id,
         }, persist: false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Releases <c>workspace_leases</c> immediately when a standalone Write Chat session (<c>WorkflowStep == null</c>)
+    /// becomes Idle so it never blocks terminals or workflow steps while waiting for the user's next prompt.
+    /// </summary>
+    private async Task ReleaseIdleChatLeaseAsync(Live live)
+    {
+        if (live.Mode != AgentMode.Write || live.WorkflowStep is not null || !live.HoldsWorkspaceLease)
+        {
+            return;
+        }
+
+        live.HoldsWorkspaceLease = false;
+        await leases.ReleaseAsync(live.Id).ConfigureAwait(false);
     }
 
     private void ArmIdleTimer(Live live)

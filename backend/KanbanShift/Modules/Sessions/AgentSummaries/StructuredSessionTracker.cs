@@ -33,7 +33,8 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
         int? ContextPercent,
         bool NeedsUser,
         string? NeedsUserReason,
-        long UpdatedAt);
+        long UpdatedAt,
+        AgentTokenUsageDto? TokenUsage = null);
 
     private sealed class StructuredSummaryState
     {
@@ -48,6 +49,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
         public string? StatusCode { get; set; }
         public string? LastLine { get; set; }
         public int? ContextPercent { get; set; }
+        public AgentTokenUsageDto? TokenUsage { get; set; }
         public bool NeedsUser { get; set; }
         public string? NeedsUserReason { get; set; }
         public long UpdatedAt { get; set; }
@@ -289,9 +291,23 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             var state = GetOrUpdateLocked(sessionId, projectId, ticketId, provider, model, effort, mode, workflowStep);
             var effectiveModel = model ?? state.Model;
             var pct = StructuredUsageCalculator.ComputeContextPercent(provider, effectiveModel, usage);
+            var tokenUsage = StructuredUsageCalculator.ParseTokenUsage(provider, effectiveModel, usage);
+            var changed = false;
+
             if (pct is not null && pct != state.ContextPercent)
             {
                 state.ContextPercent = pct;
+                changed = true;
+            }
+
+            if (tokenUsage is not null && tokenUsage != state.TokenUsage)
+            {
+                state.TokenUsage = tokenUsage;
+                changed = true;
+            }
+
+            if (changed)
+            {
                 state.UpdatedAt = Now();
                 snapshot = ToSnapshot(state);
             }
@@ -406,6 +422,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
             state.ActiveRole = role;
             state.LastLine = null;
             state.ContextPercent = null;
+            state.TokenUsage = null;
             state.NeedsUser = false;
             state.NeedsUserReason = null;
             state.StatusCode = null;
@@ -431,7 +448,7 @@ internal sealed class StructuredSessionTracker(SecretRedactor redactor, TimeProv
 
     private static StructuredSummarySnapshot ToSnapshot(StructuredSummaryState s) =>
         new(s.SessionId, s.ProjectId, s.TicketId, s.Provider, s.Model, s.Effort, s.ActiveRole, s.Status, s.StatusCode, s.LastLine,
-            s.ContextPercent, s.NeedsUser, s.NeedsUserReason, s.UpdatedAt);
+            s.ContextPercent, s.NeedsUser, s.NeedsUserReason, s.UpdatedAt, s.TokenUsage);
 
     private long Now() => time.GetUtcNow().ToUnixTimeMilliseconds();
 

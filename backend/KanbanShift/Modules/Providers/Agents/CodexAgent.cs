@@ -27,7 +27,12 @@ internal sealed class CodexAgent : IAgentSession
     private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(new UnboundedChannelOptions { SingleReader = true });
     private readonly Dictionary<string, JsonNode> _approvalIds = [];
     private readonly Dictionary<string, JsonNode?> _fileChanges = [];
+    private readonly Lock _settingsLock = new();
     private int _approvalMode;
+    private string? _model;
+    private string? _effort;
+    private bool _hasModelOverride;
+    private bool _hasEffortOverride;
     private string? _turnId;
     private JsonNode? _turnUsage;
     private string? _lastMessage;
@@ -40,6 +45,8 @@ internal sealed class CodexAgent : IAgentSession
         _spec = spec;
         _log = log;
         _approvalMode = (int)(spec.Mode == AgentMode.Write ? spec.ApprovalMode : ApprovalMode.ReadOnly);
+        _model = spec.Model;
+        _effort = spec.Effort;
         CliSessionId = threadId;
         _ = Task.Run(ReadLoopAsync);
     }
@@ -144,7 +151,15 @@ internal sealed class CodexAgent : IAgentSession
         };
     }
 
-    internal static JsonObject BuildTurnStartParams(AgentSessionSpec spec, string? threadId, string text, ApprovalMode approvalMode)
+    internal static JsonObject BuildTurnStartParams(
+        AgentSessionSpec spec,
+        string? threadId,
+        string text,
+        ApprovalMode approvalMode,
+        string? modelOverride = null,
+        string? effortOverride = null,
+        bool hasModelOverride = false,
+        bool hasEffortOverride = false)
     {
         var write = spec.Mode == AgentMode.Write;
         var parameters = new JsonObject
@@ -163,9 +178,16 @@ internal sealed class CodexAgent : IAgentSession
             parameters["outputSchema"] = JsonNode.Parse(spec.OutputJsonSchema);
         }
 
-        if (EffortLevels.IsValid(spec.Effort))
+        var effectiveModel = hasModelOverride ? modelOverride : spec.Model;
+        if (!string.IsNullOrWhiteSpace(effectiveModel))
         {
-            parameters["effort"] = spec.Effort;
+            parameters["model"] = effectiveModel;
+        }
+
+        var effectiveEffort = hasEffortOverride ? effortOverride : spec.Effort;
+        if (EffortLevels.IsValid(effectiveEffort))
+        {
+            parameters["effort"] = effectiveEffort;
         }
 
         return parameters;
@@ -196,9 +218,41 @@ internal sealed class CodexAgent : IAgentSession
     public async Task SendAsync(string text, CancellationToken ct = default)
     {
         var currentMode = (ApprovalMode)Volatile.Read(ref _approvalMode);
-        var parameters = BuildTurnStartParams(_spec, CliSessionId, text, currentMode);
+        string? modelOverride;
+        string? effortOverride;
+        bool hasModelOverride;
+        bool hasEffortOverride;
+        lock (_settingsLock)
+        {
+            modelOverride = _model;
+            effortOverride = _effort;
+            hasModelOverride = _hasModelOverride;
+            hasEffortOverride = _hasEffortOverride;
+        }
+
+        var parameters = BuildTurnStartParams(_spec, CliSessionId, text, currentMode, modelOverride, effortOverride, hasModelOverride, hasEffortOverride);
         var result = await Call("turn/start", parameters, ct).ConfigureAwait(false);
         _turnId = result?["turn"]?["id"]?.GetValue<string>() ?? _turnId;
+    }
+
+    public Task<bool> UpdateSettingsAsync(string? model, bool updateModel, string? effort, bool updateEffort, CancellationToken ct = default)
+    {
+        lock (_settingsLock)
+        {
+            if (updateModel)
+            {
+                _model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+                _hasModelOverride = true;
+            }
+
+            if (updateEffort)
+            {
+                _effort = string.IsNullOrWhiteSpace(effort) ? null : effort.Trim();
+                _hasEffortOverride = true;
+            }
+        }
+
+        return Task.FromResult(true);
     }
 
     public Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default)
@@ -336,6 +390,20 @@ internal sealed class CodexAgent : IAgentSession
                     Text = Str(p?["delta"]) ?? "",
                 });
                 break;
+            case string m when m.StartsWith("item/reasoning/", StringComparison.Ordinal):
+                {
+                    var reasoningDelta = Str(p?["delta"]) ?? Str(p?["text"]);
+                    if (!string.IsNullOrEmpty(reasoningDelta))
+                    {
+                        Emit(new AgentEvent(AgentEventKind.ReasoningDelta)
+                        {
+                            MessageId = Str(p?["itemId"]),
+                            Text = reasoningDelta,
+                        });
+                    }
+
+                    break;
+                }
             case "item/started" when Str(p?["item"]?["type"]) is "commandExecution" or "fileChange" or "mcpToolCall":
                 if (Str(p?["item"]?["type"]) == "fileChange" && Str(p?["item"]?["id"]) is { Length: > 0 } fileItemId)
                 {

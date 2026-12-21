@@ -1,6 +1,11 @@
 import { api } from '../../lib/api'
 import type { ProviderKind, ProviderQuota } from '../providers/providerApi'
 
+export type UsagePeriod = 'weekly' | '7d' | '14d' | '30d'
+export type CostSource = 'reported' | 'estimated' | 'mixed' | 'none'
+export type TurnStatus = 'ok' | 'error' | 'rate_limited' | 'interrupted'
+export type StreamMode = 'stream' | 'terminal' | 'idle'
+
 export interface UsageSummary {
   tokensToday: number
   turnsToday: number
@@ -43,6 +48,113 @@ export interface ProviderQuotaSummary {
   quota: ProviderQuota | null
 }
 
+export interface UsageOverview {
+  requestCount: number
+  successCount: number
+  errorCount: number
+  requestSparkline: number[]
+  totalTokens: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  cacheHitPercent: number | null
+  tokenSparkline: number[]
+  totalCostUsd: number | null
+  reportedCostUsd: number | null
+  estimatedCostUsd: number | null
+  pricedRequests: number
+  totalRequests: number
+  costSparkline: number[]
+  periodStartMs: number
+  periodEndMs: number
+  periodResetsAtMs: number | null
+}
+
+export interface UsageHeatmapBucket {
+  bucketStartMs: number
+  label: string
+  tokens: number
+  requests: number
+  costUsd: number | null
+}
+
+export interface ModelHealthBucket {
+  bucketStartMs: number
+  okCount: number
+  errorCount: number
+  rateLimitCount: number
+}
+
+export interface ModelHealthRow {
+  provider: ProviderKind
+  model: string
+  successRate: number | null
+  buckets: ModelHealthBucket[]
+}
+
+export interface ModelUsageRow {
+  provider: ProviderKind
+  model: string
+  requests: number
+  successCount: number
+  errorCount: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  totalTokens: number
+  sharePercent: number
+  costUsd: number | null
+  costSharePercent: number | null
+}
+
+export interface ProjectUsageRow {
+  projectId: string
+  projectName: string
+  requests: number
+  tokens: number
+  costUsd: number | null
+  ticketCount: number
+}
+
+export interface UsageTurnRow {
+  id: string
+  atMs: number
+  provider: ProviderKind
+  model: string
+  projectId: string | null
+  ticketId: string | null
+  ticketKey?: string | null
+  status: TurnStatus | string
+  errorCode: string | null
+  inputTokens: number
+  outputTokens: number
+  cacheHitPercent: number | null
+  totalTokens: number
+  costUsd: number | null
+  durationMs: number | null
+  ttftMs: number | null
+}
+
+export interface QuotaSnapshotWindow {
+  name: string
+  usedPercent: number
+  resetsAt: number | null
+  limited: boolean
+  tokensUsed?: number | null
+  costUsd?: number | null
+  pacePercent?: number | null
+}
+
+export interface QuotaSnapshot {
+  provider: ProviderKind
+  profileId: string | null
+  accountLabel: string
+  plan: string | null
+  observedAtMs: number
+  windows: QuotaSnapshotWindow[]
+}
+
 export interface UsageResponse {
   days: number
   generatedAt: number
@@ -50,6 +162,57 @@ export interface UsageResponse {
   daily: DailyUsageRow[]
   byTicket: TicketUsageRow[]
   quotas: ProviderQuotaSummary[]
+  overview?: UsageOverview | null
+  heatmap?: UsageHeatmapBucket[] | null
+  modelHealth?: ModelHealthRow[] | null
+  byModel?: ModelUsageRow[] | null
+  byProject?: ProjectUsageRow[] | null
+  recentRequests?: UsageTurnRow[] | null
+  recentErrors?: UsageTurnRow[] | null
+  quotaSnapshots?: QuotaSnapshot[] | null
+}
+
+export interface SessionTurnPoint {
+  atMs: number
+  outputTokens: number
+  speedTokPerSec: number | null
+  cacheHitPercent: number | null
+  ttftMs: number | null
+}
+
+export interface SessionStatsDto {
+  turns: number
+  steps: number
+  actualModel: string | null
+  provider: ProviderKind | null
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  totalTokens: number
+  contextUsedTokens: number | null
+  contextWindow: number | null
+  apiEquivalentUsd: number | null
+  costSource: CostSource
+  avgSpeedTokPerSec: number | null
+  peakSpeedTokPerSec: number | null
+  latestSpeedTokPerSec: number | null
+  latestOutputTokens: number | null
+  latestTtftMs: number | null
+  cacheHitPercent: number | null
+  modelTimeMs: number | null
+  toolTimeMs: number | null
+  firstTokenLatencyMs: number | null
+  recentTurns: SessionTurnPoint[]
+  subagentCount: number
+  subagentTokens: number
+  combinedTotalTokens: number
+  requestCount: number
+  toolCallCount: number
+  subagentCacheHitPercent: number | null
+  subagentEstCostUsd: number | null
+  combinedEstCostUsd: number | null
+  streamMode: StreamMode
 }
 
 export interface DailyBarPoint {
@@ -62,7 +225,69 @@ export interface DailyBarPoint {
   turns: number
 }
 
-export const getUsage = (days = 30, signal?: AbortSignal) => api<UsageResponse>(`/api/usage?days=${days}`, { signal })
+export interface UsageQueryOptions {
+  days?: number
+  period?: UsagePeriod
+  projectId?: string | null
+  provider?: ProviderKind | 'all' | null
+  tzOffsetMinutes?: number
+  signal?: AbortSignal
+}
+
+export function getUsage(days?: number, signal?: AbortSignal): Promise<UsageResponse>
+export function getUsage(options: UsageQueryOptions): Promise<UsageResponse>
+export function getUsage(
+  optionsOrDays: number | UsageQueryOptions = 30,
+  signalArg?: AbortSignal,
+): Promise<UsageResponse> {
+  if (typeof optionsOrDays === 'number') {
+    return api<UsageResponse>(`/api/usage?days=${optionsOrDays}`, { signal: signalArg })
+  }
+
+  const params = new URLSearchParams()
+
+  if (optionsOrDays.days !== undefined) {
+    params.set('days', String(optionsOrDays.days))
+  }
+
+  if (optionsOrDays.period) {
+    params.set('period', optionsOrDays.period)
+  }
+
+  if (optionsOrDays.projectId && optionsOrDays.projectId !== 'all') {
+    params.set('projectId', optionsOrDays.projectId)
+  }
+
+  if (optionsOrDays.provider && optionsOrDays.provider !== 'all') {
+    params.set('provider', optionsOrDays.provider)
+  }
+
+  if (optionsOrDays.tzOffsetMinutes !== undefined && Number.isFinite(optionsOrDays.tzOffsetMinutes)) {
+    params.set('tzOffsetMinutes', String(Math.round(optionsOrDays.tzOffsetMinutes)))
+  }
+
+  const query = params.toString()
+  const path = query.length > 0 ? `/api/usage?${query}` : '/api/usage'
+  return api<UsageResponse>(path, { signal: optionsOrDays.signal ?? signalArg })
+}
+
+export function getTicketStats(ticketId: string, signal?: AbortSignal): Promise<SessionStatsDto> {
+  return api<SessionStatsDto>(`/api/tickets/${encodeURIComponent(ticketId)}/stats`, { signal })
+}
+
+export function getSessionStats(sessionId: string, signal?: AbortSignal): Promise<SessionStatsDto> {
+  return api<SessionStatsDto>(`/api/sessions/${encodeURIComponent(sessionId)}/stats`, { signal })
+}
+
+export function refreshProviderQuota(
+  providerKind: ProviderKind,
+  signal?: AbortSignal,
+): Promise<ProviderQuota | ProviderQuotaSummary | null> {
+  return api<ProviderQuota | ProviderQuotaSummary | null>(
+    `/api/providers/${encodeURIComponent(providerKind)}/quota/refresh`,
+    { method: 'POST', signal },
+  )
+}
 
 export function formatCompactTokens(tokens: number): string {
   const safe = Number.isFinite(tokens) && tokens > 0 ? tokens : 0
@@ -86,8 +311,8 @@ export function formatCompactTokens(tokens: number): string {
   return String(Math.round(safe))
 }
 
-export function formatUsd(amount: number | null): string {
-  if (amount === null || !Number.isFinite(amount)) {
+export function formatUsd(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) {
     return '—'
   }
 
@@ -116,6 +341,147 @@ export function formatDeltaPercent(delta: number | null): string {
   return `${rounded}% vs last week`
 }
 
+export function formatPercent(value: number | null | undefined, digits = 1): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '—'
+  }
+
+  const clamped = Math.max(0, Math.min(100, value))
+  return `${clamped.toFixed(digits)}%`
+}
+
+export function formatSpeed(tokPerSec: number | null | undefined): string {
+  if (tokPerSec === null || tokPerSec === undefined || !Number.isFinite(tokPerSec) || tokPerSec < 0) {
+    return '—'
+  }
+
+  return `${tokPerSec.toFixed(1)} tok/s`
+}
+
+export function formatDurationMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) {
+    return '—'
+  }
+
+  if (ms < 1_000) {
+    return `${Math.round(ms)}ms`
+  }
+
+  const totalSeconds = ms / 1_000
+
+  if (totalSeconds < 60) {
+    return `${totalSeconds.toFixed(1)}s`
+  }
+
+  const roundedSeconds = Math.round(totalSeconds)
+  const hours = Math.floor(roundedSeconds / 3_600)
+  const minutes = Math.floor((roundedSeconds % 3_600) / 60)
+  const seconds = roundedSeconds % 60
+
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`
+  }
+
+  return `${minutes}m ${seconds}s`
+}
+
+export function formatShortDateTime(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) {
+    return '—'
+  }
+
+  const date = new Date(ms)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${month}/${day}, ${hours}:${minutes}`
+}
+
+export function formatPeriodRange(
+  startMs: number,
+  endMs: number,
+  resetsAtMs: number | null,
+  nowMs = Date.now(),
+): string {
+  const startDate = new Date(startMs)
+  const startYear = startDate.getFullYear()
+  const startLabel = `${String(startDate.getMonth() + 1).padStart(2, '0')}/${String(startDate.getDate()).padStart(2, '0')}/${startYear}, ${String(startDate.getHours()).padStart(2, '0')}:${String(startDate.getMinutes()).padStart(2, '0')}`
+  const isNearNow = Math.abs(nowMs - endMs) < 15 * 60_000
+  const endLabel = isNearNow ? 'Now' : formatShortDateTime(endMs)
+  const base = `${startLabel} – ${endLabel}`
+
+  if (resetsAtMs !== null && Number.isFinite(resetsAtMs)) {
+    return `${base} (resets ${formatShortDateTime(resetsAtMs)})`
+  }
+
+  return base
+}
+
+export function formatRelativeAgo(ms: number, nowMs = Date.now()): string {
+  if (!Number.isFinite(ms)) {
+    return '—'
+  }
+
+  const diffMs = Math.max(0, nowMs - ms)
+  const minutes = Math.floor(diffMs / 60_000)
+
+  if (minutes < 1) {
+    return 'just now'
+  }
+
+  if (minutes < 60) {
+    return `${minutes}m ago`
+  }
+
+  const hours = Math.floor(minutes / 60)
+
+  if (hours < 24) {
+    return `${hours}h ago`
+  }
+
+  const days = Math.floor(hours / 24)
+  return `${days}d ago`
+}
+
+export function formatResetCountdown(
+  resetsAtMs: number | null | undefined,
+  nowMs = Date.now(),
+): { text: string; likelyReset: boolean } | null {
+  if (resetsAtMs === null || resetsAtMs === undefined || !Number.isFinite(resetsAtMs)) {
+    return null
+  }
+
+  const remainingMs = resetsAtMs - nowMs
+
+  if (remainingMs <= 0) {
+    return { text: 'Likely reset', likelyReset: true }
+  }
+
+  const totalMinutes = Math.max(1, Math.round(remainingMs / 60_000))
+  const days = Math.floor(totalMinutes / (60 * 24))
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+  const minutes = totalMinutes % 60
+
+  if (days > 0) {
+    if (hours > 0) {
+      return { text: `Resets in ${days}d ${hours}h`, likelyReset: false }
+    }
+
+    return { text: `Resets in ${days}d`, likelyReset: false }
+  }
+
+  if (hours > 0) {
+    if (minutes > 0) {
+      return { text: `Resets in ${hours}h ${minutes}m`, likelyReset: false }
+    }
+
+    return { text: `Resets in ${hours}h`, likelyReset: false }
+  }
+
+  return { text: `Resets in ${minutes}m`, likelyReset: false }
+}
+
 export function formatProviderName(provider: ProviderKind): string {
   if (provider === 'claudeCode') {
     return 'Claude Code'
@@ -140,7 +506,7 @@ export function formatAgentLabel(provider: ProviderKind, model: string): string 
 }
 
 export function buildDailySeries(days: number, generatedAt: number, rows: readonly DailyUsageRow[]): DailyBarPoint[] {
-  const count = Math.max(1, Math.min(90, Math.round(days)))
+  const count = Math.max(1, Math.min(365, Math.round(days)))
   const endUtc = new Date(generatedAt)
   const endDayUtc = Date.UTC(endUtc.getUTCFullYear(), endUtc.getUTCMonth(), endUtc.getUTCDate())
 

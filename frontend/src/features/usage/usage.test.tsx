@@ -1,18 +1,23 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildDailySeries,
   formatAgentLabel,
   formatCompactTokens,
   formatDeltaPercent,
+  formatDurationMs,
+  formatPercent,
+  formatResetCountdown,
+  formatSpeed,
   formatUsd,
   type UsageResponse,
 } from './usageApi'
+import { deriveByModel, deriveHeatmap, deriveModelHealth, deriveOverview } from './usageDerive'
 import { UsageView } from './UsageView'
 
-const GENERATED_AT = Date.UTC(2026, 11, 18, 12, 0, 0)
+const GENERATED_AT = Date.UTC(2026, 11, 20, 14, 51, 0)
 
-function sampleUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
+function legacyUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
   return {
     days: 14,
     generatedAt: GENERATED_AT,
@@ -29,7 +34,7 @@ function sampleUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
     },
     daily: [
       {
-        day: '2026-12-17',
+        day: '2026-12-19',
         provider: 'claudeCode',
         model: 'claude-sonnet-5-5',
         inputTokens: 900_000,
@@ -39,7 +44,7 @@ function sampleUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
         reportedCostUsd: 6.5,
       },
       {
-        day: '2026-12-18',
+        day: '2026-12-20',
         provider: 'claudeCode',
         model: 'claude-sonnet-5-5',
         inputTokens: 800_000,
@@ -49,7 +54,7 @@ function sampleUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
         reportedCostUsd: 4.8,
       },
       {
-        day: '2026-12-18',
+        day: '2026-12-20',
         provider: 'codex',
         model: 'gpt-6.2-sol',
         inputTokens: 250_000,
@@ -91,26 +96,29 @@ function sampleUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
         displayName: 'Claude Code',
         quota: {
           windows: [
-            { name: '5h', usedPercent: 42, resetsAt: Date.UTC(2026, 11, 18, 13, 0, 0), limited: false },
-            { name: '7d', usedPercent: 18, resetsAt: null, limited: false },
+            { name: '5h', usedPercent: 42, resetsAt: GENERATED_AT + 2 * 3_600_000, limited: false },
+            { name: '7d', usedPercent: 73.1, resetsAt: GENERATED_AT + 4 * 86_400_000, limited: false },
           ],
           limited: false,
           resetsAt: null,
           usingOverage: false,
           plan: 'pro',
-          updatedAt: GENERATED_AT,
+          updatedAt: GENERATED_AT - 10 * 60_000,
         },
       },
       {
         provider: 'codex',
         displayName: 'Codex',
         quota: {
-          windows: [{ name: '5h', usedPercent: 74, resetsAt: Date.UTC(2026, 11, 18, 11, 20, 0), limited: false }],
-          limited: false,
-          resetsAt: null,
+          windows: [
+            { name: '5h', usedPercent: 100, resetsAt: GENERATED_AT + 1 * 3_600_000, limited: true },
+            { name: '7d', usedPercent: 18, resetsAt: GENERATED_AT + 5 * 86_400_000, limited: false },
+          ],
+          limited: true,
+          resetsAt: GENERATED_AT + 1 * 3_600_000,
           usingOverage: false,
           plan: 'plus',
-          updatedAt: GENERATED_AT,
+          updatedAt: GENERATED_AT - 20 * 60_000,
         },
       },
     ],
@@ -118,8 +126,235 @@ function sampleUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
   }
 }
 
-describe('usage formatters', () => {
-  it('formats compact token counts, USD amounts, deltas, and agent labels cleanly', () => {
+function richUsage(overrides: Partial<UsageResponse> = {}): UsageResponse {
+  const base = legacyUsage()
+
+  return {
+    ...base,
+    days: 7,
+    overview: {
+      requestCount: 282,
+      successCount: 280,
+      errorCount: 2,
+      requestSparkline: [0, 12, 34, 80, 14, 92, 50],
+      totalTokens: 60_810_000,
+      inputTokens: 60_380_000,
+      outputTokens: 430_000,
+      cacheReadTokens: 54_210_000,
+      cacheCreationTokens: 1_200_000,
+      cacheHitPercent: 89.8,
+      tokenSparkline: [0, 4_000_000, 12_000_000, 21_000_000, 5_000_000, 15_000_000, 3_810_000],
+      totalCostUsd: 18.75,
+      reportedCostUsd: 12.5,
+      estimatedCostUsd: 6.25,
+      pricedRequests: 200,
+      totalRequests: 282,
+      costSparkline: [0, 1.2, 3.1, 6.4, 1.5, 4.9, 1.65],
+      periodStartMs: GENERATED_AT - 7 * 86_400_000,
+      periodEndMs: GENERATED_AT,
+      periodResetsAtMs: GENERATED_AT + 7 * 86_400_000,
+    },
+    heatmap: Array.from({ length: 35 }, (_, idx) => ({
+      bucketStartMs: GENERATED_AT - (34 - idx) * 3_600_000,
+      label: `${String(idx % 24).padStart(2, '0')}:00`,
+      tokens: idx % 5 === 0 ? (idx + 1) * 200_000 : 0,
+      requests: idx % 5 === 0 ? idx + 2 : 0,
+      costUsd: idx % 5 === 0 ? Number(((idx + 1) * 0.25).toFixed(2)) : null,
+    })),
+    modelHealth: [
+      {
+        provider: 'claudeCode',
+        model: 'claude-sonnet-5-5',
+        successRate: 99,
+        buckets: [
+          { bucketStartMs: GENERATED_AT - 3 * 3_600_000, okCount: 14, errorCount: 0, rateLimitCount: 0 },
+          { bucketStartMs: GENERATED_AT - 2 * 3_600_000, okCount: 10, errorCount: 1, rateLimitCount: 0 },
+          { bucketStartMs: GENERATED_AT - 1 * 3_600_000, okCount: 0, errorCount: 0, rateLimitCount: 0 },
+        ],
+      },
+      {
+        provider: 'codex',
+        model: 'gpt-6.2-sol',
+        successRate: 100,
+        buckets: [
+          { bucketStartMs: GENERATED_AT - 3 * 3_600_000, okCount: 0, errorCount: 0, rateLimitCount: 0 },
+          { bucketStartMs: GENERATED_AT - 2 * 3_600_000, okCount: 8, errorCount: 0, rateLimitCount: 0 },
+          { bucketStartMs: GENERATED_AT - 1 * 3_600_000, okCount: 12, errorCount: 0, rateLimitCount: 0 },
+        ],
+      },
+    ],
+    byModel: [
+      {
+        provider: 'claudeCode',
+        model: 'claude-sonnet-5-5',
+        requests: 200,
+        successCount: 198,
+        errorCount: 2,
+        inputTokens: 43_460_000,
+        outputTokens: 300_000,
+        cacheReadTokens: 39_000_000,
+        totalTokens: 43_760_000,
+        sharePercent: 72.0,
+        costUsd: 12.5,
+        costSharePercent: 66.7,
+      },
+      {
+        provider: 'codex',
+        model: 'gpt-6.2-sol',
+        requests: 82,
+        successCount: 82,
+        errorCount: 0,
+        inputTokens: 16_920_000,
+        outputTokens: 130_000,
+        cacheReadTokens: 15_210_000,
+        totalTokens: 17_050_000,
+        sharePercent: 28.0,
+        costUsd: 6.25,
+        costSharePercent: 33.3,
+      },
+    ],
+    byProject: [
+      {
+        projectId: 'proj-1',
+        projectName: 'kanban-shift',
+        requests: 220,
+        tokens: 48_000_000,
+        costUsd: 14.5,
+        ticketCount: 5,
+      },
+      {
+        projectId: 'proj-2',
+        projectName: 'docs-site',
+        requests: 62,
+        tokens: 12_810_000,
+        costUsd: 4.25,
+        ticketCount: 2,
+      },
+    ],
+    recentRequests: [
+      {
+        id: 'turn-1',
+        atMs: GENERATED_AT - 120_000,
+        provider: 'claudeCode',
+        model: 'claude-sonnet-5-5',
+        projectId: 'proj-1',
+        ticketId: 't-1',
+        ticketKey: 'SHOP-1054',
+        status: 'ok',
+        errorCode: null,
+        inputTokens: 82_000,
+        outputTokens: 2_400,
+        cacheHitPercent: 91.2,
+        totalTokens: 84_400,
+        costUsd: 0.42,
+        durationMs: 4_800,
+        ttftMs: 920,
+      },
+      {
+        id: 'turn-2',
+        atMs: GENERATED_AT - 600_000,
+        provider: 'codex',
+        model: 'gpt-6.2-sol',
+        projectId: 'proj-1',
+        ticketId: 't-2',
+        ticketKey: 'SHOP-1053',
+        status: 'rate_limited',
+        errorCode: 'HTTP_429',
+        inputTokens: 14_000,
+        outputTokens: 0,
+        cacheHitPercent: null,
+        totalTokens: 14_000,
+        costUsd: null,
+        durationMs: 1_200,
+        ttftMs: null,
+      },
+    ],
+    recentErrors: [
+      {
+        id: 'turn-2',
+        atMs: GENERATED_AT - 600_000,
+        provider: 'codex',
+        model: 'gpt-6.2-sol',
+        projectId: 'proj-1',
+        ticketId: 't-2',
+        ticketKey: 'SHOP-1053',
+        status: 'rate_limited',
+        errorCode: 'HTTP_429',
+        inputTokens: 14_000,
+        outputTokens: 0,
+        cacheHitPercent: null,
+        totalTokens: 14_000,
+        costUsd: null,
+        durationMs: 1_200,
+        ttftMs: null,
+      },
+    ],
+    quotaSnapshots: [
+      {
+        provider: 'claudeCode',
+        profileId: 'prof-1',
+        accountLabel: 'workspace-pro@example.com',
+        plan: 'Pro',
+        observedAtMs: GENERATED_AT - 2 * 86_400_000,
+        windows: [
+          {
+            name: '7d',
+            usedPercent: 2.7,
+            resetsAt: GENERATED_AT + 44 * 3_600_000,
+            limited: false,
+          },
+          {
+            name: '5h',
+            usedPercent: 95.9,
+            resetsAt: GENERATED_AT - 3_600_000,
+            limited: false,
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function createRoutedFetch(usageHandler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+  return vi.fn((input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+    if (url === '/api/projects') {
+      return Promise.resolve(
+        Response.json([
+          {
+            id: 'proj-1',
+            name: 'kanban-shift',
+            repoPath: 'C:/repo/kanban-shift',
+            currentBranch: 'main',
+            inSyncedFolder: false,
+            createdAt: 1,
+            lastOpenedAt: 2,
+          },
+          {
+            id: 'proj-2',
+            name: 'docs-site',
+            repoPath: 'C:/repo/docs-site',
+            currentBranch: 'main',
+            inSyncedFolder: false,
+            createdAt: 1,
+            lastOpenedAt: 2,
+          },
+        ]),
+      )
+    }
+
+    if (url.includes('/quota/refresh')) {
+      return Promise.resolve(Response.json({ ok: true }))
+    }
+
+    return Promise.resolve(usageHandler(url, init))
+  })
+}
+
+describe('usage formatters and derivations', () => {
+  it('formats compact token counts, USD amounts, deltas, speed, duration, percent, and reset countdowns cleanly', () => {
     expect(formatCompactTokens(0)).toBe('0')
     expect(formatCompactTokens(850)).toBe('850')
     expect(formatCompactTokens(1_500)).toBe('1.5k')
@@ -137,12 +372,32 @@ describe('usage formatters', () => {
 
     expect(formatAgentLabel('claudeCode', 'Sonnet')).toBe('Claude Code · Sonnet')
     expect(formatAgentLabel('codex', '')).toBe('Codex')
+
+    expect(formatSpeed(null)).toBe('—')
+    expect(formatSpeed(159.43)).toBe('159.4 tok/s')
+
+    expect(formatPercent(null)).toBe('—')
+    expect(formatPercent(94.44)).toBe('94.4%')
+
+    expect(formatDurationMs(null)).toBe('—')
+    expect(formatDurationMs(450)).toBe('450ms')
+    expect(formatDurationMs(6_200)).toBe('6.2s')
+    expect(formatDurationMs((60 * 110 + 6) * 1000)).toBe('1h 50m 6s')
+
+    expect(formatResetCountdown(GENERATED_AT - 1_000, GENERATED_AT)).toEqual({
+      text: 'Likely reset',
+      likelyReset: true,
+    })
+    expect(formatResetCountdown(GENERATED_AT + 44 * 3_600_000, GENERATED_AT)).toEqual({
+      text: 'Resets in 1d 20h',
+      likelyReset: false,
+    })
   })
 
   it('builds a continuous UTC daily series ending on generatedAt', () => {
     const series = buildDailySeries(3, GENERATED_AT, [
       {
-        day: '2026-12-18',
+        day: '2026-12-20',
         provider: 'claudeCode',
         model: 'Sonnet',
         inputTokens: 400,
@@ -153,81 +408,191 @@ describe('usage formatters', () => {
       },
     ])
 
-    expect(series.map((p) => p.day)).toEqual(['2026-12-16', '2026-12-17', '2026-12-18'])
+    expect(series.map((p) => p.day)).toEqual(['2026-12-18', '2026-12-19', '2026-12-20'])
     expect(series[0]?.totalTokens).toBe(0)
     expect(series[2]?.claudeTokens).toBe(500)
+  })
+
+  it('gracefully derives overview, heatmap, model health, and model distribution from legacy payload fields', () => {
+    const payload = legacyUsage()
+    const overview = deriveOverview(payload)
+    const heatmap = deriveHeatmap(payload)
+    const health = deriveModelHealth(payload)
+    const byModel = deriveByModel(payload)
+
+    expect(overview.requestCount).toBe(68)
+    expect(overview.totalTokens).toBe(2_200_000)
+    expect(overview.cacheHitPercent).toBeNull()
+    expect(overview.totalCostUsd).toBeCloseTo(11.3, 2)
+    expect(overview.pricedRequests).toBe(50)
+
+    expect(heatmap).toHaveLength(14)
+    expect(health).toHaveLength(2)
+    expect(byModel[0]?.model).toBe('claude-sonnet-5-5')
+    expect(byModel[0]?.sharePercent).toBeCloseTo((1_900_000 / 2_200_000) * 100, 1)
   })
 })
 
 describe('UsageView', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
-  it('renders all 4 summary tiles, stacked CSS bars, QuotaMeter limits, and per-ticket table', async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(Response.json(sampleUsage())))
+  it('renders Overview KPI cards, heatmap, model health timeline, donuts, and project/ticket breakdown', async () => {
+    const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
     vi.stubGlobal('fetch', fetchMock)
 
     const onOpenTicket = vi.fn()
     render(<UsageView onOpenTicket={onOpenTicket} />)
 
     expect(await screen.findByRole('heading', { name: 'Usage' })).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledWith('/api/usage?days=30', expect.objectContaining({ method: 'GET' }))
 
-    // 4 summary tiles
-    const summaryRegion = screen.getByRole('region', { name: 'Usage summary' })
-    expect(within(summaryRegion).getByText('Tokens today')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('1.2M')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('48 turns · 6 tickets')).toBeInTheDocument()
+    // Top 3 KPI cards
+    const overviewRegion = screen.getByRole('region', { name: 'Usage overview' })
+    expect(within(overviewRegion).getByText('Request count')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('282')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('280 Success')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('2 Error')).toBeInTheDocument()
 
-    expect(within(summaryRegion).getByText('Tokens, 7 days')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('8.9M')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('+14% vs last week')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('Total tokens')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('60.8M')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('89.8%')).toBeInTheDocument()
 
-    expect(within(summaryRegion).getByText('Reported cost, 7 days')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('$31.40')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('Claude Code only')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('Cost')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('$18.75')).toBeInTheDocument()
+    expect(within(overviewRegion).getByText('Priced 200 / 282 requests')).toBeInTheDocument()
 
-    expect(within(summaryRegion).getByText('Agents running')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('3')).toBeInTheDocument()
-    expect(within(summaryRegion).getByText('2 waiting')).toBeInTheDocument()
+    // Usage heatmap + toggle (renders compact square grid tiles without stretching)
+    const heatmapRegion = screen.getByRole('region', { name: 'Usage heatmap' })
+    const tokenHeatmapGrid = within(heatmapRegion).getByRole('grid', { name: 'Usage heatmap by tokens' })
+    expect(tokenHeatmapGrid).toBeInTheDocument()
+    expect(tokenHeatmapGrid.className).toContain('inline-grid')
+    expect(tokenHeatmapGrid.className).toContain('w-fit')
+    const firstHeatmapCell = within(tokenHeatmapGrid).getAllByRole('button')[0]
+    expect(firstHeatmapCell?.className).toContain('size-[14px]')
+    fireEvent.click(within(heatmapRegion).getByRole('button', { name: 'Requests' }))
+    expect(within(heatmapRegion).getByRole('grid', { name: 'Usage heatmap by requests' })).toBeInTheDocument()
 
-    // Stacked daily CSS bar chart
-    const barsList = screen.getByRole('list', { name: 'Daily token bars' })
-    const items = within(barsList).getAllByRole('listitem')
-    expect(items).toHaveLength(14)
-    const todayBar = screen.getByLabelText('2026-12-18: 1.2M tokens (Claude Code 900k, Codex 300k)')
-    expect(todayBar).toBeInTheDocument()
-    expect(todayBar.querySelector('.bg-primary')).not.toBeNull()
-    expect(todayBar.querySelector('.bg-running')).not.toBeNull()
+    // Model health timeline
+    const healthRegion = screen.getByRole('region', { name: 'Model health timeline' })
+    expect(within(healthRegion).getByText('claude-sonnet-5-5')).toBeInTheDocument()
+    expect(within(healthRegion).getByText('gpt-6.2-sol')).toBeInTheDocument()
 
-    // Reused QuotaMeter inside Subscription limits
-    const limitsRegion = screen.getByRole('region', { name: 'Subscription limits' })
-    expect(within(limitsRegion).getByLabelText('5h window 42% used')).toBeInTheDocument()
-    expect(within(limitsRegion).getByLabelText('7d window 18% used')).toBeInTheDocument()
-    expect(within(limitsRegion).getByLabelText('5h window 74% used')).toBeInTheDocument()
+    // Token and Cost distribution donuts
+    const tokenDonutRegion = screen.getByRole('region', { name: 'Token distribution' })
+    expect(within(tokenDonutRegion).getByRole('img', { name: 'Token distribution by model' })).toBeInTheDocument()
+    expect(within(tokenDonutRegion).getByText('72.0%')).toBeInTheDocument()
 
-    // Per-ticket table
-    const tableRegion = screen.getByRole('region', { name: 'Usage by ticket' })
-    expect(within(tableRegion).getByText('SHOP-1054')).toBeInTheDocument()
-    expect(within(tableRegion).getByText('Claude Code · Sonnet')).toBeInTheDocument()
-    expect(within(tableRegion).getByText('$9.80')).toBeInTheDocument()
+    const costDonutRegion = screen.getByRole('region', { name: 'Cost distribution' })
+    expect(within(costDonutRegion).getByRole('img', { name: 'Cost distribution by model' })).toBeInTheDocument()
+    expect(within(costDonutRegion).getByText('$12.50')).toBeInTheDocument()
 
-    expect(within(tableRegion).getByText('SHOP-1053')).toBeInTheDocument()
-    expect(within(tableRegion).getByText('Codex · gpt-6.2-sol')).toBeInTheDocument()
-    expect(within(tableRegion).getByText('—')).toBeInTheDocument()
-
-    fireEvent.click(within(tableRegion).getByRole('button', { name: 'SHOP-1054' }))
+    // Project usage & By ticket breakdown
+    const breakdownRegion = screen.getByRole('region', { name: 'Project and ticket usage' })
+    expect(within(breakdownRegion).getByText('kanban-shift')).toBeInTheDocument()
+    fireEvent.click(within(breakdownRegion).getByRole('button', { name: 'SHOP-1054' }))
     expect(onOpenTicket).toHaveBeenCalledWith('t-1')
-
-    // Switching window selector re-queries /api/usage?days=7
-    fireEvent.click(screen.getByRole('button', { name: '7d' }))
-    expect(await screen.findByRole('button', { name: '7d', pressed: true })).toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledWith('/api/usage?days=7', expect.objectContaining({ method: 'GET' }))
   })
 
-  it('renders graceful empty states when no tokens, quotas, or tickets are recorded', async () => {
-    const empty = sampleUsage({
+  it('switches across all 4 sub-tabs (Overview, Requests, Errors, Quota) and refreshes provider quotas', async () => {
+    const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<UsageView />)
+    await screen.findByRole('region', { name: 'Usage overview' })
+
+    // Requests tab
+    fireEvent.click(screen.getByRole('tab', { name: 'Requests' }))
+    const requestsRegion = await screen.findByRole('region', { name: 'Recent requests' })
+    expect(within(requestsRegion).getByText('SHOP-1054')).toBeInTheDocument()
+    expect(within(requestsRegion).getByText('91.2%')).toBeInTheDocument()
+    expect(within(requestsRegion).getByText('TTFT 920ms')).toBeInTheDocument()
+
+    // Errors tab
+    fireEvent.click(screen.getByRole('tab', { name: /Errors/ }))
+    const errorsRegion = await screen.findByRole('region', { name: 'Recent errors' })
+    expect(within(errorsRegion).getByText('HTTP_429')).toBeInTheDocument()
+    expect(within(errorsRegion).getByText('Rate limited')).toBeInTheDocument()
+
+    // Quota tab
+    fireEvent.click(screen.getByRole('tab', { name: 'Quota' }))
+    const subscriptionRegion = await screen.findByRole('region', { name: 'Subscription' })
+    expect(within(subscriptionRegion).getByText('Claude Code · Pro')).toBeInTheDocument()
+    expect(within(subscriptionRegion).getByText('Codex · Plus')).toBeInTheDocument()
+
+    const providerLimitsRegion = screen.getByRole('region', { name: 'Provider quota limits' })
+    expect(within(providerLimitsRegion).getByRole('progressbar', { name: /Claude Code Weekly limit 73\.1%/ })).toBeInTheDocument()
+    expect(within(providerLimitsRegion).getByRole('progressbar', { name: /Claude Code 5-hour limit 42\.0%/ })).toBeInTheDocument()
+    expect(within(providerLimitsRegion).getByText('Usage limit reached')).toBeInTheDocument()
+
+    // Local offline quota snapshots including Likely reset badge
+    const snapshotsRegion = screen.getByRole('region', { name: 'Local offline quota snapshots' })
+    expect(within(snapshotsRegion).getByText('workspace-pro@example.com')).toBeInTheDocument()
+    expect(within(snapshotsRegion).getByText('Likely reset')).toBeInTheDocument()
+    expect(within(snapshotsRegion).getByText('Resets in 1d 20h')).toBeInTheDocument()
+
+    // Refresh quota button triggers POST /api/providers/{kind}/quota/refresh
+    fireEvent.click(within(subscriptionRegion).getByRole('button', { name: 'Refresh quota' }))
+    await waitFor(() => {
+      const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]))
+      expect(calledUrls).toContain('/api/providers/claudeCode/quota/refresh')
+      expect(calledUrls).toContain('/api/providers/codex/quota/refresh')
+    })
+  })
+
+  it('updates GET /api/usage query params when changing period, provider, and project filters', async () => {
+    const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<UsageView />)
+    await screen.findByRole('region', { name: 'Usage overview' })
+
+    fireEvent.change(screen.getByLabelText('Usage period'), { target: { value: '30d' } })
+    await waitFor(() => {
+      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
+      expect(usageCalls.some((u) => u.includes('days=30') && u.includes('period=30d'))).toBe(true)
+    })
+
+    fireEvent.change(screen.getByLabelText('Filter by provider'), { target: { value: 'claudeCode' } })
+    await waitFor(() => {
+      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
+      expect(usageCalls.some((u) => u.includes('provider=claudeCode'))).toBe(true)
+    })
+
+    fireEvent.change(screen.getByLabelText('Filter by project'), { target: { value: 'proj-2' } })
+    await waitFor(() => {
+      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
+      expect(usageCalls.some((u) => u.includes('projectId=proj-2'))).toBe(true)
+    })
+  })
+
+  it('sends negated local - UTC tzOffsetMinutes to GET /api/usage for positive, negative, and zero offsets', async () => {
+    const cases: Array<{ browserOffset: number; expectedQuery: string }> = [
+      { browserOffset: -420, expectedQuery: 'tzOffsetMinutes=420' },
+      { browserOffset: 300, expectedQuery: 'tzOffsetMinutes=-300' },
+      { browserOffset: 0, expectedQuery: 'tzOffsetMinutes=0' },
+    ]
+
+    for (const testCase of cases) {
+      const tzSpy = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(testCase.browserOffset)
+      const fetchMock = createRoutedFetch(() => Response.json(richUsage()))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const { unmount } = render(<UsageView />)
+      await screen.findByRole('region', { name: 'Usage overview' })
+
+      const usageCalls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/usage'))
+      expect(usageCalls.some((u) => u.includes(testCase.expectedQuery))).toBe(true)
+      expect(usageCalls.some((u) => u.includes('tzOffsetMinutes=-0'))).toBe(false)
+
+      unmount()
+      tzSpy.mockRestore()
+    }
+  })
+
+  it('renders graceful empty states and No pricing data when usage and cost are absent', async () => {
+    const empty = legacyUsage({
       days: 30,
       summary: {
         tokensToday: 0,
@@ -247,54 +612,33 @@ describe('UsageView', () => {
         { provider: 'codex', displayName: 'Codex', quota: null },
       ],
     })
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json(empty))))
+    vi.stubGlobal('fetch', createRoutedFetch(() => Response.json(empty)))
 
-    render(<UsageView />)
+    render(<UsageView initialDays={30} />)
 
-    expect(await screen.findByText('No token usage recorded in the last 30 days.')).toBeInTheDocument()
-    expect(screen.getByText(/Subscription limits appear here once Claude Code or Codex reports quota/)).toBeInTheDocument()
+    expect(await screen.findByText('No pricing data')).toBeInTheDocument()
+    expect(screen.getByText('No model activity recorded in the selected period.')).toBeInTheDocument()
     expect(screen.getByText('No ticket usage recorded in the last 30 days.')).toBeInTheDocument()
-    expect(screen.getByText('No prior week data')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Errors' }))
+    expect(await screen.findByText('No errors recorded in this period.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Quota' }))
+    expect(await screen.findByText('No subscription plan reported yet')).toBeInTheDocument()
   })
 
-  it('shows Gemini CLI legend and stacked bar segment when Gemini usage is present', async () => {
-    const withGemini = sampleUsage({
-      daily: [
-        ...sampleUsage().daily,
-        {
-          day: '2026-12-18',
-          provider: 'geminiCli',
-          model: 'gemini-2.5-pro',
-          inputTokens: 150_000,
-          outputTokens: 50_000,
-          totalTokens: 200_000,
-          turns: 4,
-          reportedCostUsd: null,
-        },
-      ],
-    })
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json(withGemini))))
-
-    render(<UsageView />)
-
-    const chartRegion = await screen.findByRole('region', { name: 'Tokens per day' })
-    expect(within(chartRegion).getByText('Gemini CLI')).toBeInTheDocument()
-    const todayBar = screen.getByLabelText('2026-12-18: 1.4M tokens (Claude Code 900k, Codex 300k, Gemini CLI 200k)')
-    expect(todayBar.querySelector('.bg-success')).not.toBeNull()
-  })
-
-  it('shows an error alert and retries on failure', async () => {
-    let calls = 0
+  it('shows an error alert and retries cleanly on API failure', async () => {
+    let usageCalls = 0
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => {
-        calls += 1
+      createRoutedFetch(() => {
+        usageCalls += 1
 
-        if (calls === 1) {
-          return Promise.resolve(new Response(JSON.stringify({ error: 'Database unavailable.' }), { status: 503 }))
+        if (usageCalls === 1) {
+          return new Response(JSON.stringify({ error: 'Database unavailable.' }), { status: 503 })
         }
 
-        return Promise.resolve(Response.json(sampleUsage()))
+        return Response.json(richUsage())
       }),
     )
 
@@ -304,6 +648,7 @@ describe('UsageView', () => {
     expect(alert).toHaveTextContent('Database unavailable.')
 
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('1.2M')).toBeInTheDocument()
+    const recoveredOverview = await screen.findByRole('region', { name: 'Usage overview' })
+    expect(within(recoveredOverview).getByText('60.8M')).toBeInTheDocument()
   })
 })

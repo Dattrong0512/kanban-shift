@@ -1077,4 +1077,65 @@ public sealed class WorkflowTests
         Assert.Equal("plan/running", State(moved));
         await WaitAsync(env, "testing/blocked");
     }
+
+    [Fact]
+    public async Task Ticket_changed_in_explain_requires_fresh_explain_and_blocks_change_code_until_passed()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Initial explain v1.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+
+        await StartAsync(env);
+        await WaitAsync(env, "explain/idle");
+
+        // Update Jira ticket while sitting in explain/idle -> must remain in explain/awaitingUser (NOT plan/awaitingUser).
+        env.Ctx.Fake.AddIssue("PROJ-1", "Sign in PROJ-1", WithAc.Replace("wrong", "wrong or locked", StringComparison.Ordinal));
+        var refreshed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/refresh");
+        Assert.Equal("updated", refreshed.GetProperty("outcome").GetString());
+
+        var awaiting = await WaitAsync(env, "explain/awaitingUser");
+        Assert.Equal("ticketChanged", awaiting.GetProperty("reason").GetString());
+        Assert.Equal(2, awaiting.GetProperty("revision").GetInt32());
+
+        // Calling changeCode before the new version's AC are confirmed and Explain passes is rejected.
+        var changeCodeBlocked = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
+        {
+            text = "Try skipping explain",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("ac_required", changeCodeBlocked.GetProperty("code").GetString());
+
+        // Continue runs a fresh Explain for ticket version 2 and stops at explain/idle for reading.
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Fresh explain v2.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+        var continued = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/continue");
+        Assert.Equal("explain/running", State(continued));
+        var explainedV2 = await WaitAsync(env, "explain/idle");
+        Assert.Equal("Fresh explain v2.", explainedV2.GetProperty("explain").GetProperty("summary").GetString());
+        Assert.Equal(2, explainedV2.GetProperty("explain").GetProperty("ticketVersion").GetInt32());
+        Assert.Contains("startPlan", explainedV2.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
+
+        // Advance through Plan -> PlanReview (approved plan now exists for v2), then drag back to Explain (new revision)
+        // with a slow Explain step: changeCode must be rejected with explain_required even though an approved plan exists!
+        await MoveToPlanAfterExplainAsync(env);
+        await WaitAsync(env, "testing/blocked");
+        Script(env.Claude,
+            new { match = "Current step: Explain.", delayMs = 30_000, structured = new { summary = "Slow.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } });
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new
+        {
+            column = "explain",
+        });
+        await WaitAsync(env, "explain/running");
+        var explainRequired = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
+        {
+            text = "Try bypassing explain with old approved plan",
+        }, HttpStatusCode.Conflict);
+        Assert.Equal("explain_required", explainRequired.GetProperty("code").GetString());
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+    }
 }

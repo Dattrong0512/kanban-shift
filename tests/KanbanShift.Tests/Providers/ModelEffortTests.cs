@@ -85,6 +85,17 @@ public sealed class ModelEffortTests
         var noEffort = withEffort with { Effort = null };
         var paramsNone = CodexAgent.BuildTurnStartParams(noEffort, "thread-1", "Check this", ApprovalMode.ReadOnly);
         Assert.Null(paramsNone["effort"]);
+
+        // Runtime overrides from PATCH /api/sessions/{id}/settings apply to turn/start params.
+        var overridden = CodexAgent.BuildTurnStartParams(withEffort, "thread-1", "Check this", ApprovalMode.ReadOnly,
+            modelOverride: "gpt-6.2-mini", effortOverride: "low", hasModelOverride: true, hasEffortOverride: true);
+        Assert.Equal("gpt-6.2-mini", overridden["model"]?.GetValue<string>());
+        Assert.Equal("low", overridden["effort"]?.GetValue<string>());
+
+        var cleared = CodexAgent.BuildTurnStartParams(withEffort, "thread-1", "Check this", ApprovalMode.ReadOnly,
+            modelOverride: null, effortOverride: null, hasModelOverride: true, hasEffortOverride: true);
+        Assert.Null(cleared["model"]);
+        Assert.Null(cleared["effort"]);
     }
 
     [Fact]

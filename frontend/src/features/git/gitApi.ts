@@ -110,6 +110,12 @@ export interface MergeResult {
   output: string
 }
 
+export interface TicketDiffStats {
+  filesChanged: number
+  linesAdded: number | null
+  linesRemoved: number | null
+}
+
 const ticketWorkflow = (id: string) => `/api/tickets/${encodeURIComponent(id)}/workflow`
 const base = (projectId: string, ticketId?: string) => (ticketId ? `${ticketWorkflow(ticketId)}/git` : `/api/projects/${encodeURIComponent(projectId)}/git`)
 

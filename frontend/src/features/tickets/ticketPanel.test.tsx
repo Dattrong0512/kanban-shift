@@ -256,9 +256,17 @@ describe('TicketPanel', () => {
     expect(within(section).queryByText('Email and password')).not.toBeInTheDocument()
   })
 
-  it('keeps watcher, permissions, versions and technical ids behind Advanced', async () => {
+  it('keeps watcher, Settings permissions link, versions and technical ids behind Advanced without duplicate inline PermissionSettings', async () => {
+    const onOpenPermissionsSettings = vi.fn()
     stub({ workflow: () => workflow({ column: 'implement', substate: 'running', workspacePath: 'C:/wt/PROJ-1', allowedActions: ['cancel'] }) })
-    render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
+    render(
+      <TicketPanel
+        ticketId="t1"
+        projectId="p1"
+        realtime={null}
+        onOpenPermissionsSettings={onOpenPermissionsSettings}
+      />,
+    )
 
     await screen.findAllByText('Running')
     expect(screen.queryByText(/Jira watcher/)).not.toBeInTheDocument()
@@ -267,44 +275,67 @@ describe('TicketPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
     expect(await screen.findByText('Jira watcher · disabled')).toBeInTheDocument()
-    expect(screen.getByText('Agent permissions')).toBeInTheDocument()
+    expect(screen.getByText('Tools & permissions')).toBeInTheDocument()
+    expect(screen.queryByText('Agent permissions')).not.toBeInTheDocument()
     expect(screen.queryByText('Verification commands')).not.toBeInTheDocument()
     expect(screen.getByText('C:/wt/PROJ-1')).toBeInTheDocument()
     expect(screen.getByText('rev 3')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Versions' })).toHaveTextContent('Imported from Jira.')
     expect(screen.getByRole('combobox', { name: 'From version' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open permissions settings' }))
+    expect(onOpenPermissionsSettings).toHaveBeenCalledTimes(1)
   })
 
-  it('offers Push (not "Commit 0 files") at Done when committed work is ahead, and pushes', async () => {
-    const calls = stub({
+  it('omits duplicate Git delivery commit/push forms at Done because ChangesPanel owns delivery and PR copy', async () => {
+    stub({
       workflow: () =>
         workflow({ column: 'done', substate: 'idle', workspacePath: 'C:/wt/PROJ-1', workspaceMode: 'worktree', allowedActions: ['runTests', 'changeCode', 'changeScope'] }),
     })
     render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} />)
 
-    expect(await screen.findByRole('region', { name: 'Git delivery' })).toBeInTheDocument()
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Push' }).length).toBeGreaterThan(0))
+    await screen.findByRole('heading', { name: 'Sign in with email' })
+    expect(screen.queryByRole('region', { name: 'Git delivery' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Commit/ })).not.toBeInTheDocument()
-    expect(screen.getByText('Done', { selector: 'span span' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Push' })[0]!)
-    await waitFor(() => expect(calls).toContain('POST /api/tickets/t1/workflow/delivery/push'))
+    expect(screen.queryByRole('button', { name: 'Push' })).not.toBeInTheDocument()
   })
 
-  it('shows Commit in the header at Done only when there are files, and hides Git delivery before Done', async () => {
-    let current = workflow({ column: 'codeReview', substate: 'running', workspacePath: 'C:/wt/PROJ-1', allowedActions: ['cancel'] })
-    stub({ workflow: () => current, delivery: () => delivery({ status: 'uncommitted', files: [{ path: 'login.ts', kind: 'unstaged' }], commitsToPush: 0 }) })
-    const { realtime, emit } = fakeRealtime()
-    render(<TicketPanel ticketId="t1" projectId="p1" realtime={realtime} />)
+  it('suppresses duplicate LiveStepStream when suppressLiveStream is true', async () => {
+    stub({
+      workflow: () =>
+        workflow({
+          column: 'implement',
+          substate: 'running',
+          workspacePath: 'C:/wt/PROJ-1',
+          allowedActions: ['cancel'],
+          steps: [
+            {
+              id: 's1',
+              step: 'implement',
+              attempt: 1,
+              revision: 1,
+              ticketVersion: 1,
+              planVersion: 1,
+              status: 'running',
+              sessionId: 'sess-live-1',
+              note: null,
+              outcomeCode: null,
+              outcomeDetail: null,
+              startedAt: 1000,
+              endedAt: null,
+              openFindings: [],
+              findingResponses: [],
+            },
+          ],
+        }),
+    })
 
-    await screen.findAllByText('Running')
-    expect(screen.queryByRole('region', { name: 'Git delivery' })).not.toBeInTheDocument()
+    const { rerender } = render(<TicketPanel ticketId="t1" projectId="p1" realtime={null} suppressLiveStream />)
+    await screen.findByRole('heading', { name: 'Sign in with email' })
+    expect(screen.queryByRole('region', { name: 'Live Implement output' })).not.toBeInTheDocument()
 
-    current = workflow({ column: 'done', substate: 'idle', workspacePath: 'C:/wt/PROJ-1', workspaceMode: 'worktree', allowedActions: ['runTests'] })
-    emit([{ id: 'e1', type: 'WorkflowChanged', at: 1, projectId: 'p1', ticketId: 't1', payload: {} }])
-    expect(await screen.findByRole('region', { name: 'Git delivery' })).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Commit' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Commit 1 file' })).toBeInTheDocument()
+    rerender(<TicketPanel ticketId="t1" projectId="p1" realtime={null} suppressLiveStream={false} />)
+    expect(await screen.findByRole('region', { name: 'Live Implement output' })).toBeInTheDocument()
   })
 
   it('surfaces Reconnect required in Needs your input after a reauth refresh failure and clears it on reconnect', async () => {

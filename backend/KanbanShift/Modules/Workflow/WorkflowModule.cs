@@ -20,12 +20,6 @@ public sealed record EditPlanRequest(string? Markdown);
 
 public sealed record UpdateTicketModelsRequest(string? CodeModel, string? CodeEffort, string? ReviewModel, string? ReviewEffort);
 
-public sealed record ProjectWorkflowDefaultsDto(
-    ProviderKind CodeProvider,
-    string? CodeProfileId,
-    ProviderKind? ReviewProvider,
-    string? ReviewProfileId);
-
 /// <summary>Workflow engine (M5): state machine, steps, gates and the ticket workflow REST surface.</summary>
 public sealed class WorkflowModule : IAppModule
 {

@@ -2,16 +2,32 @@ using KanbanShift.Modules.Providers.Contracts;
 
 namespace KanbanShift.Modules.Usage.Contracts;
 
-/// <summary>Top-level payload returned by <c>GET /api/usage?days=30</c>.</summary>
+/// <summary>Query parameters accepted by <c>GET /api/usage</c>.</summary>
+public sealed record UsageQueryOptions(
+    int Days = 30,
+    string? Period = null,
+    string? ProjectId = null,
+    ProviderKind? Provider = null,
+    int TzOffsetMinutes = 0);
+
+/// <summary>Top-level payload returned by <c>GET /api/usage</c> (backward-compatible plus Powertools analytics fields).</summary>
 public sealed record UsageResponseDto(
     int Days,
     long GeneratedAt,
     UsageSummaryDto Summary,
     IReadOnlyList<DailyUsageDto> Daily,
     IReadOnlyList<TicketUsageDto> ByTicket,
-    IReadOnlyList<ProviderQuotaSummaryDto> Quotas);
+    IReadOnlyList<ProviderQuotaSummaryDto> Quotas,
+    UsageOverviewDto? Overview = null,
+    IReadOnlyList<UsageHeatmapBucketDto>? Heatmap = null,
+    IReadOnlyList<ModelHealthSeriesDto>? ModelHealth = null,
+    IReadOnlyList<ModelUsageDto>? ByModel = null,
+    IReadOnlyList<ProjectUsageDto>? ByProject = null,
+    IReadOnlyList<UsageTurnSummaryDto>? RecentRequests = null,
+    IReadOnlyList<UsageTurnSummaryDto>? RecentErrors = null,
+    IReadOnlyList<QuotaSnapshotDto>? QuotaSnapshots = null);
 
-/// <summary>Headline metrics for the four Usage summary tiles.</summary>
+/// <summary>Headline metrics for the four legacy Usage summary tiles.</summary>
 public sealed record UsageSummaryDto(
     long TokensToday,
     int TurnsToday,
@@ -23,7 +39,7 @@ public sealed record UsageSummaryDto(
     int AgentsRunning,
     int AgentsWaiting);
 
-/// <summary>Token and reported-cost totals grouped by UTC day (YYYY-MM-DD), provider, and model.</summary>
+/// <summary>Token and reported-cost totals grouped by day (YYYY-MM-DD), provider, and model.</summary>
 public sealed record DailyUsageDto(
     string Day,
     ProviderKind Provider,
@@ -46,6 +62,145 @@ public sealed record TicketUsageDto(
     long OutputTokens,
     long TotalTokens,
     decimal? ReportedCostUsd);
+
+/// <summary>Period overview KPIs and sparkline series for the Usage Overview tab.</summary>
+public sealed record UsageOverviewDto(
+    int RequestCount,
+    int SuccessCount,
+    int ErrorCount,
+    IReadOnlyList<int> RequestSparkline,
+    long TotalTokens,
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheCreationTokens,
+    double? CacheHitPercent,
+    IReadOnlyList<long> TokenSparkline,
+    decimal? TotalCostUsd,
+    decimal ReportedCostUsd,
+    decimal EstimatedCostUsd,
+    int PricedRequests,
+    int TotalRequests,
+    IReadOnlyList<decimal> CostSparkline,
+    long PeriodStartMs,
+    long PeriodEndMs,
+    long? PeriodResetsAtMs);
+
+/// <summary>One time-bucket point in the Usage heatmap.</summary>
+public sealed record UsageHeatmapBucketDto(
+    long BucketStartMs,
+    string Label,
+    long Tokens,
+    int Requests,
+    decimal CostUsd);
+
+/// <summary>One status bucket in the per-model health timeline.</summary>
+public sealed record ModelHealthBucketDto(
+    long BucketStartMs,
+    int OkCount,
+    int ErrorCount,
+    int RateLimitCount);
+
+/// <summary>Health timeline for one provider + model across uniform buckets in the requested window.</summary>
+public sealed record ModelHealthSeriesDto(
+    ProviderKind Provider,
+    string Model,
+    double SuccessRate,
+    IReadOnlyList<ModelHealthBucketDto> Buckets);
+
+/// <summary>Per-model token, request, and cost share breakdown for distribution charts.</summary>
+public sealed record ModelUsageDto(
+    ProviderKind Provider,
+    string Model,
+    int Requests,
+    int SuccessCount,
+    int ErrorCount,
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long TotalTokens,
+    double SharePercent,
+    decimal? CostUsd,
+    double? CostSharePercent);
+
+/// <summary>Per-project request, token, cost, and ticket breakdown.</summary>
+public sealed record ProjectUsageDto(
+    string ProjectId,
+    string ProjectName,
+    int Requests,
+    long Tokens,
+    decimal? CostUsd,
+    int TicketCount);
+
+/// <summary>Recent individual turn or error record for the Requests and Errors tabs.</summary>
+public sealed record UsageTurnSummaryDto(
+    string Id,
+    long AtMs,
+    ProviderKind Provider,
+    string Model,
+    string? ProjectId,
+    string? TicketId,
+    string Status,
+    string? ErrorCode,
+    long InputTokens,
+    long OutputTokens,
+    double? CacheHitPercent,
+    long TotalTokens,
+    decimal? CostUsd,
+    long? DurationMs,
+    long? TtftMs);
+
+/// <summary>Observed local offline quota snapshot for one provider/profile.</summary>
+public sealed record QuotaSnapshotDto(
+    ProviderKind Provider,
+    string ProfileId,
+    string AccountLabel,
+    string? Plan,
+    long ObservedAtMs,
+    IReadOnlyList<QuotaWindowDto> Windows);
+
+/// <summary>One point in the per-session/ticket recent-turns throughput and cache sparkline (up to 14 turns).</summary>
+public sealed record RecentTurnStatDto(
+    long AtMs,
+    long OutputTokens,
+    double? SpeedTokPerSec,
+    double? CacheHitPercent,
+    long? TtftMs);
+
+/// <summary>Per-session or per-ticket compact telemetry statistics returned by <c>/api/sessions/{id}/stats</c> and <c>/api/tickets/{id}/stats</c>.</summary>
+public sealed record SessionStatsDto(
+    int Turns,
+    int Steps,
+    string? ActualModel,
+    ProviderKind? Provider,
+    long InputTokens,
+    long OutputTokens,
+    long CacheReadTokens,
+    long CacheCreationTokens,
+    long TotalTokens,
+    long? ContextUsedTokens,
+    long? ContextWindow,
+    decimal? ApiEquivalentUsd,
+    string CostSource,
+    double? AvgSpeedTokPerSec,
+    double? PeakSpeedTokPerSec,
+    double? LatestSpeedTokPerSec,
+    long? LatestOutputTokens,
+    long? LatestTtftMs,
+    double? CacheHitPercent,
+    long? ModelTimeMs,
+    long? ToolTimeMs,
+    long? FirstTokenLatencyMs,
+    IReadOnlyList<RecentTurnStatDto> RecentTurns,
+    int SubagentCount,
+    long SubagentTokens,
+    long CombinedTotalTokens,
+    int RequestCount,
+    int ToolCallCount,
+    double? SubagentCacheHitPercent,
+    decimal? SubagentEstCostUsd,
+    decimal? CombinedEstCostUsd,
+    string StreamMode);
 
 /// <summary>Terminal session metadata consumed by Usage to locate CLI JSONL logs and deduplicate resumed sessions.</summary>
 public sealed record UsageTerminalDescriptor(
@@ -86,4 +241,10 @@ public sealed class UsageOptions
 public interface IUsageService
 {
     Task<UsageResponseDto> GetUsageAsync(int days = 30, string? projectId = null, CancellationToken ct = default);
+
+    Task<UsageResponseDto> GetUsageAsync(UsageQueryOptions query, CancellationToken ct = default);
+
+    Task<SessionStatsDto?> GetSessionStatsAsync(string sessionId, CancellationToken ct = default);
+
+    Task<SessionStatsDto?> GetTicketStatsAsync(string ticketId, CancellationToken ct = default);
 }

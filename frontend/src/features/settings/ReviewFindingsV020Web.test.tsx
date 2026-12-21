@@ -12,8 +12,6 @@ import type { GitStatusState } from '../git/useGitStatus'
 import { Onboarding } from '../onboarding/Onboarding'
 import { SetupNotice } from '../onboarding/SetupNotice'
 import { ProvidersSettings } from '../providers/ProvidersSettings'
-import { DeliveryPanel } from '../workflow/DeliveryPanel'
-import { PermissionSettings } from '../workflow/PermissionSettings'
 import { GlobalAgentSettings } from './GlobalAgentSettings'
 import { ProjectSettings } from './ProjectSettings'
 import { SettingsView } from './SettingsView'
@@ -184,7 +182,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Setup notice' })).not.toBeInTheDocument())
   })
 
-  it('B2: starts right panel collapsed on first launch, auto-opens on ticket selection, persists choice, and hides panel on Jira and Settings', async () => {
+  it('B2: starts right panel collapsed on first launch, persists choice, opens TicketWorkspaceOverlay on card click with clean Board, and hides panel on Jira and Settings', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: string | URL | Request) => {
@@ -287,14 +285,20 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
     expect(localStorage.getItem('kanbanshift.rightPanelOpen')).toBe('1')
 
-    // Collapse and verify persistence; clicking a ticket auto-opens it.
+    // Collapse and verify persistence; clicking a ticket opens the TicketWorkspaceOverlay without reopening the Board right panel.
     fireEvent.click(screen.getByRole('button', { name: 'Close right panel' }))
     expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
     expect(localStorage.getItem('kanbanshift.rightPanelOpen')).toBe('0')
 
     const cardBtn = await screen.findByRole('button', { name: /^ABC-1 Validate input/ })
     fireEvent.click(cardBtn)
-    expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
+    const workspace = await screen.findByRole('dialog', { name: 'Validate input' })
+    expect(workspace).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+
+    fireEvent.click(within(workspace).getByRole('button', { name: 'Back to board' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Validate input' })).not.toBeInTheDocument())
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
 
     // Switching to Jira or Settings hides both the right panel and its top-bar toggle.
     const mainNav = screen.getByRole('navigation', { name: 'Main' })
@@ -481,6 +485,7 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
 
     render(<ProjectSettings project={sampleProject} section="skills" />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit JSON' }))
     const editor = (await screen.findByRole('textbox', { name: 'Skills JSON' })) as HTMLTextAreaElement
     fireEvent.change(editor, { target: { value: '{\n  "skills": []\n} ' } })
 
@@ -847,14 +852,9 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
       }),
     )
 
-    const { unmount } = render(<ProjectSettings project={sampleProject} section="tools" />)
+    render(<ProjectSettings project={sampleProject} section="tools" />)
     expect(await screen.findByText(/Built-in denials always win, then custom deny rules, then allow rules/i)).toBeInTheDocument()
     expect(screen.queryByText(/Custom rules apply first/i)).not.toBeInTheDocument()
-    unmount()
-
-    render(<PermissionSettings projectId="p1" />)
-    expect(await screen.findByText(/Built-in denials always win, then custom deny rules, then allow rules/i)).toBeInTheDocument()
-    expect(screen.queryByText(/apply first/i)).not.toBeInTheDocument()
   })
 
   it('B9: disables Publish with an inline hint when hasRemote is false and renders backtick commands as real <code> elements', async () => {
@@ -887,44 +887,15 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     expect(screen.getByText(/no remote/i)).toBeInTheDocument()
     unmountChanges()
 
-    const { unmount: unmountError } = render(
+    render(
       <CalmError message="This repository has no remote. Add one with `git remote add origin <url>`." />,
     )
     const codeEl = screen.getByText('git remote add origin <url>')
     expect(codeEl.tagName).toBe('CODE')
     expect(screen.getByRole('alert').textContent).not.toContain('`')
-    unmountError()
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() =>
-        Promise.resolve(
-          Response.json({
-            status: 'committed',
-            workspacePath: 'C:\\wt\\ABC-1',
-            branch: 'ABC-1',
-            files: [],
-            upstream: null,
-            commitsToPush: 0,
-            pushCommand: null,
-            secretWarnings: [],
-            pushProblem: 'This repository has no remote. Add one with `git remote add origin <url>`.',
-            stepRunning: false,
-            commitMessage: 'ABC-1: Test',
-            prDescription: '## ABC-1',
-          }),
-        ),
-      ),
-    )
-
-    render(<DeliveryPanel ticketId="t1" refreshKey="1" />)
-    const deliverySection = await screen.findByRole('region', { name: 'Git delivery' })
-    const deliveryCode = within(deliverySection).getByText('git remote add origin <url>')
-    expect(deliveryCode.tagName).toBe('CODE')
-    expect(deliverySection.textContent).not.toContain('`')
   })
 
-  it('B9b: renders backtick commands as <code> in Field, Onboarding, ProvidersSettings, and PermissionSettings and validates Hooks/MCP JSON cleanly', async () => {
+  it('B9b: renders backtick commands as <code> in Field, Onboarding, ProvidersSettings, and Tools & permissions and validates Hooks/MCP JSON cleanly', async () => {
     expect(validateHooksJson({ hooks: [{ name: 'preflight', body: 'git status --short' }] })).toBeNull()
     expect(
       validateMcpToolsList(
@@ -1065,12 +1036,19 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
           )
         }
 
-        return Promise.resolve(Response.json({ builtIn: { alwaysDenied: ['git push'], alwaysAllowed: [] }, rules: [] }))
+        if (url.includes('/permission-rules')) {
+          return Promise.resolve(Response.json({ builtIn: { alwaysDenied: ['git push'], alwaysAllowed: [] }, rules: [] }))
+        }
+
+        if (url.includes('/automation')) {
+          return Promise.resolve(Response.json({ events: [], suggestions: [], rules: [], runs: [] }))
+        }
+
+        return Promise.resolve(Response.json({}))
       }),
     )
 
-    render(<PermissionSettings projectId="p1" />)
-    fireEvent.click(screen.getByText('Agent permissions'))
+    render(<ProjectSettings project={sampleProject} section="tools" />)
     const permForm = await screen.findByRole('form', { name: 'Add permission rule' })
     fireEvent.change(within(permForm).getByLabelText('Pattern'), { target: { value: 'git push *' } })
     fireEvent.click(within(permForm).getByRole('button', { name: /Add rule/i }))

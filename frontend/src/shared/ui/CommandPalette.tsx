@@ -72,13 +72,13 @@ function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[12vh]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-foreground/20 pt-[12vh] backdrop-blur-[1px]" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-[min(560px,92vw)] overflow-hidden rounded-dialog border border-border bg-surface shadow-card-drag"
+        className="w-[min(560px,92vw)] overflow-hidden rounded-dialog border border-border bg-card shadow-card-drag"
       >
         <div className="flex items-center gap-2 border-b border-border px-3.5 transition-colors duration-150 ease-out focus-within:border-b-primary focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />

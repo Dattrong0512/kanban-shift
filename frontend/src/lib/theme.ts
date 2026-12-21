@@ -12,9 +12,9 @@ export function loadTheme(): Theme {
       return saved
     }
 
-    return 'dark'
+    return 'light'
   } catch {
-    return 'dark'
+    return 'light'
   }
 }
 
@@ -27,7 +27,7 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
     return window.matchMedia(DARK_MEDIA_QUERY).matches ? 'dark' : 'light'
   }
 
-  return 'dark'
+  return 'light'
 }
 
 export function applyTheme(theme: Theme): ResolvedTheme {

@@ -2,6 +2,16 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.7.0
+
+- Claude-style pure-white light default theme and Inter + JetBrains Mono typography.
+- Vibe-Kanban split Ticket Workspace (`Chat | Changes / Terminal / Both | Info`) with instant interactive terminals and live diff counts.
+- Rebuilt Claude-style Ticket Chat with `ModelEffortPopover`, `PermissionModePopover`, reasoning rows, mid-session settings updates, and two-way terminal/chat handoff.
+- Hardened D16 manual Explain gate and improved terminal/chat workspace lease ergonomics.
+- Compact Session Statistics popover in Chat and `TerminalInfoStrip` with throughput/cache sparklines.
+- Powertools-style Usage & Quota dashboard backed by SQLite `usage_turns` and on-demand provider quota refresh.
+- De-duplicated Board, ticket panel, and Settings chrome.
+
 ## v0.6.0
 
 - Open a ticket workspace with live activity, terminal, and changes.

@@ -115,8 +115,8 @@ public sealed record SessionConversationRecord(
     long? StartedAt,
     long? EndedAt);
 
-/// <summary>One numbered session event. Types: userMessage, delta, message, started, toolStarted, toolCompleted,
-/// approvalRequested, approvalResolved, policyDenied, turnCompleted, usage, status, error.</summary>
+/// <summary>One numbered session event. Types: userMessage, delta, reasoningDelta, message, started, toolStarted, toolCompleted,
+/// approvalRequested, approvalResolved, policyDenied, approvalModeChanged, settingsChanged, turnCompleted, usage, status, error.</summary>
 public sealed record SessionEventDto(long Seq, string Type, long At, JsonElement Data);
 
 public sealed record SessionDetailDto(SessionDto Session, IReadOnlyList<SessionMessageDto> Messages, IReadOnlyList<SessionEventDto> Events);
@@ -144,6 +144,39 @@ public sealed record StartSessionRequest(
 
     /// <summary>Reasoning effort for the CLI (low … max); null = the CLI's default.</summary>
     public string? Effort { get; init; }
+
+    /// <summary>Optional existing provider CLI session/thread ID to resume directly in structured Chat.</summary>
+    public string? ResumeCliSessionId { get; init; }
+
+    /// <summary>Optional active or ended interactive terminal ID to atomically stop and hand off into structured Chat.</summary>
+    public string? ResumeTerminalId { get; init; }
+
+    /// <summary>Internal flag set by the REST endpoint when Provider was omitted so it is inferred from ResumeTerminalId.</summary>
+    public bool InferProviderFromTerminal { get; init; }
+}
+
+/// <summary>Partial mid-session model and/or reasoning-effort update for <c>PATCH /api/sessions/{id}/settings</c>.</summary>
+public sealed record UpdateSessionSettingsRequest(
+    string? Model = null,
+    string? Effort = null,
+    bool UpdateModel = true,
+    bool UpdateEffort = true);
+
+/// <summary>Resolved metadata from stopping an interactive terminal for seamless Terminal -&gt; Chat handoff.</summary>
+public sealed record TerminalHandoffResult(
+    string TerminalId,
+    string TicketId,
+    ProviderKind Provider,
+    string? ProfileId,
+    string? Model,
+    string? Effort,
+    string WorkspacePath,
+    string? CliSessionId);
+
+/// <summary>Cross-module seam allowing Sessions to atomically stop a terminal and resume its CLI session ID (D21, D33).</summary>
+public interface ITerminalHandoff
+{
+    Task<TerminalHandoffResult> StopForChatHandoffAsync(string terminalId, string expectedTicketId, CancellationToken ct = default);
 }
 
 /// <summary>D17: the status code of a queued session says why it has not launched yet.</summary>
@@ -202,6 +235,9 @@ public interface ISessions
     Task<SessionDto> SendAsync(string sessionId, string text, MessageDelivery delivery, CancellationToken ct = default);
 
     Task<SessionDto> SetApprovalModeAsync(string sessionId, ApprovalMode mode, bool confirmFullAccess = false, CancellationToken ct = default);
+
+    Task<SessionDto> UpdateSettingsAsync(string sessionId, UpdateSessionSettingsRequest request, CancellationToken ct = default) =>
+        throw new NotSupportedException("Updating session settings is not supported by this implementation.");
 
     Task InterruptAsync(string sessionId, CancellationToken ct = default);
 
