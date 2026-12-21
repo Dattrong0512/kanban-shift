@@ -79,7 +79,6 @@ const DialogLoadingFallback = (
   </div>
 )
 
-const LazyChangesWorkspace = lazy(() => import('./ChangesWorkspace').then((m) => ({ default: m.ChangesWorkspace })))
 const LazyTicketChatPane = lazy(() => import('../features/chat/TicketChatPane').then((m) => ({ default: m.TicketChatPane })))
 const LazyJiraView = lazy(() => import('../features/jira/JiraView').then((m) => ({ default: m.JiraView })))
 const LazyMemoryView = lazy(() => import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView })))
@@ -1309,34 +1308,6 @@ export function AppShell({
                           onResumeSessionInTerminal={handleResumeSessionInTerminal}
                         />
                       ) : null
-                    }
-                    renderChangesFeed={({ diffStats }) =>
-                      workspaceOpen && diffStats.filesChanged > 0 ? (
-                        <Suspense
-                          fallback={
-                            <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
-                              Loading changes…
-                            </div>
-                          }
-                        >
-                          <LazyChangesWorkspace
-                            currentProject={currentProject}
-                            selectedTicketId={workspaceTicketId}
-                            ticketOnly
-                          />
-                        </Suspense>
-                      ) : (
-                        <div
-                          data-testid="workspace-changes-empty"
-                          className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
-                        >
-                          <GitCompare aria-hidden="true" className="size-6 opacity-50" />
-                          <p className="text-[13.5px] font-medium text-foreground">No changes yet</p>
-                          <p className="max-w-xs text-[12.5px]">
-                            Workspace diffs will appear here as files change.
-                          </p>
-                        </div>
-                      )
                     }
                     infoPanel={
                       workspaceOpen ? (

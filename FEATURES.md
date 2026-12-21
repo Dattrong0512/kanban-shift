@@ -2,10 +2,16 @@
 
 KanbanShift feature history and roadmap.
 
-## v0.7.1
+## v0.8.0
 
-- Native Windows system tray icon with double-click / right-click `Open KanbanShift`, right-click `Exit`, Explorer restart recovery, and zero-dependency Win32 integration.
-- Multi-resolution branded KanbanShift Windows executable and tray icon.
+- Native Windows system tray icon with double-click / right-click `Open KanbanShift`, right-click `Exit`, Explorer restart recovery, zero-dependency Win32 integration, and multi-resolution branded executable/tray icon.
+- Full-viewport 4-zone `vibe-kanban` Ticket Workspace (`WorkspaceNavbar`, `WorkspaceLeftSidebar`, Center-Left Claude Chat, Center-Right Code Changes default, `WorkspaceRightSidebar` with `Changes` / `Git` / `Terminal` / `Ticket` accordions).
+- Lazy-loaded multi-file syntax-highlighted diff feed (`MultiFileDiffFeed` + `highlight.js/lib/core` 16 core languages, D12 CSP-safe `.hljs-*` spans, word-level diffs, sticky headers) paired with folder-first `FileTree` and ref-only `useScrollSync`.
+- Forced `kanbanshift.theme.v2` pure-white light migration (`initTheme()`, 3-surface `#FFFFFF` / `#F3F3F1` / `#FFFFFF` tokens, `#4B4FC0` Soft Indigo accent, neutral engineering dark mode, direct navbar Light/Dark toggle).
+- Per-ticket lock-free PowerShell Workspace Shell ConPTY (`kind: "shell"`) inside Right Sidebar `Terminal` with `⤢` Center-Right promotion, zero `Activity`/`Logs`/cross-ticket leakage, and opt-in `Open in CLI` for agent CLIs.
+- Hybrid virtualized Claude Chat stream with typed tool action classification, unified 2-tier Composer card, and queued follow-up cancellation API.
+- Batched `git cat-file --batch` workspace changes API with incremental `?paths=...` refresh, worktree `gitDir` watcher, and ticket-scoped `GitChanged` events.
+- DSDR-2469 OAuth/auth-expired loop fixes, stderr diagnostics, and session event normalization improvements.
 
 ## v0.7.0
 

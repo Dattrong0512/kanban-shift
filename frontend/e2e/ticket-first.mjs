@@ -70,8 +70,18 @@ try {
 
   await page.goto(origin)
 
-  // Default theme is Claude-style pure white light (no .dark class on <html>).
+  // Default theme is pure-white light (no .dark class) and never stamps theme.v2 on boot.
   assert.equal(await page.locator('html.dark').count(), 0, 'Default theme should be light')
+  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), null, 'Booting default light must not stamp kanbanshift.theme.v2')
+
+  // Legacy kanbanshift.theme='dark' users migrate immediately to pure-white light via kanbanshift.theme.v2.
+  await page.evaluate(() => {
+    localStorage.setItem('kanbanshift.theme', 'dark')
+    localStorage.removeItem('kanbanshift.theme.v2')
+  })
+  await page.reload()
+  assert.equal(await page.locator('html.dark').count(), 0, 'Legacy kanbanshift.theme=dark must migrate to light default')
+  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), null, 'Migrated default light must not stamp kanbanshift.theme.v2')
 
   // 1. Jira view must not show the removed "Requirements from Jira" settings card.
   await button('Jira').click()
@@ -87,9 +97,25 @@ try {
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
   await workspace.waitFor()
 
-  // 2. Open the Info drawer inside the ticket workspace and verify linked issue context and comments.
-  await workspace.getByRole('button', { name: 'Open ticket info' }).click()
-  const panel = workspace.getByRole('complementary', { name: 'Ticket panel' })
+  // 2. Verify slim 36px WorkspaceNavbar, Light/Dark toggle inside workspace, default Changes pane, and Ticket accordion.
+  const navbar = workspace.locator('header[aria-label="Workspace navigation"]')
+  const navbarBox = await navbar.boundingBox()
+  assert.ok(navbarBox && navbarBox.height <= 40, `Expected slim 36px WorkspaceNavbar, got height=${navbarBox?.height}`)
+
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0, 'Workspace must not show Activity tab')
+  assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'Workspace must not show Logs tab')
+
+  await navbar.getByRole('button', { name: 'Switch to dark theme' }).click()
+  await page.locator('html.dark').waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), 'dark')
+  await navbar.getByRole('button', { name: 'Switch to light theme' }).click()
+  assert.equal(await page.locator('html.dark').count(), 0)
+  assert.equal(await page.evaluate(() => localStorage.getItem('kanbanshift.theme.v2')), 'light')
+
+  const rightSidebar = workspace.getByTestId('workspace-right-sidebar')
+  await rightSidebar.getByRole('button', { name: /^Ticket/ }).click()
+  const panel = rightSidebar.getByRole('complementary', { name: 'Ticket panel' })
   await panel.getByRole('button', { name: 'Show more' }).click()
   await panel.getByRole('region', { name: 'Related issues' }).waitFor()
   const relatedText = await panel.getByRole('region', { name: 'Related issues' }).innerText()
@@ -222,31 +248,41 @@ try {
   await explainedCard.waitFor({ state: 'detached' })
   await page.locator('[data-column]:not([data-column="explain"]) [data-card]').filter({ hasText: 'PROJ-30' }).first().waitFor({ state: 'visible' })
 
-  // 6. Clicking a configured board card opens TicketWorkspaceOverlay with instant terminal (no TerminalLaunchDialog),
-  // detaching via Keep running and clicking the card again reattaches the exact same terminalId.
+  // 6. Clicking a configured board card opens the 4-zone workspace defaulting Center-Right to Changes (NOT Terminal!),
+  // with strictly ticket-scoped Right Sidebar Terminal (launching lock-free shell by default, expandable via ⤢, opt-in Open in CLI).
   await openCardWorkspace('PROJ-30', { cardSelector: '[data-column]:not([data-column="explain"]) [data-card]' })
-  assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Instant terminal must not open TerminalLaunchDialog')
-  const dock = workspace.getByRole('region', { name: 'Agent terminals' })
-  const terminalTab = dock.locator('[data-terminal-tab]').first()
-  await terminalTab.waitFor()
-  const firstTerminalId = await terminalTab.getAttribute('data-terminal-tab')
-  assert.ok(firstTerminalId, 'Expected terminal tab id')
+  assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Opening workspace must not open TerminalLaunchDialog')
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  assert.equal(await workspace.getByRole('tab', { name: 'Activity' }).count(), 0, 'No Activity tab inside ticket workspace')
+  assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'No Logs tab inside ticket workspace')
+  assert.equal(await workspace.getByRole('region', { name: 'Agent terminals' }).count(), 0, 'No global AgentDock inside ticket workspace')
 
-  await button(/^Close PROJ-30 .*terminal/).click()
-  await button('Keep running').click()
-  await dock.locator(`[data-terminal-tab="${firstTerminalId}"]`).waitFor({ state: 'detached' })
+  // Expanding Right Sidebar Terminal launches a lock-free PowerShell workspace shell (kind: "shell") by default.
+  const sidebar = workspace.getByTestId('workspace-right-sidebar')
+  const terminalAccordion = sidebar.getByRole('button', { name: /^Terminal/ })
+  assert.equal(await terminalAccordion.getAttribute('aria-expanded'), 'false', 'Terminal accordion starts collapsed by default')
+  await terminalAccordion.click()
+  const sidebarTerminal = workspace.getByTestId('sidebar-workspace-terminal')
+  const shellTab = sidebarTerminal.locator('[data-terminal-tab]').first()
+  await shellTab.waitFor()
+  const shellTerminalId = await shellTab.getAttribute('data-terminal-tab')
+  assert.ok(shellTerminalId, 'Expected workspace shell terminal id')
+  assert.match(await shellTab.innerText(), /Shell/)
 
-  await workspace.getByRole('button', { name: 'Back to board' }).click()
-  await workspace.waitFor({ state: 'detached' })
+  // Clicking ⤢ promotes the exact same shell terminal into Center-Right, and ⤡ collapses it back to Changes.
+  await sidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click()
+  const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')
+  await promotedTerminal.waitFor()
+  await promotedTerminal.locator(`[data-terminal-tab="${shellTerminalId}"]`).waitFor()
+  await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
 
-  // Clicking the configured board card reattaches the exact same terminalId with one click.
-  await openCardWorkspace('PROJ-30')
-  await workspace.getByRole('region', { name: 'Agent terminals' }).waitFor()
-  const reattachedTab = dock.locator(`[data-terminal-tab="${firstTerminalId}"]`)
-  await reattachedTab.waitFor()
-  assert.equal(await reattachedTab.getAttribute('data-terminal-tab'), firstTerminalId)
-
-  await workspace.getByRole('group', { name: 'Workspace pane mode' }).getByRole('button', { name: /^Changes/ }).click()
+  // Opt-in Open in CLI launches an interactive agent CLI (kind: "agent") without TerminalLaunchDialog.
+  await sidebar.getByRole('button', { name: 'Open in CLI' }).click()
+  assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Open in CLI must not open TerminalLaunchDialog')
+  await promotedTerminal.waitFor()
+  await promotedTerminal.getByRole('tab', { name: /PROJ-30 · (Claude Code|Codex)/ }).first().waitFor()
+  await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
   await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
 
   // 7. Model & effort selection lives in the workspace composer ModelEffortPopover and persists across reloads.

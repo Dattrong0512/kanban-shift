@@ -10,6 +10,7 @@ import {
 import { disposePooledTerminal } from '../agents/terminalPoolRegistry'
 import {
   dismissProjectTerminal,
+  focusProjectTab,
   handBackProjectTerminal,
   resizeProjectTerminal,
   restartProjectTerminal,
@@ -64,20 +65,11 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
 }: WorkspaceTerminalPanelProps) {
   const terminals = useTicketTerminals(projectId, ticketId)
   const projectActiveTab = useActiveTerminalTab(projectId)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [focusRequest, setFocusRequest] = useState(0)
 
   const activeTerminal = useMemo(() => {
     if (terminals.length === 0) {
       return null
-    }
-
-    if (selectedId) {
-      const match = terminals.find((t) => t.terminalId === selectedId)
-
-      if (match) {
-        return match
-      }
     }
 
     const focusedMatch = terminals.find((t) => t.terminalId === projectActiveTab)
@@ -87,7 +79,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
     }
 
     return terminals.findLast((t) => isTerminalActive(t.status)) ?? terminals[terminals.length - 1] ?? null
-  }, [terminals, selectedId, projectActiveTab])
+  }, [terminals, projectActiveTab])
 
   const handleInput = useCallback(
     (terminalId: string, data: string) => {
@@ -160,10 +152,13 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
     await openProviderLogin(provider)
   }, [])
 
-  const handleFocusTerminal = useCallback((terminalId: string) => {
-    setSelectedId(terminalId)
-    setFocusRequest((n) => n + 1)
-  }, [])
+  const handleFocusTerminal = useCallback(
+    (terminalId: string) => {
+      focusProjectTab(projectId, terminalId)
+      setFocusRequest((n) => n + 1)
+    },
+    [projectId],
+  )
 
   const shellCounters = useMemo(() => {
     const map = new Map<string, number>()
@@ -215,6 +210,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
                     <button
                       type="button"
                       role="tab"
+                      data-terminal-tab={term.terminalId}
                       aria-selected={selected}
                       aria-label={`${term.ticketKey} · ${label}`}
                       onClick={() => handleFocusTerminal(term.terminalId)}

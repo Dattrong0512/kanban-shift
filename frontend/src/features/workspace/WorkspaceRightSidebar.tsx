@@ -3,7 +3,6 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
-  FileCode2,
   FileText,
   GitBranch,
   GitCompare,
@@ -16,11 +15,14 @@ import type { Realtime } from '../../lib/realtime'
 import { isTerminalActive } from '../agents/terminalApi'
 import { useTicketTerminals } from '../agents/useProjectTerminals'
 import { useWorkflowCard } from '../board/useWorkflowCards'
-import type { FileChange, TicketDiffStats } from '../git/gitApi'
-import { useGitStatus } from '../git/useGitStatus'
+import { FileTree } from '../git/FileTree'
+import { useActiveFileInView, useWorkspaceChanges } from '../git/diffStore'
+import type { TicketDiffStats, WorkspaceFileChangeDto } from '../git/gitApi'
 import { RightSidebarGitCard } from './RightSidebarGitCard'
 import { WorkspaceTerminalPanel } from './WorkspaceTerminalPanel'
 import type { RightSectionKey } from './workspaceLayoutStore'
+
+const EMPTY_FILES: readonly WorkspaceFileChangeDto[] = []
 
 export interface RightSidebarFileTreeContext {
   projectId: string
@@ -46,127 +48,15 @@ export interface WorkspaceRightSidebarProps {
   onOpenAgentCli: () => void
   onPromoteTerminal: () => void
   onDemoteTerminal: () => void
-  /** Integration slot for `fe-diff-engine`'s folder-first FileTree. */
+  /** Optional FileTree override for custom test harnesses; defaults to folder-first `FileTree` backed by `diffStore`. */
   renderFileTree?: (ctx: RightSidebarFileTreeContext) => ReactNode
   /** Lazy TicketPanelContainer mounted only while the `Ticket` accordion is expanded. */
   ticketInfoPanel?: ReactNode
 }
 
-function fileBadge(file: FileChange): { letter: string; tone: string } {
-  if (file.kind === 'conflicted') {
-    return { letter: '!', tone: 'text-danger' }
-  }
-
-  if (file.kind === 'untracked') {
-    return { letter: 'U', tone: 'text-success' }
-  }
-
-  const code = file.indexStatus !== ' ' && file.indexStatus !== '?' ? file.indexStatus : file.worktreeStatus
-
-  if (code === 'D') {
-    return { letter: 'D', tone: 'text-danger' }
-  }
-
-  if (code === 'A') {
-    return { letter: 'A', tone: 'text-success' }
-  }
-
-  if (code === 'R') {
-    return { letter: 'R', tone: 'text-running' }
-  }
-
-  return { letter: 'M', tone: 'text-warning' }
-}
-
-function splitPath(path: string): { name: string; dir: string } {
-  const normalized = path.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-
-  if (idx < 0) {
-    return { name: normalized, dir: '' }
-  }
-
-  return {
-    name: normalized.slice(idx + 1),
-    dir: normalized.slice(0, idx),
-  }
-}
-
-const FallbackFileList = memo(function FallbackFileList({
-  projectId,
-  ticketId,
-  realtime,
-  selectedPath,
-  onSelectFile,
-}: {
-  projectId: string
-  ticketId: string
-  realtime: Realtime | null
-  selectedPath: string | null
-  onSelectFile: (path: string) => void
-}) {
-  const workflow = useWorkflowCard(projectId, ticketId)
-  const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
-  const git = useGitStatus(hasWorkspace ? projectId : null, realtime, hasWorkspace ? ticketId : undefined)
-
-  const uniqueFiles = useMemo(() => {
-    if (!git.status || git.status.files.length === 0) {
-      return []
-    }
-
-    const byPath = new Map<string, FileChange>()
-
-    for (const file of git.status.files) {
-      if (!byPath.has(file.path)) {
-        byPath.set(file.path, file)
-      }
-    }
-
-    return Array.from(byPath.values()).sort((a, b) => a.path.localeCompare(b.path))
-  }, [git.status])
-
-  if (uniqueFiles.length === 0) {
-    return <p className="px-3 py-3 text-[12.5px] text-muted-foreground">No changed files</p>
-  }
-
-  return (
-    <ul role="list" aria-label="Changed files" className="flex max-h-[240px] flex-col overflow-y-auto py-1">
-      {uniqueFiles.map((file) => {
-        const { name, dir } = splitPath(file.path)
-        const badge = fileBadge(file)
-        const selected = selectedPath === file.path
-
-        return (
-          <li key={file.path}>
-            <button
-              type="button"
-              onClick={() => onSelectFile(file.path)}
-              title={file.path}
-              className={`flex h-7 w-full cursor-pointer items-center gap-2 px-3 text-left text-[12.5px] transition-colors duration-150 ${
-                selected
-                  ? 'bg-muted font-medium text-foreground'
-                  : 'text-foreground hover:bg-muted/60'
-              }`}
-            >
-              <FileCode2 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">
-                <span>{name}</span>
-                {dir && <span className="ml-1.5 text-[11.5px] text-muted-foreground">{dir}</span>}
-              </span>
-              <span className={`shrink-0 font-mono text-[11.5px] font-semibold ${badge.tone}`}>
-                {badge.letter}
-              </span>
-            </button>
-          </li>
-        )
-      })}
-    </ul>
-  )
-})
-
 /**
  * Zone 4 — Collapsible `w-[300px]` Right Sidebar (`divide-y` vertical accordion stack):
- * 1. `Changes` (expanded default): File tree slot / file list with +A -D
+ * 1. `Changes` (expanded default): Folder-first `FileTree` synced with `MultiFileDiffFeed` via `diffStore` & `useScrollSync`
  * 2. `Git` (expanded default): crisp white Repo card + separate white Working Branch card
  * 3. `Terminal` (collapsed default): strictly per-ticket shell/CLI with `+`, `Open in CLI`, and `⤢` Expand
  * 4. `Ticket` (collapsed default): Step progress, summary rows, Jira Requirements/AC, Advanced disclosure
@@ -197,7 +87,12 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
     () => ticketTerminals.filter((t) => isTerminalActive(t.status)).length,
     [ticketTerminals],
   )
-  const canLaunchShell = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
+  const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
+  const canLaunchShell = hasWorkspace
+  const workspaceChanges = useWorkspaceChanges(hasWorkspace ? ticketId : null)
+  const activeFileInView = useActiveFileInView(hasWorkspace ? ticketId : null)
+  const effectiveActiveFile = activeFileInView ?? selectedFilePath
+  const treeFiles = hasWorkspace ? workspaceChanges.files : EMPTY_FILES
 
   const headerButtonClass =
     'flex h-9 w-full cursor-pointer items-center justify-between gap-2 px-3 text-left text-[13px] font-semibold text-foreground transition-colors duration-150 hover:bg-muted/60'
@@ -238,16 +133,15 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
               renderFileTree({
                 projectId,
                 ticketId,
-                selectedPath: selectedFilePath,
+                selectedPath: effectiveActiveFile,
                 onSelectFile,
               })
             ) : (
-              <FallbackFileList
-                projectId={projectId}
-                ticketId={ticketId}
-                realtime={realtime}
-                selectedPath={selectedFilePath}
+              <FileTree
+                files={treeFiles}
+                activeFilePath={effectiveActiveFile}
                 onSelectFile={onSelectFile}
+                className="max-h-[280px]"
               />
             )}
           </div>

@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { TerminalDescriptor } from '../features/agents/terminalApi'
 import type { Project } from '../lib/types'
 import { loadTheme } from '../lib/theme'
+import { resetDiffStore } from '../features/git/diffStore'
 import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { COLUMNS } from '../features/workflow/workflowApi'
 import { AppShell, PANEL } from './AppShell'
@@ -103,6 +104,24 @@ function stubEmptyApiFetch(opts: StubOptions = {}) {
         return Promise.resolve(Response.json({ projects: [], events: ['BeforeStepStart'], skills: [], hooks: [] }))
       }
 
+      if (url.includes('/git/changes')) {
+        return Promise.resolve(
+          Response.json({
+            mode: 'current',
+            baseRef: 'HEAD',
+            mergeBaseSha: null,
+            headSha: 'abc1234',
+            generation: 1,
+            totalFiles: 0,
+            totalAdditions: 0,
+            totalDeletions: 0,
+            contentBudgetBytes: 8 * 1024 * 1024,
+            contentUsedBytes: 0,
+            files: [],
+          }),
+        )
+      }
+
       if (url.includes('/git/status')) {
         return Promise.resolve(
           Response.json({
@@ -189,6 +208,7 @@ describe('AppShell', () => {
       import('../features/agents/TerminalLaunchDialog'),
       import('../features/agents/TerminalTabPanel'),
       import('../features/chat/TicketChatPane'),
+      import('../features/git/MultiFileDiffFeed'),
       import('../features/jira/JiraView'),
       import('../features/memory/MemoryView'),
       import('../features/settings/SettingsView'),
@@ -203,6 +223,7 @@ describe('AppShell', () => {
     localStorage.clear()
     sessionStorage.clear()
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    resetDiffStore()
     resetWorkspaceLayoutForTests()
     document.documentElement.classList.remove('dark')
     delete document.documentElement.dataset.theme
@@ -1543,6 +1564,24 @@ describe('AppShell', () => {
           )
         }
 
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(
+            Response.json({
+              mode: 'current',
+              baseRef: 'HEAD',
+              mergeBaseSha: null,
+              headSha: 'abc1234',
+              generation: 1,
+              totalFiles: 0,
+              totalAdditions: 0,
+              totalDeletions: 0,
+              contentBudgetBytes: 8 * 1024 * 1024,
+              contentUsedBytes: 0,
+              files: [],
+            }),
+          )
+        }
+
         if (url.includes('/git/status')) {
           return Promise.resolve(
             Response.json({
@@ -1574,7 +1613,9 @@ describe('AppShell', () => {
     const overlay = await screen.findByRole('dialog')
     // Card click NEVER auto-launches terminals and ALWAYS defaults Right-Main to Changes (even with 0 changes).
     expect(startBodies).toHaveLength(0)
-    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toHaveTextContent('No changes yet')
+    await waitFor(() => {
+      expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toHaveTextContent('No changes yet')
+    })
 
     // Zero other-ticket terminal leakage (DSDR-2468 MUST NOT appear inside PROJ-42 workspace!).
     expect(within(overlay).queryByText(/DSDR-2468/)).not.toBeInTheDocument()

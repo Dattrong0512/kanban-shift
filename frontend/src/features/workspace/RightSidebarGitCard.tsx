@@ -18,6 +18,7 @@ import { apiErrorMessage } from '../../lib/api'
 import type { Realtime } from '../../lib/realtime'
 import { Button } from '../../shared/ui/Button'
 import { useWorkflowCard } from '../board/useWorkflowCards'
+import { hasActiveTicketDiffStore, loadTicketChanges } from '../git/diffStore'
 import {
   changedPaths,
   gitBranches,
@@ -205,6 +206,10 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
       setCommitMessage('')
       setNotice(`Committed ${result.sha ? result.sha.slice(0, 7) : 'changes'}`)
       refresh()
+
+      if (hasActiveTicketDiffStore(ticketId)) {
+        void loadTicketChanges(ticketId, { silent: true })
+      }
     } catch (e: unknown) {
       setError(apiErrorMessage(e, 'The commit failed.'))
     } finally {
@@ -285,6 +290,10 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         : `Merged into ${result.targetBranch}`,
     )
     refresh()
+
+    if (hasActiveTicketDiffStore(ticketId)) {
+      void loadTicketChanges(ticketId, { silent: true })
+    }
   }
 
   const handleMessageKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

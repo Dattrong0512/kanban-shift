@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { refreshWorkflowCards } from '../features/board/useWorkflowCards'
+import { resetDiffStore, setTicketChangesSnapshot } from '../features/git/diffStore'
 import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { TicketWorkspaceOverlay } from './TicketWorkspaceOverlay'
 
@@ -8,10 +10,12 @@ describe('TicketWorkspaceOverlay', () => {
   beforeEach(() => {
     localStorage.clear()
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    resetDiffStore()
     resetWorkspaceLayoutForTests()
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -200,5 +204,142 @@ describe('TicketWorkspaceOverlay', () => {
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'Keep running' }), { key: 'Escape' })
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('wires lazy MultiFileDiffFeed, RightSidebar FileTree, and WorkspaceNavbar Split/Unified + Collapse/Expand All controls', async () => {
+    const sampleChanges = {
+      mode: 'current' as const,
+      baseRef: 'HEAD',
+      mergeBaseSha: null,
+      headSha: 'abc1234',
+      generation: 1,
+      totalFiles: 2,
+      totalAdditions: 2,
+      totalDeletions: 1,
+      contentBudgetBytes: 8 * 1024 * 1024,
+      contentUsedBytes: 128,
+      files: [
+        {
+          path: 'src/app.ts',
+          oldPath: null,
+          status: 'modified' as const,
+          kind: 'file' as const,
+          untracked: false,
+          staged: false,
+          unstaged: true,
+          binary: false,
+          tooLarge: false,
+          contentOmitted: false,
+          additions: 1,
+          deletions: 1,
+          oldContent: 'const x = 1\n',
+          newContent: 'const x = 2\n',
+          patch: null,
+        },
+        {
+          path: 'README.md',
+          oldPath: null,
+          status: 'modified' as const,
+          kind: 'file' as const,
+          untracked: false,
+          staged: false,
+          unstaged: true,
+          binary: false,
+          tooLarge: false,
+          contentOmitted: false,
+          additions: 1,
+          deletions: 0,
+          oldContent: '# Old\n',
+          newContent: '# New\n',
+          patch: null,
+        },
+      ],
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                ticketId: 't-diff',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2469-vibe-workspace',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/git/changes')) {
+          return Promise.resolve(Response.json(sampleChanges))
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            Response.json({
+              branch: 'DSDR-2469-vibe-workspace',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: null,
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              lastFetchedAt: null,
+              hasTrackedChanges: true,
+              isClean: false,
+              files: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    refreshWorkflowCards('p-diff')
+    setTicketChangesSnapshot('t-diff', sampleChanges, { immediate: true })
+
+    render(
+      <TicketWorkspaceOverlay
+        open
+        projectId="p-diff"
+        projectName="kanban-shift"
+        ticketId="t-diff"
+        onClose={vi.fn()}
+        chatPane={<div>Chat</div>}
+      />,
+    )
+
+    const feed = await screen.findByTestId('multi-file-diff-feed')
+    expect(feed).toBeInTheDocument()
+
+    // RightSidebar Changes accordion renders folder-first FileTree synced with diffStore.
+    const tree = screen.getByRole('tree', { name: 'Changed files' })
+    expect(within(tree).getByRole('button', { name: /app\.ts/ })).toBeInTheDocument()
+    expect(within(tree).getByRole('button', { name: /README\.md/ })).toBeInTheDocument()
+
+    // Navbar Split -> Unified switches MultiFileDiffFeed layout mode cleanly.
+    expect(feed.querySelector('[data-diff-mode="split"]')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Unified diff view' }))
+    expect(feed.querySelector('[data-diff-mode="unified"]')).toBeInTheDocument()
+
+    // Navbar Collapse All / Expand All collapses & expands every diff card in MultiFileDiffFeed.
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all diffs' }))
+    expect(screen.getByRole('button', { name: 'Expand src/app.ts' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Expand README.md' })).toHaveAttribute('aria-expanded', 'false')
+
+    // Clicking a file in FileTree expands & selects it in MultiFileDiffFeed.
+    fireEvent.click(within(tree).getByRole('button', { name: /README\.md/ }))
+    expect(screen.getByRole('button', { name: 'Collapse README.md' })).toHaveAttribute('aria-expanded', 'true')
   })
 })

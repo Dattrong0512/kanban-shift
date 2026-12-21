@@ -32,6 +32,7 @@ const ACTIVITY_EVENTS = new Set([
 
 export interface ProjectTerminalsStoreState {
   terminals: TerminalDescriptor[]
+  loading: boolean
   dismissedIds: Set<string>
   activities: ActivityEntry[]
   activeTab: string
@@ -44,6 +45,7 @@ const EMPTY_ACTIVITIES: ActivityEntry[] = []
 function createInitialTerminalsState(): ProjectTerminalsStoreState {
   return {
     terminals: EMPTY_TERMINALS,
+    loading: false,
     dismissedIds: new Set<string>(),
     activities: EMPTY_ACTIVITIES,
     activeTab: ACTIVITY_TAB_ID,
@@ -145,22 +147,16 @@ function selectTicketTerminalFromList(
   terminals: readonly TerminalDescriptor[],
   ticketId: string,
 ): TerminalDescriptor | undefined {
-  const matching = terminals.filter((t) => t.ticketId === ticketId && isTerminalActive(t.status))
-  const agentMatching = matching.filter(isAgentTerminal)
-  const active =
-    agentMatching.find((t) => !t.isReadOnly) ??
-    agentMatching[0] ??
-    matching.find((t) => !t.isReadOnly) ??
-    matching[0]
+  const agentMatching = terminals.filter(
+    (t) => t.ticketId === ticketId && isAgentTerminal(t) && isTerminalActive(t.status),
+  )
+  const active = agentMatching.find((t) => !t.isReadOnly) ?? agentMatching[0]
 
   if (active) {
     return active
   }
 
-  return (
-    terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null && isAgentTerminal(t)) ??
-    terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null)
-  )
+  return terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null && isAgentTerminal(t))
 }
 
 function resolveTicketKeys(projectId: string, fallbackMap?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
@@ -183,9 +179,16 @@ export function loadProjectTerminals(projectId: string): void {
   const entry = terminalsRegistry.getEntry(projectId)
   const request = ++entry.requestId
 
+  entry.store.setState((prev) => (prev.loading ? prev : { ...prev, loading: true }))
+
   listProjectTerminals(projectId, true)
     .then((list) => {
-      if (request !== entry.requestId || !Array.isArray(list)) {
+      if (request !== entry.requestId) {
+        return
+      }
+
+      if (!Array.isArray(list)) {
+        entry.store.setState((prev) => (prev.loading ? { ...prev, loading: false } : prev))
         return
       }
 
@@ -196,17 +199,24 @@ export function loadProjectTerminals(projectId: string): void {
         const sorted = orderTabs(prev.terminals, loaded)
         const nextTerminals = preserveArrayItems(prev.terminals, sorted, (t) => t.terminalId)
 
-        if (Object.is(nextTerminals, prev.terminals)) {
+        if (Object.is(nextTerminals, prev.terminals) && !prev.loading) {
           return prev
         }
 
         return {
           ...prev,
+          loading: false,
           terminals: nextTerminals,
         }
       })
     })
-    .catch(() => undefined)
+    .catch(() => {
+      if (request !== entry.requestId) {
+        return
+      }
+
+      entry.store.setState((prev) => (prev.loading ? { ...prev, loading: false } : prev))
+    })
 }
 
 export function setProjectActiveTab(projectId: string | null, tabId: string): void {
@@ -324,6 +334,7 @@ export async function openWorkspaceShellTerminal(
   })
   const pid = projectId ?? created.projectId
   upsertProjectTerminal(pid, created)
+  focusProjectTab(pid, created.terminalId)
   return created
 }
 
@@ -687,6 +698,11 @@ export function useSyncProjectTerminals(
 export function useVisibleTerminals(projectId: string | null): TerminalDescriptor[] {
   const store = terminalsRegistry.getStore(projectId)
   return useStore(store, (s) => s.terminals)
+}
+
+export function useProjectTerminalsLoading(projectId: string | null): boolean {
+  const store = terminalsRegistry.getStore(projectId)
+  return useStore(store, (s) => s.loading)
 }
 
 export function useProjectActivities(projectId: string | null): ActivityEntry[] {

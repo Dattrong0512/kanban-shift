@@ -2,8 +2,10 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Realtime, type EventEnvelope } from '../../lib/realtime'
 import {
+  CORE_HIGHLIGHT_LANGUAGES,
   LruCache,
   clearHighlightCache,
+  detectLanguage,
   getHighlightCacheSize,
   highlightCodeLines,
   parseHljsHtmlToLines,
@@ -83,7 +85,9 @@ describe('diffHighlight', () => {
 
     const cs = highlightCodeLines('Program.cs', ['public sealed record Item(string Name);'])
     expect(cs[0]!.some((t) => t.className === 'hljs-keyword' && t.text === 'public')).toBe(true)
-    expect(cs[0]!.some((t) => t.className === 'hljs-type' && t.text === 'string')).toBe(true)
+    expect(
+      cs[0]!.some((t) => (t.className === 'hljs-built_in' || t.className === 'hljs-type') && t.text === 'string'),
+    ).toBe(true)
 
     const sql = highlightCodeLines('0001_init.sql', ['SELECT id FROM tickets WHERE active = 1 -- filter'])
     expect(sql[0]!.some((t) => t.className === 'hljs-keyword' && t.text === 'SELECT')).toBe(true)
@@ -107,6 +111,50 @@ describe('diffHighlight', () => {
       [{ text: '/* line 1', className: 'hljs-comment' }],
       [{ text: 'line 2 */', className: 'hljs-comment' }],
     ])
+
+    const subScope = parseHljsHtmlToLines('<span class="hljs-title function_">greet</span>(<span class="bad">x</span>)')
+    expect(subScope[0]).toEqual([
+      { text: 'greet', className: 'hljs-title function_' },
+      { text: '(x)', className: null },
+    ])
+  })
+
+  it('registers all 16 highlight.js core languages emitting only CSP-safe .hljs-* spans', () => {
+    expect(CORE_HIGHLIGHT_LANGUAGES).toHaveLength(16)
+
+    const samples: ReadonlyArray<[string, string, string]> = [
+      ['app.ts', 'typescript', 'export const answer: number = 42'],
+      ['app.js', 'javascript', 'function add(a, b) { return a + b }'],
+      ['Program.cs', 'csharp', 'public sealed class Worker { }'],
+      ['config.json', 'json', '{"enabled": true, "count": 3}'],
+      ['theme.css', 'css', '.card { color: #ffffff; }'],
+      ['index.html', 'xml', '<div class="box">Hello</div>'],
+      ['build.sh', 'bash', 'if [ -f "app" ]; then echo "ok"; fi'],
+      ['run.ps1', 'powershell', 'param($Name) Write-Host $Name'],
+      ['schema.sql', 'sql', 'SELECT id FROM tickets WHERE active = 1'],
+      ['ci.yml', 'yaml', 'name: build'],
+      ['README.md', 'markdown', '# KanbanShift'],
+      ['script.py', 'python', 'def greet(name: str) -> None:'],
+      ['main.go', 'go', 'func main() { return }'],
+      ['lib.rs', 'rust', 'pub fn compute(x: i32) -> i32 { x }'],
+      ['Main.java', 'java', 'public class Main { public static void main(String[] args) {} }'],
+      ['Dockerfile', 'dockerfile', 'FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build'],
+    ]
+
+    for (const [filePath, expectedLang, line] of samples) {
+      expect(detectLanguage(filePath)).toBe(expectedLang)
+      const tokens = highlightCodeLines(filePath, [line])[0] ?? []
+      expect(
+        tokens.some((token) => token.className !== null && token.className.startsWith('hljs-')),
+        `Expected highlight.js token for ${filePath} (${expectedLang})`,
+      ).toBe(true)
+
+      for (const token of tokens) {
+        if (token.className !== null) {
+          expect(token.className).toMatch(/^hljs-[a-z0-9_-]+(?:\s+(?:hljs-[a-z0-9_-]+|[a-z][a-z0-9]*__?))*$/i)
+        }
+      }
+    }
   })
 
   it('evicts least-recently-used entries in LruCache', () => {

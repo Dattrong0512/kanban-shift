@@ -5,7 +5,12 @@ import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { TerminalDescriptor } from './terminalApi'
 import { ACTIVITY_TAB_ID } from './AgentDock'
 import { loadPersistedDockState, savePersistedDockState } from './dockPersistence'
-import { openWorkspaceShellTerminal, useProjectTerminals, useTicketTerminals } from './useProjectTerminals'
+import {
+  findProjectTicketTerminal,
+  openWorkspaceShellTerminal,
+  useProjectTerminals,
+  useTicketTerminals,
+} from './useProjectTerminals'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -490,5 +495,45 @@ describe('useProjectTerminals', () => {
     expect(postBodies).toEqual([{ kind: 'shell' }])
     expect(result.current.map((t) => t.terminalId)).toEqual(['term-a', 'term-shell-a'])
     expect(result.current.find((t) => t.terminalId === 'term-shell-a')?.kind).toBe('shell')
+    // Agent terminal lookup ignores workspace shells so Open in CLI always launches an agent CLI alongside a shell.
+    expect(findProjectTicketTerminal('p-scope', 't-a')?.terminalId).toBe('term-a')
+  })
+
+  it('ignores workspace shells in findProjectTicketTerminal when no agent CLI terminal is open', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/projects/p-shell-only/terminals?includeEnded=true') {
+          return Promise.resolve(json([]))
+        }
+
+        if (url === '/api/tickets/t-shell/terminals' && init?.method === 'POST') {
+          return Promise.resolve(
+            json(
+              makeTerminal({
+                terminalId: 'term-shell-only',
+                projectId: 'p-shell-only',
+                ticketId: 't-shell',
+                ticketKey: 'DSDR-2470',
+                kind: 'shell',
+                role: 'shell',
+                holdsWorkspaceLease: false,
+              }),
+            ),
+          )
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime } = fakeRealtime()
+    renderHook(() => useProjectTerminals('p-shell-only', sampleTickets, realtime))
+
+    await act(async () => {
+      await openWorkspaceShellTerminal('p-shell-only', 't-shell')
+    })
+
+    expect(findProjectTicketTerminal('p-shell-only', 't-shell')).toBeUndefined()
   })
 })

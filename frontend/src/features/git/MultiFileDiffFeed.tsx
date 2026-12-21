@@ -52,7 +52,7 @@ import {
   type WorkspaceChangesDto,
   type WorkspaceFileChangeDto,
 } from './gitApi'
-import { useTicketGitChanged } from './useGitStatus'
+import { setGitStatusValue, useTicketGitChanged } from './useGitStatus'
 import { useScrollSync } from './useScrollSync'
 import { WORD_DIFF_ADD_CLASS, WORD_DIFF_DEL_CLASS, type StyledDiffSpan } from './wordDiff'
 
@@ -348,11 +348,11 @@ export function MultiFileDiffFeed({
       })
 
       try {
-        if (nextStaged) {
-          await gitStage(projectId, [file.path], ticketId)
-        } else {
-          await gitUnstage(projectId, [file.path], ticketId)
-        }
+        const updatedStatus = nextStaged
+          ? await gitStage(projectId, [file.path], ticketId)
+          : await gitUnstage(projectId, [file.path], ticketId)
+
+        setGitStatusValue(projectId, updatedStatus, ticketId)
 
         if (!isControlled) {
           await refreshTicketChangesForPaths(ticketId, [file.path])

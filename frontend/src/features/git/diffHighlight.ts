@@ -1,3 +1,57 @@
+import hljs from 'highlight.js/lib/core'
+import bash from 'highlight.js/lib/languages/bash'
+import csharp from 'highlight.js/lib/languages/csharp'
+import css from 'highlight.js/lib/languages/css'
+import dockerfile from 'highlight.js/lib/languages/dockerfile'
+import go from 'highlight.js/lib/languages/go'
+import java from 'highlight.js/lib/languages/java'
+import javascript from 'highlight.js/lib/languages/javascript'
+import json from 'highlight.js/lib/languages/json'
+import markdown from 'highlight.js/lib/languages/markdown'
+import powershell from 'highlight.js/lib/languages/powershell'
+import python from 'highlight.js/lib/languages/python'
+import rust from 'highlight.js/lib/languages/rust'
+import sql from 'highlight.js/lib/languages/sql'
+import typescript from 'highlight.js/lib/languages/typescript'
+import xml from 'highlight.js/lib/languages/xml'
+import yaml from 'highlight.js/lib/languages/yaml'
+
+export const CORE_HIGHLIGHT_LANGUAGES = [
+  'typescript',
+  'javascript',
+  'csharp',
+  'json',
+  'css',
+  'xml',
+  'bash',
+  'powershell',
+  'sql',
+  'yaml',
+  'markdown',
+  'python',
+  'go',
+  'rust',
+  'java',
+  'dockerfile',
+] as const
+
+hljs.registerLanguage('typescript', typescript)
+hljs.registerLanguage('javascript', javascript)
+hljs.registerLanguage('csharp', csharp)
+hljs.registerLanguage('json', json)
+hljs.registerLanguage('css', css)
+hljs.registerLanguage('xml', xml)
+hljs.registerLanguage('bash', bash)
+hljs.registerLanguage('powershell', powershell)
+hljs.registerLanguage('sql', sql)
+hljs.registerLanguage('yaml', yaml)
+hljs.registerLanguage('markdown', markdown)
+hljs.registerLanguage('python', python)
+hljs.registerLanguage('go', go)
+hljs.registerLanguage('rust', rust)
+hljs.registerLanguage('java', java)
+hljs.registerLanguage('dockerfile', dockerfile)
+
 export interface HighlightToken {
   text: string
   className: string | null
@@ -79,12 +133,16 @@ const EXTENSION_TO_LANGUAGE: Record<string, string> = {
   css: 'css',
   scss: 'css',
   less: 'css',
-  html: 'html',
-  htm: 'html',
-  xml: 'html',
-  svg: 'html',
-  csproj: 'html',
-  slnx: 'html',
+  html: 'xml',
+  htm: 'xml',
+  xml: 'xml',
+  svg: 'xml',
+  csproj: 'xml',
+  slnx: 'xml',
+  props: 'xml',
+  targets: 'xml',
+  xaml: 'xml',
+  config: 'xml',
   sql: 'sql',
   sh: 'bash',
   bash: 'bash',
@@ -96,6 +154,13 @@ const EXTENSION_TO_LANGUAGE: Record<string, string> = {
   yaml: 'yaml',
   md: 'markdown',
   mdx: 'markdown',
+  py: 'python',
+  pyw: 'python',
+  pyi: 'python',
+  go: 'go',
+  rs: 'rust',
+  java: 'java',
+  dockerfile: 'dockerfile',
 }
 
 /** Detects a normalized language key from a repository file path. */
@@ -107,8 +172,8 @@ export function detectLanguage(filePath: string): string | null {
     return null
   }
 
-  if (baseName === 'dockerfile') {
-    return 'bash'
+  if (baseName === 'dockerfile' || baseName.startsWith('dockerfile.')) {
+    return 'dockerfile'
   }
 
   const dot = baseName.lastIndexOf('.')
@@ -124,9 +189,19 @@ export function detectLanguage(filePath: string): string | null {
 let registeredHighlighter: SyntaxHighlighterFn | null = null
 const highlightCache = new LruCache<string, readonly HighlightedLine[]>(HIGHLIGHT_CACHE_MAX_FILES)
 
+function highlightWithHljs(code: string, language: string): string | null {
+  const resolved = language === 'html' ? 'xml' : language
+
+  if (!hljs.getLanguage(resolved)) {
+    return null
+  }
+
+  return hljs.highlight(code, { language: resolved, ignoreIllegals: true }).value
+}
+
 /**
- * Registers an optional syntax highlighter (e.g. `highlight.js/lib/core`).
- * Pass `null` to restore the built-in zero-dependency CSP-safe tokenizer fallback.
+ * Registers a custom syntax highlighter override.
+ * Pass `null` to restore the default `highlight.js/lib/core` highlighter (with CSP-safe tokenizer fallback).
  */
 export function registerSyntaxHighlighter(fn: SyntaxHighlighterFn | null): void {
   registeredHighlighter = fn
@@ -142,6 +217,7 @@ export function getHighlightCacheSize(): number {
 }
 
 const SAFE_HLJS_CLASS = /^hljs-[a-z0-9_-]+$/i
+const SAFE_HLJS_SUBSCOPE_CLASS = /^[a-z][a-z0-9]*__?$/i
 
 function decodeHtmlEntities(input: string): string {
   if (!input.includes('&')) {
@@ -228,9 +304,11 @@ export function parseHljsHtmlToLines(html: string): HighlightedLine[] {
         classStack.pop()
       }
     } else {
-      const classes = (match[1] ?? '')
-        .split(/\s+/)
-        .filter((cls) => SAFE_HLJS_CLASS.test(cls))
+      const rawClasses = (match[1] ?? '').split(/\s+/).filter(Boolean)
+      const hasPrimaryHljs = rawClasses.some((cls) => SAFE_HLJS_CLASS.test(cls))
+      const classes = hasPrimaryHljs
+        ? rawClasses.filter((cls) => SAFE_HLJS_CLASS.test(cls) || SAFE_HLJS_SUBSCOPE_CLASS.test(cls))
+        : []
       classStack.push(classes.length > 0 ? classes.join(' ') : null)
     }
 
@@ -736,7 +814,7 @@ function tokenizeFallbackLines(lines: readonly string[], language: string): High
       return tokenizeYamlLine(line)
     }
 
-    if (language === 'html') {
+    if (language === 'html' || language === 'xml') {
       return tokenizeHtmlLine(line, state)
     }
 
@@ -792,10 +870,12 @@ export function highlightCodeLines(filePath: string, lines: readonly string[]): 
   }
 
   let result: readonly HighlightedLine[] | null = null
+  const hasOversizedLine = lines.some((line) => line.length > HIGHLIGHT_MAX_LINE_LENGTH)
+  const activeHighlighter = registeredHighlighter ?? (hasOversizedLine ? null : highlightWithHljs)
 
-  if (registeredHighlighter) {
+  if (activeHighlighter) {
     try {
-      const custom = registeredHighlighter(lines.join('\n'), language)
+      const custom = activeHighlighter(lines.join('\n'), language)
 
       if (typeof custom === 'string') {
         const parsed = parseHljsHtmlToLines(custom)
@@ -807,7 +887,7 @@ export function highlightCodeLines(filePath: string, lines: readonly string[]): 
         result = custom
       }
     } catch {
-      // Fall back to built-in zero-dep tokenizer if custom highlighter throws.
+      // Fall back to built-in zero-dep tokenizer if highlighter throws.
       result = null
     }
   }

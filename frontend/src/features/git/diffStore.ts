@@ -185,12 +185,20 @@ function createInitialTicketDiffState(): TicketDiffState {
   }
 }
 
+interface PendingRefreshBatch {
+  full: boolean
+  paths: Set<string>
+  promise: Promise<void>
+  resolve: () => void
+}
+
 interface TicketDiffEntry {
   store: Store<TicketDiffState>
   requestId: number
   abortController: AbortController | null
   pendingUpdaters: Array<(prev: TicketDiffState) => TicketDiffState>
   rafHandle: number | null
+  pendingRefresh: PendingRefreshBatch | null
 }
 
 const emptyTicketStore = createStore<TicketDiffState>(createInitialTicketDiffState())
@@ -206,6 +214,7 @@ function getOrCreateEntry(ticketId: string): TicketDiffEntry {
       abortController: null,
       pendingUpdaters: [],
       rafHandle: null,
+      pendingRefresh: null,
     }
     ticketEntries.set(ticketId, entry)
   }
@@ -541,12 +550,7 @@ export async function loadTicketChanges(
   }
 }
 
-/**
- * Refreshes a ticket's diff store from a `GitChanged` signal.
- * When `paths` is non-empty and an existing snapshot is loaded, performs an incremental `?paths=...` fetch;
- * otherwise performs a full silent refresh.
- */
-export async function refreshTicketChangesForPaths(
+async function executeRefreshTicketChangesForPaths(
   ticketId: string,
   paths: readonly string[] | null,
 ): Promise<void> {
@@ -609,6 +613,74 @@ export async function refreshTicketChangesForPaths(
   } catch {
     // Keep existing snapshot visible on transient incremental failure.
   }
+}
+
+/**
+ * Refreshes a ticket's diff store from a `GitChanged` signal.
+ * Coalesces duplicate calls emitted in the same tick (e.g. multiple subscribers receiving the same SignalR batch)
+ * into a single incremental `?paths=...` fetch (or full silent refresh when `paths` is omitted).
+ */
+export function refreshTicketChangesForPaths(
+  ticketId: string,
+  paths: readonly string[] | null,
+): Promise<void> {
+  const entry = ticketEntries.get(ticketId)
+
+  if (!entry) {
+    return Promise.resolve()
+  }
+
+  if (entry.pendingRefresh) {
+    if (!paths || paths.length === 0) {
+      entry.pendingRefresh.full = true
+      entry.pendingRefresh.paths.clear()
+    } else if (!entry.pendingRefresh.full) {
+      for (const path of paths) {
+        const normalized = normalizeRepoPathKey(path)
+
+        if (normalized) {
+          entry.pendingRefresh.paths.add(normalized)
+        }
+      }
+    }
+
+    return entry.pendingRefresh.promise
+  }
+
+  let resolveBatch!: () => void
+  const promise = new Promise<void>((resolve) => {
+    resolveBatch = resolve
+  })
+  const batch: PendingRefreshBatch = {
+    full: !paths || paths.length === 0,
+    paths: new Set<string>(),
+    promise,
+    resolve: resolveBatch,
+  }
+
+  if (paths && paths.length > 0) {
+    for (const path of paths) {
+      const normalized = normalizeRepoPathKey(path)
+
+      if (normalized) {
+        batch.paths.add(normalized)
+      }
+    }
+  }
+
+  entry.pendingRefresh = batch
+  queueMicrotask(() => {
+    if (entry.pendingRefresh === batch) {
+      entry.pendingRefresh = null
+    }
+
+    const effectivePaths = batch.full || batch.paths.size === 0 ? null : [...batch.paths]
+    void executeRefreshTicketChangesForPaths(ticketId, effectivePaths).finally(() => {
+      batch.resolve()
+    })
+  })
+
+  return promise
 }
 
 /** Loads full content for a single file whose content was omitted by the batch byte budget (`force=true`). */
@@ -818,6 +890,11 @@ export function resetDiffStore(): void {
     if (entry.rafHandle !== null) {
       cancelFrame(entry.rafHandle)
       entry.rafHandle = null
+    }
+
+    if (entry.pendingRefresh) {
+      entry.pendingRefresh.resolve()
+      entry.pendingRefresh = null
     }
 
     entry.pendingUpdaters = []

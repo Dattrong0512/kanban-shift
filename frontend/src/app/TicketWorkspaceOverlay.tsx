@@ -1,5 +1,7 @@
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -14,8 +16,24 @@ import type { Realtime } from '../lib/realtime'
 import type { Theme } from '../lib/theme'
 import { Button } from '../shared/ui/Button'
 import { ResizeHandle } from '../shared/ui/ResizeHandle'
-import { openWorkspaceShellTerminal, useTicketTerminals } from '../features/agents/useProjectTerminals'
+import {
+  openWorkspaceShellTerminal,
+  useProjectTerminalsLoading,
+  useTicketTerminals,
+} from '../features/agents/useProjectTerminals'
 import { useWorkflowCard } from '../features/board/useWorkflowCards'
+import {
+  collapseAllDiffPaths,
+  expandAllDiffPaths,
+  loadTicketChanges,
+  setActiveFileInView,
+  setDiffViewMode as setStoreDiffViewMode,
+  useActiveFileInView,
+  useCollapsedDiffPaths,
+  useWorkspaceChanges,
+  useWorkspaceDiffStats,
+} from '../features/git/diffStore'
+import type { MultiFileDiffFeedHandle } from '../features/git/MultiFileDiffFeed'
 import type { TicketDiffStats } from '../features/git/gitApi'
 import { useTicketDiffStats } from '../features/git/useGitStatus'
 import {
@@ -24,7 +42,7 @@ import {
   MIN_CHAT_SPLIT_PERCENT,
   promoteTerminal,
   setChatSplitPercent,
-  setDiffViewMode,
+  setDiffViewMode as setLayoutDiffViewMode,
   setLeftSidebarOpen,
   setRightMainMode,
   setRightSectionExpanded,
@@ -51,6 +69,10 @@ import {
   type RightSectionKey,
   type RightSidebarFileTreeContext,
 } from '../features/workspace'
+
+const LazyMultiFileDiffFeed = lazy(() =>
+  import('../features/git/MultiFileDiffFeed').then((m) => ({ default: m.MultiFileDiffFeed })),
+)
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -163,16 +185,27 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const onCloseRef = useRef(onClose)
   const nestedOpenRef = useRef(nestedOverlayOpen)
 
+  const diffFeedRef = useRef<MultiFileDiffFeedHandle | null>(null)
+  const pendingScrollPathRef = useRef<string | null>(null)
+
   const isOpen = open && Boolean(projectId && ticketId)
-  const diffStats = useTicketDiffStats(projectId, ticketId, realtime, isOpen)
   const workflow = useWorkflowCard(isOpen ? projectId : null, isOpen ? ticketId : null)
+  const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
+  const activeDiffTicketId = isOpen && hasWorkspace ? ticketId : null
+  const workspaceChanges = useWorkspaceChanges(activeDiffTicketId)
+  const workspaceDiffStats = useWorkspaceDiffStats(activeDiffTicketId)
+  const activeFileInView = useActiveFileInView(activeDiffTicketId)
+  const collapsedDiffPaths = useCollapsedDiffPaths(activeDiffTicketId)
+  const liveDiffStats = useTicketDiffStats(projectId, ticketId, realtime, isOpen && hasWorkspace)
+  const diffStats: TicketDiffStats = workspaceChanges.changes ? workspaceDiffStats : liveDiffStats
   const ticketTerminals = useTicketTerminals(isOpen ? projectId : null, isOpen ? ticketId : null)
+  const terminalsLoading = useProjectTerminalsLoading(isOpen ? projectId : null)
 
   const leftSidebarOpen = useLeftSidebarOpen()
   const rightSidebarOpen = useRightSidebarOpen()
   const chatSplitPercent = useChatSplitPercent()
   const rightSectionsExpanded = useRightSectionsExpanded()
-  const { diffViewMode, allDiffsCollapsed } = useDiffViewControls()
+  const { diffViewMode, allDiffsCollapsed: layoutAllDiffsCollapsed } = useDiffViewControls()
   const ticketLayout = useTicketWorkspaceLayout(ticketId)
 
   const [selectedFileState, setSelectedFileState] = useState<{ ticketId: string | null; path: string | null }>({
@@ -183,7 +216,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const [shellError, setShellError] = useState<string | null>(null)
   const shellInFlightRef = useRef(false)
 
-  const selectedFilePath = selectedFileState.ticketId === ticketId ? selectedFileState.path : null
+  const selectedFilePath =
+    activeFileInView ?? (selectedFileState.ticketId === ticketId ? selectedFileState.path : null)
 
   const setSelectedFilePath = useCallback(
     (path: string | null) => {
@@ -191,6 +225,32 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     },
     [ticketId],
   )
+
+  const allDiffsCollapsed =
+    workspaceChanges.files.length > 0
+      ? workspaceChanges.files.every((file) => collapsedDiffPaths.has(file.path))
+      : layoutAllDiffsCollapsed
+
+  const attachDiffFeedRef = useCallback((handle: MultiFileDiffFeedHandle | null) => {
+    diffFeedRef.current = handle
+
+    if (handle && pendingScrollPathRef.current) {
+      const target = pendingScrollPathRef.current
+      pendingScrollPathRef.current = null
+      handle.scrollToFile(target)
+    }
+  }, [])
+
+  // Preload diffStore for the RightSidebar FileTree even when workspace opens in promoted terminal mode.
+  useEffect(() => {
+    if (!activeDiffTicketId || ticketLayout.rightMainMode === 'changes') {
+      return
+    }
+
+    if (workspaceChanges.changes === null && !workspaceChanges.loading) {
+      void loadTicketChanges(activeDiffTicketId)
+    }
+  }, [activeDiffTicketId, ticketLayout.rightMainMode, workspaceChanges.changes, workspaceChanges.loading])
 
   useWorkspaceShortcuts({
     enabled: isOpen,
@@ -327,7 +387,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     }
   }
 
-  const canLaunchShell = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
+  const canLaunchShell = hasWorkspace
 
   const handleLaunchShell = useCallback(() => {
     if (!projectId || !ticketId || !canLaunchShell || shellInFlightRef.current) {
@@ -358,11 +418,11 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       const willExpand = !rightSectionsExpanded[section]
       toggleRightSection(section)
 
-      if (section === 'terminal' && willExpand && ticketTerminals.length === 0 && canLaunchShell) {
+      if (section === 'terminal' && willExpand && !terminalsLoading && ticketTerminals.length === 0 && canLaunchShell) {
         handleLaunchShell()
       }
     },
-    [rightSectionsExpanded, ticketTerminals.length, canLaunchShell, handleLaunchShell],
+    [rightSectionsExpanded, terminalsLoading, ticketTerminals.length, canLaunchShell, handleLaunchShell],
   )
 
   const handlePromoteTerminal = useCallback(() => {
@@ -372,10 +432,10 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
     promoteTerminal(ticketId)
 
-    if (ticketTerminals.length === 0 && canLaunchShell) {
+    if (!terminalsLoading && ticketTerminals.length === 0 && canLaunchShell) {
       handleLaunchShell()
     }
-  }, [ticketId, ticketTerminals.length, canLaunchShell, handleLaunchShell])
+  }, [ticketId, terminalsLoading, ticketTerminals.length, canLaunchShell, handleLaunchShell])
 
   const handleDemoteTerminal = useCallback(() => {
     if (!ticketId) {
@@ -401,12 +461,44 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     setRightMainMode(ticketId, 'changes')
   }, [ticketId])
 
+  const handleDiffViewModeChange = useCallback((mode: DiffViewMode) => {
+    setLayoutDiffViewMode(mode)
+    setStoreDiffViewMode(mode)
+  }, [])
+
+  const handleToggleCollapseAllDiffs = useCallback(() => {
+    if (activeDiffTicketId && workspaceChanges.files.length > 0) {
+      if (allDiffsCollapsed) {
+        if (diffFeedRef.current) {
+          diffFeedRef.current.expandAll()
+        } else {
+          expandAllDiffPaths(activeDiffTicketId)
+        }
+      } else if (diffFeedRef.current) {
+        diffFeedRef.current.collapseAll()
+      } else {
+        collapseAllDiffPaths(activeDiffTicketId)
+      }
+
+      return
+    }
+
+    toggleAllDiffsCollapsed()
+  }, [activeDiffTicketId, workspaceChanges.files.length, allDiffsCollapsed])
+
   const handleSelectFileFromTree = useCallback(
     (path: string) => {
       setSelectedFilePath(path)
 
       if (ticketId) {
+        setActiveFileInView(ticketId, path, { immediate: true })
         setRightMainMode(ticketId, 'changes')
+      }
+
+      if (diffFeedRef.current) {
+        diffFeedRef.current.scrollToFile(path)
+      } else {
+        pendingScrollPathRef.current = path
       }
     },
     [ticketId, setSelectedFilePath],
@@ -482,7 +574,27 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         onSelectFile: setSelectedFilePath,
         diffStats,
       })
-    : changesPanel ?? (
+    : changesPanel ??
+      (hasWorkspace ? (
+        <Suspense
+          fallback={
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-surface p-6 text-[13px] text-muted-foreground">
+              Loading changes…
+            </div>
+          }
+        >
+          <LazyMultiFileDiffFeed
+            key={ticketId}
+            ref={attachDiffFeedRef}
+            projectId={projectId}
+            ticketId={ticketId}
+            viewMode={diffViewMode}
+            disabled={workflow?.substate === 'running'}
+            realtime={realtime}
+            onActiveFileChange={setSelectedFilePath}
+          />
+        </Suspense>
+      ) : (
         <div
           data-testid="workspace-changes-empty"
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
@@ -491,7 +603,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           <p className="text-[13.5px] font-medium text-foreground">No changes yet</p>
           <p className="max-w-xs text-[12.5px]">Workspace diffs will appear here as files change.</p>
         </div>
-      )
+      ))
 
   return (
     <div
@@ -523,8 +635,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         onToggleChat={() => toggleChatVisible(ticketId)}
         onToggleChanges={() => toggleRightMainChanges(ticketId)}
         onToggleRightSidebar={toggleRightSidebar}
-        onDiffViewModeChange={setDiffViewMode}
-        onToggleCollapseAllDiffs={toggleAllDiffsCollapsed}
+        onDiffViewModeChange={handleDiffViewModeChange}
+        onToggleCollapseAllDiffs={handleToggleCollapseAllDiffs}
         onMoveToPlan={onMoveToPlan}
         onOpenAgentCli={onOpenAgentCli}
         onOpenCustomTerminalDialog={onOpenCustomTerminalDialog}
