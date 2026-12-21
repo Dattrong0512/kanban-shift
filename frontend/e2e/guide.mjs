@@ -22,9 +22,21 @@ try {
   await page.getByRole('button', { name: 'Approve reviewed changes' }).press('Enter')
   assert.equal(await page.locator('#done').isVisible(), true)
 
-  const host = page.locator('svg a[href="#host"]')
+  const host = page.locator('#host')
   await host.press('Enter')
-  await page.waitForFunction(() => document.querySelector('#host').open)
+  assert.equal(await host.getAttribute('aria-expanded'), 'true')
+  assert.equal(await page.locator('#arch-detail-host').isVisible(), true)
+  await page.locator('#database').press('Enter')
+  assert.equal(await page.locator('#database').getAttribute('aria-expanded'), 'true')
+  assert.equal(await host.getAttribute('aria-expanded'), 'false')
+  assert.equal(await page.locator('#arch-detail-host').count(), 0)
+  assert.equal(await page.locator('#arch-detail-database').isVisible(), true)
+
+  const terminal = page.locator('[data-flow="terminal"]')
+  await terminal.getByRole('button', { name: 'Play', exact: true }).press('Enter')
+  await terminal.getByRole('status').filter({ hasText: 'Complete' }).waitFor()
+  assert.equal(await terminal.locator('[aria-current="step"]').count(), 0)
+
   assert.deepEqual(errors, [])
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true)
   console.log('Interactive guide works by keyboard at mobile width.')
