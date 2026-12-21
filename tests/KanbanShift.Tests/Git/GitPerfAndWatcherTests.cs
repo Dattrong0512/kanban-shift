@@ -390,6 +390,67 @@ public class GitPerfAndWatcherTests
     }
 
     [Fact]
+    public async Task RepoWatcher_pushes_TicketDiffStatsChanged_for_ticket_worktree_without_touching_cache_or_project_root()
+    {
+        using var repo = await GitTestRepo.CreateAsync(withRemote: false);
+        using var worktreeParent = new TempDir();
+        var worktreePath = Path.Combine(worktreeParent.Path, "PROJ-77");
+        await repo.GitAsync("worktree", "add", "-q", "-b", "PROJ-77-stats", worktreePath, "main");
+
+        var hub = new RecordingHubContext();
+        using var batcher = new RealtimeBatcher(hub);
+        var cache = new WorkspaceGitCache();
+        using var watcher = new RepoWatcher(
+            new EmptyProjectsFacade(),
+            batcher,
+            cache,
+            TimeProvider.System,
+            NullLogger<RepoWatcher>.Instance,
+            debounce: TimeSpan.FromMilliseconds(80),
+            maxWait: TimeSpan.FromMilliseconds(250));
+
+        await batcher.StartAsync(CancellationToken.None);
+
+        try
+        {
+            using var projectHandle = watcher.WatchWorkspace("proj-1", "proj-1", repo.Path);
+            using var ticketHandle = watcher.WatchWorkspace("proj-1", "ticket-77", worktreePath);
+
+            // Modify tracked file (+2 -1) and add untracked file (+3 lines).
+            File.WriteAllText(Path.Combine(worktreePath, "src", "app.txt"), "one\nTWO-A\nTWO-B\nthree\n");
+            File.WriteAllText(Path.Combine(worktreePath, "new-notes.txt"), "a\nb\nc\n");
+
+            await WaitUntilAsync(
+                () => hub.Events.Any(e => e.Type == RepoWatcher.TicketDiffStatsChangedEvent && e.TicketId == "ticket-77"),
+                TimeSpan.FromSeconds(5));
+
+            var statsEvt = hub.Events.Last(e => e.Type == RepoWatcher.TicketDiffStatsChangedEvent && e.TicketId == "ticket-77");
+            Assert.Equal("proj-1", statsEvt.ProjectId);
+            Assert.Equal("ticket-77", statsEvt.TicketId);
+            Assert.Equal("proj-1", statsEvt.Payload.GetProperty("projectId").GetString());
+            Assert.Equal("ticket-77", statsEvt.Payload.GetProperty("ticketId").GetString());
+            Assert.Equal(2, statsEvt.Payload.GetProperty("filesChanged").GetInt32());
+            Assert.Equal(5, statsEvt.Payload.GetProperty("linesAdded").GetInt32());
+            Assert.Equal(1, statsEvt.Payload.GetProperty("linesRemoved").GetInt32());
+
+            // Lightweight diff stats must never populate WorkspaceGitCache untracked state.
+            Assert.False(cache.TryGetUntrackedFiles(worktreePath, out _));
+
+            // Main project root changes (workspaceId == projectId) emit GitChanged, not TicketDiffStatsChanged.
+            File.WriteAllText(Path.Combine(repo.Path, "root-change.txt"), "main repo edit\n");
+            await WaitUntilAsync(
+                () => hub.Events.Any(e => e.Type == RepoWatcher.ChangedEvent && e.Payload.GetProperty("workspaceId").GetString() == "proj-1"),
+                TimeSpan.FromSeconds(5));
+            await Task.Delay(250);
+            Assert.DoesNotContain(hub.Events, e => e.Type == RepoWatcher.TicketDiffStatsChangedEvent && e.TicketId == "proj-1");
+        }
+        finally
+        {
+            await batcher.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public void RepoWatcher_ignores_high_churn_build_dirs_but_keeps_source_and_git_refs()
     {
         var root = Path.Combine(Path.GetTempPath(), "ks-ignore-test");

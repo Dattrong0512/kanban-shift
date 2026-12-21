@@ -97,6 +97,7 @@ public sealed class ProvidersModule : IAppModule
             WithAdditionalKind(kind, k => probes.SetPathAsync(k, body.Path, ct)));
         g.MapGet("", (ProviderService s, CancellationToken ct) => Run(() => s.ListAsync(ct)));
         g.MapPost("/{kind}/refresh", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, k => s.RefreshAsync(k, ct)));
+        g.MapPost("/{kind}/quota/refresh", (string kind, ProviderService s, CancellationToken ct) => WithQuotaKind(kind, k => s.RefreshQuotaAsync(k, ct)));
         g.MapPut("/{kind}/path", (string kind, ProviderPathRequest body, ProviderService s, CancellationToken ct) =>
             WithKind(kind, k => s.SetPathAsync(k, body.Path, ct)));
         g.MapPost("/{kind}/login", (string kind, ProviderService s, CancellationToken ct) => WithKind(kind, async k =>
@@ -138,6 +139,16 @@ public sealed class ProvidersModule : IAppModule
     private static Task<IResult> WithKind<T>(string kind, Func<ProviderKind, Task<T>> action)
     {
         if (!ProviderCatalog.TryParse(kind, out var k))
+        {
+            return Task.FromResult(NotFound());
+        }
+
+        return Run(() => action(k));
+    }
+
+    private static Task<IResult> WithQuotaKind<T>(string kind, Func<ProviderKind, Task<T>> action)
+    {
+        if (!ProviderWireNames.TryParse(kind, out var k))
         {
             return Task.FromResult(NotFound());
         }

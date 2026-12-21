@@ -15,6 +15,12 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
     public const long MaxFileBytes = 1024 * 1024;
     public const long ForcedMaxFileBytes = 20L * 1024 * 1024;
     public const int MaxPatchLines = 5000;
+    internal const int MaxUntrackedFilesForLineCount = 50;
+    internal const long MaxUntrackedFileBytesForLineCount = 256 * 1024;
+    internal const long MaxTotalUntrackedBytesForLineCount = 2L * 1024 * 1024;
+    private static readonly TimeSpan LightweightStatsTimeout = TimeSpan.FromSeconds(5);
+
+    internal sealed record LightweightDiffStats(int FilesChanged, int LinesAdded, int LinesRemoved);
 
     /// <summary>The empty tree object; diffing against it shows everything as added (repository without commits).</summary>
     internal const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -463,6 +469,142 @@ internal sealed class GitDiffService(WorkspaceGitCache? cache = null)
         }
 
         return map;
+    }
+
+    /// <summary>
+    /// Computes lightweight working-tree diff stats (<c>filesChanged</c>, <c>linesAdded</c>, <c>linesRemoved</c>)
+    /// via <c>git diff --numstat</c> plus non-ignored untracked files without touching <see cref="WorkspaceGitCache"/>
+    /// or D6 workspace fingerprinting.
+    /// </summary>
+    internal static async Task<LightweightDiffStats?> ComputeLightweightDiffStatsAsync(string repoPath, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(repoPath)
+            || !Directory.Exists(repoPath)
+            || !WorkspaceGitCache.TryResolveGitDirs(repoPath, out _, out _))
+        {
+            return null;
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(LightweightStatsTimeout);
+        var token = timeoutCts.Token;
+
+        var numstatResult = await GitRunner
+            .RunAsync(repoPath, ["diff", "--numstat", "-z", "HEAD", "--"], readOnly: true, ct: token)
+            .ConfigureAwait(false);
+
+        if (!numstatResult.Ok)
+        {
+            var headCheck = await GitRunner
+                .RunAsync(repoPath, ["rev-parse", "--verify", "--quiet", "HEAD"], readOnly: true, ct: token)
+                .ConfigureAwait(false);
+
+            if (!headCheck.Ok)
+            {
+                numstatResult = await GitRunner
+                    .RunAsync(repoPath, ["diff", "--numstat", "-z", EmptyTree, "--"], readOnly: true, ct: token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        if (!numstatResult.Ok)
+        {
+            return null;
+        }
+
+        var tracked = ParseNumstat(numstatResult.Stdout);
+        var filesChanged = tracked.Count;
+        var linesAdded = 0;
+        var linesRemoved = 0;
+
+        foreach (var file in tracked)
+        {
+            linesAdded += file.Additions;
+            linesRemoved += file.Deletions;
+        }
+
+        var untrackedResult = await GitRunner
+            .RunAsync(repoPath, ["ls-files", "--others", "--exclude-standard", "-z"], readOnly: true, ct: token)
+            .ConfigureAwait(false);
+
+        if (untrackedResult.Ok && untrackedResult.Stdout.Length > 0)
+        {
+            var untracked = untrackedResult.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            filesChanged += untracked.Length;
+
+            var scannedFiles = 0;
+            long scannedBytes = 0;
+
+            foreach (var relative in untracked)
+            {
+                if (scannedFiles >= MaxUntrackedFilesForLineCount || scannedBytes >= MaxTotalUntrackedBytesForLineCount)
+                {
+                    break;
+                }
+
+                var candidate = Path.Combine(repoPath, relative.Replace('/', Path.DirectorySeparatorChar));
+                if (!PathContainment.TryResolveInsideRoot(repoPath, candidate, out var safePath, allowRoot: false)
+                    || Directory.Exists(safePath))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var info = new FileInfo(safePath);
+                    if (!info.Exists || info.Length == 0 || info.Length > MaxUntrackedFileBytesForLineCount)
+                    {
+                        continue;
+                    }
+
+                    if (scannedBytes + info.Length > MaxTotalUntrackedBytesForLineCount)
+                    {
+                        continue;
+                    }
+
+                    var bytes = await File.ReadAllBytesAsync(safePath, token).ConfigureAwait(false);
+                    scannedFiles++;
+                    scannedBytes += bytes.Length;
+
+                    if (bytes.AsSpan(0, Math.Min(bytes.Length, 4096)).IndexOf((byte)0) >= 0)
+                    {
+                        continue;
+                    }
+
+                    linesAdded += CountLogicalLines(bytes);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Skip unreadable transient untracked files.
+                }
+            }
+        }
+
+        return new LightweightDiffStats(filesChanged, linesAdded, linesRemoved);
+    }
+
+    private static int CountLogicalLines(byte[] bytes)
+    {
+        if (bytes.Length == 0)
+        {
+            return 0;
+        }
+
+        var lines = 0;
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] == (byte)'\n')
+            {
+                lines++;
+            }
+        }
+
+        if (bytes[^1] != (byte)'\n')
+        {
+            lines++;
+        }
+
+        return lines;
     }
 
     private static int CountLines(string text)

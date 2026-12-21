@@ -5,34 +5,62 @@ using KanbanShift.Modules.Sessions.Contracts;
 namespace KanbanShift.Modules.Usage;
 
 internal sealed record UsageTurnSample(
-    string? TurnId,
-    long TimestampMs,
+    string SourceKey,
+    string SourceKind,
+    string? SessionId,
+    string? TerminalId,
+    string? ProjectId,
+    string? TicketId,
+    string? TicketKey,
+    string? CliSessionId,
+    string? WorkflowStep,
+    bool IsSubagent,
+    string? SubagentId,
     ProviderKind Provider,
     string Model,
+    long StartedAt,
+    long? FirstTokenAt,
+    long? EndedAt,
+    long? ModelMs,
+    long? ToolMs,
+    string Status,
+    string? ErrorCode,
     long InputTokens,
     long OutputTokens,
     long CacheReadTokens,
     long CacheCreationTokens,
-    decimal? CostUsd,
-    string? TicketId,
-    string? TicketKey,
-    string? ProjectId)
+    long? ContextUsedTokens,
+    long? ContextWindow,
+    decimal? ReportedCostUsd,
+    decimal? EstimatedCostUsd,
+    int ToolCalls)
 {
     public long TotalTokens => InputTokens + OutputTokens;
 }
 
 /// <summary>
-/// Extracts normalized per-turn token and reported-cost samples from structured <c>agent_sessions.usage_json</c>
-/// and <c>session_events(turnCompleted)</c> payloads. Cost is reported strictly for Claude Code.
+/// Extracts normalized per-turn token, timing, outcome, and reported-cost samples from structured
+/// <c>agent_sessions.usage_json</c> and <c>session_events</c> payloads. Reported cost is recorded strictly for Claude Code.
 /// </summary>
 internal static class StructuredUsageParser
 {
     public static IReadOnlyList<UsageTurnSample> ExtractTurns(SessionUsageRecord session)
     {
         var model = NormalizeModel(session.Model);
+        string? sessionWorkflowStep = null;
+        string? sessionOutcomeStatus = null;
+        string? sessionErrorCode = null;
+
+        if (session.Usage is { } sessionUsage && TryGetObject(sessionUsage, "__ksSessionMeta", out var sessionMeta))
+        {
+            sessionWorkflowStep = ReadString(sessionMeta, "workflowStep");
+            sessionOutcomeStatus = ReadString(sessionMeta, "status");
+            sessionErrorCode = ReadString(sessionMeta, "errorCode");
+        }
+
         if (session.Turns.Count > 0)
         {
-            var extracted = ExtractFromTurnEvents(session, model);
+            var extracted = ExtractFromTurnEvents(session, model, sessionWorkflowStep);
             if (extracted.Count > 0)
             {
                 return extracted;
@@ -48,23 +76,88 @@ internal static class StructuredUsageParser
         var parsed = ParseUsagePayload(session.Provider, usage, previousCodexInput: null, previousCodexOutput: null, preferTotal: true);
         if (parsed is null)
         {
+            if (sessionOutcomeStatus is "error" or "rate_limited" or "interrupted")
+            {
+                return
+                [
+                    new UsageTurnSample(
+                        SourceKey: $"structured:{session.SessionId}:status",
+                        SourceKind: "structured",
+                        SessionId: session.SessionId,
+                        TerminalId: null,
+                        ProjectId: session.ProjectId,
+                        TicketId: session.TicketId,
+                        TicketKey: null,
+                        CliSessionId: NormalizeOptionalId(session.CliSessionId),
+                        WorkflowStep: sessionWorkflowStep,
+                        IsSubagent: false,
+                        SubagentId: null,
+                        Provider: session.Provider,
+                        Model: model,
+                        StartedAt: session.StartedAt ?? fallbackTimestamp,
+                        FirstTokenAt: null,
+                        EndedAt: session.EndedAt ?? fallbackTimestamp,
+                        ModelMs: null,
+                        ToolMs: null,
+                        Status: sessionOutcomeStatus,
+                        ErrorCode: sessionErrorCode,
+                        InputTokens: 0,
+                        OutputTokens: 0,
+                        CacheReadTokens: 0,
+                        CacheCreationTokens: 0,
+                        ContextUsedTokens: null,
+                        ContextWindow: null,
+                        ReportedCostUsd: null,
+                        EstimatedCostUsd: null,
+                        ToolCalls: 0),
+                ];
+            }
+
             return [];
         }
 
+        var resolvedModel = parsed.Model ?? model;
         var turns = Math.Max(1, ExtractTurnCount(usage));
+        var reportedCost = session.Provider == ProviderKind.ClaudeCode ? parsed.CostUsd : null;
+        var estimatedCost = ModelPricing.EstimateCostUsd(
+            session.Provider,
+            resolvedModel,
+            parsed.InputTokens,
+            parsed.OutputTokens,
+            parsed.CacheReadTokens,
+            parsed.CacheCreationTokens);
+
+        var status = sessionOutcomeStatus is "error" or "rate_limited" or "interrupted" ? sessionOutcomeStatus : "ok";
         var sample = new UsageTurnSample(
-            TurnId: $"{session.SessionId}:summary",
-            TimestampMs: fallbackTimestamp,
+            SourceKey: $"structured:{session.SessionId}:summary",
+            SourceKind: "structured",
+            SessionId: session.SessionId,
+            TerminalId: null,
+            ProjectId: session.ProjectId,
+            TicketId: session.TicketId,
+            TicketKey: null,
+            CliSessionId: NormalizeOptionalId(session.CliSessionId),
+            WorkflowStep: sessionWorkflowStep,
+            IsSubagent: false,
+            SubagentId: null,
             Provider: session.Provider,
-            Model: parsed.Model ?? model,
+            Model: resolvedModel,
+            StartedAt: fallbackTimestamp,
+            FirstTokenAt: null,
+            EndedAt: session.EndedAt,
+            ModelMs: parsed.DurationApiMs,
+            ToolMs: null,
+            Status: status,
+            ErrorCode: status == "ok" ? null : sessionErrorCode,
             InputTokens: parsed.InputTokens,
             OutputTokens: parsed.OutputTokens,
             CacheReadTokens: parsed.CacheReadTokens,
             CacheCreationTokens: parsed.CacheCreationTokens,
-            CostUsd: session.Provider == ProviderKind.ClaudeCode ? parsed.CostUsd : null,
-            TicketId: session.TicketId,
-            TicketKey: null,
-            ProjectId: session.ProjectId);
+            ContextUsedTokens: parsed.ContextUsedTokens,
+            ContextWindow: parsed.ContextWindow,
+            ReportedCostUsd: reportedCost,
+            EstimatedCostUsd: estimatedCost,
+            ToolCalls: 0);
 
         if (turns == 1)
         {
@@ -80,19 +173,23 @@ internal static class StructuredUsageParser
         {
             list.Add(sample with
             {
-                TurnId = $"{session.SessionId}:summary:{i}",
+                SourceKey = $"structured:{session.SessionId}:summary:{i}",
                 InputTokens = 0,
                 OutputTokens = 0,
                 CacheReadTokens = 0,
                 CacheCreationTokens = 0,
-                CostUsd = null,
+                ReportedCostUsd = null,
+                EstimatedCostUsd = null,
             });
         }
 
         return list;
     }
 
-    private static List<UsageTurnSample> ExtractFromTurnEvents(SessionUsageRecord session, string defaultModel)
+    private static List<UsageTurnSample> ExtractFromTurnEvents(
+        SessionUsageRecord session,
+        string defaultModel,
+        string? defaultWorkflowStep)
     {
         var results = new List<UsageTurnSample>(session.Turns.Count);
         long? prevCodexIn = null;
@@ -101,41 +198,119 @@ internal static class StructuredUsageParser
         for (var i = 0; i < session.Turns.Count; i++)
         {
             var turn = session.Turns[i];
-            if (turn.Usage is not { } usage)
+            if (turn.Usage is not { } envelope)
             {
                 continue;
             }
 
-            var parsed = ParseUsagePayload(session.Provider, usage, prevCodexIn, prevCodexOut, preferTotal: false);
-            if (parsed is null)
+            JsonElement? usagePayload = envelope;
+            long? seq = null;
+            string? eventType = null;
+            long? startedAtMs = null;
+            long? firstTokenAtMs = null;
+            long? endedAtMs = null;
+            long? durationApiMs = null;
+            long? modelMs = null;
+            long? toolMs = null;
+            var status = "ok";
+            string? errorCode = null;
+            string? metaModel = null;
+            var toolCalls = 0;
+            var workflowStep = defaultWorkflowStep;
+
+            if (TryGetObject(envelope, "__ksTurnMeta", out var meta))
+            {
+                seq = ReadInt64(meta, "seq");
+                eventType = ReadString(meta, "eventType");
+                startedAtMs = ReadInt64(meta, "startedAtMs");
+                firstTokenAtMs = ReadInt64(meta, "firstTokenAtMs");
+                endedAtMs = ReadInt64(meta, "endedAtMs");
+                durationApiMs = ReadInt64(meta, "durationApiMs");
+                modelMs = ReadInt64(meta, "modelMs");
+                toolMs = ReadInt64(meta, "toolMs");
+                status = NormalizeStatus(ReadString(meta, "status"));
+                errorCode = ReadString(meta, "errorCode");
+                metaModel = NormalizeOptionalModel(ReadString(meta, "model"));
+                toolCalls = (int)Math.Max(0, ReadInt64(meta, "toolCalls") ?? 0);
+                workflowStep = ReadString(meta, "workflowStep") ?? defaultWorkflowStep;
+
+                usagePayload = TryGetObject(envelope, "usage", out var innerUsage) ? innerUsage : null;
+            }
+
+            ParsedPayload? parsed = null;
+            if (usagePayload is { } u)
+            {
+                parsed = ParseUsagePayload(session.Provider, u, prevCodexIn, prevCodexOut, preferTotal: false);
+                if (parsed is not null
+                    && session.Provider == ProviderKind.Codex
+                    && parsed.CumulativeInput is { } cumIn
+                    && parsed.CumulativeOutput is { } cumOut)
+                {
+                    prevCodexIn = cumIn;
+                    prevCodexOut = cumOut;
+                }
+            }
+
+            var isFailure = !string.Equals(status, "ok", StringComparison.Ordinal);
+            if (!isFailure && (parsed is null || (parsed.InputTokens == 0 && parsed.OutputTokens == 0 && parsed.CostUsd is null)))
             {
                 continue;
             }
 
-            if (session.Provider == ProviderKind.Codex && parsed.CumulativeInput is { } cumIn && parsed.CumulativeOutput is { } cumOut)
+            var resolvedModel = parsed?.Model ?? metaModel ?? defaultModel;
+            var effectiveStartedAt = startedAtMs ?? turn.At;
+            var effectiveEndedAt = endedAtMs ?? (startedAtMs is not null ? turn.At : null);
+            var effectiveDurationApiMs = durationApiMs ?? parsed?.DurationApiMs;
+            var effectiveModelMs = modelMs ?? effectiveDurationApiMs;
+            if (effectiveModelMs is null && startedAtMs is { } sMs && effectiveEndedAt is { } eMs && eMs > sMs)
             {
-                prevCodexIn = cumIn;
-                prevCodexOut = cumOut;
+                var net = (eMs - sMs) - (toolMs ?? 0);
+                effectiveModelMs = net > 0 ? net : eMs - sMs;
             }
 
-            if (parsed.InputTokens == 0 && parsed.OutputTokens == 0 && parsed.CostUsd is null)
-            {
-                continue;
-            }
+            var inputTokens = parsed?.InputTokens ?? 0;
+            var outputTokens = parsed?.OutputTokens ?? 0;
+            var cacheRead = parsed?.CacheReadTokens ?? 0;
+            var cacheCreate = parsed?.CacheCreationTokens ?? 0;
+            var reportedCost = session.Provider == ProviderKind.ClaudeCode ? parsed?.CostUsd : null;
+            var estimatedCost = inputTokens > 0 || outputTokens > 0
+                ? ModelPricing.EstimateCostUsd(session.Provider, resolvedModel, inputTokens, outputTokens, cacheRead, cacheCreate)
+                : null;
+
+            var sourceKey = seq is { } eventSeq
+                ? $"structured:{session.SessionId}:seq:{eventSeq}"
+                : $"structured:{session.SessionId}:{(eventType ?? "turn")}:{i}";
 
             results.Add(new UsageTurnSample(
-                TurnId: $"{session.SessionId}:turn:{i}",
-                TimestampMs: turn.At,
-                Provider: session.Provider,
-                Model: parsed.Model ?? defaultModel,
-                InputTokens: parsed.InputTokens,
-                OutputTokens: parsed.OutputTokens,
-                CacheReadTokens: parsed.CacheReadTokens,
-                CacheCreationTokens: parsed.CacheCreationTokens,
-                CostUsd: session.Provider == ProviderKind.ClaudeCode ? parsed.CostUsd : null,
+                SourceKey: sourceKey,
+                SourceKind: "structured",
+                SessionId: session.SessionId,
+                TerminalId: null,
+                ProjectId: session.ProjectId,
                 TicketId: session.TicketId,
                 TicketKey: null,
-                ProjectId: session.ProjectId));
+                CliSessionId: NormalizeOptionalId(session.CliSessionId),
+                WorkflowStep: workflowStep,
+                IsSubagent: false,
+                SubagentId: null,
+                Provider: session.Provider,
+                Model: resolvedModel,
+                StartedAt: effectiveStartedAt,
+                FirstTokenAt: firstTokenAtMs,
+                EndedAt: effectiveEndedAt,
+                ModelMs: effectiveModelMs,
+                ToolMs: toolMs,
+                Status: status,
+                ErrorCode: isFailure ? errorCode : null,
+                InputTokens: inputTokens,
+                OutputTokens: outputTokens,
+                CacheReadTokens: cacheRead,
+                CacheCreationTokens: cacheCreate,
+                ContextUsedTokens: parsed?.ContextUsedTokens,
+                ContextWindow: parsed?.ContextWindow,
+                ReportedCostUsd: reportedCost,
+                EstimatedCostUsd: estimatedCost,
+                ToolCalls: toolCalls));
         }
 
         return results;
@@ -149,7 +324,10 @@ internal static class StructuredUsageParser
         decimal? CostUsd,
         string? Model,
         long? CumulativeInput = null,
-        long? CumulativeOutput = null);
+        long? CumulativeOutput = null,
+        long? ContextUsedTokens = null,
+        long? ContextWindow = null,
+        long? DurationApiMs = null);
 
     private static ParsedPayload? ParseUsagePayload(
         ProviderKind provider,
@@ -196,7 +374,20 @@ internal static class StructuredUsageParser
         }
 
         var model = ReadString(root, "model") ?? ReadString(usageObj, "model");
-        return new ParsedPayload(totalInput, totalOutput, Math.Max(0, cacheRead), Math.Max(0, cacheCreate), cost, NormalizeOptionalModel(model));
+        var contextWindow = PositiveOrNull(ReadInt64(root, "contextWindow") ?? ReadInt64(root, "context_window") ?? ReadInt64(usageObj, "contextWindow"));
+        var durationApiMs = PositiveOrNull(ReadInt64(root, "durationApiMs") ?? ReadInt64(root, "duration_api_ms"));
+        var contextUsed = totalInput + totalOutput > 0 ? totalInput + totalOutput : (long?)null;
+
+        return new ParsedPayload(
+            totalInput,
+            totalOutput,
+            Math.Max(0, cacheRead),
+            Math.Max(0, cacheCreate),
+            cost,
+            NormalizeOptionalModel(model),
+            ContextUsedTokens: contextUsed,
+            ContextWindow: contextWindow,
+            DurationApiMs: durationApiMs);
     }
 
     private static ParsedPayload? ParseCodexPayload(
@@ -207,6 +398,19 @@ internal static class StructuredUsageParser
     {
         var hasTotal = TryGetObject(root, "total", out var totalObj) || TryGetObject(root, "total_token_usage", out totalObj);
         var hasLast = TryGetObject(root, "last", out var lastObj) || TryGetObject(root, "last_token_usage", out lastObj);
+        var contextWindow = PositiveOrNull(
+            ReadInt64(root, "modelContextWindow")
+            ?? ReadInt64(root, "model_context_window")
+            ?? ReadInt64(root, "contextWindow"));
+
+        long? lastContextUsed = null;
+        if (hasLast)
+        {
+            var lastIn = Math.Max(0, ReadInt64(lastObj, "inputTokens") ?? ReadInt64(lastObj, "input_tokens") ?? 0);
+            var lastOut = Math.Max(0, ReadInt64(lastObj, "outputTokens") ?? ReadInt64(lastObj, "output_tokens") ?? 0);
+            var lastTotal = ReadInt64(lastObj, "totalTokens") ?? ReadInt64(lastObj, "total_tokens") ?? (lastIn + lastOut);
+            lastContextUsed = lastTotal > 0 ? lastTotal : null;
+        }
 
         if (hasTotal && (preferTotal || !hasLast || previousCumulativeInput is not null))
         {
@@ -235,10 +439,11 @@ internal static class StructuredUsageParser
 
             if (deltaIn == 0 && deltaOut == 0)
             {
-                return new ParsedPayload(0, 0, 0, 0, null, null, cumIn, cumOut);
+                return new ParsedPayload(0, 0, 0, 0, null, null, cumIn, cumOut, lastContextUsed, contextWindow);
             }
 
-            return new ParsedPayload(deltaIn, deltaOut, cached, cacheWrite, null, null, cumIn, cumOut);
+            var contextUsed = lastContextUsed ?? (deltaIn + deltaOut);
+            return new ParsedPayload(deltaIn, deltaOut, cached, cacheWrite, null, null, cumIn, cumOut, contextUsed, contextWindow);
         }
 
         if (hasLast)
@@ -252,7 +457,7 @@ internal static class StructuredUsageParser
                 return null;
             }
 
-            return new ParsedPayload(lastIn, lastOut, cached, cacheWrite, null, null);
+            return new ParsedPayload(lastIn, lastOut, cached, cacheWrite, null, null, ContextUsedTokens: lastContextUsed ?? (lastIn + lastOut), ContextWindow: contextWindow);
         }
 
         var flatIn = Math.Max(0, ReadInt64(root, "inputTokens") ?? ReadInt64(root, "input_tokens") ?? 0);
@@ -263,7 +468,7 @@ internal static class StructuredUsageParser
             return null;
         }
 
-        return new ParsedPayload(flatIn, flatOut, flatCached, 0, null, null);
+        return new ParsedPayload(flatIn, flatOut, flatCached, 0, null, null, ContextUsedTokens: flatIn + flatOut, ContextWindow: contextWindow);
     }
 
     private static ParsedPayload? ParseGeminiPayload(JsonElement root)
@@ -276,12 +481,14 @@ internal static class StructuredUsageParser
             ?? ReadInt64(usageObj, "input_tokens")
             ?? ReadInt64(usageObj, "promptTokens")
             ?? ReadInt64(usageObj, "prompt_tokens")
+            ?? ReadInt64(usageObj, "promptTokenCount")
             ?? ReadInt64(usageObj, "input")
             ?? 0;
         var output = ReadInt64(usageObj, "outputTokens")
             ?? ReadInt64(usageObj, "output_tokens")
             ?? ReadInt64(usageObj, "completionTokens")
             ?? ReadInt64(usageObj, "completion_tokens")
+            ?? ReadInt64(usageObj, "candidatesTokenCount")
             ?? ReadInt64(usageObj, "output")
             ?? 0;
         var cached = ReadInt64(usageObj, "cachedReadTokens")
@@ -291,7 +498,7 @@ internal static class StructuredUsageParser
 
         if (input == 0 && output == 0)
         {
-            var total = ReadInt64(usageObj, "totalTokens") ?? ReadInt64(usageObj, "total_tokens") ?? 0;
+            var total = ReadInt64(usageObj, "totalTokens") ?? ReadInt64(usageObj, "total_tokens") ?? ReadInt64(usageObj, "totalTokenCount") ?? 0;
             if (total <= 0)
             {
                 return null;
@@ -300,7 +507,10 @@ internal static class StructuredUsageParser
             input = total;
         }
 
-        return new ParsedPayload(Math.Max(0, input), Math.Max(0, output), Math.Max(0, cached), 0, null, null);
+        var safeIn = Math.Max(0, input);
+        var safeOut = Math.Max(0, output);
+        var contextWindow = PositiveOrNull(ReadInt64(root, "contextWindow") ?? ReadInt64(usageObj, "contextWindow"));
+        return new ParsedPayload(safeIn, safeOut, Math.Max(0, cached), 0, null, null, ContextUsedTokens: safeIn + safeOut, ContextWindow: contextWindow);
     }
 
     private static int ExtractTurnCount(JsonElement root)
@@ -317,8 +527,29 @@ internal static class StructuredUsageParser
     internal static string NormalizeModel(string? model) =>
         string.IsNullOrWhiteSpace(model) ? string.Empty : model.Trim();
 
+    internal static string NormalizeStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return "ok";
+        }
+
+        return status.Trim().ToLowerInvariant() switch
+        {
+            "ok" or "completed" or "success" => "ok",
+            "rate_limited" => "rate_limited",
+            "interrupted" or "cancelled" or "aborted" => "interrupted",
+            _ => "error",
+        };
+    }
+
     private static string? NormalizeOptionalModel(string? model) =>
         string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+
+    private static string? NormalizeOptionalId(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static long? PositiveOrNull(long? value) => value is > 0 ? value : null;
 
     internal static bool TryGetObject(JsonElement element, string propertyName, out JsonElement value)
     {
@@ -356,6 +587,16 @@ internal static class StructuredUsageParser
         return null;
     }
 
+    internal static double? ReadDouble(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        return prop.ValueKind == JsonValueKind.Number && prop.TryGetDouble(out var d) && double.IsFinite(d) ? d : null;
+    }
+
     internal static decimal? ReadDecimal(JsonElement element, string propertyName)
     {
         if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(propertyName, out var prop))
@@ -387,5 +628,20 @@ internal static class StructuredUsageParser
         }
 
         return prop.ValueKind == JsonValueKind.String ? prop.GetString() : null;
+    }
+
+    internal static bool? ReadBool(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        return prop.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null,
+        };
     }
 }

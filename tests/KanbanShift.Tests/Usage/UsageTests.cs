@@ -36,11 +36,15 @@ public sealed class UsageTests
 
         public required TempDir CodexSessionsDir { get; init; }
 
+        public required string CodexSessionsPath { get; init; }
+
         public required TempDir WorkspaceDir { get; init; }
 
         public required StubTerminalUsageSource Terminals { get; init; }
 
         public required string Cookie { get; init; }
+
+        public required string Csrf { get; init; }
 
         public required string ProjectId { get; init; }
 
@@ -55,6 +59,28 @@ public sealed class UsageTests
             var body = await res.Content.ReadAsStringAsync();
             Assert.True(res.StatusCode == HttpStatusCode.OK, $"GET /api/usage{query} returned {(int)res.StatusCode}: {body}");
             return JsonElement.Parse(body);
+        }
+
+        public async Task<(HttpStatusCode Status, JsonElement Body)> GetJsonAsync(string path)
+        {
+            using var client = Host.Client();
+            using var req = new HttpRequestMessage(HttpMethod.Get, path);
+            req.Headers.Add("Cookie", Cookie);
+            using var res = await client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+            return (res.StatusCode, JsonElement.Parse(body));
+        }
+
+        public async Task<(HttpStatusCode Status, JsonElement Body)> PostJsonAsync(string path, string csrf)
+        {
+            using var client = Host.Client();
+            using var req = new HttpRequestMessage(HttpMethod.Post, path);
+            req.Headers.Add("Cookie", Cookie);
+            req.Headers.Add("Origin", Host.Origin);
+            req.Headers.Add(KanbanShift.Infrastructure.Security.LocalSecurityMiddleware.CsrfHeader, csrf);
+            using var res = await client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+            return (res.StatusCode, JsonElement.Parse(body));
         }
 
         public async Task<string> InsertTicketAsync(string id, string key, string title)
@@ -152,7 +178,9 @@ public sealed class UsageTests
     private static async Task<UsageEnv> CreateEnvAsync(bool scanWorkspaceLogs = true)
     {
         var claudeDir = new TempDir();
-        var codexDir = new TempDir();
+        var codexHomeDir = new TempDir();
+        var codexDirPath = Path.Combine(codexHomeDir.Path, "sessions");
+        Directory.CreateDirectory(codexDirPath);
         var workspaceDir = new TempDir();
         var terminals = new StubTerminalUsageSource();
 
@@ -160,13 +188,14 @@ public sealed class UsageTests
         {
             s.AddSingleton(new ProviderOptions
             {
+                CodexHomeOverride = codexHomeDir.Path,
                 PathVariableOverride = string.Empty,
                 UserProfileOverride = workspaceDir.Path,
             });
             s.AddSingleton(new UsageOptions
             {
                 ClaudeProjectsDirectoryOverride = claudeDir.Path,
-                CodexSessionsDirectoryOverride = codexDir.Path,
+                CodexSessionsDirectoryOverride = codexDirPath,
                 ScanWorkspaceLogs = scanWorkspaceLogs,
             });
             s.AddSingleton<ITerminalUsageSource>(terminals);
@@ -176,7 +205,7 @@ public sealed class UsageTests
         var delta = FixedNow - host.Time.GetUtcNow();
         host.Time.Advance(delta);
 
-        var (cookie, _) = await host.LoginAsync();
+        var (cookie, csrf) = await host.LoginAsync();
         const string projectId = "proj-usage-1";
         var db = host.App.Services.GetRequiredService<SqliteDatabase>();
         await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
@@ -196,10 +225,12 @@ public sealed class UsageTests
         {
             Host = host,
             ClaudeProjectsDir = claudeDir,
-            CodexSessionsDir = codexDir,
+            CodexSessionsDir = codexHomeDir,
+            CodexSessionsPath = codexDirPath,
             WorkspaceDir = workspaceDir,
             Terminals = terminals,
             Cookie = cookie,
+            Csrf = csrf,
             ProjectId = projectId,
         };
     }
@@ -233,7 +264,7 @@ public sealed class UsageTests
         Assert.Equal(1, minRes.GetProperty("days").GetInt32());
 
         var maxRes = await env.GetUsageAsync("?days=500");
-        Assert.Equal(90, maxRes.GetProperty("days").GetInt32());
+        Assert.Equal(365, maxRes.GetProperty("days").GetInt32());
     }
 
     [Fact]
@@ -392,7 +423,7 @@ public sealed class UsageTests
         await File.WriteAllLinesAsync(claudeLogPath, claudeLines);
 
         var codexSessionId = "22222222-2222-2222-2222-222222222222";
-        var codexSubDir = Path.Combine(env.CodexSessionsDir.Path, "2026", "12", "18");
+        var codexSubDir = Path.Combine(env.CodexSessionsPath, "2026", "12", "18");
         Directory.CreateDirectory(codexSubDir);
         var codexLogPath = Path.Combine(codexSubDir, $"rollout-2026-12-18T10-00-00-{codexSessionId}.jsonl");
 
@@ -413,7 +444,7 @@ public sealed class UsageTests
             FixedNow.AddHours(-2).ToUnixTimeMilliseconds(), FixedNow.AddHours(-2).ToUnixTimeMilliseconds(), FixedNow.AddHours(-1).ToUnixTimeMilliseconds()));
         env.Terminals.Descriptors.Add(new UsageTerminalDescriptor(
             "term-2", env.ProjectId, t2, "DSDR-3002", ProviderKind.Codex, "gpt-6-luna",
-            codexSessionId, null, env.WorkspaceDir.Path, Path.GetDirectoryName(env.CodexSessionsDir.Path), "exited",
+            codexSessionId, null, env.WorkspaceDir.Path, env.CodexSessionsDir.Path, "exited",
             FixedNow.AddHours(-2).ToUnixTimeMilliseconds(), FixedNow.AddHours(-2).ToUnixTimeMilliseconds(), FixedNow.AddHours(-1).ToUnixTimeMilliseconds()));
 
         var res = await env.GetUsageAsync("?days=7");
@@ -486,7 +517,7 @@ public sealed class UsageTests
             $$"""{"type":"cost-state","sessionId":"{{claudeCliId}}","totalCostUSD":1.20}""",
         ]);
 
-        var codexSubDir = Path.Combine(env.CodexSessionsDir.Path, "2026", "12", "18");
+        var codexSubDir = Path.Combine(env.CodexSessionsPath, "2026", "12", "18");
         Directory.CreateDirectory(codexSubDir);
         await File.WriteAllLinesAsync(Path.Combine(codexSubDir, $"rollout-2026-12-18T09-00-00-{codexCliId}.jsonl"),
         [
@@ -577,5 +608,364 @@ public sealed class UsageTests
     {
         var slug = SessionLogLocator.ClaudeWorkspaceSlug(@"C:\Users\dev\repo.worktrees\DSDR-2471\");
         Assert.Equal("C--Users-dev-repo-worktrees-DSDR-2471", slug);
+    }
+
+    [Fact]
+    public void ModelPricing_estimates_known_models_and_returns_null_for_unknown()
+    {
+        // Claude Sonnet 4.6: 1M uncached input ($3) + 1M cache read ($0.30) + 1M cache create ($3.75) + 1M output ($15) = $22.05
+        var claudeCost = ModelPricing.EstimateCostUsd(
+            ProviderKind.ClaudeCode,
+            "claude-sonnet-4-6",
+            inputTokens: 3_000_000,
+            outputTokens: 1_000_000,
+            cacheReadTokens: 1_000_000,
+            cacheCreationTokens: 1_000_000);
+        Assert.Equal(22.05m, claudeCost);
+
+        // Codex gpt-5.2-codex: 600k uncached ($1.05) + 400k cached ($0.07) + 100k output ($1.40) = $2.52
+        var codexCost = ModelPricing.EstimateCostUsd(
+            ProviderKind.Codex,
+            "gpt-5.2-codex",
+            inputTokens: 1_000_000,
+            outputTokens: 100_000,
+            cacheReadTokens: 400_000,
+            cacheCreationTokens: 0);
+        Assert.Equal(2.52m, codexCost);
+
+        // Gemini 2.5 Pro: 500k uncached ($0.625) + 500k cached ($0.0625) + 100k output ($1.00) = $1.6875
+        var geminiCost = ModelPricing.EstimateCostUsd(
+            ProviderKind.GeminiCli,
+            "gemini-2.5-pro",
+            inputTokens: 1_000_000,
+            outputTokens: 100_000,
+            cacheReadTokens: 500_000,
+            cacheCreationTokens: 0);
+        Assert.Equal(1.6875m, geminiCost);
+
+        // Unknown models must honestly return null.
+        Assert.Null(ModelPricing.EstimateCostUsd(ProviderKind.Codex, "unknown-future-model", 10_000, 1_000, 0, 0));
+        Assert.Null(ModelPricing.EstimateCostUsd(ProviderKind.ClaudeCode, "", 10_000, 1_000, 0, 0));
+        Assert.Equal("reported", ModelPricing.ResolveCostSource(true, false));
+        Assert.Equal("estimated", ModelPricing.ResolveCostSource(false, true));
+        Assert.Equal("mixed", ModelPricing.ResolveCostSource(true, true));
+        Assert.Equal("none", ModelPricing.ResolveCostSource(false, false));
+    }
+
+    [Fact]
+    public async Task Usage_turns_table_indexes_idempotently_and_caches_file_checkpoints()
+    {
+        await using var env = await CreateEnvAsync();
+        var t1 = await env.InsertTicketAsync("t-idx-1", "DSDR-6001", "Idempotent indexing");
+
+        var claudeSessionId = "66666666-6666-6666-6666-666666666666";
+        var slugDir = Path.Combine(env.ClaudeProjectsDir.Path, SessionLogLocator.ClaudeWorkspaceSlug(env.WorkspaceDir.Path));
+        Directory.CreateDirectory(slugDir);
+        var logPath = Path.Combine(slugDir, claudeSessionId + ".jsonl");
+        await File.WriteAllLinesAsync(logPath,
+        [
+            $$$$"""{"type":"assistant","timestamp":"2026-12-18T10:00:00Z","sessionId":"{{{{claudeSessionId}}}}","message":{"id":"m_idx_1","model":"claude-sonnet-4-6","usage":{"input_tokens":200,"cache_read_input_tokens":800,"cache_creation_input_tokens":0,"output_tokens":100}}}""",
+        ]);
+
+        env.Terminals.Descriptors.Add(new UsageTerminalDescriptor(
+            "term-idx-1", env.ProjectId, t1, "DSDR-6001", ProviderKind.ClaudeCode, "claude-sonnet-4-6",
+            claudeSessionId, null, env.WorkspaceDir.Path, null, "exited",
+            FixedNow.AddHours(-1).ToUnixTimeMilliseconds(), FixedNow.AddHours(-1).ToUnixTimeMilliseconds(), FixedNow.AddMinutes(-30).ToUnixTimeMilliseconds()));
+
+        var first = await env.GetUsageAsync("?days=7");
+        var second = await env.GetUsageAsync("?days=7");
+        Assert.Equal(1100, first.GetProperty("summary").GetProperty("tokensToday").GetInt64());
+        Assert.Equal(1100, second.GetProperty("summary").GetProperty("tokensToday").GetInt64());
+
+        await using (var c = await env.Db.OpenReadAsync())
+        {
+            Assert.Equal(1, await c.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM usage_turns"));
+            Assert.Equal(1, await c.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM usage_log_checkpoints"));
+        }
+
+        // Appending a second turn changes file size -> checkpoint invalidates and only new turn is added.
+        await File.AppendAllLinesAsync(logPath,
+        [
+            $$$$"""{"type":"assistant","timestamp":"2026-12-18T10:05:00Z","sessionId":"{{{{claudeSessionId}}}}","message":{"id":"m_idx_2","model":"claude-sonnet-4-6","usage":{"input_tokens":500,"cache_read_input_tokens":500,"cache_creation_input_tokens":0,"output_tokens":250}}}""",
+        ]);
+
+        var third = await env.GetUsageAsync("?days=7");
+        Assert.Equal(2350, third.GetProperty("summary").GetProperty("tokensToday").GetInt64());
+        await using (var c = await env.Db.OpenReadAsync())
+        {
+            Assert.Equal(2, await c.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM usage_turns"));
+        }
+    }
+
+    [Fact]
+    public async Task Session_and_ticket_stats_endpoints_compute_speed_ttft_cache_subagents_and_honest_nulls()
+    {
+        await using var env = await CreateEnvAsync();
+        var t1 = await env.InsertTicketAsync("t-stats-1", "DSDR-7001", "Telemetry stats popover");
+        var t2 = await env.InsertTicketAsync("t-stats-2", "DSDR-7002", "Missing timestamps");
+
+        var start1 = FixedNow.AddMinutes(-10).ToUnixTimeMilliseconds();
+        var firstTok1 = start1 + 1_000;
+        var end1 = start1 + 3_000; // 2000ms decode for 400 output tokens = 200 tok/s
+        var start2 = FixedNow.AddMinutes(-5).ToUnixTimeMilliseconds();
+        var firstTok2 = start2 + 2_000;
+        var end2 = start2 + 4_000; // 2000ms decode for 200 output tokens = 100 tok/s
+
+        var claudeCliId = "77777777-7777-7777-7777-777777777777";
+        await env.Db.WriteAsync(async (c, tx) =>
+        {
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, model, mode, workspace_path, cli_session_id,
+                                           status, last_seq, usage_json, created_at, queued_at, started_at, ended_at)
+                VALUES ('s-stats-1', @project, @ticket, 'claudeCode', 'claude-sonnet-4-6', 'write', @ws, @cli,
+                        'running', 4, NULL, @s1, @s1, @s1, NULL)
+                """,
+                new
+                {
+                    project = env.ProjectId,
+                    ticket = t1,
+                    ws = env.WorkspaceDir.Path,
+                    cli = claudeCliId,
+                    s1 = start1,
+                },
+                tx));
+
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO session_events(session_id, seq, type, payload_json, at) VALUES
+                    ('s-stats-1', 1, 'toolStarted', '{"callId":"c1","name":"Read"}', @tStart),
+                    ('s-stats-1', 2, 'toolCompleted', '{"callId":"c1","isError":false}', @tEnd),
+                    ('s-stats-1', 3, 'turnCompleted', @p1, @e1),
+                    ('s-stats-1', 4, 'turnCompleted', @p2, @e2)
+                """,
+                new
+                {
+                    tStart = start1 + 100,
+                    tEnd = start1 + 600,
+                    p1 = $$$"""{"status":"completed","outcomeStatus":"ok","startedAtMs":{{{start1}}},"firstTokenAtMs":{{{firstTok1}}},"endedAtMs":{{{end1}}},"modelMs":2500,"toolMs":500,"toolCalls":1,"model":"claude-sonnet-4-6","usage":{"usage":{"input_tokens":100,"cache_read_input_tokens":800,"cache_creation_input_tokens":100,"output_tokens":400},"costUsd":0.25}}""",
+                    e1 = end1,
+                    p2 = $$$"""{"status":"completed","outcomeStatus":"ok","startedAtMs":{{{start2}}},"firstTokenAtMs":{{{firstTok2}}},"endedAtMs":{{{end2}}},"modelMs":2000,"toolCalls":0,"model":"claude-sonnet-4-6","usage":{"usage":{"input_tokens":50,"cache_read_input_tokens":950,"cache_creation_input_tokens":0,"output_tokens":200},"costUsd":0.15}}""",
+                    e2 = end2,
+                },
+                tx));
+        });
+
+        // Add a Claude subagent transcript under <cliSessionId>/subagents/agent-1.jsonl.
+        var slugDir = Path.Combine(env.ClaudeProjectsDir.Path, SessionLogLocator.ClaudeWorkspaceSlug(env.WorkspaceDir.Path));
+        var subDir = Path.Combine(slugDir, claudeCliId, "subagents");
+        Directory.CreateDirectory(subDir);
+        await File.WriteAllLinesAsync(Path.Combine(slugDir, claudeCliId + ".jsonl"),
+        [
+            $$$$"""{"type":"assistant","timestamp":"2026-12-18T11:50:00Z","sessionId":"{{{{claudeCliId}}}}","message":{"id":"main_1","model":"claude-sonnet-4-6","usage":{"input_tokens":100,"output_tokens":50}}}""",
+        ]);
+        await File.WriteAllLinesAsync(Path.Combine(subDir, "agent-1.jsonl"),
+        [
+            $$$$"""{"type":"assistant","timestamp":"2026-12-18T11:51:00Z","sessionId":"{{{{claudeCliId}}}}","message":{"id":"sub_1","model":"claude-sonnet-4-6","usage":{"input_tokens":100,"cache_read_input_tokens":900,"cache_creation_input_tokens":0,"output_tokens":300},"content":[{"type":"tool_use","id":"tu1","name":"Grep"}]},"costUSD":0.08}""",
+        ]);
+
+        var (sessionStatus, sessionStats) = await env.GetJsonAsync("/api/sessions/s-stats-1/stats");
+        Assert.Equal(HttpStatusCode.OK, sessionStatus);
+        Assert.Equal(2, sessionStats.GetProperty("turns").GetInt32());
+        Assert.Equal(3, sessionStats.GetProperty("steps").GetInt32());
+        Assert.Equal("claude-sonnet-4-6", sessionStats.GetProperty("actualModel").GetString());
+        Assert.Equal("claudeCode", sessionStats.GetProperty("provider").GetString());
+        Assert.Equal(2000, sessionStats.GetProperty("inputTokens").GetInt64());
+        Assert.Equal(600, sessionStats.GetProperty("outputTokens").GetInt64());
+        Assert.Equal(1750, sessionStats.GetProperty("cacheReadTokens").GetInt64());
+        Assert.Equal(100, sessionStats.GetProperty("cacheCreationTokens").GetInt64());
+        Assert.Equal(2600, sessionStats.GetProperty("totalTokens").GetInt64());
+        Assert.Equal(0.40m, sessionStats.GetProperty("apiEquivalentUsd").GetDecimal());
+        Assert.Equal("reported", sessionStats.GetProperty("costSource").GetString());
+        Assert.Equal(87.5, sessionStats.GetProperty("cacheHitPercent").GetDouble());
+        Assert.Equal(4500, sessionStats.GetProperty("modelTimeMs").GetInt64());
+        Assert.Equal(500, sessionStats.GetProperty("toolTimeMs").GetInt64());
+        Assert.Equal(1500, sessionStats.GetProperty("firstTokenLatencyMs").GetInt64());
+        Assert.Equal(2000, sessionStats.GetProperty("latestTtftMs").GetInt64());
+        Assert.Equal(200, sessionStats.GetProperty("latestOutputTokens").GetInt64());
+        Assert.True(sessionStats.GetProperty("avgSpeedTokPerSec").GetDouble() > 0);
+        Assert.True(sessionStats.GetProperty("peakSpeedTokPerSec").GetDouble() >= sessionStats.GetProperty("avgSpeedTokPerSec").GetDouble());
+        Assert.Equal("stream", sessionStats.GetProperty("streamMode").GetString());
+        Assert.Equal(2, sessionStats.GetProperty("recentTurns").GetArrayLength());
+
+        // Subagent aggregation.
+        Assert.Equal(1, sessionStats.GetProperty("subagentCount").GetInt32());
+        Assert.Equal(1300, sessionStats.GetProperty("subagentTokens").GetInt64());
+        Assert.Equal(3900, sessionStats.GetProperty("combinedTotalTokens").GetInt64());
+        Assert.Equal(3, sessionStats.GetProperty("requestCount").GetInt32());
+        Assert.Equal(2, sessionStats.GetProperty("toolCallCount").GetInt32());
+        Assert.Equal(90.0, sessionStats.GetProperty("subagentCacheHitPercent").GetDouble());
+        Assert.Equal(0.08m, sessionStats.GetProperty("subagentEstCostUsd").GetDecimal());
+        Assert.Equal(0.48m, sessionStats.GetProperty("combinedEstCostUsd").GetDecimal());
+
+        var (ticketStatus, ticketStats) = await env.GetJsonAsync($"/api/tickets/{t1}/stats");
+        Assert.Equal(HttpStatusCode.OK, ticketStatus);
+        Assert.Equal(2600, ticketStats.GetProperty("totalTokens").GetInt64());
+        Assert.Equal(1300, ticketStats.GetProperty("subagentTokens").GetInt64());
+        Assert.Equal(3900, ticketStats.GetProperty("combinedTotalTokens").GetInt64());
+
+        // Session with NO timestamps and unknown model must keep speed, TTFT, modelTime, and cost explicitly null.
+        await env.InsertSessionAsync(
+            "s-stats-notime",
+            t2,
+            "codex",
+            "unknown-codex-model",
+            "completed",
+            null,
+            """{"total":{"inputTokens":1000,"cachedInputTokens":250,"outputTokens":100,"totalTokens":1100}}""",
+            FixedNow.AddMinutes(-2));
+
+        var (noTimeStatus, noTimeStats) = await env.GetJsonAsync("/api/sessions/s-stats-notime/stats");
+        Assert.Equal(HttpStatusCode.OK, noTimeStatus);
+        Assert.Equal(JsonValueKind.Null, noTimeStats.GetProperty("avgSpeedTokPerSec").ValueKind);
+        Assert.Equal(JsonValueKind.Null, noTimeStats.GetProperty("peakSpeedTokPerSec").ValueKind);
+        Assert.Equal(JsonValueKind.Null, noTimeStats.GetProperty("latestSpeedTokPerSec").ValueKind);
+        Assert.Equal(JsonValueKind.Null, noTimeStats.GetProperty("latestTtftMs").ValueKind);
+        Assert.Equal(JsonValueKind.Null, noTimeStats.GetProperty("firstTokenLatencyMs").ValueKind);
+        Assert.Equal(JsonValueKind.Null, noTimeStats.GetProperty("modelTimeMs").ValueKind);
+        Assert.Equal(JsonValueKind.Null, noTimeStats.GetProperty("apiEquivalentUsd").ValueKind);
+        Assert.Equal("none", noTimeStats.GetProperty("costSource").GetString());
+        Assert.Equal(25.0, noTimeStats.GetProperty("cacheHitPercent").GetDouble());
+
+        // Missing session/ticket returns 404.
+        var (missingSessionStatus, _) = await env.GetJsonAsync("/api/sessions/does-not-exist/stats");
+        Assert.Equal(HttpStatusCode.NotFound, missingSessionStatus);
+        var (missingTicketStatus, _) = await env.GetJsonAsync("/api/tickets/does-not-exist/stats");
+        Assert.Equal(HttpStatusCode.NotFound, missingTicketStatus);
+    }
+
+    [Fact]
+    public async Task GetUsage_returns_powertools_overview_heatmap_model_health_errors_project_and_filters()
+    {
+        await using var env = await CreateEnvAsync();
+        var t1 = await env.InsertTicketAsync("t-pt-1", "DSDR-8001", "Powertools dashboard");
+
+        await env.Db.WriteAsync(async (c, tx) =>
+        {
+            var ts1 = FixedNow.AddHours(-3).ToUnixTimeMilliseconds();
+            var ts2 = FixedNow.AddHours(-2).ToUnixTimeMilliseconds();
+            var ts3 = FixedNow.AddHours(-1).ToUnixTimeMilliseconds();
+
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO agent_sessions(id, project_id, ticket_id, provider_kind, model, mode, workspace_path,
+                                           status, last_seq, created_at, queued_at, started_at, ended_at)
+                VALUES
+                    ('s-pt-claude', @project, @ticket, 'claudeCode', 'claude-sonnet-4-6', 'write', @ws, 'completed', 2, @ts1, @ts1, @ts1, @ts2),
+                    ('s-pt-codex',  @project, @ticket, 'codex',      'gpt-5.2-codex',     'write', @ws, 'failed',    1, @ts3, @ts3, @ts3, @ts3)
+                """,
+                new
+                {
+                    project = env.ProjectId,
+                    ticket = t1,
+                    ws = env.WorkspaceDir.Path,
+                    ts1,
+                    ts2,
+                    ts3,
+                },
+                tx));
+
+            await c.ExecuteAsync(new CommandDefinition(
+                """
+                INSERT INTO session_events(session_id, seq, type, payload_json, at) VALUES
+                    ('s-pt-claude', 1, 'turnCompleted', @okPayload, @ts1),
+                    ('s-pt-claude', 2, 'turnCompleted', @rlPayload, @ts2),
+                    ('s-pt-codex',  1, 'turnCompleted', @codexPayload, @ts3)
+                """,
+                new
+                {
+                    ts1,
+                    ts2,
+                    ts3,
+                    okPayload = """{"status":"completed","outcomeStatus":"ok","usage":{"usage":{"input_tokens":500,"cache_read_input_tokens":500,"output_tokens":200},"costUsd":0.50}}""",
+                    rlPayload = """{"status":"failed","outcomeStatus":"rate_limited","code":"rate_limited","errorCode":"rate_limited"}""",
+                    codexPayload = """{"status":"completed","outcomeStatus":"ok","usage":{"total":{"inputTokens":2000,"cachedInputTokens":1000,"outputTokens":500,"totalTokens":2500}}}""",
+                },
+                tx));
+        });
+
+        var allRes = await env.GetUsageAsync("?period=7d&tzOffsetMinutes=0");
+        var overview = allRes.GetProperty("overview");
+        Assert.Equal(3, overview.GetProperty("requestCount").GetInt32());
+        Assert.Equal(2, overview.GetProperty("successCount").GetInt32());
+        Assert.Equal(1, overview.GetProperty("errorCount").GetInt32());
+        Assert.Equal(3700, overview.GetProperty("totalTokens").GetInt64());
+        Assert.Equal(3000, overview.GetProperty("inputTokens").GetInt64());
+        Assert.Equal(700, overview.GetProperty("outputTokens").GetInt64());
+        Assert.Equal(1500, overview.GetProperty("cacheReadTokens").GetInt64());
+        Assert.Equal(50.0, overview.GetProperty("cacheHitPercent").GetDouble());
+        Assert.Equal(2, overview.GetProperty("pricedRequests").GetInt32());
+        Assert.Equal(0.50m, overview.GetProperty("reportedCostUsd").GetDecimal());
+        Assert.True(overview.GetProperty("estimatedCostUsd").GetDecimal() > 0m);
+        Assert.True(overview.GetProperty("totalCostUsd").GetDecimal() > 0.50m);
+        Assert.Equal(24, overview.GetProperty("requestSparkline").GetArrayLength());
+
+        Assert.NotEmpty(allRes.GetProperty("heatmap").EnumerateArray());
+        Assert.Equal(2, allRes.GetProperty("modelHealth").GetArrayLength());
+        var claudeHealth = allRes.GetProperty("modelHealth").EnumerateArray()
+            .Single(m => m.GetProperty("provider").GetString() == "claudeCode");
+        Assert.Equal(50.0, claudeHealth.GetProperty("successRate").GetDouble());
+
+        Assert.Equal(2, allRes.GetProperty("byModel").GetArrayLength());
+        var projectRow = Assert.Single(allRes.GetProperty("byProject").EnumerateArray());
+        Assert.Equal("demo-repo", projectRow.GetProperty("projectName").GetString());
+        Assert.Equal(1, projectRow.GetProperty("ticketCount").GetInt32());
+
+        Assert.Equal(3, allRes.GetProperty("recentRequests").GetArrayLength());
+        var errRow = Assert.Single(allRes.GetProperty("recentErrors").EnumerateArray());
+        Assert.Equal("rate_limited", errRow.GetProperty("status").GetString());
+        Assert.Equal("rate_limited", errRow.GetProperty("errorCode").GetString());
+
+        // Provider filter restricts overview, byModel, and recentRequests cleanly.
+        var codexOnly = await env.GetUsageAsync("?period=7d&provider=codex");
+        Assert.Equal(1, codexOnly.GetProperty("overview").GetProperty("requestCount").GetInt32());
+        Assert.Equal("codex", Assert.Single(codexOnly.GetProperty("byModel").EnumerateArray()).GetProperty("provider").GetString());
+    }
+
+    [Fact]
+    public async Task Codex_rollout_rate_limits_populate_quota_passively_and_via_quota_refresh_endpoint()
+    {
+        await using var env = await CreateEnvAsync();
+
+        var codexSessionId = "88888888-8888-8888-8888-888888888888";
+        var codexSubDir = Path.Combine(env.CodexSessionsPath, "2026", "12", "18");
+        Directory.CreateDirectory(codexSubDir);
+        var rolloutPath = Path.Combine(codexSubDir, $"rollout-2026-12-18T11-00-00-{codexSessionId}.jsonl");
+        var reset5h = FixedNow.AddHours(3).ToUnixTimeSeconds();
+        var reset7d = FixedNow.AddDays(5).ToUnixTimeSeconds();
+
+        await File.WriteAllLinesAsync(rolloutPath,
+        [
+            $$$"""{"timestamp":"2026-12-18T11:00:00Z","type":"session_meta","payload":{"id":"{{{codexSessionId}}}","cwd":"{{{env.WorkspaceDir.Path.Replace("\\", "\\\\")}}}"}}""",
+            """{"timestamp":"2026-12-18T11:00:01Z","type":"turn_context","payload":{"model":"gpt-5.2-codex"}}""",
+            $$$$"""{"timestamp":"2026-12-18T11:30:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5000,"cached_input_tokens":2000,"output_tokens":300,"total_tokens":5300}},"rate_limits":{"primary":{"used_percent":34.5,"window_minutes":300,"resets_at":{{{{reset5h}}}}},"secondary":{"used_percent":62.0,"window_minutes":10080,"resets_at":{{{{reset7d}}}}},"plan_type":"plus"}}}""",
+        ]);
+
+        // Direct quota refresh endpoint reads Codex rollout rate_limits and persists into providers.quota_json.
+        var (refreshStatus, refreshBody) = await env.PostJsonAsync("/api/providers/codex/quota/refresh", env.Csrf);
+        Assert.Equal(HttpStatusCode.OK, refreshStatus);
+        Assert.Equal("codex", refreshBody.GetProperty("provider").GetString());
+        var refreshedQuota = refreshBody.GetProperty("quota");
+        Assert.Equal("plus", refreshedQuota.GetProperty("plan").GetString());
+        Assert.Equal("5h", refreshedQuota.GetProperty("windows")[0].GetProperty("name").GetString());
+        Assert.Equal(34.5, refreshedQuota.GetProperty("windows")[0].GetProperty("usedPercent").GetDouble());
+        Assert.Equal("7d", refreshedQuota.GetProperty("windows")[1].GetProperty("name").GetString());
+        Assert.Equal(62.0, refreshedQuota.GetProperty("windows")[1].GetProperty("usedPercent").GetDouble());
+
+        // GET /api/usage surfaces quotaSnapshots and aligns period=weekly with the 7d reset timestamp.
+        var usageRes = await env.GetUsageAsync("?period=weekly");
+        var codexSnap = usageRes.GetProperty("quotaSnapshots").EnumerateArray()
+            .Single(s => s.GetProperty("provider").GetString() == "codex");
+        Assert.Equal("plus", codexSnap.GetProperty("plan").GetString());
+        Assert.Equal(2, codexSnap.GetProperty("windows").GetArrayLength());
+        Assert.Equal(reset7d * 1000L, usageRes.GetProperty("overview").GetProperty("periodResetsAtMs").GetInt64());
+
+        // Gemini returns 200 with null quota cleanly; unknown provider returns 404.
+        var (geminiStatus, geminiBody) = await env.PostJsonAsync("/api/providers/geminiCli/quota/refresh", env.Csrf);
+        Assert.Equal(HttpStatusCode.OK, geminiStatus);
+        Assert.Equal(JsonValueKind.Null, geminiBody.GetProperty("quota").ValueKind);
+
+        var (unknownStatus, _) = await env.PostJsonAsync("/api/providers/notAProvider/quota/refresh", env.Csrf);
+        Assert.Equal(HttpStatusCode.NotFound, unknownStatus);
     }
 }
