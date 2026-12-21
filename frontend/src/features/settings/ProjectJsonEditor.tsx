@@ -23,13 +23,28 @@ export interface ProjectJsonEditorProps {
   validateWithSchema?: (parsed: unknown, schema: JsonSchemaDocument) => string | null
 }
 
-/** Side-by-side container pairing a Project settings card with its sticky live JSON editor on wide viewports, stacking comfortably below @[1060px]. */
+/** Side-by-side container pairing a Project settings card with an on-demand sticky JSON editor hidden behind "Edit JSON" by default. */
 export function ProjectSettingsSplit({ children, editor }: { children: ReactNode; editor: ReactNode }) {
+  const [jsonOpen, setJsonOpen] = useState(false)
+
   return (
-    <div data-settings-split="" className="@container">
-      <div className="flex flex-col gap-4 @[1060px]:flex-row @[1060px]:items-start">
+    <div data-settings-split="" className="@container flex flex-col gap-3">
+      <div className={`flex items-center justify-end ${jsonOpen ? '' : 'max-w-[760px]'}`}>
+        <Button
+          variant="secondary"
+          aria-expanded={jsonOpen}
+          onClick={() => setJsonOpen((open) => !open)}
+          className="h-8 px-3 text-[13px]"
+        >
+          <Braces aria-hidden="true" className="size-3.5" />
+          <span>{jsonOpen ? 'Hide JSON' : 'Edit JSON'}</span>
+        </Button>
+      </div>
+      <div className={jsonOpen ? 'flex flex-col gap-4 @[1060px]:flex-row @[1060px]:items-start' : 'flex flex-col gap-4'}>
         <div className="min-w-0 max-w-[760px] flex-1">{children}</div>
-        <div className="w-full max-w-[760px] shrink-0 @[1060px]:sticky @[1060px]:top-0 @[1060px]:w-[420px] @[1060px]:max-w-none">{editor}</div>
+        {jsonOpen && (
+          <div className="w-full max-w-[760px] shrink-0 @[1060px]:sticky @[1060px]:top-0 @[1060px]:w-[420px] @[1060px]:max-w-none">{editor}</div>
+        )}
       </div>
     </div>
   )

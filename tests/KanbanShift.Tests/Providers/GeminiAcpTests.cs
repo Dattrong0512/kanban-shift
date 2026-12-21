@@ -411,4 +411,39 @@ public sealed class GeminiAcpTests
             "SELECT code_provider, review_provider FROM ticket_workflow WHERE ticket_id = 't-gemini'");
         Assert.Equal(("geminiCli", "geminiCli"), gemini);
     }
+
+    [Fact]
+    public async Task Gemini_acp_patch_settings_updates_model_and_reloads_session_cleanly_on_next_turn()
+    {
+        await using var env = await SetupAsync();
+
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.TicketId}/sessions", new
+        {
+            provider = "geminiCli",
+            mode = "ask",
+            model = "gemini-2.5-pro",
+            text = "First gemini turn",
+        });
+        var sessionId = started.GetProperty("id").GetString()!;
+        var firstDetail = await WaitSessionAsync(env, sessionId, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 1, "first gemini turn");
+        var cliSessionId = firstDetail.GetProperty("session").GetProperty("cliSessionId").GetString()!;
+        Assert.False(string.IsNullOrWhiteSpace(cliSessionId));
+
+        // FakeGemini does not implement session/set_model (-32601), so GeminiCliAgent gracefully falls back to session/load reload on next turn.
+        var updated = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{sessionId}/settings", new
+        {
+            model = "gemini-2.5-flash",
+        });
+        Assert.Equal("gemini-2.5-flash", updated.GetProperty("model").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{sessionId}/messages", new
+        {
+            text = "Second gemini turn after model switch",
+        });
+        var afterDetail = await WaitSessionAsync(env, sessionId, d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2, "second gemini turn");
+        Assert.Equal("gemini-2.5-flash", afterDetail.GetProperty("session").GetProperty("model").GetString());
+        Assert.Equal(cliSessionId, afterDetail.GetProperty("session").GetProperty("cliSessionId").GetString());
+        Assert.Contains(FakeEvents(env.Gemini), e => e["event"]?.GetValue<string>() == "session/load"
+                                                     && e["payload"]?["sessionId"]?.GetValue<string>() == cliSessionId);
+    }
 }

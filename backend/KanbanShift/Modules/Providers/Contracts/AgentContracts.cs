@@ -92,6 +92,7 @@ public enum AgentEventKind
     /// <summary>The CLI reported its own session/thread id (resume key) and model.</summary>
     Started,
     MessageDelta,
+    ReasoningDelta,
     MessageCompleted,
     ToolStarted,
     ToolCompleted,
@@ -125,6 +126,7 @@ public sealed record AgentEvent(AgentEventKind Kind)
 
     public JsonNode? Structured { get; init; }
     public JsonNode? Usage { get; init; }
+    public long? DurationApiMs { get; init; }
     public ProviderQuotaDto? Quota { get; init; }
 
     /// <summary>Error/TurnCompleted: machine code such as auth_expired, auth_source_mismatch, process_exited.</summary>
@@ -162,6 +164,13 @@ public interface IAgentSession : IAsyncDisposable
 
     /// <summary>Applies a new approval mode for subsequent turns without restarting the process.</summary>
     Task SetApprovalModeAsync(ApprovalMode mode, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Applies updated model and/or reasoning effort for subsequent turns on a live session.
+    /// Returns <c>true</c> if applied in-place, or <c>false</c> if the host should restart with <c>--resume</c> before the next turn.
+    /// </summary>
+    Task<bool> UpdateSettingsAsync(string? model, bool updateModel, string? effort, bool updateEffort, CancellationToken ct = default) =>
+        Task.FromResult(false);
 }
 
 /// <summary>Starts provider processes; implemented by the Providers module, used by Sessions (M4) and the workflow (M5).</summary>

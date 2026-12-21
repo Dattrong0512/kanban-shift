@@ -1,4 +1,5 @@
 using KanbanShift.Infrastructure.Hosting;
+using KanbanShift.Modules.Providers.Contracts;
 using KanbanShift.Modules.Terminals.Contracts;
 using KanbanShift.Modules.Usage.Contracts;
 using Microsoft.AspNetCore.Builder;
@@ -52,7 +53,7 @@ internal sealed class TerminalUsageSourceAdapter(ITerminalsModule terminals) : I
     };
 }
 
-/// <summary>Token usage, Claude-only reported cost, live agent counts, and subscription quota summary (D5, D21).</summary>
+/// <summary>Token usage, per-session/ticket telemetry, reported + estimated costs, live agent counts, and subscription quota summaries (D5, D21).</summary>
 public sealed class UsageModule : IAppModule
 {
     public void ConfigureServices(IServiceCollection services)
@@ -63,13 +64,54 @@ public sealed class UsageModule : IAppModule
             var terminals = sp.GetService<ITerminalsModule>();
             return terminals is not null ? new TerminalUsageSourceAdapter(terminals) : new EmptyTerminalUsageSource();
         });
+        services.AddSingleton<UsageIndexer>();
         services.AddSingleton<UsageService>();
         services.AddSingleton<IUsageService>(sp => sp.GetRequiredService<UsageService>());
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {
-        api.MapGet("/usage", async (int? days, string? projectId, IUsageService usage, CancellationToken ct) =>
-            Results.Ok(await usage.GetUsageAsync(days ?? UsageService.DefaultDays, projectId, ct).ConfigureAwait(false)));
+        api.MapGet("/usage", async (
+            int? days,
+            string? period,
+            string? projectId,
+            string? provider,
+            int? tzOffsetMinutes,
+            IUsageService usage,
+            CancellationToken ct) =>
+        {
+            ProviderKind? providerFilter = null;
+            if (!string.IsNullOrWhiteSpace(provider)
+                && !string.Equals(provider.Trim(), "all", StringComparison.OrdinalIgnoreCase)
+                && ProviderWireNames.TryParse(provider, out var parsedProvider))
+            {
+                providerFilter = parsedProvider;
+            }
+
+            var query = new UsageQueryOptions(
+                days ?? UsageService.DefaultDays,
+                period,
+                projectId,
+                providerFilter,
+                tzOffsetMinutes ?? 0);
+
+            return Results.Ok(await usage.GetUsageAsync(query, ct).ConfigureAwait(false));
+        });
+
+        api.MapGet("/sessions/{sessionId}/stats", async (string sessionId, IUsageService usage, CancellationToken ct) =>
+            await usage.GetSessionStatsAsync(sessionId, ct).ConfigureAwait(false) is { } stats
+                ? Results.Ok(stats)
+                : NotFound("Session not found."));
+
+        api.MapGet("/tickets/{ticketId}/stats", async (string ticketId, IUsageService usage, CancellationToken ct) =>
+            await usage.GetTicketStatsAsync(ticketId, ct).ConfigureAwait(false) is { } stats
+                ? Results.Ok(stats)
+                : NotFound("Ticket not found."));
     }
+
+    private static IResult NotFound(string message) => Results.Json(new
+    {
+        error = message,
+        code = "not_found",
+    }, statusCode: StatusCodes.Status404NotFound);
 }

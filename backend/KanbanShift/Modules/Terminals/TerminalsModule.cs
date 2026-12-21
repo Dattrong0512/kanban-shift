@@ -22,6 +22,7 @@ public sealed class TerminalsModule : IAppModule
         services.AddSingleton<TerminalResumeAssessor>();
         services.AddSingleton<TerminalManager>();
         services.AddSingleton<ITerminalsModule>(sp => sp.GetRequiredService<TerminalManager>());
+        services.AddSingleton<ITerminalHandoff, TerminalHandoffAdapter>();
         services.AddSingleton<ITerminalSessionSource, TerminalSessionSourceAdapter>();
         services.AddSingleton<ITerminalHubHandler>(sp => sp.GetRequiredService<TerminalManager>());
         services.AddSingleton<ITicketRemovalHook>(sp => sp.GetRequiredService<TerminalManager>());

@@ -267,7 +267,7 @@ internal sealed partial class WorkflowEngine
     {
         var ac = ticket.AcceptanceCriteria.Where(a => a.State != "removed").Select(a => new AcItemDto(a.Key, a.Text)).ToList();
         var row = await ReadRowAsync(ticket.Id, ct).ConfigureAwait(false);
-        if (ac.Count == 0 || row?.Workspace_Path is not { } path || !(await TicketTreeAsync(row, path, ct).ConfigureAwait(false)).IsClean)
+        if (ac.Count == 0 || row?.Col == "explain" || row?.Workspace_Path is not { } path || !(await TicketTreeAsync(row, path, ct).ConfigureAwait(false)).IsClean)
         {
             return false;
         }

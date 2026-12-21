@@ -109,7 +109,7 @@ internal sealed partial class WorkflowEngine
         var hasScope = hasConfirmedAc || AllowsZeroAc(currentTicket);
         var hasApprovedPlan = plan is { Status: "approved" }
                               && (currentTicket is null || plan.TicketVersion == currentTicket.Version);
-        var hasPassedExplain = state is { Column: Column.Explain, Substate: Substate.Idle }
+        var hasPassedExplain = state.Column == Column.Explain
             && await HasPassedExplainAsync(c, null, ticketId, currentTicket?.Version, state.Revision, ct).ConfigureAwait(false);
         var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
             "SELECT waiting, waiting_detail FROM ticket_workflow WHERE ticket_id = @ticketId", new

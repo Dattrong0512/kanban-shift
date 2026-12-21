@@ -16,10 +16,10 @@ interface FallbackPalette {
 
 const LIGHT_FALLBACK: FallbackPalette = {
   card: '#FFFFFF',
-  foreground: '#1C1B18',
-  muted: '#EFECE3',
-  mutedForeground: '#5F5C54',
-  subtleForeground: '#8A867B',
+  foreground: '#1A1918',
+  muted: '#F3F2EE',
+  mutedForeground: '#5C5A55',
+  subtleForeground: '#78756E',
   primary: '#4B4FC0',
   primaryForeground: '#FFFFFF',
   success: '#2A7044',
@@ -48,7 +48,7 @@ function readToken(style: CSSStyleDeclaration, name: string, fallback: string): 
 }
 
 /**
- * Reads computed Warm Paper / Warm Charcoal CSS custom properties from the document root
+ * Reads computed Light / Warm Charcoal Dark CSS custom properties from the document root
  * and maps them to an xterm.js `ITheme`. Re-calling after `.dark` toggles yields live dark/light colors.
  */
 export function readTerminalTheme(root: HTMLElement = document.documentElement): ITheme {
@@ -98,23 +98,23 @@ export function readTerminalTheme(root: HTMLElement = document.documentElement):
     foreground,
     cursor: foreground,
     cursorAccent: card,
-    selectionBackground: '#D9DBFA',
+    selectionBackground: '#DCE0FC',
     selectionForeground: foreground,
     black: foreground,
     red: danger,
     green: success,
     yellow: warning,
     blue: primary,
-    magenta: '#8A3FA0',
+    magenta: '#84389C',
     cyan: running,
     white: mutedForeground,
-    brightBlack: '#6E6A60',
-    brightRed: '#CE463C',
-    brightGreen: '#2F8550',
-    brightYellow: '#A66A14',
-    brightBlue: '#5D61D6',
-    brightMagenta: '#A14EB8',
-    brightCyan: '#24839E',
+    brightBlack: '#6B6860',
+    brightRed: '#C93B31',
+    brightGreen: '#237A45',
+    brightYellow: '#9E620D',
+    brightBlue: '#4347B8',
+    brightMagenta: '#9A44B3',
+    brightCyan: '#1A7690',
     brightWhite: foreground,
   }
 }

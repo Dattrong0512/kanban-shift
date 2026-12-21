@@ -1759,6 +1759,34 @@ public sealed partial class TerminalsTests
         })
         .Build();
 
+    [Fact]
+    public async Task Terminal_start_uses_ticket_workflow_defaults_when_options_are_omitted()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WorkflowTests.WithAc);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            codeProvider = "claudeCode",
+            codeModel = "opus",
+            codeEffort = "high",
+            openTerminal = true,
+            targetColumn = "explain",
+        });
+
+        // Omit provider, model, effort, and permissionMode completely (skipping any launch dialog).
+        var started = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new { });
+        var terminalId = started.GetProperty("terminalId").GetString()!;
+        Assert.Equal("running", started.GetProperty("status").GetString());
+        Assert.Equal("claudeCode", started.GetProperty("provider").GetString());
+        Assert.Equal("opus", started.GetProperty("model").GetString());
+        Assert.Equal("high", started.GetProperty("effort").GetString());
+        Assert.Equal("default", started.GetProperty("permissionMode").GetString());
+        Assert.True(started.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        await WaitScrollbackContainsAsync(env, terminalId, "FAKE_TERM_READY");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/stop");
+    }
+
     private static async Task<JsonElement> WaitScrollbackContainsAsync(SessionsTests.Env env, string terminalId, string expected)
     {
         var deadline = DateTime.UtcNow + WaitLimit;

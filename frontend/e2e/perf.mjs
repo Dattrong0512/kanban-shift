@@ -785,8 +785,96 @@ function createMockServer(distDir, fixtures) {
       return
     }
 
-    // Git & 4,900-line diff endpoints
-    if (pathname === `/api/projects/${fixtures.project.id}/git/status`) {
+    const ticketWorkflowMatch = /^\/api\/tickets\/([^/]+)\/workflow$/.exec(pathname)
+
+    if (ticketWorkflowMatch) {
+      const tid = decodeURIComponent(ticketWorkflowMatch[1])
+      const wf = fixtures.workflows.find((w) => w.ticketId === tid)
+      sendJson(res, 200, {
+        ticketId: tid,
+        projectId: fixtures.project.id,
+        column: wf?.column ?? 'implement',
+        substate: wf?.substate ?? 'idle',
+        reason: null,
+        detail: null,
+        revision: 1,
+        budget: {
+          planReviewUsed: 0,
+          testingUsed: 0,
+          codeReviewUsed: 0,
+          implementationUsed: 0,
+          limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 },
+        },
+        workspacePath: `C:\\src\\perf-repo.worktrees\\${tid}`,
+        workspaceMode: 'worktree',
+        branch: wf?.branch ?? `${tid}-branch`,
+        codeProvider: wf?.codeProvider ?? 'claudeCode',
+        reviewProvider: 'codex',
+        steps: [],
+        acceptanceCriteria: null,
+        plan: null,
+        reviews: [],
+        tests: [],
+        allowedActions: [],
+      })
+      return
+    }
+
+    const ticketDetailMatch = /^\/api\/tickets\/([^/]+)$/.exec(pathname)
+
+    if (ticketDetailMatch) {
+      const tid = decodeURIComponent(ticketDetailMatch[1])
+      const card = fixtures.tickets.find((t) => t.id === tid)
+      sendJson(res, 200, {
+        id: tid,
+        projectId: fixtures.project.id,
+        issueKey: card?.issueKey ?? 'PERF-2',
+        title: card?.title ?? 'Performance benchmark ticket',
+        type: 'Story',
+        priority: 'Medium',
+        labels: ['perf'],
+        jiraStatus: 'In Progress',
+        jiraUrl: null,
+        column: card?.column ?? 'implement',
+        substate: card?.substate ?? 'running',
+        version: 1,
+        description: 'Benchmark ticket.',
+        acFound: true,
+        acceptanceCriteria: [],
+        versions: [],
+        lastRefreshedAt: fixtures.now,
+        createdAt: fixtures.now,
+        links: [],
+        commentCount: 0,
+      })
+      return
+    }
+
+    if (pathname === `/api/projects/${fixtures.project.id}/approval-modes`) {
+      sendJson(res, 200, {
+        projectId: fixtures.project.id,
+        fullAccessConfirmed: false,
+        fullAccessConfirmedAt: null,
+        providers: [
+          {
+            provider: 'claudeCode',
+            approvalMode: 'autoEdits',
+            supportedModes: ['ask', 'autoEdits', 'fullAccess'],
+            updatedAt: fixtures.now,
+          },
+          {
+            provider: 'codex',
+            approvalMode: 'ask',
+            supportedModes: ['ask', 'autoEdits', 'fullAccess'],
+            updatedAt: fixtures.now,
+          },
+        ],
+      })
+      return
+    }
+
+    // Git & 4,900-line diff endpoints (project + ticket workspace)
+    if (pathname === `/api/projects/${fixtures.project.id}/git/status` || /^\/api\/tickets\/[^/]+\/workflow\/git\/status$/.test(pathname)) {
       sendJson(res, 200, {
         branch: 'main',
         detached: false,
@@ -841,7 +929,7 @@ function createMockServer(distDir, fixtures) {
       return
     }
 
-    if (pathname === `/api/projects/${fixtures.project.id}/git/diff`) {
+    if (pathname === `/api/projects/${fixtures.project.id}/git/diff` || /^\/api\/tickets\/[^/]+\/workflow\/git\/diff$/.test(pathname)) {
       sendJson(res, 200, {
         mode: 'current',
         baseRef: 'HEAD',
@@ -861,7 +949,7 @@ function createMockServer(distDir, fixtures) {
       return
     }
 
-    if (pathname === `/api/projects/${fixtures.project.id}/git/diff/file`) {
+    if (pathname === `/api/projects/${fixtures.project.id}/git/diff/file` || /^\/api\/tickets\/[^/]+\/workflow\/diff$/.test(pathname)) {
       const requestedPath = parsedUrl.searchParams.get('path') ?? 'src/large-diff.ts'
       sendJson(res, 200, {
         path: requestedPath,
@@ -1245,8 +1333,13 @@ async function main() {
       renderedComponents: window.__PERF_METRICS__.renderedComponents,
     }))
 
-    // 3. Focus terminal tab 1 so 1 of 4 running terminals is visible & active.
-    const dock = page.getByRole('region', { name: 'Agent terminals' })
+    // 3. Open workspace via the running-terminals pill so 1 of 4 running terminals (term-1) is visible & active.
+    const pill = page.getByTestId('running-terminals-pill')
+    await pill.waitFor()
+    await pill.click()
+    const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
+    await workspace.waitFor()
+    const dock = workspace.getByRole('region', { name: 'Agent terminals' })
     const termTab1 = dock.locator('[data-terminal-tab="term-1"]')
 
     if ((await termTab1.count()) > 0) {
@@ -1265,20 +1358,20 @@ async function main() {
     const idleCommits = await page.evaluate(() => window.__PERF_METRICS__.commits)
     const idleCommitsPerSec = idleCommits / idleElapsedSec
 
-    // 5. Measure dock height drag ResizeTerminal calls (240px upward drag in 16 smooth steps).
+    // 5. Measure workspace split drag ResizeTerminal calls (240px horizontal drag in 16 smooth steps).
     mock.resetResizeTerminalCalls()
-    const separator = page.getByRole('separator', { name: 'Resize terminal dock' })
+    const separator = workspace.getByRole('separator', { name: 'Resize chat and workspace panes' })
     const box = await separator.boundingBox()
 
     if (!box) {
-      throw new Error('Could not locate dock resize separator bounding box.')
+      throw new Error('Could not locate workspace split resize separator bounding box.')
     }
 
     const startX = box.x + box.width / 2
     const startY = box.y + box.height / 2
     await page.mouse.move(startX, startY)
     await page.mouse.down()
-    await page.mouse.move(startX, startY - 240, { steps: 16 })
+    await page.mouse.move(startX - 240, startY, { steps: 16 })
     await page.mouse.up()
     await sleep(350)
     const dockDragResizeCalls = mock.getResizeTerminalCalls()
@@ -1317,6 +1410,8 @@ async function main() {
         : 1.0
 
     // 7. Measure 4,900-line diff DOM node count inside the diff container.
+    await workspace.getByRole('button', { name: 'Back to board' }).click()
+    await workspace.waitFor({ state: 'detached' })
     await page.getByRole('tab', { name: /Changes/ }).click()
     const diffPre = page.locator('pre[aria-label^="Diff of"]')
     await diffPre.waitFor({ timeout: 15_000 })

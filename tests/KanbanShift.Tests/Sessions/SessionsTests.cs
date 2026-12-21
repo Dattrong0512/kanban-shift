@@ -437,9 +437,9 @@ public sealed class SessionsTests
     {
         await using var env = await SetupAsync(tickets: 3);
 
-        // Both tickets have no worktree yet, so their sessions use the project folder: one writer at a time (D17).
-        var first = (await StartWriteAsync(env, "claudeCode", 0)).GetProperty("id").GetString()!;
-        await WaitStatusAsync(env, first, "idle");
+        // Both tickets have no worktree yet, so their sessions use the project folder: one active writer at a time (D17).
+        var first = (await StartWriteAsync(env, "claudeCode", 0, "[slow] Change it")).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, first, "running");
         var second = (await StartWriteAsync(env, "codex", 1)).GetProperty("id").GetString()!;
         await Task.Delay(800);
         var waiting = await DetailAsync(env, second);
@@ -450,7 +450,7 @@ public sealed class SessionsTests
         var reader = (await StartAsync(env, "codex", "Just looking", ticket: 2)).GetProperty("id").GetString()!;
         await WaitStatusAsync(env, reader, "idle");
 
-        // Run next moves it to the front, but the lease still decides.
+        // Run next moves it to the front, but the lease still decides while the active write turn runs.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{second}/run-next");
         await Task.Delay(500);
         Assert.Equal("queued", Status(await DetailAsync(env, second)));
@@ -466,12 +466,298 @@ public sealed class SessionsTests
         await WaitStatusAsync(env, second, "idle");
     }
 
-    private static Task<JsonElement> StartWriteAsync(Env env, string provider, int ticket) =>
+    [Fact]
+    public async Task Write_chat_releases_workspace_lease_when_idle_and_reacquires_on_next_turn()
+    {
+        await using var env = await SetupAsync();
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+
+        var chatId = (await StartWriteAsync(env, "claudeCode", 0, "First edit")).GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, chatId, "idle");
+
+        // Standalone Write Chat must release workspace_leases immediately upon becoming Idle.
+        Assert.Null(await leases.HolderAsync(env.Repo.Path));
+
+        // While Chat is Idle, a writable terminal acquires the workspace lease cleanly with zero conflict.
+        var terminal = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            permissionMode = "default",
+        });
+        var termId = terminal.GetProperty("terminalId").GetString()!;
+        Assert.True(terminal.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        // Sending a new Write turn while the terminal holds the lease waits cleanly on workspace_leases.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/sessions/{chatId}/messages", new
+        {
+            text = "Second edit after terminal",
+        });
+        var waiting = await WaitStatusAsync(env, chatId, "queued");
+        Assert.Equal(SessionQueueCodes.WorkspaceBusy, waiting.GetProperty("session").GetProperty("statusCode").GetString());
+
+        // Stopping the terminal releases the lease -> Write Chat automatically re-acquires, runs turn 2, goes Idle, and releases again.
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{termId}/stop");
+        var afterTurn2 = await WaitAsync(env, chatId,
+            d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2,
+            "second write chat turn completed");
+        Assert.Equal("idle", Status(afterTurn2));
+        Assert.Null(await leases.HolderAsync(env.Repo.Path));
+    }
+
+    [Fact]
+    public async Task Patch_session_settings_updates_model_and_effort_for_claude_and_codex()
+    {
+        await using var env = await SetupAsync(tickets: 2);
+
+        // Claude Code: model switches live via set_model; effort change restarts cleanly with --resume on the next turn.
+        var claudeStart = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            provider = "claudeCode",
+            mode = "ask",
+            model = "sonnet",
+            effort = "low",
+            text = "Initial Claude turn",
+        });
+        var claudeId = claudeStart.GetProperty("id").GetString()!;
+        var claudeDetail = await WaitStatusAsync(env, claudeId, "idle");
+        var originalCliId = claudeDetail.GetProperty("session").GetProperty("cliSessionId").GetString()!;
+        Assert.False(string.IsNullOrWhiteSpace(originalCliId));
+
+        var afterModel = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{claudeId}/settings", new
+        {
+            model = "opus",
+        });
+        Assert.Equal("opus", afterModel.GetProperty("model").GetString());
+        Assert.Equal("low", afterModel.GetProperty("effort").GetString());
+        Assert.Equal("idle", afterModel.GetProperty("status").GetString());
+
+        var afterEffort = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{claudeId}/settings", new
+        {
+            effort = "high",
+        });
+        Assert.Equal("opus", afterEffort.GetProperty("model").GetString());
+        Assert.Equal("high", afterEffort.GetProperty("effort").GetString());
+
+        await SendAsync(env, claudeId, "Follow-up after effort switch");
+        var claudeAfter = await WaitAsync(env, claudeId,
+            d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2,
+            "second claude turn after settings restart");
+        Assert.Equal(originalCliId, claudeAfter.GetProperty("session").GetProperty("cliSessionId").GetString());
+        var claudeSpawns = env.Claude.Log().Where(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--input-format")).ToList();
+        Assert.True(claudeSpawns.Count >= 2, "expected clean --resume restart after effort change");
+        var lastArgs = claudeSpawns.Last()["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
+        Assert.Contains("--resume", lastArgs);
+        Assert.Contains(originalCliId, lastArgs);
+        Assert.Contains("--model", lastArgs);
+        Assert.Contains("opus", lastArgs);
+        Assert.Contains("--effort", lastArgs);
+        Assert.Contains("high", lastArgs);
+
+        // Codex: updates model and effort in-place for the next turn/start without respawning.
+        var codexStart = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/sessions", new
+        {
+            provider = "codex",
+            mode = "ask",
+            model = "gpt-6.2-sol",
+            effort = "low",
+            text = "Initial Codex turn",
+        });
+        var codexId = codexStart.GetProperty("id").GetString()!;
+        await WaitStatusAsync(env, codexId, "idle");
+        var spawnsBefore = env.Codex.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "app-server"));
+
+        var codexUpdated = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{codexId}/settings", new
+        {
+            model = "gpt-6.2-mini",
+            effort = "high",
+        });
+        Assert.Equal("gpt-6.2-mini", codexUpdated.GetProperty("model").GetString());
+        Assert.Equal("high", codexUpdated.GetProperty("effort").GetString());
+
+        await SendAsync(env, codexId, "Second Codex turn");
+        await WaitAsync(env, codexId,
+            d => Status(d) == "idle" && Events(d, "turnCompleted").Count() == 2,
+            "second codex turn in place");
+        var spawnsAfter = env.Codex.Log().Count(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "app-server"));
+        Assert.Equal(spawnsBefore, spawnsAfter);
+
+        // Validation checks.
+        var badModel = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{claudeId}/settings", new
+        {
+            model = "--bad-flag",
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_model", badModel.GetProperty("code").GetString());
+
+        var badEffort = await env.Ctx.JsonAsync(HttpMethod.Patch, $"/api/sessions/{claudeId}/settings", new
+        {
+            effort = "INVALID!",
+        }, HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_effort", badEffort.GetProperty("code").GetString());
+
+        var missing = await env.Ctx.JsonAsync(HttpMethod.Patch, "/api/sessions/does-not-exist/settings", new
+        {
+            model = "opus",
+        }, HttpStatusCode.NotFound);
+        Assert.Equal("not_found", missing.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Start_session_with_resume_terminal_id_hands_off_atomically_to_structured_chat()
+    {
+        await using var env = await SetupAsync();
+        var leases = env.Ctx.F.App.Services.GetRequiredService<IWorkspaceLeases>();
+
+        var terminal = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/terminals", new
+        {
+            provider = "claudeCode",
+            model = "sonnet",
+            effort = "medium",
+            permissionMode = "default",
+        });
+        var termId = terminal.GetProperty("terminalId").GetString()!;
+        var termCliId = terminal.GetProperty("cliSessionId").GetString()!;
+        Assert.False(string.IsNullOrWhiteSpace(termCliId));
+        Assert.True(terminal.GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        // Hand off directly from Terminal -> structured Write Chat (provider inferred from terminal).
+        var chat = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/sessions", new
+        {
+            mode = "write",
+            text = "Continue this terminal conversation in chat",
+            resumeTerminalId = termId,
+        });
+        var chatId = chat.GetProperty("id").GetString()!;
+        Assert.Equal("claudeCode", chat.GetProperty("provider").GetString());
+
+        var termAfter = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/terminals/{termId}");
+        Assert.Equal("stopped", termAfter.GetProperty("terminal").GetProperty("status").GetString());
+        Assert.False(termAfter.GetProperty("terminal").GetProperty("holdsWorkspaceLease").GetBoolean());
+
+        var detail = await WaitStatusAsync(env, chatId, "idle");
+        Assert.Equal(termCliId, detail.GetProperty("session").GetProperty("cliSessionId").GetString());
+        Assert.Null(await leases.HolderAsync(env.Repo.Path));
+
+        var resumeSpawn = env.Claude.Log().Last(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--input-format"));
+        var argv = resumeSpawn["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToList();
+        Assert.Contains("--resume", argv);
+        Assert.Contains(termCliId, argv);
+    }
+
+    [Fact]
+    public async Task Reasoning_deltas_and_turn_timing_metadata_are_emitted_for_claude_and_codex()
+    {
+        await using var env = await SetupAsync(tickets: 2);
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(env.Ctx.F.Origin + "/hubs/app", o =>
+            {
+                o.Headers["Cookie"] = env.Ctx.Cookie;
+                o.Headers["Origin"] = env.Ctx.F.Origin;
+            })
+            .Build();
+        var reasoningChunks = new List<string>();
+        hub.On<JsonElement[]>("events", batch =>
+        {
+            lock (reasoningChunks)
+            {
+                foreach (var e in batch.Where(e => e.GetProperty("type").GetString() == "SessionEvent"))
+                {
+                    var payload = e.GetProperty("payload");
+                    if (payload.GetProperty("type").GetString() == "reasoningDelta")
+                    {
+                        reasoningChunks.Add(payload.GetProperty("data").GetProperty("text").GetString() ?? string.Empty);
+                    }
+                }
+            }
+        });
+        await hub.StartAsync();
+        await hub.InvokeAsync("SubscribeTicket", env.Tickets[0]);
+        await hub.InvokeAsync("SubscribeTicket", env.Tickets[1]);
+
+        // Claude replay with thinking_delta, text_delta, tool_use/tool_result, and duration_api_ms.
+        WorkflowTests.Script(env.Claude, new
+        {
+            events = new object[]
+            {
+                new { type = "system", subtype = "init", session_id = "claude-think-1", model = "claude-sonnet-5-5", apiKeySource = "none" },
+                new { type = "stream_event", @event = new { type = "message_start", message = new { id = "msg_1" } } },
+                new { type = "stream_event", @event = new { type = "content_block_delta", delta = new { type = "thinking_delta", thinking = "Inspecting files..." } } },
+                new { type = "assistant", message = new { id = "msg_1", content = new object[] { new { type = "tool_use", id = "tool_1", name = "Read", input = new { file_path = "README.md" } } } } },
+                new { type = "user", message = new { content = new object[] { new { type = "tool_result", tool_use_id = "tool_1", content = "# readme", is_error = false } } } },
+                new { type = "stream_event", @event = new { type = "content_block_delta", delta = new { type = "text_delta", text = "All clear." } } },
+                new { type = "assistant", message = new { id = "msg_1", content = new object[] { new { type = "text", text = "All clear." } } } },
+                new { type = "result", subtype = "success", is_error = false, duration_ms = 650, duration_api_ms = 432, total_cost_usd = 0.012, usage = new { input_tokens = 120, output_tokens = 25, cache_read_input_tokens = 80 } },
+            },
+        });
+
+        var claudeId = (await StartAsync(env, "claudeCode", "Check thinking and timing", ticket: 0)).GetProperty("id").GetString()!;
+        var claudeDetail = await WaitStatusAsync(env, claudeId, "idle");
+        var claudeTurn = Assert.Single(Events(claudeDetail, "turnCompleted")).GetProperty("data");
+        Assert.Equal("completed", claudeTurn.GetProperty("status").GetString());
+        Assert.Equal("ok", claudeTurn.GetProperty("outcomeStatus").GetString());
+        Assert.Equal(JsonValueKind.Number, claudeTurn.GetProperty("startedAtMs").ValueKind);
+        Assert.Equal(JsonValueKind.Number, claudeTurn.GetProperty("firstTokenAtMs").ValueKind);
+        Assert.Equal(JsonValueKind.Number, claudeTurn.GetProperty("endedAtMs").ValueKind);
+        Assert.Equal(432, claudeTurn.GetProperty("durationApiMs").GetInt64());
+        Assert.Equal(432, claudeTurn.GetProperty("modelMs").GetInt64());
+        Assert.True(claudeTurn.GetProperty("toolMs").GetInt64() >= 0);
+        Assert.Equal(1, claudeTurn.GetProperty("toolCalls").GetInt32());
+        Assert.Equal("claude-sonnet-5-5", claudeTurn.GetProperty("model").GetString());
+        Assert.Equal(432, claudeTurn.GetProperty("usage").GetProperty("durationApiMs").GetInt64());
+
+        // Codex replay with item/reasoning/summaryTextDelta.
+        WorkflowTests.Script(env.Codex, new
+        {
+            events = new object[]
+            {
+                new { method = "turn/started", @params = new { turn = new { id = "t-reason-1" } } },
+                new { method = "item/reasoning/summaryTextDelta", @params = new { itemId = "r1", delta = "Planning steps..." } },
+                new { method = "item/agentMessage/delta", @params = new { itemId = "m1", delta = "Done thinking." } },
+                new { method = "item/completed", @params = new { item = new { id = "m1", type = "agentMessage", text = "Done thinking." } } },
+                new { method = "turn/completed", @params = new { turn = new { id = "t-reason-1", status = "completed" } } },
+            },
+        });
+
+        var codexId = (await StartAsync(env, "codex", "Check codex reasoning", ticket: 1)).GetProperty("id").GetString()!;
+        var codexDetail = await WaitStatusAsync(env, codexId, "idle");
+        var codexTurn = Assert.Single(Events(codexDetail, "turnCompleted")).GetProperty("data");
+        Assert.Equal("completed", codexTurn.GetProperty("status").GetString());
+        Assert.Equal("ok", codexTurn.GetProperty("outcomeStatus").GetString());
+        Assert.Equal(JsonValueKind.Number, codexTurn.GetProperty("startedAtMs").ValueKind);
+        Assert.Equal(JsonValueKind.Number, codexTurn.GetProperty("firstTokenAtMs").ValueKind);
+        Assert.Equal(JsonValueKind.Number, codexTurn.GetProperty("endedAtMs").ValueKind);
+        Assert.True(codexTurn.GetProperty("modelMs").GetInt64() >= 0);
+
+        // Allow SignalR 50ms batcher to flush both reasoning deltas.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            lock (reasoningChunks)
+            {
+                var combined = string.Concat(reasoningChunks);
+                if (combined.Contains("Inspecting files...", StringComparison.Ordinal)
+                    && combined.Contains("Planning steps...", StringComparison.Ordinal))
+                {
+                    break;
+                }
+            }
+
+            await Task.Delay(50);
+        }
+
+        lock (reasoningChunks)
+        {
+            var combined = string.Concat(reasoningChunks);
+            Assert.Contains("Inspecting files...", combined, StringComparison.Ordinal);
+            Assert.Contains("Planning steps...", combined, StringComparison.Ordinal);
+        }
+    }
+
+    private static Task<JsonElement> StartWriteAsync(Env env, string provider, int ticket, string text = "Change it") =>
         env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/sessions", new
         {
             provider,
             mode = "write",
-            text = "Change it",
+            text,
         });
 
     private static async Task<JsonElement> ProviderQuotaAsync(Env env, string provider)

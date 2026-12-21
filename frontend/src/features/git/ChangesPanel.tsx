@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardCopy,
   Folder,
   GitBranch,
   GitCommitHorizontal,
@@ -39,7 +40,8 @@ import {
   type PublishPreview,
 } from './gitApi'
 import { useRealtime, type Realtime } from '../../lib/realtime'
-import { commitDelivery, pushDelivery } from '../workflow/workflowApi'
+import { commitDelivery, getDelivery, pushDelivery } from '../workflow/workflowApi'
+import { Disclosure } from '../../shared/ui/Disclosure'
 import { CalmError } from '../../shared/ui/CalmError'
 import { BaseBranchCombobox } from './BaseBranchCombobox'
 import { BranchMenu } from './BranchMenu'
@@ -193,6 +195,9 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
   const [preview, setPreview] = useState<PublishPreview | null>(null)
   const [secretsReviewed, setSecretsReviewed] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
+  const [prDescription, setPrDescription] = useState<string | null>(null)
+  const [loadingPr, setLoadingPr] = useState(false)
+  const [prPreviewOpen, setPrPreviewOpen] = useState(false)
   const [retryTick, setRetryTick] = useState(0)
   const fileListRef = useRef<HTMLDivElement>(null)
 
@@ -573,6 +578,53 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
     refresh()
   }
 
+  const loadPrDescription = async (): Promise<string | null> => {
+    if (!ticketId) {
+      return null
+    }
+
+    setLoadingPr(true)
+    setFailure(null)
+
+    try {
+      const delivery = await getDelivery(ticketId)
+      setPrDescription(delivery.prDescription)
+      return delivery.prDescription
+    } catch (e) {
+      setFailure(toFailure(e, 'Could not load PR description.'))
+      return null
+    } finally {
+      setLoadingPr(false)
+    }
+  }
+
+  const copyPrDescription = async () => {
+    if (!ticketId) {
+      return
+    }
+
+    const description = prDescription ?? (await loadPrDescription())
+
+    if (!description) {
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(description)
+      setNotice('PR description copied')
+    } catch {
+      setFailure({ message: 'Could not copy to the clipboard.' })
+    }
+  }
+
+  const handlePrPreviewToggle = (open: boolean) => {
+    setPrPreviewOpen(open)
+
+    if (open && prDescription === null && !loadingPr) {
+      void loadPrDescription()
+    }
+  }
+
   const onMessageKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
@@ -811,6 +863,41 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                     <span>Merge into current…</span>
                   </Button>
                 </div>
+
+                {ticketId && (
+                  <div className="flex flex-col gap-1.5 border-t border-border/70 pt-2">
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="ghost"
+                        onClick={() => void copyPrDescription()}
+                        disabled={loadingPr}
+                        className="h-8 px-2.5 text-[12.5px]"
+                      >
+                        {loadingPr ? (
+                          <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+                        ) : (
+                          <ClipboardCopy aria-hidden="true" className="size-3.5" />
+                        )}
+                        <span>Copy PR description</span>
+                      </Button>
+                    </div>
+                    <Disclosure
+                      title="Preview PR description"
+                      open={prPreviewOpen}
+                      onOpenChange={handlePrPreviewToggle}
+                    >
+                      {loadingPr ? (
+                        <p className="text-[12px] text-muted-foreground">Loading PR description…</p>
+                      ) : prDescription ? (
+                        <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-[12px] text-foreground">
+                          {prDescription}
+                        </pre>
+                      ) : (
+                        <p className="text-[12px] text-muted-foreground">No PR description available yet.</p>
+                      )}
+                    </Disclosure>
+                  </div>
+                )}
 
                 {noRemoteBlocked && (
                   <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">

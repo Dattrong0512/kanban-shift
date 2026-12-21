@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalDescriptor } from '../features/agents/terminalApi'
 import type { Project } from '../lib/types'
+import { loadTheme } from '../lib/theme'
 import { COLUMNS } from '../features/workflow/workflowApi'
 import { AppShell, PANEL } from './AppShell'
 
@@ -293,9 +294,10 @@ describe('AppShell', () => {
       expect(screen.getByRole('heading', { name: c.label })).toBeInTheDocument()
     }
 
-    // Bottom terminal dock renders with Activity tab.
-    expect(screen.getByRole('region', { name: 'Agent terminals' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Activity' })).toBeInTheDocument()
+    // Board stays unobstructed: right sidebar is closed, bottom terminal dock is hidden by default, and no floating pill appears with 0 terminals.
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('running-terminals-pill')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
 
     const header = screen.getByRole('banner', { name: 'Top bar' })
     const projectSelect = within(header).getByLabelText('Project')
@@ -346,7 +348,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
   })
 
-  it('switches the dock to a ticket terminal tab when clicking its board card and shows compact Model control beside Filter', async () => {
+  it('shows slim running-terminals pill on Board, opens workspace overlay on card click without Board Model control or auto-opening Ticket panel', async () => {
     const openTerm: TerminalDescriptor = {
       terminalId: 'term-42',
       projectId: 'p1',
@@ -381,15 +383,22 @@ describe('AppShell', () => {
 
     expect(screen.queryByPlaceholderText('Search board…')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
 
-    const termTab = await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })
-    expect(termTab).toHaveAttribute('aria-selected', 'false')
+    // Compact floating pill surfaces active background PTYs while full bottom dock stays hidden on Board.
+    const runningPill = await screen.findByTestId('running-terminals-pill')
+    expect(runningPill).toHaveTextContent('1 terminal running')
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     fireEvent.click(cardBtn)
+
+    const overlay = await screen.findByRole('dialog')
+    const termTab = within(overlay).getByRole('tab', { name: /PROJ-42 · Claude Code/ })
     await waitFor(() => expect(termTab).toHaveAttribute('aria-selected', 'true'))
 
-    expect(screen.getByRole('button', { name: 'Model · Default' })).toBeInTheDocument()
+    // Board toolbar still has no duplicate Model control, and Board right sidebar stays closed.
+    expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
   })
 
   it('opens Projects management when selecting Manage projects from the top bar', async () => {
@@ -425,8 +434,13 @@ describe('AppShell', () => {
     stubEmptyApiFetch()
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
-    expect(document.documentElement).toHaveClass('dark')
-    expect(document.documentElement.dataset.theme).toBe('dark')
+    const initialTheme = loadTheme()
+    expect(document.documentElement.dataset.theme).toBe(initialTheme)
+    if (initialTheme === 'dark') {
+      expect(document.documentElement).toHaveClass('dark')
+    } else {
+      expect(document.documentElement).not.toHaveClass('dark')
+    }
 
     fireEvent.click(screen.getByRole('button', { name: /Open command palette/ }))
     const dialog = screen.getByRole('dialog', { name: 'Command palette' })
@@ -460,23 +474,23 @@ describe('AppShell', () => {
     fireEvent.keyDown(automationInput, { key: 'Enter' })
     expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
 
-    // Switch themes via Ctrl+K (dark default -> light -> dark -> system).
+    // Switch themes via Ctrl+K (light default -> dark -> light -> system).
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const darkInput = screen.getByRole('combobox', { name: /command or ticket key/ })
+    fireEvent.change(darkInput, { target: { value: 'dark theme' } })
+    fireEvent.keyDown(darkInput, { key: 'Enter' })
+
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+    expect(document.documentElement).toHaveClass('dark')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const lightInput = screen.getByRole('combobox', { name: /command or ticket key/ })
     fireEvent.change(lightInput, { target: { value: 'light theme' } })
     fireEvent.keyDown(lightInput, { key: 'Enter' })
 
-    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
     expect(document.documentElement).not.toHaveClass('dark')
     expect(document.documentElement.dataset.theme).toBe('light')
-
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    const input = screen.getByRole('combobox', { name: /command or ticket key/ })
-    fireEvent.change(input, { target: { value: 'dark theme' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-
-    expect(document.documentElement).toHaveClass('dark')
-    expect(document.documentElement.dataset.theme).toBe('dark')
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const secondInput = screen.getByRole('combobox', { name: /command or ticket key/ })
@@ -862,10 +876,6 @@ describe('AppShell', () => {
 
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
 
-    // Collapse the dock first so we can verify Start auto-expands it.
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse terminal dock' }))
-    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('40px')
-
     // Pressing Enter on a Backlog card opens the Setup Gate Modal (not TerminalLaunchDialog).
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     fireEvent.keyDown(cardBtn, { key: 'Enter' })
@@ -880,7 +890,7 @@ describe('AppShell', () => {
     const setupDialog = await screen.findByRole('dialog', { name: /Set up PROJ-42/ })
     expect(calls.some((c) => c.includes('/drag'))).toBe(false)
 
-    // Live editable Branch name renders inside the modal, and submitting Start unlocks the ticket, expands the dock, and opens the live terminal tab.
+    // Live editable Branch name renders inside the modal, and submitting Start unlocks the ticket and opens the workspace overlay.
     const branchInput = within(setupDialog).getByLabelText('Branch name') as HTMLInputElement
     await waitFor(() => expect(branchInput.value).toBe('PROJ-42-Add-audit-trail'))
     const startBtn = within(setupDialog).getByRole('button', { name: 'Start' })
@@ -894,8 +904,8 @@ describe('AppShell', () => {
     })
     expect((bodies['POST /api/tickets/t1/workflow/start'] as { openTerminal?: boolean }).openTerminal).not.toBe(true)
     expect(calls.some((c) => c.endsWith('/tickets/t1/terminals'))).toBe(false)
-    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('448px')
-    expect(screen.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true')
+    const workspace = await screen.findByRole('dialog')
+    expect(within(workspace).getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('does not re-open setup for a configured ticket returned to Backlog on click, Enter, or Move menu', async () => {
@@ -957,8 +967,10 @@ describe('AppShell', () => {
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
     fireEvent.click(cardBtn)
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true'))
+    const overlay = await screen.findByRole('dialog')
+    expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument()
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Back to board' }))
 
     // Move menu shows Explain and calls /drag directly without opening setup.
     fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
@@ -967,7 +979,7 @@ describe('AppShell', () => {
     expect(screen.queryByRole('dialog', { name: /Set up PROJ-42/ })).not.toBeInTheDocument()
   })
 
-  it('auto-expands the collapsed dock and focuses the ticket terminal when clicking an active card', async () => {
+  it('focuses the ticket terminal inside the workspace overlay when clicking the floating running-terminals pill or card, without auto-opening Board sidebar', async () => {
     const openTerm: TerminalDescriptor = {
       terminalId: 'term-42',
       projectId: 'p1',
@@ -1016,16 +1028,25 @@ describe('AppShell', () => {
     })
 
     render(<AppShell connection="connected" system={system} projects={sampleProjects} currentProject={sampleProjects[0]} />)
-    const termTab = await screen.findByRole('tab', { name: /PROJ-42 · Claude Code/ })
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse terminal dock' }))
-    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('40px')
+    const runningPill = await screen.findByTestId('running-terminals-pill')
+    expect(runningPill).toHaveTextContent('1 terminal running')
 
-    fireEvent.click(await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ }))
+    fireEvent.click(runningPill)
+    const overlay = await screen.findByRole('dialog')
+    const termTab = within(overlay).getByRole('tab', { name: /PROJ-42 · Claude Code/ })
     await waitFor(() => expect(termTab).toHaveAttribute('aria-selected', 'true'))
-    expect(screen.getByRole('region', { name: 'Agent terminals' }).style.height).toBe('448px')
-    // Right panel is Overview-only (no Overview/Logs tabs).
-    const rightPanel = screen.getByRole('complementary', { name: 'Ticket panel' })
-    expect(within(rightPanel).queryAllByRole('tab')).toHaveLength(0)
+
+    // Info drawer is collapsed by default; opening it shows Overview-only TicketPanel without tabs.
+    expect(within(overlay).queryByRole('complementary', { name: 'Ticket info drawer' })).not.toBeInTheDocument()
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Open ticket info' }))
+    const infoDrawer = within(overlay).getByRole('complementary', { name: 'Ticket info drawer' })
+    expect(within(infoDrawer).queryAllByRole('tab')).toHaveLength(0)
+
+    // Closing overlay returns to unobstructed Board with right sidebar closed and floating pill intact.
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Back to board' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('running-terminals-pill')).toHaveTextContent('1 terminal running')
   })
 
   it('starts an unconfigured Backlog ticket directly with saved project defaults and falls back to setup on provider error', async () => {
@@ -1303,31 +1324,33 @@ describe('AppShell', () => {
     render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
 
     const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
-    await waitFor(() => expect(screen.getByRole('tab', { name: /PROJ-42 · Claude Code/ })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('running-terminals-pill')).toBeInTheDocument())
     fireEvent.click(cardBtn)
 
     const overlay = await screen.findByRole('dialog')
     expect(overlay).toHaveAttribute('aria-modal', 'true')
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
-    expect(within(overlay).getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
+    // Info drawer is collapsed by default; Chat + Workspace split is clean with zero duplicate sidebar.
+    expect(within(overlay).queryByRole('complementary', { name: 'Ticket info drawer' })).not.toBeInTheDocument()
     expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
     expect(screen.getAllByRole('region', { name: 'Agent terminals' })).toHaveLength(1)
     expect(within(overlay).getByRole('tab', { name: /PROJ-42 · Claude Code/ })).toHaveAttribute('aria-selected', 'true')
-    expect(within(overlay).getByText('Editing terminal')).toBeInTheDocument()
 
-    // Explicit manual terminal options opens TerminalLaunchDialog.
-    fireEvent.click(within(overlay).getByRole('button', { name: 'Terminal options…' }))
+    // Demoted Custom launch… inside ⋯ overflow menu opens TerminalLaunchDialog when explicitly requested.
+    fireEvent.click(within(overlay).getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Custom launch…' }))
     const launchModal = await screen.findByRole('dialog', { name: /Open terminal for PROJ-42/ })
     expect(within(launchModal).getByText('CLI permission mode')).toBeInTheDocument()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBe(overlay)
 
-    // Closing overlay via Back to board preserves active terminal without stop/delete calls.
+    // Closing overlay via Back to board returns to clean Board and preserves active terminal without stop/delete calls.
     fireEvent.click(within(overlay).getByRole('button', { name: 'Back to board' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('running-terminals-pill')).toHaveTextContent('1 terminal running')
     expect(screen.getAllByRole('region', { name: 'Agent terminals' })).toHaveLength(1)
-    expect(screen.getByRole('tab', { name: /PROJ-42 · Claude Code/ })).toHaveAttribute('aria-selected', 'true')
     expect(calls.some((c) => c.includes('/stop') || c.startsWith('DELETE '))).toBe(false)
   })
 
@@ -1515,8 +1538,8 @@ describe('AppShell', () => {
     expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
   })
 
-  it('skips auto-launch and shows live Logs when shared slots are tight or a ticket needs input', async () => {
-    const tightProject: Project = { ...sampleProjects[0]!, id: 'p-ws-tight' }
+  it('instantly attaches/launches a terminal on configured cards in any substate (awaitingUser, blocked, running, idle) with zero blocking dialogs or false workflow paused banners', async () => {
+    const planProject: Project = { ...sampleProjects[0]!, id: 'p-ws-plan' }
     const startBodies: unknown[] = []
 
     vi.stubGlobal(
@@ -1525,37 +1548,39 @@ describe('AppShell', () => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         const method = (init?.method ?? 'GET').toUpperCase()
 
-        if (url.includes('/settings/concurrency')) {
-          return Promise.resolve(Response.json({ maxConcurrentAgents: 1, maxPerSubscription: 1, updatedAt: 2 }))
-        }
-
-        if (url === '/api/providers') {
+        if (method === 'POST' && url.endsWith('/tickets/t1/terminals')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+          startBodies.push(body)
           return Promise.resolve(
-            Response.json([
-              {
-                kind: 'claudeCode',
-                displayName: 'Claude Code',
-                installed: true,
-                executablePath: 'claude.exe',
-                pathOverridden: false,
-                version: '2.1.346',
-                verifiedVersion: '2.1.346',
-                versionVerified: true,
-                auth: { state: 'loggedIn', method: 'subscription', plan: 'pro', account: 'dev@example.com', detail: null, checkedAt: 1 },
-                models: [{ id: 'sonnet', displayName: 'Sonnet', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'medium' }],
-                profiles: [{ id: 'pr1', provider: 'claudeCode', name: 'Subscription', authMode: 'subscription', hasKey: false, defaultModel: null, isDefault: true }],
-                loginCommand: 'claude auth login',
-                installHint: 'npm install -g @anthropic-ai/claude-code',
-                sandboxStatus: null,
-                detectedAt: 1,
-              },
-            ]),
+            Response.json({
+              terminalId: 'term-plan-live',
+              projectId: planProject.id,
+              ticketId: 't1',
+              ticketKey: 'PROJ-42',
+              provider: 'claudeCode',
+              profileId: null,
+              model: 'sonnet',
+              effort: 'high',
+              role: 'code',
+              isReadOnly: body.permissionMode === 'readOnly',
+              permissionMode: body.permissionMode ?? 'readOnly',
+              cliSessionId: 'cli-plan-live',
+              resumedFromSessionId: null,
+              workspacePath: 'C:/wt/PROJ-42',
+              codexHomePath: null,
+              status: 'running',
+              waitingCode: null,
+              waitingDetail: null,
+              holdsWorkspaceLease: false,
+              exitCode: null,
+              errorDetail: null,
+              cols: 80,
+              rows: 24,
+              createdAt: 1000,
+              startedAt: 1001,
+              endedAt: null,
+            }),
           )
-        }
-
-        if (method === 'POST' && url.endsWith('/terminals')) {
-          startBodies.push(JSON.parse(String(init?.body ?? '{}')))
-          return Promise.resolve(Response.json({}))
         }
 
         if (url.includes('/workflows')) {
@@ -1563,9 +1588,9 @@ describe('AppShell', () => {
             Response.json([
               {
                 ticketId: 't1',
-                column: url.includes('p-ws-plan') ? 'plan' : 'done',
-                substate: url.includes('p-ws-plan') ? 'awaitingUser' : 'idle',
-                reason: null,
+                column: 'plan',
+                substate: 'awaitingUser',
+                reason: 'reviewQuestion',
                 revision: 1,
                 branch: 'PROJ-42-audit',
                 codeProvider: 'claudeCode',
@@ -1594,8 +1619,8 @@ describe('AppShell', () => {
                 priority: 'Medium',
                 labels: [],
                 jiraStatus: 'To Do',
-                column: url.includes('p-ws-plan') ? 'plan' : 'done',
-                substate: url.includes('p-ws-plan') ? 'awaitingUser' : 'idle',
+                column: 'plan',
+                substate: 'awaitingUser',
                 version: 1,
                 acCount: 1,
                 acFound: true,
@@ -1609,7 +1634,7 @@ describe('AppShell', () => {
           return Promise.resolve(
             Response.json({
               id: 't1',
-              projectId: tightProject.id,
+              projectId: planProject.id,
               issueKey: 'PROJ-42',
               title: 'Add audit trail',
               type: 'Story',
@@ -1617,8 +1642,8 @@ describe('AppShell', () => {
               labels: [],
               jiraStatus: 'To Do',
               jiraUrl: null,
-              column: 'done',
-              substate: 'idle',
+              column: 'plan',
+              substate: 'awaitingUser',
               version: 1,
               description: 'Track user changes.',
               acFound: true,
@@ -1654,24 +1679,167 @@ describe('AppShell', () => {
       }),
     )
 
-    const tightView = render(<AppShell connection="connected" system={system} projects={[tightProject]} currentProject={tightProject} />)
-    const tightCard = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
-    fireEvent.click(tightCard)
-
-    expect(await screen.findByText(/Shared agent slots are nearly full/)).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('button', { name: 'Open read-only' })).toBeInTheDocument()
-    expect(startBodies).toHaveLength(0)
-    tightView.unmount()
-
-    const planProject: Project = { ...sampleProjects[0]!, id: 'p-ws-plan' }
     render(<AppShell connection="connected" system={system} projects={[planProject]} currentProject={planProject} />)
     const planCard = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
     fireEvent.click(planCard)
 
-    expect(await screen.findByText(/Ticket needs workflow attention/)).toBeInTheDocument()
-    expect(startBodies).toHaveLength(0)
+    await waitFor(() => expect(startBodies).toHaveLength(1))
+    expect(startBodies[0]).toEqual({
+      provider: 'claudeCode',
+      model: 'sonnet',
+      effort: 'high',
+      permissionMode: 'readOnly',
+      role: 'code',
+    })
+    expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Workflow paused/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Ticket needs workflow attention/i)).not.toBeInTheDocument()
+  })
+
+  it('refreshes workflow cards and tickets immediately after a non-backlog move and opens the moved card workspace while running', async () => {
+    const project: Project = { ...sampleProjects[0]!, id: 'p-ws-move' }
+    let movedToPlan = false
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (method === 'POST' && url.endsWith('/tickets/t1/workflow/drag')) {
+          movedToPlan = true
+          return Promise.resolve(
+            Response.json({
+              ticketId: 't1',
+              projectId: project.id,
+              column: 'plan',
+              substate: 'running',
+              reason: null,
+              detail: null,
+              revision: 1,
+              budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+              workspacePath: 'C:/wt/PROJ-42',
+              workspaceMode: 'worktree',
+              branch: 'PROJ-42-audit',
+              codeProvider: 'claudeCode',
+              reviewProvider: null,
+              steps: [],
+              acceptanceCriteria: null,
+              plan: null,
+              reviews: [],
+              tests: [],
+              allowedActions: ['cancel'],
+            }),
+          )
+        }
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                ticketId: 't1',
+                column: movedToPlan ? 'plan' : 'planReview',
+                substate: movedToPlan ? 'running' : 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'PROJ-42-audit',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: movedToPlan ? 2 : 1,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/projects/') && url.endsWith('/tickets')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                id: 't1',
+                issueKey: 'PROJ-42',
+                title: 'Add audit trail',
+                type: 'Story',
+                priority: 'Medium',
+                labels: [],
+                jiraStatus: 'In Progress',
+                column: movedToPlan ? 'plan' : 'planReview',
+                substate: movedToPlan ? 'running' : 'idle',
+                version: 1,
+                acCount: 1,
+                acFound: true,
+                lastActivityAt: 0,
+              },
+            ]),
+          )
+        }
+
+        if (url.endsWith('/tickets/t1')) {
+          return Promise.resolve(
+            Response.json({
+              id: 't1',
+              projectId: project.id,
+              issueKey: 'PROJ-42',
+              title: 'Add audit trail',
+              type: 'Story',
+              priority: 'Medium',
+              labels: [],
+              jiraStatus: 'In Progress',
+              jiraUrl: null,
+              column: movedToPlan ? 'plan' : 'planReview',
+              substate: movedToPlan ? 'running' : 'idle',
+              version: 1,
+              description: 'Track user changes.',
+              acFound: true,
+              acceptanceCriteria: [{ key: 'AC-1', text: 'Log writes', state: 'active' }],
+              versions: [{ number: 1, changeSummary: 'Imported from Jira.', createdAt: 1 }],
+              lastRefreshedAt: 1,
+              createdAt: 1,
+              links: [],
+              commentCount: 0,
+            }),
+          )
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            Response.json({
+              branch: 'main',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: 'origin/main',
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+              files: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    // Render without SignalR (realtime=null) to prove moveTicket refreshes the board directly on HTTP 200.
+    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+
+    const planReviewColumn = screen.getByRole('region', { name: 'Plan Review' })
+    await within(planReviewColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Plan' }))
+
+    const planColumn = screen.getByRole('region', { name: 'Plan' })
+    const movedCard = await within(planColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    expect(within(planReviewColumn).queryByRole('button', { name: /^PROJ-42 Add audit trail/ })).not.toBeInTheDocument()
+
+    // Clicking the moved card while its step is running opens TicketWorkspaceOverlay immediately.
+    fireEvent.click(movedCard)
+    const overlay = await screen.findByRole('dialog')
+    expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
   })
 })

@@ -31,7 +31,7 @@ interface Props {
 /**
  * Unified 2-column Settings view (UI guidelines):
  * Left menu: General · Providers · Jira · Global defaults · AI agent · Diagnostics.
- * Right column: max-width 720px with Warm Paper Cards and 18px Source Serif 4 headings; expands for AI agent tabs with the live JSON editor.
+ * Right column: max-width 720px with clean Cards and Inter headings; expands on demand when "Edit JSON" is toggled on AI agent tabs.
  */
 export function SettingsView({
   realtime = null,

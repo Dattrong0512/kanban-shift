@@ -114,6 +114,29 @@ public partial class ArchitectureTests
         Assert.Equal(["Terminals"], owners.Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void Usage_turns_table_is_owned_by_a_single_module()
+    {
+        var modulesRoot = Path.Combine(Backend, "Modules");
+        var owners = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (file, text) in Sources("Modules"))
+        {
+            var relative = Path.GetRelativePath(modulesRoot, file);
+            var parts = relative.Split(Path.DirectorySeparatorChar);
+            if (parts.Length >= 2 && string.Equals(parts[1], "Contracts", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (UsageTurnsSqlRef().IsMatch(text))
+            {
+                owners.Add(parts[0]);
+            }
+        }
+
+        Assert.Equal(["Usage"], owners.Order(StringComparer.Ordinal));
+    }
+
     [GeneratedRegex(@"\bKanbanShift\.Modules\.([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z_][A-Za-z0-9_]*)*)")]
     private static partial Regex ModuleRef();
 
@@ -122,4 +145,7 @@ public partial class ArchitectureTests
 
     [GeneratedRegex(@"\b(?:FROM|INTO|UPDATE|DELETE\s+FROM|JOIN)\s+terminal_sessions\b", RegexOptions.IgnoreCase)]
     private static partial Regex TerminalSessionsSqlRef();
+
+    [GeneratedRegex(@"\b(?:FROM|INTO|UPDATE|DELETE\s+FROM|JOIN)\s+(?:usage_turns|usage_log_checkpoints)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex UsageTurnsSqlRef();
 }

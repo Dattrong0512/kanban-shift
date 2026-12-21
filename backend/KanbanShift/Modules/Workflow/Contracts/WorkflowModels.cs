@@ -332,6 +332,12 @@ public sealed record DeliveryResultDto(DeliveryDto Delivery, string? Sha, string
 
 public sealed record FindingMarkRequest(bool Resolved);
 
+public sealed record ProjectWorkflowDefaultsDto(
+    ProviderKind CodeProvider,
+    string? CodeProfileId,
+    ProviderKind? ReviewProvider,
+    string? ReviewProfileId);
+
 public interface IWorkflow
 {
     Task RunIdleStepAsync(string ticketId, CancellationToken ct = default);
@@ -339,4 +345,7 @@ public interface IWorkflow
     Task<WorkflowDto?> GetAsync(string ticketId, CancellationToken ct = default);
 
     Task<IReadOnlyList<WorkflowCardDto>> ListCardsAsync(string projectId, CancellationToken ct = default);
+
+    Task<ProjectWorkflowDefaultsDto?> GetProjectDefaultsAsync(string projectId, CancellationToken ct = default) =>
+        Task.FromResult<ProjectWorkflowDefaultsDto?>(null);
 }

@@ -461,6 +461,54 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         }
     }
 
+    public async Task<bool> UpdateSettingsAsync(string? model, bool updateModel, string? effort, bool updateEffort, CancellationToken ct = default)
+    {
+        if (updateEffort)
+        {
+            // Claude Code takes --effort at process startup; restart cleanly with --resume before the next turn.
+            return false;
+        }
+
+        if (!updateModel)
+        {
+            return true;
+        }
+
+        var trimmed = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        if (trimmed is null)
+        {
+            return false;
+        }
+
+        var requestId = "ks-model-" + Interlocked.Increment(ref _controlId);
+        var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingControls[requestId] = tcs;
+        try
+        {
+            await WriteAsync(new JsonObject
+            {
+                ["type"] = "control_request",
+                ["request_id"] = requestId,
+                ["request"] = new JsonObject
+                {
+                    ["subtype"] = "set_model",
+                    ["model"] = trimmed,
+                },
+            }, ct).ConfigureAwait(false);
+            var reply = await tcs.Task.WaitAsync(ControlTimeout, ct).ConfigureAwait(false);
+            return Str(reply["subtype"]) == "success";
+        }
+        catch (Exception ex) when (ex is TimeoutException or AgentStartException)
+        {
+            _log.LogDebug("Claude Code set_model control request fell back to resume restart: {Message}", _redactor.Redact(ex.Message));
+            return false;
+        }
+        finally
+        {
+            _pendingControls.TryRemove(requestId, out _);
+        }
+    }
+
     private async Task WriteAsync(JsonObject message, CancellationToken ct)
     {
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
@@ -628,6 +676,21 @@ internal sealed class ClaudeCodeAgent : IAgentSession
                     Text = Str(evt?["delta"]?["text"]) ?? "",
                 });
                 break;
+            case "content_block_delta" when Str(evt?["delta"]?["type"]) == "thinking_delta":
+                {
+                    var thinking = Str(evt?["delta"]?["thinking"]) ?? Str(evt?["delta"]?["text"]);
+                    if (!string.IsNullOrEmpty(thinking))
+                    {
+                        _messageId ??= Guid.NewGuid().ToString("N");
+                        Emit(new AgentEvent(AgentEventKind.ReasoningDelta)
+                        {
+                            MessageId = _messageId,
+                            Text = thinking,
+                        });
+                    }
+
+                    break;
+                }
             default:
                 break;
         }
@@ -736,6 +799,19 @@ internal sealed class ClaudeCodeAgent : IAgentSession
         _turnApiErrorType = null;
         _turnApiErrorStatus = null;
         _turnRateLimitRejected = false;
+        long? durationApiMs = null;
+        if (msg["duration_api_ms"] is JsonValue apiVal)
+        {
+            if (apiVal.TryGetValue<long>(out var apiLong))
+            {
+                durationApiMs = apiLong;
+            }
+            else if (apiVal.TryGetValue<double>(out var apiDouble))
+            {
+                durationApiMs = (long)Math.Round(apiDouble);
+            }
+        }
+
         Emit(new AgentEvent(AgentEventKind.TurnCompleted)
         {
             Status = status,
@@ -743,11 +819,13 @@ internal sealed class ClaudeCodeAgent : IAgentSession
             Text = text,
             IsError = isError,
             Structured = msg["structured_output"]?.DeepClone(),
+            DurationApiMs = durationApiMs,
             Usage = new JsonObject
             {
                 ["usage"] = msg["usage"]?.DeepClone(),
                 ["costUsd"] = msg["total_cost_usd"]?.DeepClone(),
                 ["durationMs"] = msg["duration_ms"]?.DeepClone(),
+                ["durationApiMs"] = msg["duration_api_ms"]?.DeepClone(),
             },
         });
     }

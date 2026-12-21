@@ -101,7 +101,8 @@ public sealed class WorkflowAuthRetryTests
         Assert.True(previewReuse.GetProperty("canReuse").GetBoolean());
         Assert.Empty(previewReuse.GetProperty("problems").EnumerateArray());
 
-        var started1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
+        // D16: openTerminal=true with targetColumn in Plan..CodeReview cannot bypass Explain.
+        var bypassed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
         {
             workspaceMode = "localBranch",
             reuseExisting = true,
@@ -109,8 +110,19 @@ public sealed class WorkflowAuthRetryTests
             codeProvider = "claudeCode",
             openTerminal = true,
             targetColumn = "implement",
+        }, System.Net.HttpStatusCode.Conflict);
+        Assert.Equal("explain_required", bypassed.GetProperty("code").GetString());
+
+        var started1 = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
+        {
+            workspaceMode = "localBranch",
+            reuseExisting = true,
+            branchName = "main",
+            codeProvider = "claudeCode",
+            openTerminal = true,
+            targetColumn = "explain",
         });
-        Assert.Equal("implement", started1.GetProperty("column").GetString());
+        Assert.Equal("explain", started1.GetProperty("column").GetString());
         Assert.Equal("idle", started1.GetProperty("substate").GetString());
         Assert.Equal("main", started1.GetProperty("branch").GetString());
         Assert.Empty(started1.GetProperty("steps").EnumerateArray());

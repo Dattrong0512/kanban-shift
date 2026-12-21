@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+- **Claude-style pure-white default theme & Inter typography:** switched the default theme (`:root`) to clean white (`#FFFFFF` canvas, `#F9F8F6` surfaces, `#1A1918` ink) with self-hosted Inter and JetBrains Mono fonts while keeping Warm Charcoal dark mode and System theme support.
+- **Vibe-Kanban split Ticket Workspace & rebuilt Claude-style Chat:** clicking any ticket opens a near-fullscreen focused workspace (`Chat | Changes / Terminal / Both | Info`) with instant interactive terminal launch (no blocking launch modal), live incremental diff stats, borderless Markdown prose, collapsible tool and reasoning rows, rounded pill composer with `ModelEffortPopover` and `PermissionModePopover`, mid-session `PATCH /api/sessions/{id}/settings`, and two-way terminal/chat handoff.
+- **Hardened manual Explain gate & ergonomic leases:** enforced D16 Explain-first gating across start, Jira requirement updates, rework, and hand-back flows; prevented read-only steps from falsely waiting on open terminals and released standalone write-chat workspace leases immediately when idle.
+- **Compact Session Statistics popover:** wired `SessionStatsTrigger` into both the Chat composer and `TerminalInfoStrip` (`compact` mode) with live `/api/sessions/{id}/stats` and `/api/tickets/{id}/stats` metrics, throughput/cache dual-series sparkline, speed, TTFT, and subagent/workflow step totals.
+- **Powertools-style Usage & Quota dashboard:** added SQLite `usage_turns` and `usage_log_checkpoints` indexing, versioned API-equivalent pricing, 4-tab `Usage` view (`Overview`, `Requests`, `Errors`, `Quota`) with activity heatmap and model health bars, and on-demand provider quota refresh (`POST /api/providers/{kind}/quota/refresh`).
+- **De-duplicated Board & Settings chrome:** hid the Board bottom dock into a floating running-terminals pill when no workspace is open, consolidated Git delivery in `ChangesPanel` and permissions in Settings (`DeliveryPanel` and `PermissionSettings` removed), removed column overflow menus and the duplicate Board toolbar Model button, and tucked `ProjectJsonEditor` behind an `Edit JSON` toggle.
+
 ## 0.6.0
 
 - Open a ticket workspace with live activity, terminal, and changes.

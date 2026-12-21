@@ -70,7 +70,8 @@ export function supportedApprovalModesFor(
     return READ_ONLY_MODES
   }
 
-  const row = saved?.providers.find((p) => p.provider === provider)
+  const providers = Array.isArray(saved?.providers) ? saved.providers : []
+  const row = providers.find((p) => p.provider === provider)
 
   if (row && Array.isArray(row.supportedModes) && row.supportedModes.length > 0) {
     return row.supportedModes
@@ -93,7 +94,8 @@ export function defaultApprovalModeFor(
   }
 
   const supported = supportedApprovalModesFor(provider, saved, fallbackModes)
-  const row = saved?.providers.find((p) => p.provider === provider)
+  const providers = Array.isArray(saved?.providers) ? saved.providers : []
+  const row = providers.find((p) => p.provider === provider)
 
   if (row && supported.includes(row.approvalMode)) {
     return row.approvalMode

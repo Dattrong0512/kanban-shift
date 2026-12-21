@@ -25,7 +25,6 @@ import {
 } from './terminalApi'
 import type { WorkflowCard } from '../workflow/workflowApi'
 import { formatActivityTime, type ActivityEntry } from './activityFeed'
-import { useBroadcastGroup } from './broadcastGroup'
 import { ACTIVITY_TAB_ID, DOCK, LOGS_TAB_ID } from './dockPersistence'
 import { DockTabBar } from './DockTabBar'
 import { disposePooledTerminal } from './terminalPoolRegistry'
@@ -67,10 +66,8 @@ export interface AgentDockProps {
   onStopTerminal?: (terminalId: string) => void
   onDismissTerminal?: (terminalId: string) => void
   onHideTerminal?: (terminalId: string) => void
-  /** Grouped terminal tab IDs shown underlined in `--primary`. */
-  groupedTerminalIds?: ReadonlySet<string>
-  /** Invoked on Ctrl+click / Meta+click of a terminal tab (never Activity or Logs). */
-  onToggleTerminalGroup?: (terminalId: string) => void
+  /** Suppresses duplicate LiveStepStream inside Logs when ChatStream is already rendering it. */
+  suppressLiveStream?: boolean
   /** Optional extra controls placed in the dock tab bar. */
   tabBarActions?: ReactNode
 }
@@ -111,8 +108,7 @@ export function AgentDock({
   onStopTerminal,
   onDismissTerminal,
   onHideTerminal,
-  groupedTerminalIds,
-  onToggleTerminalGroup,
+  suppressLiveStream = false,
   tabBarActions,
 }: AgentDockProps) {
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null)
@@ -139,13 +135,6 @@ export function AgentDock({
   )
 
   const openTerminalIds = useMemo(() => terminals.map((t) => t.terminalId), [terminals])
-  const broadcast = useBroadcastGroup(openTerminalIds)
-  const externallyControlledBroadcast = groupedTerminalIds !== undefined || onToggleTerminalGroup !== undefined
-  const effectiveGroupedIds = groupedTerminalIds ?? broadcast.groupedIds
-  const effectiveToggleGroup = onToggleTerminalGroup ?? broadcast.toggleTab
-  const isBroadcastActive = externallyControlledBroadcast
-    ? effectiveGroupedIds.size > 1
-    : broadcast.broadcastEnabled && effectiveGroupedIds.size > 0
 
   const [maximized, setMaximized] = useState(false)
   const [dockLimit, setDockLimit] = useState<number>(DOCK.max)
@@ -256,14 +245,9 @@ export function AgentDock({
 
   const handleTerminalInput = useCallback(
     (terminalId: string, data: string) => {
-      if (externallyControlledBroadcast) {
-        onTerminalInput(terminalId, data)
-        return
-      }
-
-      void broadcast.dispatchInput(terminalId, data, onTerminalInput)
+      onTerminalInput(terminalId, data)
     },
-    [externallyControlledBroadcast, broadcast, onTerminalInput],
+    [onTerminalInput],
   )
 
   const performCloseTerminal = useCallback(
@@ -508,20 +492,14 @@ export function AgentDock({
   useSyncDockProviders(providers === undefined && activeTerminal !== null && !collapsed, realtime)
 
   const handleTabClick = useCallback(
-    (event: MouseEvent<HTMLButtonElement>, tabId: string, isTerminalTab: boolean) => {
-      if (isTerminalTab && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault()
-        effectiveToggleGroup(tabId)
-        return
-      }
-
+    (_event: MouseEvent<HTMLButtonElement>, tabId: string) => {
       onSelectTab(tabId)
 
       if (collapsed) {
         onCollapsedChange(false)
       }
     },
-    [effectiveToggleGroup, onSelectTab, collapsed, onCollapsedChange],
+    [onSelectTab, collapsed, onCollapsedChange],
   )
 
   const handleActivityTicketClick = (ticketId: string) => {
@@ -571,8 +549,6 @@ export function AgentDock({
         selectedTicketKey={selectedTicketKey}
         activeTerminal={activeTerminal}
         agentSummaries={agentSummaries}
-        groupedTerminalIds={effectiveGroupedIds}
-        isBroadcastActive={isBroadcastActive}
         onTabClick={handleTabClick}
         onCloseTerminal={handleCloseTerminal}
         onOpenTerminalForSelected={onOpenTerminalForSelected}
@@ -580,7 +556,6 @@ export function AgentDock({
         onFocusTerminal={handleFocusTerminal}
         onSignIn={handleSignIn}
         onNewSessionForTicket={handleNewSessionForTicket}
-        onToggleBroadcast={!externallyControlledBroadcast ? broadcast.toggleBroadcast : undefined}
         onToggleMaximize={handleToggleMaximize}
         onToggleCollapsed={handleToggleCollapsed}
         tabBarActions={tabBarActions}
@@ -647,6 +622,7 @@ export function AgentDock({
                   ticketKey={selectedTicketKey}
                   projectId={projectId}
                   realtime={realtime}
+                  suppressLiveStream={suppressLiveStream}
                   onOpenInTerminal={
                     onResumeSessionInTerminal ? (req) => onResumeSessionInTerminal(selectedTicketId, req) : undefined
                   }
@@ -680,9 +656,6 @@ export function AgentDock({
                     workflowProp={workflows !== undefined ? (workflows.get(t.ticketId) ?? null) : undefined}
                     summaryProp={agentSummaries !== undefined ? (agentSummaries.get(t.ticketId) ?? null) : undefined}
                     providerProp={providers !== undefined ? (providers.get(t.provider) ?? null) : undefined}
-                    broadcastEnabled={!externallyControlledBroadcast && broadcast.broadcastEnabled}
-                    broadcastGroupedCount={effectiveGroupedIds.size}
-                    onToggleBroadcast={!externallyControlledBroadcast ? broadcast.toggleBroadcast : undefined}
                     onInput={handleTerminalInput}
                     onResize={onTerminalResize}
                     onSwitchModelEffort={

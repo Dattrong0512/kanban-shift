@@ -538,16 +538,20 @@ internal sealed class TerminalManager(
         }
 
         var workflowInfo = await workflow.GetAsync(ticket.Id, ct).ConfigureAwait(false);
-        var provider = resumeInfo?.Provider ?? request.Provider ?? workflowInfo?.CodeProvider ?? ProviderKind.ClaudeCode;
-        var profileId = request.ProfileId ?? resumeInfo?.ProfileId;
-        var model = string.IsNullOrWhiteSpace(request.Model) ? resumeInfo?.Model : request.Model.Trim();
-        var effort = string.IsNullOrWhiteSpace(request.Effort) ? resumeInfo?.Effort : request.Effort.Trim();
+        var isReview = isReviewResume || request.Role == TerminalRole.Review;
+        var projectDefaults = workflowInfo?.CodeProvider is null && request.Provider is null && resumeInfo is null
+            ? await workflow.GetProjectDefaultsAsync(ticket.ProjectId, ct).ConfigureAwait(false)
+            : null;
+        var provider = await ResolveDefaultProviderAsync(request.Provider, resumeInfo, workflowInfo, projectDefaults, isReview, ct).ConfigureAwait(false);
+        var profileId = request.ProfileId ?? resumeInfo?.ProfileId ?? ResolveDefaultProfileId(provider, projectDefaults, isReview);
+        var model = ResolveDefaultModel(request.Model, resumeInfo, workflowInfo, provider, isReview);
+        var effort = ResolveDefaultEffort(request.Effort, resumeInfo, workflowInfo, provider, isReview);
         var cliSessionId = resumeInfo?.CliSessionId ?? (string.IsNullOrWhiteSpace(request.CliSessionId) ? null : request.CliSessionId.Trim());
 
         TerminalRole role;
         bool isReadOnly;
         TerminalPermissionMode permissionMode;
-        if (isReviewResume || request.Role == TerminalRole.Review)
+        if (isReview)
         {
             role = TerminalRole.Review;
             isReadOnly = true;
@@ -1001,6 +1005,144 @@ internal sealed class TerminalManager(
 
     public Task<TerminalDescriptor> StopAsync(string terminalId, string? reason = null, CancellationToken ct = default) =>
         StopByIdAsync(terminalId, string.IsNullOrWhiteSpace(reason) ? "stopped_by_user" : reason.Trim(), handBack: false, ct);
+
+    /// <summary>
+    /// Atomically stops an active terminal, releases its workspace lease, waits briefly for CLI transcript flush,
+    /// and returns its resolved <c>cli_session_id</c> so a structured Chat session can resume cleanly without corrupting the log.
+    /// </summary>
+    internal async Task<TerminalHandoffResult> StopForChatHandoffAsync(string terminalId, string expectedTicketId, CancellationToken ct = default)
+    {
+        LiveTerminal? live = null;
+        TerminalSessionRecord? persisted = null;
+        if (!_terminals.TryGetValue(terminalId, out live))
+        {
+            persisted = await store.GetAsync(terminalId, ct).ConfigureAwait(false);
+            if (persisted is null)
+            {
+                throw new TerminalException("not_found", "Terminal not found.");
+            }
+        }
+
+        var ticketId = live?.TicketId ?? persisted!.TicketId;
+        if (!string.Equals(ticketId, expectedTicketId, StringComparison.Ordinal))
+        {
+            throw new TerminalException("invalid_request", "That terminal does not belong to this ticket.");
+        }
+
+        var ticketLock = _ticketLocks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+        await RequestTiming.WaitForLockAsync(ticketLock, ct).ConfigureAwait(false);
+        try
+        {
+            var wasStoppedNow = false;
+            if (live is not null && live.IsActive)
+            {
+                await StopInternalAsync(live, "handed_off_to_chat", handBack: false, ct).ConfigureAwait(false);
+                wasStoppedNow = true;
+            }
+
+            if (live is not null && wasStoppedNow && live.Provider == ProviderKind.Codex
+                && string.IsNullOrWhiteSpace(live.CliSessionId)
+                && !string.IsNullOrWhiteSpace(live.CodexHomePath))
+            {
+                for (var attempt = 0; attempt < 6; attempt++)
+                {
+                    if (await TryCaptureCodexSessionIdAsync(live, emitEvent: false, ct).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    await Task.Delay(50, ct).ConfigureAwait(false);
+                }
+            }
+
+            ProviderKind provider;
+            string? profileId;
+            string? model;
+            string? effort;
+            string workspacePath;
+            string? codexHomePath;
+            string? cliSessionId;
+            if (live is not null)
+            {
+                lock (_stateLock)
+                {
+                    provider = live.Provider;
+                    profileId = live.ProfileId;
+                    model = live.Model;
+                    effort = live.Effort;
+                    workspacePath = live.WorkspacePath;
+                    codexHomePath = live.CodexHomePath;
+                    cliSessionId = live.CliSessionId;
+                }
+            }
+            else
+            {
+                provider = persisted!.Provider;
+                profileId = persisted.ProfileId;
+                model = persisted.Model;
+                effort = persisted.Effort;
+                workspacePath = persisted.WorkspacePath;
+                codexHomePath = persisted.CodexHomePath;
+                cliSessionId = persisted.CliSessionId;
+            }
+
+            if (wasStoppedNow)
+            {
+                await WaitForTranscriptFlushAsync(provider, workspacePath, cliSessionId, codexHomePath, ct).ConfigureAwait(false);
+            }
+
+            return new TerminalHandoffResult(
+                terminalId,
+                ticketId,
+                provider,
+                profileId,
+                model,
+                effort,
+                workspacePath,
+                string.IsNullOrWhiteSpace(cliSessionId) ? null : cliSessionId.Trim());
+        }
+        finally
+        {
+            ticketLock.Release();
+        }
+    }
+
+    private async Task WaitForTranscriptFlushAsync(
+        ProviderKind provider,
+        string workspacePath,
+        string? cliSessionId,
+        string? codexHomePath,
+        CancellationToken ct)
+    {
+        var transcriptPath = resumeAssessor.FindTranscriptPath(provider, workspacePath, cliSessionId, codexHomePath);
+        if (transcriptPath is null)
+        {
+            await Task.Delay(50, ct).ConfigureAwait(false);
+            return;
+        }
+
+        long previousLength = -1;
+        for (var i = 0; i < 6; i++)
+        {
+            long currentLength;
+            try
+            {
+                currentLength = new FileInfo(transcriptPath).Length;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                break;
+            }
+
+            if (previousLength >= 0 && currentLength == previousLength)
+            {
+                return;
+            }
+
+            previousLength = currentLength;
+            await Task.Delay(50, ct).ConfigureAwait(false);
+        }
+    }
 
     private Task<TerminalDescriptor> StopByIdAsync(string terminalId, string reason, bool handBack, CancellationToken ct)
     {
@@ -2150,6 +2292,166 @@ internal sealed class TerminalManager(
         {
             _terminals.TryRemove(stale.Id, out _);
         }
+    }
+
+    private async Task<ProviderKind> ResolveDefaultProviderAsync(
+        ProviderKind? requestedProvider,
+        SessionResumeInfo? resumeInfo,
+        WorkflowDto? workflowInfo,
+        ProjectWorkflowDefaultsDto? projectDefaults,
+        bool isReview,
+        CancellationToken ct)
+    {
+        if (resumeInfo is not null)
+        {
+            return resumeInfo.Provider;
+        }
+
+        if (requestedProvider is { } explicitProvider)
+        {
+            return explicitProvider;
+        }
+
+        var candidate = isReview
+            ? workflowInfo?.ReviewProvider ?? workflowInfo?.CodeProvider ?? projectDefaults?.ReviewProvider ?? projectDefaults?.CodeProvider
+            : workflowInfo?.CodeProvider ?? projectDefaults?.CodeProvider;
+
+        if (candidate is ProviderKind.ClaudeCode or ProviderKind.Codex)
+        {
+            return candidate.Value;
+        }
+
+        // Interactive ConPTY terminals support Claude Code and Codex; if no provider was explicitly specified
+        // (or the ticket uses a non-terminal provider), prefer the first ready terminal-capable provider.
+        try
+        {
+            var all = await providers.ListAsync(ct).ConfigureAwait(false);
+            var ready = all.FirstOrDefault(p => p.Kind is ProviderKind.ClaudeCode or ProviderKind.Codex
+                                                && p.Installed
+                                                && p.Auth.State == AuthState.LoggedIn);
+            if (ready is not null)
+            {
+                return ready.Kind;
+            }
+
+            var installed = all.FirstOrDefault(p => p.Kind is ProviderKind.ClaudeCode or ProviderKind.Codex && p.Installed);
+            if (installed is not null)
+            {
+                return installed.Kind;
+            }
+        }
+        catch (ProviderException)
+        {
+            // Fall through to candidate/ClaudeCode default.
+        }
+
+        return candidate ?? ProviderKind.ClaudeCode;
+    }
+
+    private static string? ResolveDefaultProfileId(ProviderKind provider, ProjectWorkflowDefaultsDto? projectDefaults, bool isReview)
+    {
+        if (projectDefaults is null)
+        {
+            return null;
+        }
+
+        if (isReview && projectDefaults.ReviewProvider == provider)
+        {
+            return projectDefaults.ReviewProfileId;
+        }
+
+        if (projectDefaults.CodeProvider == provider)
+        {
+            return projectDefaults.CodeProfileId;
+        }
+
+        return null;
+    }
+
+    private static string? ResolveDefaultModel(
+        string? requestedModel,
+        SessionResumeInfo? resumeInfo,
+        WorkflowDto? workflowInfo,
+        ProviderKind provider,
+        bool isReview)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedModel))
+        {
+            return requestedModel.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(resumeInfo?.Model))
+        {
+            return resumeInfo.Model.Trim();
+        }
+
+        if (workflowInfo is null)
+        {
+            return null;
+        }
+
+        if (isReview)
+        {
+            var reviewProvider = workflowInfo.ReviewProvider ?? workflowInfo.CodeProvider;
+            if (reviewProvider == provider)
+            {
+                var reviewModel = workflowInfo.ReviewProvider is not null || workflowInfo.ReviewModel is not null
+                    ? workflowInfo.ReviewModel
+                    : workflowInfo.CodeModel;
+                return string.IsNullOrWhiteSpace(reviewModel) ? null : reviewModel.Trim();
+            }
+
+            return null;
+        }
+
+        if (workflowInfo.CodeProvider == provider && !string.IsNullOrWhiteSpace(workflowInfo.CodeModel))
+        {
+            return workflowInfo.CodeModel.Trim();
+        }
+
+        return null;
+    }
+
+    private static string? ResolveDefaultEffort(
+        string? requestedEffort,
+        SessionResumeInfo? resumeInfo,
+        WorkflowDto? workflowInfo,
+        ProviderKind provider,
+        bool isReview)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedEffort))
+        {
+            return requestedEffort.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(resumeInfo?.Effort))
+        {
+            return resumeInfo.Effort.Trim();
+        }
+
+        if (workflowInfo is null)
+        {
+            return null;
+        }
+
+        string? candidate = null;
+        if (isReview)
+        {
+            var reviewProvider = workflowInfo.ReviewProvider ?? workflowInfo.CodeProvider;
+            if (reviewProvider == provider)
+            {
+                candidate = workflowInfo.ReviewProvider is not null || workflowInfo.ReviewModel is not null
+                    ? workflowInfo.ReviewEffort
+                    : workflowInfo.ReviewEffort ?? workflowInfo.CodeEffort;
+            }
+        }
+        else if (workflowInfo.CodeProvider == provider)
+        {
+            candidate = workflowInfo.CodeEffort;
+        }
+
+        var trimmed = candidate?.Trim();
+        return EffortLevels.IsValid(trimmed) ? trimmed : null;
     }
 
     private async Task<string> ResolveWorkspacePathAsync(
