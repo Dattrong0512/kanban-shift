@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { TicketCard } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
-import { createProjectStoreRegistry, preserveArrayItems, useStore } from '../../lib/store'
+import { createProjectStoreRegistry, preserveArrayItems, shallowEqual, useStore } from '../../lib/store'
 import {
   dismissTerminal,
   handBackTerminal,
@@ -137,18 +137,30 @@ function orderTabs(previous: readonly TerminalDescriptor[], next: TerminalDescri
   return next.sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt)
 }
 
+function isAgentTerminal(terminal: TerminalDescriptor): boolean {
+  return terminal.kind !== 'shell' && terminal.role !== 'shell'
+}
+
 function selectTicketTerminalFromList(
   terminals: readonly TerminalDescriptor[],
   ticketId: string,
 ): TerminalDescriptor | undefined {
   const matching = terminals.filter((t) => t.ticketId === ticketId && isTerminalActive(t.status))
-  const active = matching.find((t) => !t.isReadOnly) ?? matching[0]
+  const agentMatching = matching.filter(isAgentTerminal)
+  const active =
+    agentMatching.find((t) => !t.isReadOnly) ??
+    agentMatching[0] ??
+    matching.find((t) => !t.isReadOnly) ??
+    matching[0]
 
   if (active) {
     return active
   }
 
-  return terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null)
+  return (
+    terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null && isAgentTerminal(t)) ??
+    terminals.findLast((t) => t.ticketId === ticketId && t.hiddenAt == null)
+  )
 }
 
 function resolveTicketKeys(projectId: string, fallbackMap?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
@@ -294,6 +306,25 @@ async function acceptLaunch(projectId: string, created: TerminalDescriptor, repl
     return { ...prev, terminals, dismissedIds: new Set(prev.dismissedIds).add(replaceId) }
   })
   await dismissTerminal(replaceId)
+}
+
+export async function openWorkspaceShellTerminal(
+  projectId: string | null,
+  ticketId: string,
+  size?: { cols?: number; rows?: number },
+): Promise<TerminalDescriptor> {
+  if (projectId) {
+    terminalsRegistry.getEntry(projectId).requestId += 1
+  }
+
+  const created = await startTerminal(ticketId, {
+    kind: 'shell',
+    ...(size?.cols ? { cols: size.cols } : {}),
+    ...(size?.rows ? { rows: size.rows } : {}),
+  })
+  const pid = projectId ?? created.projectId
+  upsertProjectTerminal(pid, created)
+  return created
 }
 
 export async function openNewProjectTerminal(
@@ -680,6 +711,22 @@ export function useTicketTerminal(projectId: string | null, ticketId: string | n
     [ticketId],
   )
   return useStore(store, select)
+}
+
+/** Strictly scoped per-ticket terminal selector: NEVER returns terminals belonging to another ticket. */
+export function useTicketTerminals(projectId: string | null, ticketId: string | null): TerminalDescriptor[] {
+  const store = terminalsRegistry.getStore(projectId)
+  const select = useCallback(
+    (s: ProjectTerminalsStoreState) => {
+      if (!ticketId) {
+        return EMPTY_TERMINALS
+      }
+
+      return s.terminals.filter((t) => t.ticketId === ticketId && t.hiddenAt == null)
+    },
+    [ticketId],
+  )
+  return useStore(store, select, shallowEqual)
 }
 
 export interface ProjectTerminalsState {

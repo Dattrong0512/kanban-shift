@@ -5,7 +5,7 @@ import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { TerminalDescriptor } from './terminalApi'
 import { ACTIVITY_TAB_ID } from './AgentDock'
 import { loadPersistedDockState, savePersistedDockState } from './dockPersistence'
-import { useProjectTerminals } from './useProjectTerminals'
+import { openWorkspaceShellTerminal, useProjectTerminals, useTicketTerminals } from './useProjectTerminals'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -437,5 +437,58 @@ describe('useProjectTerminals', () => {
       collapsed: true,
       activeTab: 'term-replaced',
     })
+  })
+
+  it('scopes useTicketTerminals strictly to ticketId and launches workspace shells with kind: shell', async () => {
+    const postBodies: unknown[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === '/api/projects/p-scope/terminals?includeEnded=true') {
+          return Promise.resolve(
+            json([
+              makeTerminal({ terminalId: 'term-a', projectId: 'p-scope', ticketId: 't-a', ticketKey: 'DSDR-2469' }),
+              makeTerminal({ terminalId: 'term-b', projectId: 'p-scope', ticketId: 't-b', ticketKey: 'DSDR-2468' }),
+            ]),
+          )
+        }
+
+        if (url === '/api/tickets/t-a/terminals' && init?.method === 'POST') {
+          postBodies.push(JSON.parse(String(init.body)))
+          return Promise.resolve(
+            json(
+              makeTerminal({
+                terminalId: 'term-shell-a',
+                projectId: 'p-scope',
+                ticketId: 't-a',
+                ticketKey: 'DSDR-2469',
+                kind: 'shell',
+                role: 'shell',
+                holdsWorkspaceLease: false,
+              }),
+            ),
+          )
+        }
+
+        return Promise.resolve(json([]))
+      }),
+    )
+
+    const { realtime } = fakeRealtime()
+    const { result } = renderHook(() => {
+      useProjectTerminals('p-scope', sampleTickets, realtime)
+      return useTicketTerminals('p-scope', 't-a')
+    })
+
+    await waitFor(() => expect(result.current).toHaveLength(1))
+    expect(result.current.map((t) => t.terminalId)).toEqual(['term-a'])
+
+    await act(async () => {
+      await openWorkspaceShellTerminal('p-scope', 't-a')
+    })
+
+    expect(postBodies).toEqual([{ kind: 'shell' }])
+    expect(result.current.map((t) => t.terminalId)).toEqual(['term-a', 'term-shell-a'])
+    expect(result.current.find((t) => t.terminalId === 'term-shell-a')?.kind).toBe('shell')
   })
 })
