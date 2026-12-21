@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AgentSummary } from './agentApi'
 import { ApiError } from '../../lib/api'
@@ -790,5 +790,66 @@ describe('AgentDock', () => {
     // Alt+1 selects Activity.
     fireEvent.keyDown(window, { key: '1', code: 'Digit1', altKey: true })
     expect(onSelectTab).toHaveBeenCalledWith(ACTIVITY_TAB_ID)
+  })
+
+  it('clamps visible dock height to compact workspace without overwriting saved height and restores when workspace grows', () => {
+    let observerCallback: ResizeObserverCallback | null = null
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb
+      }
+
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+
+    let workspaceHeight = 428
+    const onHeightChange = vi.fn()
+    const { container } = render(
+      <div data-testid="workspace">
+        <AgentDock
+          terminals={[makeTerminal()]}
+          activeTab={LOGS_TAB_ID}
+          onSelectTab={vi.fn()}
+          collapsed={false}
+          onCollapsedChange={vi.fn()}
+          height={448}
+          onHeightChange={onHeightChange}
+          activities={[]}
+          realtime={null}
+          onTerminalInput={vi.fn()}
+          onTerminalResize={vi.fn()}
+        />
+      </div>,
+    )
+
+    const workspace = container.firstElementChild as HTMLDivElement
+    Object.defineProperty(workspace, 'clientHeight', {
+      configurable: true,
+      get: () => workspaceHeight,
+    })
+
+    const dock = screen.getByRole('region', { name: 'Agent terminals' })
+    const sep = screen.getByRole('separator', { name: 'Resize terminal dock' })
+
+    // Shrinking workspace to 428px reserves 192px for Board toolbar + content -> 236px dock limit.
+    act(() => {
+      observerCallback?.([], {} as ResizeObserver)
+    })
+    expect(dock.style.height).toBe('236px')
+    expect(sep).toHaveAttribute('aria-valuemax', '236')
+    expect(onHeightChange).not.toHaveBeenCalled()
+
+    // Growing workspace back to 908px restores the preserved 448px saved height.
+    workspaceHeight = 908
+    act(() => {
+      observerCallback?.([], {} as ResizeObserver)
+    })
+    expect(dock.style.height).toBe('448px')
+    expect(sep).toHaveAttribute('aria-valuemax', '716')
+    expect(onHeightChange).not.toHaveBeenCalled()
   })
 })

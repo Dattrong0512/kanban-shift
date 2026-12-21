@@ -138,10 +138,10 @@ const BoardToolbar = memo(function BoardToolbar({
   const activeFilterCount = (boardFilter !== 'all' ? 1 : 0) + (focusedColumn !== null ? 1 : 0)
 
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4">
-      <Tabs label="Board view" idPrefix="main" items={mainTabItems} value={mainTab} onChange={onMainTabChange} className="border-b-0" />
+    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-3">
+      <Tabs label="Board view" idPrefix="main" items={mainTabItems} value={mainTab} onChange={onMainTabChange} className="shrink-0 border-b-0" />
 
-      <label className="ml-2 flex h-8 w-56 items-center gap-1.5 rounded-pill border border-input bg-card px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/40">
+      <label className="flex h-8 min-w-0 max-w-56 flex-1 items-center gap-1.5 rounded-pill border border-input bg-card px-2 text-muted-foreground focus-within:ring-2 focus-within:ring-ring/40">
         <Search aria-hidden="true" className="size-3.5 shrink-0" />
         <input
           type="search"
@@ -169,7 +169,7 @@ const BoardToolbar = memo(function BoardToolbar({
         )}
       </label>
 
-      <div ref={filterMenuRef} className="relative">
+      <div ref={filterMenuRef} className="relative shrink-0">
         <Button
           ref={filterTriggerRef}
           variant="secondary"
@@ -197,7 +197,7 @@ const BoardToolbar = memo(function BoardToolbar({
                 filterTriggerRef.current?.focus()
               }
             }}
-            className="absolute left-0 z-30 mt-1.5 w-48 rounded-card border border-border bg-card p-1.5 shadow-card-drag"
+            className="absolute right-0 z-30 mt-1.5 w-48 rounded-card border border-border bg-card p-1.5 shadow-card-drag"
           >
             {FILTER_OPTIONS.map((opt) => (
               <button
@@ -237,7 +237,7 @@ const BoardToolbar = memo(function BoardToolbar({
       </div>
 
       {selectedTicket && mainTab === 'changes' && (
-        <span className="ml-auto truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
+        <span className="ml-auto min-w-0 truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
           {selectedTicket.issueKey}
         </span>
       )}
