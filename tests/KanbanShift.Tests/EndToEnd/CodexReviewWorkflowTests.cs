@@ -83,32 +83,55 @@ public sealed class CodexReviewWorkflowTests
             });
 
         await StartAsync(env);
-        var explain = await WaitAsync(env, "explain/awaitingUser");
-        Assert.Equal("confirmAc", explain.GetProperty("reason").GetString());
-        Assert.DoesNotContain("changeCode", explain.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
-
-        var acRejected = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
-        {
-            text = "Implement without AC",
-        }, HttpStatusCode.Conflict);
-        Assert.Equal("ac_required", acRejected.GetProperty("code").GetString());
-        Assert.Equal("explain/awaitingUser", State(await GetAsync(env)));
-
-        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
-        {
-            items = new[] { "Sign in works", "Wrong password shows an error" },
-        });
         var planning = await WaitAsync(env, "plan/running");
+        Assert.Equal("Sign-in.", planning.GetProperty("explain").GetProperty("summary").GetString());
         Assert.DoesNotContain("changeCode", planning.GetProperty("allowedActions").EnumerateArray().Select(a => a.GetString()));
 
         var planRejected = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/changeCode", new
         {
-            text = "Implement without an approved plan",
+            text = "Implement without approved plan",
         }, HttpStatusCode.Conflict);
         Assert.Equal("plan_required", planRejected.GetProperty("code").GetString());
-        var after = await GetAsync(env);
-        Assert.Equal("plan/running", State(after));
-        Assert.DoesNotContain(after.GetProperty("steps").EnumerateArray(), s => s.GetProperty("step").GetString() == "implement");
+        Assert.Equal("plan/running", State(await GetAsync(env)));
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+    }
+
+    [Fact]
+    public async Task F01_Legacy_confirm_ac_ticket_can_continue_without_ac_deliberately()
+    {
+        await using var env = await SessionsTests.SetupAsync();
+        Script(env.Claude,
+            new
+            {
+                match = "Current step: Explain.",
+                delayMs = 30_000,
+                structured = new
+                {
+                    summary = "Sign-in.",
+                    acceptanceCriteria = Array.Empty<string>(),
+                    questions = Array.Empty<string>(),
+                },
+            },
+            new
+            {
+                match = "Current step: Plan.",
+                delayMs = 30_000,
+                structured = Plan,
+            });
+
+        await StartAsync(env);
+        await WaitAsync(env, "explain/running");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
+        var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE ticket_workflow SET col = 'explain', substate = 'awaitingUser', reason = 'confirmAc' WHERE ticket_id = @id",
+            new { id = env.Tickets[0] }, tx)));
+        var confirmed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
+        {
+            items = Array.Empty<string>(),
+        });
+        Assert.Equal("plan/running", State(confirmed));
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/cancel");
     }
 
     [Fact]

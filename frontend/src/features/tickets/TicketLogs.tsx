@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Eye, Loader2, RefreshCw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Disclosure } from '../../shared/ui/Disclosure'
 import { formatProviderScope } from '../../lib/agentLabels'
 import { TerminalConflictDialog, extractConflictTerminalId, type BusyConflict } from '../agents/TerminalConflictDialog'
 import { apiErrorMessage } from '../../lib/api'
-import { useRealtimeEvents, type Realtime } from '../../lib/realtime'
+import { useRealtimeEvents, type EventEnvelope, type Realtime } from '../../lib/realtime'
 import {
   extractPendingApproval,
   getSession,
@@ -24,10 +24,13 @@ import {
 } from '../agents/terminalApi'
 import { getWorkflow, type StepRun, type Workflow } from '../workflow/workflowApi'
 import { ApprovalCard } from '../workflow/ApprovalCard'
+import { LiveStepStream } from '../workflow/LiveExplainPanel'
+import { Markdown } from '../../shared/ui/Markdown'
+import { appendBoundedStructuredStream, extractVisibleStreamText, formatReadableStepStream } from '../workflow/explainFormat'
 import { StepHistoryList } from '../workflow/WorkflowResults'
 
 const SESSION_EVENTS = ['SessionChanged', 'TerminalChanged', 'TerminalDismissed'] as const
-const WORKFLOW_EVENTS = ['WorkflowChanged'] as const
+const WORKFLOW_EVENTS = ['WorkflowChanged', 'WorkflowWaitingChanged'] as const
 
 /** Streaming text and meters are noise in a log; everything else (tools, approvals, errors, results) is kept. */
 const HIDDEN_EVENT_TYPES = new Set(['delta', 'usage', 'quota'])
@@ -103,8 +106,11 @@ function SessionLog({
   onApprovalResolved: () => void
 }) {
   const [events, setEvents] = useState<SessionEvent[] | null>(null)
+  const [streamPreview, setStreamPreview] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [open, setOpen] = useState(session.status === 'failed' || session.status === 'awaitingApproval')
+  const [open, setOpen] = useState(
+    session.status === 'failed' || session.status === 'awaitingApproval' || session.status === 'running',
+  )
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [approvalError, setApprovalError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
@@ -119,6 +125,24 @@ function SessionLog({
     getSession(session.id)
       .then((detail) => {
         if (active) {
+          let preview = ''
+
+          for (const msg of detail.messages) {
+            if (msg.role === 'assistant' && msg.content.trim().length > 0) {
+              preview = appendBoundedStructuredStream('', msg.content)
+            }
+          }
+
+          if (!preview) {
+            for (const ev of detail.events) {
+              const chunk = extractVisibleStreamText(ev.type, ev.data)
+              if (chunk) {
+                preview = ev.type === 'message' ? appendBoundedStructuredStream('', chunk) : appendBoundedStructuredStream(preview, chunk)
+              }
+            }
+          }
+
+          setStreamPreview(preview)
           setEvents(detail.events.filter((e) => !HIDDEN_EVENT_TYPES.has(e.type)))
           setError(null)
         }
@@ -230,6 +254,34 @@ function SessionLog({
             </div>
           )}
           {session.statusDetail && <p className={session.status === 'failed' ? 'text-danger' : 'text-muted-foreground'}>{session.statusDetail}</p>}
+          {(() => {
+            const readable = formatReadableStepStream(streamPreview, session.workflowStep ?? 'explain')
+            if (!readable.summary && readable.questions.length === 0 && !readable.rawFallback) {
+              return null
+            }
+
+            return (
+              <div aria-label="Session output" className="flex max-h-48 flex-col gap-1.5 overflow-y-auto rounded-card border border-border bg-surface p-2.5">
+                {readable.summary && (
+                  <div className="flex flex-col gap-1">
+                    <p className="text-[12px] font-semibold text-muted-foreground">Summary</p>
+                    <Markdown text={readable.summary} className="text-[12.5px] [overflow-wrap:anywhere]" />
+                  </div>
+                )}
+                {readable.questions.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <p className="text-[12px] font-semibold text-muted-foreground">Open questions</p>
+                    <ul className="list-disc space-y-0.5 pl-4 text-[12.5px] text-foreground [overflow-wrap:anywhere]">
+                      {readable.questions.map((q) => (
+                        <li key={q}>{q}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {readable.rawFallback && <Markdown text={readable.rawFallback} className="text-[12.5px] [overflow-wrap:anywhere]" />}
+              </div>
+            )
+          })()}
           {error && (
             <p role="alert" className="flex items-center gap-1.5 text-danger">
               <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
@@ -283,32 +335,57 @@ export function TicketLogs({
   const [replacingConflict, setReplacingConflict] = useState(false)
   const [conflictError, setConflictError] = useState<string | null>(null)
 
-  const load = useCallback(
-    () =>
-      listTicketSessions(ticketId)
-        .then((list) => {
-          setSessions([...list].sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_SESSIONS))
-          setError(null)
-        })
-        .catch((e: unknown) => setError(apiErrorMessage(e, 'Could not load the logs.'))),
-    [ticketId],
-  )
+  const sessionsReqRef = useRef(0)
+  const resumableReqRef = useRef(0)
+  const workflowReqRef = useRef(0)
 
-  const loadResumable = useCallback(
-    () =>
-      listResumableSessions(ticketId)
-        .then((list) => setResumable(list))
-        .catch(() => setResumable([])),
-    [ticketId],
-  )
+  const load = useCallback(() => {
+    const requestId = ++sessionsReqRef.current
+    return listTicketSessions(ticketId)
+      .then((list) => {
+        if (requestId !== sessionsReqRef.current) {
+          return
+        }
 
-  const loadWorkflow = useCallback(
-    () =>
-      getWorkflow(ticketId)
-        .then((w) => setWorkflow(Array.isArray(w?.steps) ? w : null))
-        .catch(() => setWorkflow(null)),
-    [ticketId],
-  )
+        setSessions([...list].sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_SESSIONS))
+        setError(null)
+      })
+      .catch((e: unknown) => {
+        if (requestId === sessionsReqRef.current) {
+          setError(apiErrorMessage(e, 'Could not load the logs.'))
+        }
+      })
+  }, [ticketId])
+
+  const loadResumable = useCallback(() => {
+    const requestId = ++resumableReqRef.current
+    return listResumableSessions(ticketId)
+      .then((list) => {
+        if (requestId === resumableReqRef.current) {
+          setResumable(list)
+        }
+      })
+      .catch(() => {
+        if (requestId === resumableReqRef.current) {
+          setResumable([])
+        }
+      })
+  }, [ticketId])
+
+  const loadWorkflow = useCallback(() => {
+    const requestId = ++workflowReqRef.current
+    return getWorkflow(ticketId)
+      .then((w) => {
+        if (requestId === workflowReqRef.current) {
+          setWorkflow(Array.isArray(w?.steps) ? w : null)
+        }
+      })
+      .catch(() => {
+        if (requestId === workflowReqRef.current) {
+          setWorkflow(null)
+        }
+      })
+  }, [ticketId])
 
   const refresh = () => {
     setLoading(true)
@@ -321,10 +398,17 @@ export function TicketLogs({
     void loadWorkflow()
   }, [load, loadResumable, loadWorkflow])
 
-  const handleSessionOrTerminalEvent = useCallback(() => {
-    void load()
-    void loadResumable()
-  }, [load, loadResumable])
+  const handleSessionOrTerminalEvent = useCallback(
+    (events?: EventEnvelope[]) => {
+      void load()
+      void loadResumable()
+
+      if (!events || events.some((ev) => ev.type === 'SessionChanged' && (!ev.ticketId || ev.ticketId === ticketId))) {
+        void loadWorkflow()
+      }
+    },
+    [load, loadResumable, loadWorkflow, ticketId],
+  )
 
   useRealtimeEvents(realtime, SESSION_EVENTS, projectId, handleSessionOrTerminalEvent)
   useRealtimeEvents(realtime, WORKFLOW_EVENTS, projectId, loadWorkflow)
@@ -475,6 +559,18 @@ export function TicketLogs({
           <XCircle aria-hidden="true" className="size-4 shrink-0" />
           <span>{error}</span>
         </p>
+      )}
+
+      {workflow && workflow.substate === 'running' && (
+        workflow.column === 'testing' ? (
+          <div className="flex items-center gap-2 rounded-card border border-running/35 bg-surface px-3 py-2 text-[13px] text-foreground">
+            <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
+            <span className="font-semibold">Testing running</span>
+            {workflow.waitingDetail && <span className="text-[12px] text-muted-foreground">{workflow.waitingDetail}</span>}
+          </div>
+        ) : (
+          <LiveStepStream ticketId={ticketId} workflow={workflow} realtime={realtime} />
+        )
       )}
 
       {workflow && workflow.steps.length > 0 && (

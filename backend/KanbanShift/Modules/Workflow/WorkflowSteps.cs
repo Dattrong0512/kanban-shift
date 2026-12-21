@@ -196,7 +196,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
         }
 
         var spec = StepContracts.Spec(step);
-        var ac = await ReadAcAsync(ticketId, confirmedOnly: true).ConfigureAwait(false);
+        var allowZeroAc = AllowsZeroAc(ticket);
+        var ac = await ReadAcAsync(ticketId, confirmedOnly: true, ticketVersion: ticket.Version).ConfigureAwait(false);
+        var explainResult = await ReadExplainAsync(ticketId).ConfigureAwait(false);
         var plan = step switch
         {
             Column.PlanReview => await ReadPlanAsync(ticketId, "draft").ConfigureAwait(false),
@@ -205,7 +207,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         };
         if (step is Column.Plan or Column.PlanReview or Column.Implement or Column.CodeReview)
         {
-            if (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version)
+            if (!allowZeroAc && (ac is null || ac.Items.Count == 0 || ac.TicketVersion != ticket.Version))
             {
                 await CompleteAsync(ticketId, step, revision, null, new StepOutcome(OutcomeKind.Blocked, WorkflowReasons.StepFailed,
                     "Confirmed acceptance criteria for the current ticket version are required.")).ConfigureAwait(false);
@@ -230,12 +232,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
         string? effort;
         if (review)
         {
-            if (row.Review_Provider is not null)
-            {
-                model = row.Review_Model;
-                effort = row.Review_Effort;
-            }
-            else if (row.Review_Model is not null)
+            if (row.Review_Provider is not null || row.Review_Model is not null)
             {
                 model = row.Review_Model;
                 effort = row.Review_Effort;
@@ -259,6 +256,9 @@ internal sealed partial class WorkflowEngine : IEventHandler
             Decisions = decisions,
             Memory = await memory.RecallAsync(row.Project_Id, ticket.Title + " " + ticket.Description, ticketId).ConfigureAwait(false),
             Skills = await automation.SkillCatalogAsync(row.Project_Id, row.Col, KindDb(provider)).ConfigureAwait(false),
+            Links = ticket.Links,
+            JiraUrl = ticket.JiraUrl,
+            ExplainQuestions = explainResult is not null && explainResult.TicketVersion == ticket.Version ? explainResult.Questions : [],
         });
         var brief = StepContracts.Join(sections);
         if (await QuotaLimitAsync(provider, profile).ConfigureAwait(false) is { } limit)
@@ -272,7 +272,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
             ? await approvalPreferences.GetDefaultAsync(row.Project_Id, provider).ConfigureAwait(false)
             : ApprovalMode.ReadOnly;
 
-        var resume = await ResumableAsync(ticketId, ticket.IssueKey, row.Workspace_Path, step, revision, provider, profile, spec, sections, approvalMode).ConfigureAwait(false);
+        var resume = await ResumableAsync(ticketId, ticket.IssueKey, row.Workspace_Path, step, revision, provider, profile, spec, sections, review, effort).ConfigureAwait(false);
 
         if (await VerifyWorkspaceBranchAsync(row).ConfigureAwait(false) is { } branchProblem)
         {
@@ -520,24 +520,24 @@ internal sealed partial class WorkflowEngine : IEventHandler
 
     private sealed record ResumePlan(string SessionId, string Delta);
 
-    private sealed record PreviousRun(string Status, string? Session_Id, string? Brief_Sections_Json);
+    private sealed record PreviousRun(long RowId, string Status, string? Session_Id, string? Brief_Sections_Json);
 
     /// <summary>
     /// D24/B08: a rerun of the same step in the same revision continues the previous run's session when:
-    /// (1) that session ended cleanly (<see cref="SessionStatus.Completed"/>) with the same provider, profile and mode
+    /// (1) that session ended cleanly (<see cref="SessionStatus.Completed"/>) with the same provider, profile, mode and compatible model/effort
     ///     (sending only changed brief sections), OR
     /// (2) that session failed with <c>auth_expired</c> and its CLI transcript still exists on disk (B08), re-sending
     ///     the step's opening prompt to preserve prior context.
-    /// Anything else starts a new session.
+    /// Editing or resetting a ticket's model/effort advances the resume floor so the next structured step starts fresh.
     /// </summary>
     private async Task<ResumePlan?> ResumableAsync(string ticketId, string issueKey, string workspacePath, Column step, int revision, ProviderKind provider, string? profile,
-        StepSpec spec, IReadOnlyList<BriefSection> sections, ApprovalMode approvalMode)
+        StepSpec spec, IReadOnlyList<BriefSection> sections, bool isReview, string? effort)
     {
         PreviousRun? previous;
         await using (var c = await db.OpenReadAsync().ConfigureAwait(false))
         {
             previous = await c.QueryFirstOrDefaultAsync<PreviousRun>(new CommandDefinition("""
-                SELECT status, session_id, brief_sections_json FROM step_runs
+                SELECT rowid AS RowId, status, session_id, brief_sections_json FROM step_runs
                 WHERE ticket_id = @ticketId AND step = @step AND revision = @revision
                 ORDER BY started_at DESC, rowid DESC LIMIT 1
                 """, new
@@ -553,8 +553,15 @@ internal sealed partial class WorkflowEngine : IEventHandler
             return null;
         }
 
+        var floor = await ReadResumeFloorAsync(ticketId).ConfigureAwait(false);
+        var minRowId = isReview ? floor.ReviewRowId : floor.CodeRowId;
+        if (previous.RowId <= minRowId)
+        {
+            return null;
+        }
+
         var session = await sessions.GetAsync(sessionId).ConfigureAwait(false);
-        if (session is null || session.Provider != provider || session.ProfileId != profile || session.Mode != spec.Mode)
+        if (session is null || session.Provider != provider || session.ProfileId != profile || session.Mode != spec.Mode || session.Effort != effort)
         {
             return null;
         }
@@ -563,8 +570,6 @@ internal sealed partial class WorkflowEngine : IEventHandler
         {
             return null;
         }
-
-        _ = approvalMode;
 
         if (session.Status == SessionStatus.Failed && string.Equals(session.StatusCode, "auth_expired", StringComparison.Ordinal))
         {

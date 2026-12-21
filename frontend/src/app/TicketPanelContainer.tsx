@@ -3,6 +3,7 @@ import { ResizeHandle } from '../shared/ui/ResizeHandle'
 import { useTicketTerminal } from '../features/agents/useProjectTerminals'
 import type { Realtime } from '../lib/realtime'
 import type { StartTerminalRequest } from '../features/agents/terminalApi'
+import type { Column } from '../features/workflow/workflowApi'
 
 export const PANEL = { min: 360, max: 760, initial: 480 } as const
 
@@ -17,6 +18,7 @@ export interface TicketPanelContainerProps {
   onRemoved: () => void
   onTicketRefreshed: () => void
   onRequestStart: (ticketId: string) => void
+  onStepStarted?: (ticketId: string, column: Column) => void
   onOpenTerminal: (ticketId: string) => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
   onHandBackTerminal: (terminalId: string) => Promise<void>
@@ -32,6 +34,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
   onRemoved,
   onTicketRefreshed,
   onRequestStart,
+  onStepStarted,
   onOpenTerminal,
   onResumeSessionInTerminal,
   onHandBackTerminal,
@@ -51,6 +54,12 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
       onRequestStart(selectedTicketId)
     }
   }, [selectedTicketId, onRequestStart])
+
+  const handleStepStarted = useCallback((column: Column) => {
+    if (selectedTicketId) {
+      onStepStarted?.(selectedTicketId, column)
+    }
+  }, [selectedTicketId, onStepStarted])
 
   const handleOpenTerminal = useCallback(() => {
     if (selectedTicketId) {
@@ -103,6 +112,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
               onRemoved={onRemoved}
               onTicketRefreshed={onTicketRefreshed}
               onRequestStart={handleRequestStart}
+              onStepStarted={handleStepStarted}
               activeTerminal={selectedTicketTerminal}
               onOpenTerminal={handleOpenTerminal}
               onResumeSessionInTerminal={handleResumeSession}

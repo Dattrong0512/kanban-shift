@@ -304,7 +304,15 @@ export const TicketCardView = memo(function TicketCardView({
           </span>
         )}
       </button>
-      {onMove && <MoveMenu ticket={ticket} column={column} substate={substate} onMove={onMove} />}
+      {onMove && (
+        <MoveMenu
+          ticket={ticket}
+          column={column}
+          substate={substate}
+          isConfigured={Boolean(workflow?.codeProvider && workflow?.branch)}
+          onMove={onMove}
+        />
+      )}
     </div>
   )
 })
@@ -314,11 +322,13 @@ const MoveMenu = memo(function MoveMenu({
   ticket,
   column,
   substate,
+  isConfigured,
   onMove,
 }: {
   ticket: TicketCard
   column: Column
   substate: Substate
+  isConfigured: boolean
   onMove: (id: string, c: Column) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -383,7 +393,13 @@ const MoveMenu = memo(function MoveMenu({
                 }}
                 className="w-full rounded-input px-2.5 py-1.5 text-left text-foreground hover:bg-muted focus-visible:bg-muted"
               >
-                {column === 'backlog' ? 'Start…' : c === 'testing' && column !== 'implement' ? 'Testing (run tests)' : columnLabel(c)}
+                {column === 'backlog'
+                  ? isConfigured
+                    ? 'Explain'
+                    : 'Start…'
+                  : c === 'testing' && column !== 'implement'
+                    ? 'Testing (run tests)'
+                    : columnLabel(c)}
               </button>
             </li>
           ))}

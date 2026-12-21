@@ -72,12 +72,6 @@ export interface BoardSourcePreviewPage {
   isLast: boolean
 }
 
-export interface JiraField {
-  id: string
-  name: string
-  hasValue: boolean
-}
-
 type ImportOutcome = 'imported' | 'updated' | 'unchanged' | 'failed'
 
 export interface ImportResult {
@@ -124,6 +118,9 @@ interface JiraLink {
   summary: string | null
   status: string | null
   relation: string
+  description?: string | null
+  url?: string | null
+  accessStatus?: string | null
 }
 
 export interface JiraComment {
@@ -184,11 +181,8 @@ export const disconnectJira = () => api<void>('/api/jira/connection', { method: 
 
 export const searchJira = (jql: string, nextPageToken: string | null, maxResults = 25) =>
   api<JiraSearchPage>('/api/jira/search', { method: 'POST', body: { jql, nextPageToken, maxResults } })
-export const listIssueFields = (issueKey: string) => api<JiraField[]>(`/api/jira/issues/${enc(issueKey)}/fields`)
 
 export const getProjectJiraSettings = (projectId: string) => api<ProjectJiraSettings>(`/api/projects/${enc(projectId)}/jira`)
-export const saveProjectJiraSettings = (projectId: string, settings: ProjectJiraSettings) =>
-  api<ProjectJiraSettings>(`/api/projects/${enc(projectId)}/jira`, { method: 'PUT', body: settings })
 
 export const listJiraProjects = (projectId: string) => api<JiraVisibleProject[]>(`/api/projects/${enc(projectId)}/jira/projects`)
 export const resolveJiraBoardSource = (projectId: string, url: string) =>

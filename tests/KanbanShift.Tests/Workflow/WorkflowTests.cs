@@ -229,25 +229,13 @@ public sealed class WorkflowTests
         Script(env.Claude, [.. script, implement]);
 
         await StartAsync(env);
-        var w = await WaitAsync(env, "explain/awaitingUser");
-        Assert.Equal("confirmAc", w.GetProperty("reason").GetString());
-        var proposed = w.GetProperty("acceptanceCriteria");
-        Assert.Equal(("kanbanshift", "proposed"), (proposed.GetProperty("source").GetString(), proposed.GetProperty("status").GetString()));
-        Assert.Equal(2, proposed.GetProperty("items").GetArrayLength());
-
-        var invalid = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
-        {
-            items = new[] { " " },
-        }, HttpStatusCode.BadRequest);
-        Assert.Equal("invalid_ac", invalid.GetProperty("code").GetString());
-        var confirmed = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/confirm-ac", new
-        {
-            items = new[] { "Sign in works", "Wrong password shows an error" },
-        });
-        Assert.Equal("confirmed", confirmed.GetProperty("acceptanceCriteria").GetProperty("status").GetString());
+        var w = await WaitAsync(env, "implement/running");
+        var explain = w.GetProperty("explain");
+        Assert.Equal("Sign-in.", explain.GetProperty("summary").GetString());
+        Assert.Equal(2, explain.GetProperty("notes").GetArrayLength());
+        Assert.True(w.GetProperty("acceptanceCriteria").ValueKind == JsonValueKind.Null);
 
         // First review rejects (AC-2 not met): back to Plan with the findings, budget spent, same revision.
-        w = await WaitAsync(env, "implement/running");
         var reviews = w.GetProperty("reviews").EnumerateArray().ToList();
         Assert.Equal(["passed", "rejected"], reviews.Select(r => r.GetProperty("effective").GetString()));
         Assert.Equal(1, w.GetProperty("budget").GetProperty("planReviewUsed").GetInt32());
@@ -851,5 +839,158 @@ public sealed class WorkflowTests
         await StartAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
         Assert.Equal("noVerificationCommands", w.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task Project_defaults_are_saved_on_first_start_and_do_not_copy_custom_model_or_branch()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc, tickets: 2);
+        var explain = new { match = "Current step: Explain.", structured = new { summary = "x", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } };
+        var plan = new { match = "Current step: Plan.", structured = Plan };
+        var review = new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) };
+        var implement = new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } };
+        Script(env.Claude, explain, plan, implement);
+        Script(env.Codex, review);
+
+        // Before first setup, no defaults exist.
+        var emptyDefaults = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflow-defaults");
+        Assert.Equal(JsonValueKind.Null, emptyDefaults.ValueKind);
+
+        var first = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = "claudeCode",
+            reviewProvider = "codex",
+            codeModel = "opus",
+            codeEffort = "high",
+        });
+        Assert.Equal("opus", first.GetProperty("codeModel").GetString());
+        Assert.Equal("high", first.GetProperty("codeEffort").GetString());
+        var firstBranch = first.GetProperty("branch").GetString()!;
+
+        var savedDefaults = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflow-defaults");
+        Assert.Equal("claudeCode", savedDefaults.GetProperty("codeProvider").GetString());
+        Assert.Equal("codex", savedDefaults.GetProperty("reviewProvider").GetString());
+        Assert.False(savedDefaults.TryGetProperty("codeModel", out _));
+        Assert.False(savedDefaults.TryGetProperty("branch", out _));
+
+        // Second ticket starts with safe defaults: isolated worktree, generated branch, no copied custom model.
+        var second = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[1]}/workflow/start", new
+        {
+            workspaceMode = "worktree",
+            reuseExisting = false,
+            codeProvider = savedDefaults.GetProperty("codeProvider").GetString(),
+            reviewProvider = savedDefaults.GetProperty("reviewProvider").GetString(),
+        });
+        Assert.Equal("worktree", second.GetProperty("workspaceMode").GetString());
+        Assert.NotEqual(firstBranch, second.GetProperty("branch").GetString());
+        Assert.True(second.GetProperty("codeModel").ValueKind == JsonValueKind.Null);
+        Assert.True(second.GetProperty("codeEffort").ValueKind == JsonValueKind.Null);
+
+        // Configured same-ticket Backlog re-entry keeps its branch, workspace, and custom model without re-setup.
+        await WaitAsync(env, "testing/blocked", ticket: 0);
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new { column = "backlog" });
+        var reentered = await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/drag", new { column = "explain" });
+        Assert.Equal("explain/running", State(reentered));
+        Assert.Equal(firstBranch, reentered.GetProperty("branch").GetString());
+        Assert.Equal("opus", reentered.GetProperty("codeModel").GetString());
+        Assert.Equal("high", reentered.GetProperty("codeEffort").GetString());
+    }
+
+    [Fact]
+    public async Task Update_models_is_noop_when_unchanged_and_edit_or_reset_prevents_resuming_incompatible_session()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Sign-in.", acceptanceCriteria = Array.Empty<string>(), questions = Array.Empty<string>() } },
+            new { match = "Plan to review v4", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
+            new { match = "Plan to review v3", delayMs = 2_000, structured = Review("changes_requested", ("AC-1", "met"), ("AC-2", "not_met")) },
+            new { match = "Plan to review v2", delayMs = 2_000, structured = Review("changes_requested", ("AC-1", "met"), ("AC-2", "not_met")) },
+            new { match = "Current step: PlanReview.", delayMs = 2_000, structured = Review("changes_requested", ("AC-1", "met"), ("AC-2", "not_met")) },
+            new { match = "Current step: Plan.", structured = Plan },
+            new { match = "Current step: Implement.", structured = new { summary = "Done.", filesChanged = Array.Empty<string>() } });
+
+        await StartAsync(env);
+        await WaitAsync(env, "planReview/running");
+
+        var cardsBefore = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+        var updatedBefore = cardsBefore.EnumerateArray().Single(c => c.GetProperty("ticketId").GetString() == env.Tickets[0]).GetProperty("updatedAt").GetInt64();
+
+        // Unchanged model update is a no-op (does not bump updatedAt).
+        await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/models", new
+        {
+            codeModel = (string?)null,
+            codeEffort = (string?)null,
+            reviewModel = (string?)null,
+            reviewEffort = (string?)null,
+        });
+        var cardsAfterNoop = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/workflows");
+        var updatedAfterNoop = cardsAfterNoop.EnumerateArray().Single(c => c.GetProperty("ticketId").GetString() == env.Tickets[0]).GetProperty("updatedAt").GetInt64();
+        Assert.Equal(updatedBefore, updatedAfterNoop);
+
+        // Edit codeModel to "opus" while PlanReview #1 runs -> Plan #2 must start a fresh session with --model opus.
+        await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/models", new
+        {
+            codeModel = "opus",
+            codeEffort = (string?)null,
+            reviewModel = (string?)null,
+            reviewEffort = (string?)null,
+        });
+
+        await WaitForStepAsync(env, "planReview", attempt: 2);
+
+        // Reset codeModel back to null (default) while PlanReview #2 runs -> Plan #3 must start a fresh session without opus.
+        await env.Ctx.JsonAsync(HttpMethod.Put, $"/api/tickets/{env.Tickets[0]}/workflow/models", new
+        {
+            codeModel = (string?)null,
+            codeEffort = (string?)null,
+            reviewModel = (string?)null,
+            reviewEffort = (string?)null,
+        });
+
+        // PlanReview #3 runs with no model edit -> Plan #4 should legitimately resume Plan #3's session.
+        var done = await WaitAsync(env, "testing/blocked");
+        var planRuns = done.GetProperty("steps").EnumerateArray().Reverse()
+            .Where(s => s.GetProperty("step").GetString() == "plan")
+            .Select(s => s.GetProperty("sessionId").GetString()!)
+            .ToList();
+        Assert.Equal(4, planRuns.Count);
+        Assert.NotEqual(planRuns[0], planRuns[1]);
+        Assert.NotEqual(planRuns[1], planRuns[2]);
+        Assert.Equal(planRuns[2], planRuns[3]);
+
+        // Verify the spawn arguments reflect the edit ("opus") and reset (no "opus").
+        var plan2Detail = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/sessions/{planRuns[1]}");
+        Assert.Equal("opus", plan2Detail.GetProperty("session").GetProperty("model").GetString());
+        var structuredSpawns = env.Claude.Log()
+            .Where(e => e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--json-schema"))
+            .ToList();
+        Assert.Contains(structuredSpawns, e =>
+            !e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--resume")
+            && e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "opus"));
+        var lastFreshSpawn = structuredSpawns
+            .Last(e => !e["args"]!.AsArray().Any(a => a!.GetValue<string>() == "--resume"));
+        Assert.DoesNotContain(lastFreshSpawn["args"]!.AsArray(), a => a!.GetValue<string>() == "opus");
+    }
+
+    private static async Task WaitForStepAsync(SessionsTests.Env env, string step, int attempt)
+    {
+        var deadline = DateTime.UtcNow + WaitLimit;
+        while (DateTime.UtcNow < deadline)
+        {
+            var w = await GetAsync(env);
+            if (w.GetProperty("steps").EnumerateArray().Any(s =>
+                    s.GetProperty("step").GetString() == step
+                    && s.GetProperty("attempt").GetInt32() == attempt
+                    && s.GetProperty("status").GetString() == "running"))
+            {
+                return;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"Workflow never started {step} attempt {attempt}.");
     }
 }

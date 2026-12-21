@@ -162,7 +162,7 @@ internal static class JiraJson
             ? n
             : 0;
 
-    public static JiraCommentPage ParseComments(JsonElement root, int startAt)
+    public static JiraCommentPage ParseComments(JsonElement root, int startAt, bool formatForDisplay = false)
     {
         var comments = new List<JiraCommentDto>();
         if (FindArray(root, "comments", "values") is { } items)
@@ -175,7 +175,9 @@ internal static class JiraJson
                 }
 
                 var id = idElement.ValueKind == JsonValueKind.String ? idElement.GetString()! : idElement.ToString();
-                var body = c.TryGetProperty("body", out var b) ? AcceptanceCriteriaParser.TextOf(b) : "";
+                var body = c.TryGetProperty("body", out var b)
+                    ? formatForDisplay ? AcceptanceCriteriaParser.CommentMarkdownOf(b) : AcceptanceCriteriaParser.TextOf(b)
+                    : "";
                 var author = c.TryGetProperty("author", out var a) ? String(a, "displayName") ?? Named(c, "author") : null;
                 comments.Add(new JiraCommentDto(id, author, body, String(c, "created"), String(a, "accountId")));
             }
@@ -200,11 +202,13 @@ internal static class JiraJson
 
         var f = Fields(issue);
         var summary = Summary(issue, f);
+        var rawUrl = String(issue, "browseUrl") ?? String(f, "browseUrl") ?? String(issue, "url");
         return new JiraLinkDto(
             key,
             summary.Length > 0 ? summary : null,
             Named(f, "status") ?? Named(issue, "status"),
-            relation);
+            relation,
+            Url: JiraSafeUrl.Sanitize(rawUrl));
     }
 
     /// <summary>A string property, or the "name"/"value" of an object property.</summary>

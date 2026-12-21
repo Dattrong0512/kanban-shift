@@ -121,7 +121,10 @@ internal sealed record Decision(WorkflowState State, IReadOnlyList<WorkflowEffec
 }
 
 /// <summary>Gate data the decider needs but cannot compute (read by the engine inside the command transaction).</summary>
-internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false, string? ActiveRunId = null);
+internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false, string? ActiveRunId = null, bool AllowZeroAc = false, bool IsConfigured = false)
+{
+    public bool HasScope => HasConfirmedAc || AllowZeroAc;
+}
 
 /// <summary>
 /// The workflow state machine as a pure function. No I/O: the engine loads the state and context, applies the decision
@@ -136,7 +139,7 @@ internal static class WorkflowDecider
 
     public static Decision Decide(WorkflowState s, WorkflowCommand command, DecideContext ctx) => command switch
     {
-        AutoPlanCommand auto when s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } && ctx.HasConfirmedAc =>
+        AutoPlanCommand auto when s is { Substate: Substate.AwaitingUser, Reason: WorkflowReasons.TicketChanged } && ctx.HasScope =>
             Run(s with { AutoVersion = auto.Version }, Column.Plan, "Re-plan the updated requirement. Do not implement without explicit approval."),
         ApproveImplementationCommand when s is
         {
@@ -293,11 +296,11 @@ internal static class WorkflowDecider
         var next = s with { InvalidRetries = 0 };
         return (s.Column, o.Kind) switch
         {
-            (Column.Explain, OutcomeKind.Passed) when ctx.HasConfirmedAc => Run(next, Column.Plan),
+            (Column.Explain, OutcomeKind.Passed) when ctx.HasScope => Run(next, Column.Plan),
             (Column.Explain, OutcomeKind.Passed or OutcomeKind.NeedsAcConfirmation) =>
                 new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc, o.Detail), []),
             (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview),
-            (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasConfirmedAc =>
+            (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasScope =>
                 new Decision(next.To(Column.PlanReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "Confirmed acceptance criteria are required before implementing."), []),
             (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasApprovedPlan =>
@@ -313,19 +316,19 @@ internal static class WorkflowDecider
                 b => b.PlanReview > ctx.Limits.PlanReview, Column.Plan, o.Detail),
             (Column.Implement, OutcomeKind.Passed) => Run(next, Column.Testing),
             (Column.Testing, OutcomeKind.Passed) => Run(next, Column.CodeReview),
-            (Column.Testing, OutcomeKind.Rejected) when !ctx.HasConfirmedAc || !ctx.HasApprovedPlan =>
+            (Column.Testing, OutcomeKind.Rejected) when !ctx.HasScope || !ctx.HasApprovedPlan =>
                 new Decision(next.To(Column.Testing, Substate.Blocked, WorkflowReasons.StepFailed,
                     "Confirmed acceptance criteria and an approved plan are required before implementing."), []),
             (Column.Testing, OutcomeKind.Rejected) => Loop(next, ctx, b => b with { Testing = b.Testing + 1, Implementation = b.Implementation + 1 },
                 b => b.Testing > ctx.Limits.Testing || b.Implementation > ctx.Limits.Implementation, Column.Implement, o.Detail),
-            (Column.CodeReview, OutcomeKind.Passed) when !ctx.HasConfirmedAc =>
+            (Column.CodeReview, OutcomeKind.Passed) when !ctx.HasScope =>
                 new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "Confirmed acceptance criteria are required before Done."), []),
             (Column.CodeReview, OutcomeKind.Passed) when !ctx.HasApprovedPlan =>
                 new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "An approved plan is required before Done."), []),
             (Column.CodeReview, OutcomeKind.Passed) => new Decision(next.To(Column.Done, Substate.Idle), []),
-            (Column.CodeReview, OutcomeKind.Rejected) when !ctx.HasConfirmedAc || !ctx.HasApprovedPlan =>
+            (Column.CodeReview, OutcomeKind.Rejected) when !ctx.HasScope || !ctx.HasApprovedPlan =>
                 new Decision(next.To(Column.CodeReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "Confirmed acceptance criteria and an approved plan are required before implementing."), []),
             (Column.CodeReview, OutcomeKind.Rejected) => Loop(next, ctx,
@@ -376,7 +379,7 @@ internal static class WorkflowDecider
             return RunTests(s);
         }
 
-        if (StepGate(s, ctx.HasConfirmedAc, ctx.HasApprovedPlan) is { } rejected)
+        if (StepGate(s, ctx.HasScope, ctx.HasApprovedPlan) is { } rejected)
         {
             return handBack ? Decision.Ignore(s) : rejected;
         }
@@ -387,7 +390,7 @@ internal static class WorkflowDecider
     private static Decision? StepGate(WorkflowState s, bool hasConfirmedAc, bool hasApprovedPlan) => s.Column switch
     {
         Column.Plan or Column.PlanReview when !hasConfirmedAc => Decision.Reject(s, "ac_required", "Confirm the acceptance criteria first."),
-        Column.Implement => RequirePlanForImplement(s, hasConfirmedAc, hasApprovedPlan),
+        Column.Implement or Column.CodeReview => RequirePlanForImplement(s, hasConfirmedAc, hasApprovedPlan),
         _ => null,
     };
 
@@ -403,7 +406,7 @@ internal static class WorkflowDecider
             return Decision.Reject(s, "budget_exhausted", "The retry limit is reached. Change code or scope to start a new revision.");
         }
 
-        return StepGate(s, ctx.HasConfirmedAc, ctx.HasApprovedPlan) ?? Run(s with { InvalidRetries = 0 }, s.Column);
+        return StepGate(s, ctx.HasScope, ctx.HasApprovedPlan) ?? Run(s with { InvalidRetries = 0 }, s.Column);
     }
 
     private static Decision Cancel(WorkflowState s)
@@ -467,6 +470,17 @@ internal static class WorkflowDecider
         if (target == s.Column)
         {
             return Decision.Ignore(s);
+        }
+
+        if (s.Column == Column.Backlog && target == Column.Explain && ctx.IsConfigured)
+        {
+            if (s.Substate != Substate.Idle)
+            {
+                return Decision.Reject(s, "not_idle", "Only an idle Backlog ticket can re-enter Explain.");
+            }
+
+            var reenter = NewRevision(s);
+            return new Decision(reenter.To(Column.Explain, Substate.Running), [new StartStepEffect(Column.Explain)]);
         }
 
         if (Index(target) > Index(s.Column))
@@ -576,7 +590,7 @@ internal static class WorkflowDecider
             return Decision.Reject(s, "not_awaiting_change", "This ticket is not waiting for a requirement change review.");
         }
 
-        return ctx.HasConfirmedAc
+        return ctx.HasScope
             ? Run(s, Column.Plan, "The requirement changed since the last plan. Plan again for the current ticket version.")
             : Run(s, Column.Explain);
     }
@@ -637,7 +651,7 @@ internal static class WorkflowDecider
             return Decision.Ignore(s);
         }
 
-        if (!ctx.HasConfirmedAc || !ctx.HasApprovedPlan)
+        if (!ctx.HasScope || !ctx.HasApprovedPlan)
         {
             return Decision.Ignore(s);
         }
@@ -646,12 +660,12 @@ internal static class WorkflowDecider
     }
 
     private static Decision? RequireConfirmedAcForPlan(WorkflowState s, DecideContext ctx) =>
-        ctx.HasConfirmedAc
+        ctx.HasScope
             ? null
             : Decision.Reject(s, "ac_required", "Confirm acceptance criteria before changing scope or planning.");
 
     private static Decision? RequirePlanForImplement(WorkflowState s, DecideContext ctx) =>
-        RequirePlanForImplement(s, ctx.HasConfirmedAc, ctx.HasApprovedPlan);
+        RequirePlanForImplement(s, ctx.HasScope, ctx.HasApprovedPlan);
 
     private static Decision? RequirePlanForImplement(WorkflowState s, bool hasConfirmedAc, bool hasApprovedPlan)
     {

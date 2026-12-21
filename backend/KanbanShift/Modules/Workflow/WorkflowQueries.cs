@@ -15,6 +15,9 @@ internal sealed partial class WorkflowEngine
 
     private sealed record AcRow(long Ticket_Version, string Source, string Status, string Items_Json);
 
+    private sealed record ExplainRow(string Id, string Step_Run_Id, long Ticket_Version, long Revision, string Summary, string Questions_Json,
+        string Notes_Json, long Created_At);
+
     private sealed record PlanRow(string Id, long Version, long Ticket_Version, string Markdown, string Ac_Mapping_Json, string Hash, string Status,
         string Created_By, long Created_At, long? Approved_At);
 
@@ -97,11 +100,13 @@ internal sealed partial class WorkflowEngine
         }
 
         var tests = await ReadTestsAsync(c, ticketId, ct).ConfigureAwait(false);
+        var explain = await ReadExplainAsync(ticketId, ct).ConfigureAwait(false);
         var currentTicket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
-        var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ct).ConfigureAwait(false);
+        var ac = await ReadAcAsync(ticketId, confirmedOnly: false, ticketVersion: currentTicket?.Version, ct: ct).ConfigureAwait(false);
         var plan = await ReadPlanAsync(ticketId, null, ct).ConfigureAwait(false);
         var hasConfirmedAc = ac is { Status: "confirmed", Items.Count: > 0 }
                              && (currentTicket is null || ac.TicketVersion == currentTicket.Version);
+        var hasScope = hasConfirmedAc || AllowsZeroAc(currentTicket);
         var hasApprovedPlan = plan is { Status: "approved" }
                               && (currentTicket is null || plan.TicketVersion == currentTicket.Version);
         var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
@@ -116,9 +121,10 @@ internal sealed partial class WorkflowEngine
                 "localBranch" => WorkspaceMode.LocalBranch,
                 _ => null,
             }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews,
-            WorkflowDecider.AllowedActions(state, hasConfirmedAc, hasApprovedPlan))
+            WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan))
         {
             Tests = tests,
+            Explain = explain,
             SignInRestored = state.Reason == WorkflowReasons.AuthExpired && state.Detail == SignedInRetryDetail,
             Waiting = waiting.Waiting,
             WaitingDetail = waiting.Detail,
@@ -197,20 +203,41 @@ internal sealed partial class WorkflowEngine
     private RetryBudgetDto Budget(WorkflowState s) =>
         new(s.Used.PlanReview, s.Used.Testing, s.Used.CodeReview, s.Used.Implementation, options.Limits);
 
-    /// <summary>The AC of the latest ticket version that has any (confirmed, or proposed when <paramref name="confirmedOnly"/> is false).</summary>
-    internal async Task<WorkflowAcDto?> ReadAcAsync(string ticketId, bool confirmedOnly, CancellationToken ct = default)
+    /// <summary>The AC of the requested (or latest) ticket version (confirmed, or proposed when <paramref name="confirmedOnly"/> is false).</summary>
+    internal async Task<WorkflowAcDto?> ReadAcAsync(string ticketId, bool confirmedOnly, int? ticketVersion = null, CancellationToken ct = default)
     {
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var versionClause = ticketVersion is not null
+            ? "AND ticket_version = @ticketVersion"
+            : "AND ticket_version = (SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id = @ticketId)";
         var row = await c.QueryFirstOrDefaultAsync<AcRow>(new CommandDefinition(
             $"""
              SELECT ticket_version, source, status, items_json FROM workflow_ac WHERE ticket_id = @ticketId
-             AND ticket_version=(SELECT MAX(ticket_version) FROM workflow_ac WHERE ticket_id=@ticketId)
+             {versionClause}
              {(confirmedOnly ? "AND status = 'confirmed'" : "")} ORDER BY ticket_version DESC LIMIT 1
              """, new
             {
                 ticketId,
+                ticketVersion,
             }, cancellationToken: ct)).ConfigureAwait(false);
         return row is null ? null : new WorkflowAcDto((int)row.Ticket_Version, row.Source, row.Status, Parse<List<AcItemDto>>(row.Items_Json));
+    }
+
+    internal async Task<ExplainResultDto?> ReadExplainAsync(string ticketId, CancellationToken ct = default)
+    {
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var row = await c.QueryFirstOrDefaultAsync<ExplainRow>(new CommandDefinition(
+            """
+            SELECT id, step_run_id, ticket_version, revision, summary, questions_json, notes_json, created_at
+            FROM explain_results WHERE ticket_id = @ticketId ORDER BY created_at DESC, rowid DESC LIMIT 1
+            """, new
+            {
+                ticketId,
+            }, cancellationToken: ct)).ConfigureAwait(false);
+        return row is null
+            ? null
+            : new ExplainResultDto(row.Id, row.Step_Run_Id, (int)row.Ticket_Version, (int)row.Revision, row.Summary,
+                Parse<List<string>>(row.Questions_Json), Parse<List<string>>(row.Notes_Json), row.Created_At);
     }
 
     /// <summary>Latest plan with the given status (or the latest non-superseded one when null).</summary>

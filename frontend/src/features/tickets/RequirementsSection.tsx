@@ -13,6 +13,7 @@ import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { InlineCodeText } from '../../shared/ui/InlineCodeText'
 import { Markdown } from '../../shared/ui/Markdown'
+import { JiraCommentBody } from './JiraCommentBody'
 import { apiErrorMessage, isReauthError } from '../../lib/api'
 import { getTicketComments, type AcState, type JiraComment, type TicketDetail } from '../jira/jiraApi'
 import type { EventEnvelope, Realtime } from '../../lib/realtime'
@@ -52,6 +53,23 @@ export function TicketAlert({ alert, className = '' }: { alert: PanelAlert; clas
       </span>
     </p>
   )
+}
+
+function safeExternalUrl(raw: string | null | undefined): string | null {
+  if (!raw) {
+    return null
+  }
+
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString()
+    }
+  } catch {
+    return null
+  }
+
+  return null
 }
 
 const AC_STATE: Record<AcState, { icon: LucideIcon; label: string; tone: string }> = {
@@ -173,7 +191,7 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
                 ))}
               </ul>
             ) : (
-              <p className="text-[13px] text-warning">No acceptance criteria in Jira; Explain will propose them for confirmation.</p>
+              <p className="text-[13px] text-muted-foreground">No acceptance criteria in Jira. Workflow uses the description and linked context.</p>
             )}
           </section>
 
@@ -189,40 +207,70 @@ export function RequirementsSection({ ticket, workflowAc, realtime }: Props) {
           {ticket.links.length > 0 && (
             <section aria-label="Related issues" className="flex flex-col gap-1.5 border-t border-border pt-2.5">
               <h4 className="text-[13px] font-semibold text-muted-foreground">Related issues ({ticket.links.length})</h4>
-              <ul className="flex flex-col gap-1 text-[13px]">
-                {ticket.links.map((l) => (
-                  <li key={`${l.relation}:${l.key}`} className="flex items-baseline gap-2">
-                    <span className="w-24 shrink-0 text-[12px] text-muted-foreground">{l.relation}</span>
-                    {ticket.jiraUrl ? (
-                      <a
-                        href={ticket.jiraUrl.replace(/\/browse\/[^/]+$/, `/browse/${encodeURIComponent(l.key)}`)}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className="shrink-0 font-mono text-[12.5px] text-link underline"
-                      >
-                        {l.key}
-                      </a>
-                    ) : (
-                      <span className="shrink-0 font-mono text-[12.5px]">{l.key}</span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate" title={l.summary ?? undefined}>
-                      {l.summary}
-                    </span>
-                    {l.status && <span className="shrink-0 text-[12px] text-muted-foreground">{l.status}</span>}
-                  </li>
-                ))}
+              <ul className="flex flex-col gap-2 text-[13px]">
+                {ticket.links.map((l) => {
+                  const href =
+                    safeExternalUrl(l.url) ??
+                    (ticket.jiraUrl ? safeExternalUrl(ticket.jiraUrl.replace(/\/browse\/[^/]+$/, `/browse/${encodeURIComponent(l.key)}`)) : null)
+                  return (
+                    <li key={`${l.relation}:${l.key}`} className="flex flex-col gap-0.5">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="shrink-0 text-[12px] text-muted-foreground">{l.relation}</span>
+                        {href ? (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="shrink-0 font-mono text-[12.5px] text-link underline"
+                          >
+                            {l.key}
+                          </a>
+                        ) : (
+                          <span className="shrink-0 font-mono text-[12.5px]">{l.key}</span>
+                        )}
+                        {l.summary && <span className="min-w-0 flex-1 break-words text-foreground">{l.summary}</span>}
+                        {l.status && <span className="shrink-0 text-[12px] text-muted-foreground">{l.status}</span>}
+                        {(l.accessStatus === 'inaccessible' || l.accessStatus === 'omitted') && (
+                          <span className="shrink-0 text-[12px] text-muted-foreground">({l.accessStatus})</span>
+                        )}
+                      </div>
+                      {l.description && (
+                        <p className="line-clamp-3 break-words text-[12px] text-muted-foreground">{l.description}</p>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </section>
           )}
 
-          <Comments ticketId={ticket.id} count={ticket.commentCount} realtime={realtime} />
+          <Comments ticketId={ticket.id} count={ticket.commentCount} jiraUrl={ticket.jiraUrl} realtime={realtime} />
         </div>
       )}
     </Card>
   )
 }
 
-function Comments({ ticketId, count, realtime }: { ticketId: string; count: number; realtime: Realtime | null }) {
+function formatCommentDate(raw: string): string {
+  const timestamp = Date.parse(raw)
+  if (!Number.isFinite(timestamp)) {
+    return raw
+  }
+
+  return new Date(timestamp).toLocaleString()
+}
+
+function Comments({
+  ticketId,
+  count,
+  jiraUrl,
+  realtime,
+}: {
+  ticketId: string
+  count: number
+  jiraUrl: string | null
+  realtime: Realtime | null
+}) {
   const [comments, setComments] = useState<JiraComment[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<PanelAlert | null>(null)
@@ -272,12 +320,16 @@ function Comments({ ticketId, count, realtime }: { ticketId: string; count: numb
       ) : (
         <ol className="flex flex-col gap-2">
           {comments.map((c) => (
-            <li key={c.id} className="rounded-card border border-border bg-surface p-2.5">
-              <p className="mb-1 text-[12px] text-muted-foreground">
-                {c.author ?? 'Unknown'}
-                {c.created && <span> · {c.created}</span>}
+            <li key={c.id} className="min-w-0 rounded-card border border-border bg-surface p-3 [overflow-wrap:anywhere]">
+              <p className="mb-1.5 flex flex-wrap items-baseline gap-x-1.5 text-[12px] text-muted-foreground">
+                <span className="font-semibold text-foreground">{c.author ?? 'Unknown'}</span>
+                {c.created && (
+                  <time dateTime={c.created} title={c.created}>
+                    · {formatCommentDate(c.created)}
+                  </time>
+                )}
               </p>
-              <Markdown text={c.body} className="text-[13px]" />
+              <JiraCommentBody body={c.body} jiraUrl={jiraUrl} />
             </li>
           ))}
         </ol>

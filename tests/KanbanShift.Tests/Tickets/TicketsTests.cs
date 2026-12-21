@@ -384,4 +384,55 @@ public class TicketLinksAndCommentsTests
         var stable = await ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/refresh");
         Assert.Equal("unchanged", stable.GetProperty("outcome").GetString());
     }
+
+    [Fact]
+    public async Task One_hop_linked_issue_enrichment_fetches_accessible_and_degrades_gracefully()
+    {
+        var ctx = await IssueTrackingTests.SetupAsync();
+        await using var _ = ctx;
+        using var repo = await GitTestRepo.CreateAsync();
+        await ctx.ConnectAsync();
+        var project = await ctx.JsonAsync(HttpMethod.Post, "/api/projects", new { path = repo.Path }, HttpStatusCode.Created);
+        var projectId = project.GetProperty("id").GetString();
+
+        ctx.Fake.Issues["PROJ-10"] = new
+        {
+            key = "PROJ-10",
+            fields = new
+            {
+                summary = "Root",
+                description = "Main task description.",
+                status = new { name = "To Do" },
+                issuelinks = new object[]
+                {
+                    new { type = new { outward = "relates to" }, outwardIssue = new { key = "PROJ-11", fields = new { summary = "Fallback" } } },
+                    new { type = new { outward = "blocks" }, outwardIssue = new { key = "PROJ-404", fields = new { summary = "Secret" } } },
+                    new { type = new { outward = "duplicates" }, outwardIssue = new { key = "PROJ-10" } },
+                    new { type = new { outward = "relates to" }, outwardIssue = new { key = "PROJ-11" } },
+                },
+            },
+        };
+        ctx.Fake.AddIssue("PROJ-11", "Shared Auth Service", "Use OIDC with PKCE for login.", "In Progress");
+
+        var imported = await ctx.JsonAsync(HttpMethod.Post, $"/api/projects/{projectId}/tickets/import", new { issueKeys = new[] { "PROJ-10" } });
+        var ticketId = imported[0].GetProperty("ticketId").GetString();
+        var detail = await ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ticketId}");
+        var links = detail.GetProperty("links").EnumerateArray().ToList();
+
+        Assert.Equal(2, links.Count);
+        Assert.Equal("PROJ-11", links[0].GetProperty("key").GetString());
+        Assert.Equal("Shared Auth Service", links[0].GetProperty("summary").GetString());
+        Assert.Equal("Use OIDC with PKCE for login.", links[0].GetProperty("description").GetString());
+        Assert.Equal("accessible", links[0].GetProperty("accessStatus").GetString());
+        Assert.EndsWith("/browse/PROJ-11", links[0].GetProperty("url").GetString(), StringComparison.Ordinal);
+
+        Assert.Equal("PROJ-404", links[1].GetProperty("key").GetString());
+        Assert.Equal("inaccessible", links[1].GetProperty("accessStatus").GetString());
+        Assert.EndsWith("/browse/PROJ-404", links[1].GetProperty("url").GetString(), StringComparison.Ordinal);
+
+        Assert.Null(JiraSafeUrl.Sanitize("javascript:alert(1)"));
+        Assert.Null(JiraSafeUrl.Sanitize("data:text/html,<script>"));
+        Assert.Null(JiraSafeUrl.Sanitize("https://user:pass@example.com/issue"));
+        Assert.NotNull(JiraSafeUrl.Sanitize("https://example.atlassian.net/browse/PROJ-11"));
+    }
 }
