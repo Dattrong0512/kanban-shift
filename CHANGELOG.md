@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- **Native Windows system tray icon & right-click Exit:** added a zero-dependency Win32 notification-area icon (`Open KanbanShift` on double-click or context menu, `Exit` to stop the local server cleanly, automatic restoration after Explorer restarts, and clean removal on shutdown).
+- **Branded Windows application icon:** embedded a clean-room multi-resolution KanbanShift icon (`16x16`, `32x32`, `48x48`, `256x256`) into `kanban-shift.exe` for Explorer, shortcuts, and the system tray.
+
 ## 0.7.0
 
 - **Claude-style pure-white default theme & Inter typography:** switched the default theme (`:root`) to clean white (`#FFFFFF` canvas, `#F9F8F6` surfaces, `#1A1918` ink) with self-hosted Inter and JetBrains Mono fonts while keeping Warm Charcoal dark mode and System theme support.

@@ -4,7 +4,8 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>kanban-shift</AssemblyName>
     <RootNamespace>KanbanShift</RootNamespace>
-    <Version>0.7.0</Version>
+    <Version>0.7.1</Version>
+    <ApplicationIcon>Assets\kanbanshift.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- D2 / D31: Windows x64, self-contained single-file, no compression, no R2R, no trimming -->
@@ -40,6 +41,7 @@
     <Content Remove="wwwroot\**" />
     <None Remove="wwwroot\**" />
     <EmbeddedResource Include="wwwroot\**" />
+    <EmbeddedResource Include="Assets\kanbanshift.ico" LogicalName="Assets/kanbanshift.ico" />
     <EmbeddedResource Include="Infrastructure\Migrations\*.sql" LogicalName="Migrations/%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\docs\schema\kanbanshift.schema.json" LogicalName="KanbanShift.RepositoryManifestSchema.json" />
   </ItemGroup>

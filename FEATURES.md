@@ -2,6 +2,11 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.7.1
+
+- Native Windows system tray icon with double-click / right-click `Open KanbanShift`, right-click `Exit`, Explorer restart recovery, and zero-dependency Win32 integration.
+- Multi-resolution branded KanbanShift Windows executable and tray icon.
+
 ## v0.7.0
 
 - Claude-style pure-white light default theme and Inter + JetBrains Mono typography.

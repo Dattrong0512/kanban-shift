@@ -14,6 +14,7 @@ using KanbanShift.Infrastructure.Security;
 using KanbanShift.Infrastructure.Windows;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 try
 {
@@ -55,7 +56,7 @@ if (!instance.IsPrimary)
 {
     // Already running: ask it to open a new tab (and suggest the folder, if one was given), then exit (D12).
     var ok = await InstancePipeClient.SendOpenBrowserAsync(identity, TimeSpan.FromSeconds(5), cli.ProjectPath);
-    Console.WriteLine(ok ? "KanbanShift is already running — opened a new browser tab." : "KanbanShift is already running but did not respond.");
+    Console.WriteLine(ok ? "KanbanShift is already running — opened a new browser tab. (Right-click the tray icon -> Exit or run 'kanban-shift stop' to stop it.)" : "KanbanShift is already running but did not respond.");
     return ok ? CliCommands.ExitOk : CliCommands.ExitProblem;
 }
 
@@ -110,11 +111,21 @@ catch (Exception ex)
 
 await using var running = app;
 var endpoint = app.Services.GetRequiredService<LocalEndpoint>();
+var browserLauncher = app.Services.GetRequiredService<BrowserLauncher>();
+var trayLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("KanbanShift.Tray");
 Console.WriteLine($"KanbanShift {AppInfo.Version} listening on {endpoint.Origin}  (data: {paths.Root})");
-Console.WriteLine("Stop with Ctrl+C or `kanban-shift stop`.");
+Console.WriteLine("Stop with Ctrl+C, the tray icon (Exit), or `kanban-shift stop`.");
+using var tray = !cli.NoBrowser
+    ? SystemTrayIcon.TryStart(
+        AppInfo.Version,
+        endpoint.Origin,
+        onOpenBrowser: () => browserLauncher.OpenNewSession(),
+        onExit: () => app.Lifetime.StopApplication(),
+        logger: trayLogger)
+    : null;
 if (!cli.NoBrowser)
 {
-    app.Services.GetRequiredService<BrowserLauncher>().OpenNewSession();
+    browserLauncher.OpenNewSession();
     DesktopShortcut.EnsureForCurrentUser();
 }
 else
