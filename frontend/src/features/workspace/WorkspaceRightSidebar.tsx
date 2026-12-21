@@ -115,7 +115,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
             <GitCompare aria-hidden="true" className="size-3.5 text-muted-foreground" />
             <span>Changes</span>
             {diffStats.filesChanged > 0 && (
-              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-muted-foreground">
+              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12px] font-medium text-muted-foreground">
                 {diffStats.filesChanged}
               </span>
             )}
@@ -138,6 +138,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
               })
             ) : (
               <FileTree
+                key={ticketId}
                 files={treeFiles}
                 activeFilePath={effectiveActiveFile}
                 onSelectFile={onSelectFile}
@@ -170,6 +171,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
         {expandedSections.git && (
           <div className="border-t border-border/60">
             <RightSidebarGitCard
+              key={ticketId}
               projectId={projectId}
               projectName={projectName}
               ticketId={ticketId}
@@ -191,7 +193,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
             <Terminal aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             <span>Terminal</span>
             {activeTerminalCount > 0 && (
-              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-muted-foreground">
+              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12px] font-medium text-muted-foreground">
                 {activeTerminalCount}
               </span>
             )}
@@ -278,6 +280,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
               </div>
             ) : (
               <WorkspaceTerminalPanel
+                key={ticketId}
                 projectId={projectId}
                 ticketId={ticketId}
                 realtime={realtime}

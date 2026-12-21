@@ -109,7 +109,9 @@ describe('MultiFileDiffFeed', () => {
       'Diff of README.md',
     ])
 
-    // Sticky header styling and controls.
+    // Sticky header styling and controls (parent section uses overflow-clip so sticky works).
+    expect(cards[0]!).toHaveClass('overflow-clip')
+    expect(cards[0]!).not.toHaveClass('overflow-hidden')
     const header = cards[0]!.querySelector('header')!
     expect(header).toHaveClass('sticky', 'top-0', 'z-10', 'min-h-[38px]', 'bg-card', 'font-mono')
 
@@ -124,8 +126,11 @@ describe('MultiFileDiffFeed', () => {
     fireEvent.click(screen.getByLabelText('Stage src/app.ts'))
     expect(onToggleStage).toHaveBeenCalledWith(expect.objectContaining({ path: 'src/app.ts' }), true)
 
-    // Split view renders 2-column grid, hljs-* spans, word-diff classes, and ZERO inline style colors.
-    expect(cards[0]!.querySelector('[data-diff-mode="split"]')).toBeInTheDocument()
+    // Split view defaults to wrapText=true (zero silent clipping), renders 2-column grid, hljs-* spans, word-diff classes, and ZERO inline style colors.
+    const splitBody = cards[0]!.querySelector('[data-diff-mode="split"]')!
+    expect(splitBody).toBeInTheDocument()
+    expect(splitBody).toHaveAttribute('data-diff-wrap', 'on')
+    expect(cards[0]!.querySelector('.whitespace-pre-wrap')).toBeInTheDocument()
     expect(cards[0]!.querySelector('.hljs-keyword')).toBeInTheDocument()
     expect(cards[0]!.querySelector('.bg-\\[var\\(--diff-add-word\\)\\]')).toBeInTheDocument()
     expect(cards[0]!.querySelector('.bg-\\[var\\(--diff-del-word\\)\\]')).toBeInTheDocument()
@@ -261,5 +266,77 @@ describe('MultiFileDiffFeed', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('[data-diff-file]').length).toBeGreaterThan(0)
     })
+  })
+
+  it('stages both oldPath and path for renamed files and surfaces stage errors inline', async () => {
+    const stageBodies: Array<{ paths: string[] }> = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+
+        if (url.includes('/git/stage')) {
+          stageBodies.push(JSON.parse(String(init?.body ?? '{}')) as { paths: string[] })
+
+          if (stageBodies.length === 1) {
+            return Promise.resolve(
+              Response.json({
+                branch: 'feat/rename',
+                detached: false,
+                headSha: 'abc',
+                upstream: null,
+                ahead: 0,
+                behind: 0,
+                hasCommits: true,
+                files: [],
+                lastFetchedAt: null,
+                hasTrackedChanges: true,
+                isClean: false,
+              }),
+            )
+          }
+
+          return Promise.resolve(
+            new Response(JSON.stringify({ code: 'git_error', error: 'Index lock is held' }), {
+              status: 409,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    const changes = makeChanges([
+      makeFile('src/new-name.ts', {
+        oldPath: 'src/old-name.ts',
+        status: 'renamed',
+        staged: false,
+      }),
+      makeFile('src/other.ts', {
+        staged: false,
+      }),
+    ])
+
+    render(<MultiFileDiffFeed projectId="p1" ticketId="t-stage" changes={changes} viewMode="split" wrapText={false} />)
+
+    // With wrapText=false, Split view switches to overflow-x-auto horizontal scrolling without overflow-hidden clipping.
+    const splitEl = document.querySelector('[data-diff-mode="split"]')!
+    expect(splitEl).toHaveAttribute('data-diff-wrap', 'off')
+    expect(splitEl.parentElement).toHaveClass('overflow-x-auto')
+
+    // Staging a renamed file sends BOTH [oldPath, path].
+    fireEvent.click(screen.getByLabelText('Stage src/new-name.ts'))
+    await waitFor(() => expect(stageBodies).toHaveLength(1))
+    expect(stageBodies[0]).toEqual({ paths: ['src/old-name.ts', 'src/new-name.ts'] })
+
+    // A stage failure surfaces a visible dismissible error alert (no silent unhandled rejection).
+    fireEvent.click(screen.getByLabelText('Stage src/other.ts'))
+    const alert = await screen.findByTestId('diff-stage-error')
+    expect(alert).toHaveTextContent('Index lock is held')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss stage error' }))
+    expect(screen.queryByTestId('diff-stage-error')).not.toBeInTheDocument()
   })
 })

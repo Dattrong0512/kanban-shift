@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   AlertTriangle,
   ArrowDown,
@@ -29,9 +29,12 @@ import {
   type MergeResult,
   type PublishPreview,
 } from '../git/gitApi'
-import { MergeBranchDialog } from '../git/MergeBranchDialog'
 import { useGitStatus } from '../git/useGitStatus'
 import { commitDelivery, getDelivery, pushDelivery } from '../workflow/workflowApi'
+
+const LazyMergeBranchDialog = lazy(() =>
+  import('../git/MergeBranchDialog').then((m) => ({ default: m.MergeBranchDialog })),
+)
 
 export interface RightSidebarGitCardProps {
   projectId: string
@@ -39,12 +42,11 @@ export interface RightSidebarGitCardProps {
   ticketId: string
   realtime: Realtime | null
   baseBranch?: string | null
-  onBaseBranchChange?: (baseBranch: string) => void
 }
 
 /**
  * Zone 4 `Git` accordion body (`vibe-kanban` aesthetic):
- * 1. Crisp white Repo card (repo name, target base branch dropdown, ↑ahead / ↓behind, Commit / Push / Merge / Copy PR actions).
+ * 1. Crisp white Repo card (repo name, read-only base branch metadata, ↑ahead / ↓behind, Commit / Push / Merge / Copy PR actions).
  * 2. Crisp white Working Branch card (branch name + copy button).
  */
 export const RightSidebarGitCard = memo(function RightSidebarGitCard({
@@ -53,7 +55,6 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
   ticketId,
   realtime,
   baseBranch: baseBranchProp = null,
-  onBaseBranchChange,
 }: RightSidebarGitCardProps) {
   const workflow = useWorkflowCard(projectId, ticketId)
   const hasWorkspace = Boolean(workflow && workflow.column !== 'backlog' && workflow.branch)
@@ -61,7 +62,6 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
   const { status, refresh, setStatus } = git
 
   const [branches, setBranches] = useState<BranchList | null>(null)
-  const [selectedBase, setSelectedBase] = useState<string>(baseBranchProp ?? '')
   const [commitMessage, setCommitMessage] = useState('')
   const [busy, setBusy] = useState<'generate' | 'commit' | 'preview' | 'push' | 'pr' | null>(null)
   const [preview, setPreview] = useState<PublishPreview | null>(null)
@@ -70,9 +70,18 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
   const [copiedBranch, setCopiedBranch] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   const running = workflow?.substate === 'running'
   const workingBranch = status?.branch ?? (hasWorkspace ? workflow?.branch ?? null : null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!hasWorkspace) {
@@ -88,50 +97,22 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         }
 
         setBranches(list)
-
-        if (!baseBranchProp) {
-          const fallbackBase =
-            list.defaultBase ??
-            list.local.find((b) => b.name === 'main' || b.name === 'master')?.name ??
-            list.current ??
-            ''
-          setSelectedBase((prev) => prev || fallbackBase)
-        }
       })
       .catch(() => undefined)
 
     return () => {
       cancelled = true
     }
-  }, [hasWorkspace, projectId, ticketId, baseBranchProp])
+  }, [hasWorkspace, projectId, ticketId])
 
-  const effectiveBase = baseBranchProp ?? (selectedBase || branches?.defaultBase || 'main')
-
-  const baseOptions = useMemo(() => {
-    const names = new Set<string>()
-
-    if (effectiveBase) {
-      names.add(effectiveBase)
-    }
-
-    if (branches?.defaultBase) {
-      names.add(branches.defaultBase)
-    }
-
-    for (const local of branches?.local ?? []) {
-      if (local.name && local.name !== workingBranch) {
-        names.add(local.name)
-      }
-    }
-
-    for (const remote of branches?.remote ?? []) {
-      if (remote.name) {
-        names.add(remote.name)
-      }
-    }
-
-    return Array.from(names)
-  }, [branches, effectiveBase, workingBranch])
+  const effectiveBase =
+    baseBranchProp ??
+    branches?.defaultBase ??
+    (Array.isArray(branches?.local)
+      ? branches.local.find((b) => b.name === 'main' || b.name === 'master')?.name
+      : undefined) ??
+    branches?.current ??
+    'main'
 
   const filePaths = useMemo(() => (status ? changedPaths(status) : []), [status])
   const stagedCount = useMemo(
@@ -156,14 +137,27 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
       return
     }
 
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(workingBranch).catch(() => undefined)
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+
+    if (!clipboard?.writeText) {
+      return
     }
 
-    setCopiedBranch(true)
-    window.setTimeout(() => {
-      setCopiedBranch(false)
-    }, 1500)
+    void clipboard
+      .writeText(workingBranch)
+      .then(() => {
+        setCopiedBranch(true)
+
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current)
+        }
+
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedBranch(false)
+          copyTimerRef.current = null
+        }, 1500)
+      })
+      .catch(() => undefined)
   }, [workingBranch])
 
   const handleGenerateMessage = async () => {
@@ -337,32 +331,17 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
           )}
         </div>
 
-        {/* Target base branch dropdown */}
-        <div className="flex items-center gap-1.5">
-          <label htmlFor={`git-target-base-${ticketId}`} className="sr-only">
-            Target base branch
-          </label>
-          <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <select
-            id={`git-target-base-${ticketId}`}
-            value={effectiveBase}
-            disabled={!hasWorkspace || baseOptions.length === 0}
-            onChange={(e) => {
-              setSelectedBase(e.target.value)
-              onBaseBranchChange?.(e.target.value)
-            }}
-            className="h-7 min-w-0 flex-1 cursor-pointer rounded-md border border-input bg-surface px-2 font-mono text-[12px] text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {baseOptions.length === 0 ? (
-              <option value="">main</option>
-            ) : (
-              baseOptions.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))
-            )}
-          </select>
+        {/* Read-only base branch metadata */}
+        <div
+          data-testid="right-sidebar-base-branch"
+          title={`Base branch: ${effectiveBase}`}
+          className="flex items-center justify-between gap-2 rounded-md bg-surface px-2 py-1 text-[12px]"
+        >
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground">
+            <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>Base</span>
+          </span>
+          <span className="min-w-0 truncate font-mono text-foreground">{effectiveBase}</span>
         </div>
 
         {/* Commit message + D26 explicit user-initiated Git delivery actions */}
@@ -400,20 +379,41 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
               </div>
 
               {preview ? (
-                <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2 text-[12px]">
+                <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-[12px]">
                   <p className="font-medium text-foreground">
                     Push {preview.branch} to {preview.remote}
                   </p>
                   {needsSecretAck && (
-                    <label className="flex items-start gap-1.5 text-warning">
-                      <input
-                        type="checkbox"
-                        checked={secretsReviewed}
-                        onChange={(e) => setSecretsReviewed(e.target.checked)}
-                        className="mt-0.5"
-                      />
-                      <span>I reviewed the secret scan warnings and want to push.</span>
-                    </label>
+                    <div
+                      role="alert"
+                      data-testid="right-sidebar-secret-warnings"
+                      className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-2 text-[12px] text-foreground"
+                    >
+                      <p className="flex items-start gap-1.5 font-semibold text-foreground">
+                        <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
+                        <span>
+                          {preview.secretScanFailed
+                            ? 'Could not verify outgoing commits for secrets'
+                            : 'Possible secrets in outgoing commits'}
+                        </span>
+                      </p>
+                      {preview.secretWarnings.length > 0 && (
+                        <ul className="list-disc space-y-0.5 pl-4 font-mono text-[12px] break-all text-foreground">
+                          {preview.secretWarnings.map((warning) => (
+                            <li key={warning}>{warning}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <label className="flex cursor-pointer items-start gap-1.5 text-[12px] text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={secretsReviewed}
+                          onChange={(e) => setSecretsReviewed(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span>I reviewed the secret scan warnings and want to push.</span>
+                      </label>
+                    </div>
                   )}
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -534,15 +534,19 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         </div>
       </div>
 
-      <MergeBranchDialog
-        open={mergeOpen}
-        projectId={projectId}
-        ticketId={ticketId}
-        currentBranch={workingBranch}
-        hasUncommittedChanges={hasChanges}
-        onCancel={() => setMergeOpen(false)}
-        onMerged={handleMerged}
-      />
+      {mergeOpen && (
+        <Suspense fallback={null}>
+          <LazyMergeBranchDialog
+            open={mergeOpen}
+            projectId={projectId}
+            ticketId={ticketId}
+            currentBranch={workingBranch}
+            hasUncommittedChanges={hasChanges}
+            onCancel={() => setMergeOpen(false)}
+            onMerged={handleMerged}
+          />
+        </Suspense>
+      )}
     </div>
   )
 })

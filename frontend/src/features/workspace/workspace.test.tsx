@@ -4,13 +4,16 @@ import type { Realtime } from '../../lib/realtime'
 import type { TerminalDescriptor } from '../agents/terminalApi'
 import { defaultTerminalPool } from '../agents/terminalPool'
 import { TerminalSurface } from '../agents/TerminalSurface'
+import { refreshWorkflowCards } from '../board/useWorkflowCards'
 import {
   getWorkspaceLayoutState,
   promoteTerminal,
   resetWorkspaceLayoutForTests,
+  RightSidebarGitCard,
   WorkspaceLeftSidebar,
   WorkspaceNavbar,
   WorkspaceRightSidebar,
+  WorkspaceTerminalPanel,
 } from './index'
 import { useWorkspaceShortcuts } from './useWorkspaceShortcuts'
 
@@ -167,9 +170,10 @@ describe('4-Zone Workspace modules', () => {
     expect(getWorkspaceLayoutState().leftSidebarOpen).toBe(true)
   })
 
-  it('renders WorkspaceNavbar with theme toggle, contextual diff controls only in changes mode, 4 pane toggles, and overflow actions', () => {
+  it('renders WorkspaceNavbar with theme toggle, contextual diff controls (including Wrap toggle) only in changes mode, single-line title, 4 pane toggles, and overflow actions', () => {
     const onThemeChange = vi.fn()
     const onDiffViewModeChange = vi.fn()
+    const onToggleWrapDiffLines = vi.fn()
     const onToggleCollapseAllDiffs = vi.fn()
     const onOpenAgentCli = vi.fn()
     const onRemoveWorktree = vi.fn()
@@ -187,6 +191,7 @@ describe('4-Zone Workspace modules', () => {
         isChatVisible
         rightMainMode="changes"
         diffViewMode="split"
+        wrapDiffLines
         allDiffsCollapsed={false}
         diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
         onToggleLeftSidebar={vi.fn()}
@@ -194,6 +199,7 @@ describe('4-Zone Workspace modules', () => {
         onToggleChanges={vi.fn()}
         onToggleRightSidebar={vi.fn()}
         onDiffViewModeChange={onDiffViewModeChange}
+        onToggleWrapDiffLines={onToggleWrapDiffLines}
         onToggleCollapseAllDiffs={onToggleCollapseAllDiffs}
         onOpenAgentCli={onOpenAgentCli}
         onRemoveWorktree={onRemoveWorktree}
@@ -201,11 +207,20 @@ describe('4-Zone Workspace modules', () => {
       />,
     )
 
+    // Title stays single-line at xl+ without xl:not-sr-only overriding truncate.
+    const heading = screen.getByRole('heading', { level: 2 })
+    expect(heading.className).toContain('truncate')
+    expect(heading.className).not.toContain('xl:not-sr-only')
+
     // Contextual diff controls appear when rightMainMode === 'changes'.
     const diffGroup = screen.getByRole('group', { name: 'Diff view controls' })
     expect(within(diffGroup).getByRole('button', { name: 'Split diff view' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(within(diffGroup).getByRole('button', { name: 'Unified diff view' }))
     expect(onDiffViewModeChange).toHaveBeenCalledWith('unified')
+    const wrapBtn = within(diffGroup).getByRole('button', { name: 'Wrap diff lines' })
+    expect(wrapBtn).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(wrapBtn)
+    expect(onToggleWrapDiffLines).toHaveBeenCalledTimes(1)
     fireEvent.click(within(diffGroup).getByRole('button', { name: 'Collapse all diffs' }))
     expect(onToggleCollapseAllDiffs).toHaveBeenCalledTimes(1)
 
@@ -390,5 +405,259 @@ describe('4-Zone Workspace modules', () => {
     expect(screen.getByLabelText('Search workspaces')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Close workspaces sidebar' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('resets RightSidebarGitCard and FileTree state on ticket switch, renders read-only base branch, and shows secret warnings above push confirmation', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            json([
+              {
+                ticketId: 't-a',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2469-alpha',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+              {
+                ticketId: 't-b',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2470-beta',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1001,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(json({ current: 'main', defaultBase: 'main', local: [{ name: 'main', isCurrent: true }], remote: [] }))
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            json({
+              branch: url.includes('t-a') ? 'DSDR-2469-alpha' : 'DSDR-2470-beta',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: null,
+              ahead: 1,
+              behind: 0,
+              hasCommits: true,
+              hasRemote: true,
+              files: [{ path: 'src/a.ts', originalPath: null, indexStatus: 'M', worktreeStatus: '.', kind: 'staged' }],
+              lastFetchedAt: null,
+              hasTrackedChanges: true,
+              isClean: false,
+            }),
+          )
+        }
+
+        if (url.includes('/git/publish/preview')) {
+          return Promise.resolve(
+            json({
+              branch: 'DSDR-2469-alpha',
+              remote: 'origin',
+              hasUpstream: false,
+              remoteBranchExists: false,
+              commitsToPush: 1,
+              command: 'git push -u origin DSDR-2469-alpha',
+              secretWarnings: ['src/config.ts:12 Possible API key'],
+              secretScanFailed: false,
+              previewToken: 'tok-a',
+            }),
+          )
+        }
+
+        return Promise.resolve(json({}))
+      }),
+    )
+
+    refreshWorkflowCards('p-reset')
+
+    const { rerender, container } = render(
+      <WorkspaceRightSidebar
+        projectId="p-reset"
+        projectName="kanban-shift"
+        ticketId="t-a"
+        realtime={null}
+        diffStats={{ filesChanged: 1, linesAdded: 2, linesRemoved: 0 }}
+        selectedFilePath={null}
+        expandedSections={{ changes: true, git: true, terminal: false, ticket: false }}
+        terminalPromoted={false}
+        launchingShell={false}
+        shellError={null}
+        onToggleSection={vi.fn()}
+        onSelectFile={vi.fn()}
+        onLaunchShell={vi.fn()}
+        onOpenAgentCli={vi.fn()}
+        onPromoteTerminal={vi.fn()}
+        onDemoteTerminal={vi.fn()}
+      />,
+    )
+
+    // No dead <select> base-branch control; base branch renders read-only metadata.
+    expect(container.querySelector('select')).toBeNull()
+    expect(screen.getByTestId('right-sidebar-base-branch')).toHaveTextContent('main')
+
+    // No sub-12px font size violations.
+    expect(container.innerHTML).not.toContain('text-[11.5px]')
+
+    // Enter commit message and FileTree filter on ticket A.
+    const filterInput = screen.getByLabelText('Filter files') as HTMLInputElement
+    fireEvent.change(filterInput, { target: { value: 'oidc' } })
+    expect(filterInput.value).toBe('oidc')
+
+    const commitInput = (await screen.findByLabelText('Commit message')) as HTMLTextAreaElement
+    await waitFor(() => expect(commitInput).toBeEnabled())
+    fireEvent.change(commitInput, { target: { value: 'LEAK_FROM_A' } })
+    expect(commitInput.value).toBe('LEAK_FROM_A')
+
+    // Secret scan warnings are displayed above the push confirmation checkbox.
+    fireEvent.click(screen.getByRole('button', { name: /Push/ }))
+    const warningBox = await screen.findByTestId('right-sidebar-secret-warnings')
+    expect(warningBox).toHaveTextContent('Possible secrets in outgoing commits')
+    expect(warningBox).toHaveTextContent('src/config.ts:12 Possible API key')
+
+    // Switching to ticket B cleanly resets FileTree filter, commitMessage, and push preview!
+    rerender(
+      <WorkspaceRightSidebar
+        projectId="p-reset"
+        projectName="kanban-shift"
+        ticketId="t-b"
+        realtime={null}
+        diffStats={{ filesChanged: 1, linesAdded: 2, linesRemoved: 0 }}
+        selectedFilePath={null}
+        expandedSections={{ changes: true, git: true, terminal: false, ticket: false }}
+        terminalPromoted={false}
+        launchingShell={false}
+        shellError={null}
+        onToggleSection={vi.fn()}
+        onSelectFile={vi.fn()}
+        onLaunchShell={vi.fn()}
+        onOpenAgentCli={vi.fn()}
+        onPromoteTerminal={vi.fn()}
+        onDemoteTerminal={vi.fn()}
+      />,
+    )
+
+    expect((screen.getByLabelText('Filter files') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Commit message') as HTMLTextAreaElement).value).toBe('')
+    expect(screen.queryByTestId('right-sidebar-secret-warnings')).not.toBeInTheDocument()
+  })
+
+  it('uses bg-surface on WorkspaceTerminalPanel to match xterm canvas without white bezel', () => {
+    render(
+      <WorkspaceTerminalPanel
+        projectId="p1"
+        ticketId="t1"
+        realtime={null}
+        promoted
+        canLaunchShell
+        onLaunchShell={vi.fn()}
+        onOpenAgentCli={vi.fn()}
+      />,
+    )
+
+    const panel = screen.getByTestId('promoted-workspace-terminal')
+    expect(panel.className).toContain('bg-surface')
+    expect(panel.className).not.toContain('bg-card')
+  })
+
+  it('renders secretScanFailed notice in RightSidebarGitCard when secret scan could not run', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            json([
+              {
+                ticketId: 't-scan-fail',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2471-scan',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            json({
+              branch: 'DSDR-2471-scan',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: null,
+              ahead: 1,
+              behind: 0,
+              hasCommits: true,
+              hasRemote: true,
+              files: [],
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+            }),
+          )
+        }
+
+        if (url.includes('/git/publish/preview')) {
+          return Promise.resolve(
+            json({
+              branch: 'DSDR-2471-scan',
+              remote: 'origin',
+              hasUpstream: false,
+              remoteBranchExists: false,
+              commitsToPush: 1,
+              command: 'git push -u origin DSDR-2471-scan',
+              secretWarnings: [],
+              secretScanFailed: true,
+              previewToken: 'tok-fail',
+            }),
+          )
+        }
+
+        return Promise.resolve(json({ current: 'main', defaultBase: 'main', local: [], remote: [] }))
+      }),
+    )
+
+    refreshWorkflowCards('p-scan')
+
+    render(
+      <RightSidebarGitCard
+        projectId="p-scan"
+        projectName="kanban-shift"
+        ticketId="t-scan-fail"
+        realtime={null}
+      />,
+    )
+
+    const pushBtn = await screen.findByRole('button', { name: /Push/ })
+    await waitFor(() => expect(pushBtn).toBeEnabled())
+    fireEvent.click(pushBtn)
+
+    const warningBox = await screen.findByTestId('right-sidebar-secret-warnings')
+    expect(warningBox).toHaveTextContent('Could not verify outgoing commits for secrets')
   })
 })

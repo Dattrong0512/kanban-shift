@@ -274,6 +274,7 @@ export function useSyncGitStatus(projectId: string | null, rt: Realtime | null, 
       return undefined
     }
 
+    const entry = gitStatusRegistry.getEntry(key)
     const { isFirst, release } = gitStatusRegistry.acquire(key)
 
     if (isFirst) {
@@ -281,9 +282,12 @@ export function useSyncGitStatus(projectId: string | null, rt: Realtime | null, 
     }
 
     return () => {
-      abortControllers.get(key)?.abort()
-      abortControllers.delete(key)
       release()
+
+      if (entry.syncCount === 0) {
+        abortControllers.get(key)?.abort()
+        abortControllers.delete(key)
+      }
     }
   }, [projectId, ticketId, key])
 

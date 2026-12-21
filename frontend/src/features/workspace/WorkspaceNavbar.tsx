@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
+  AlertTriangle,
   AlignJustify,
   ArrowLeft,
   ArrowRight,
@@ -21,7 +22,10 @@ import {
   Sun,
   Terminal,
   Trash2,
+  WrapText,
+  X,
 } from 'lucide-react'
+import { apiErrorMessage } from '../../lib/api'
 import { resolveTheme, type Theme } from '../../lib/theme'
 import { Button } from '../../shared/ui/Button'
 import { Chip } from '../../shared/ui/Chip'
@@ -54,6 +58,7 @@ export interface WorkspaceNavbarProps {
   isChatVisible: boolean
   rightMainMode: RightMainMode
   diffViewMode: DiffViewMode
+  wrapDiffLines?: boolean
   allDiffsCollapsed: boolean
   diffStats: TicketDiffStats
   onToggleLeftSidebar: () => void
@@ -61,6 +66,7 @@ export interface WorkspaceNavbarProps {
   onToggleChanges: () => void
   onToggleRightSidebar: () => void
   onDiffViewModeChange: (mode: DiffViewMode) => void
+  onToggleWrapDiffLines?: () => void
   onToggleCollapseAllDiffs: () => void
   onMoveToPlan?: (ticketId: string) => void
   onOpenAgentCli?: (ticketId: string) => void
@@ -313,6 +319,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   isChatVisible,
   rightMainMode,
   diffViewMode,
+  wrapDiffLines = true,
   allDiffsCollapsed,
   diffStats,
   onToggleLeftSidebar,
@@ -320,6 +327,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   onToggleChanges,
   onToggleRightSidebar,
   onDiffViewModeChange,
+  onToggleWrapDiffLines,
   onToggleCollapseAllDiffs,
   onMoveToPlan,
   onOpenAgentCli,
@@ -332,12 +340,32 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   const ticket = useTicket(projectId, ticketId)
   const workflow = useWorkflowCard(projectId, ticketId)
   const activeTerminal = useTicketTerminal(projectId, ticketId)
-  const [copiedBranch, setCopiedBranch] = useState(false)
-  const [movingToPlan, setMovingToPlan] = useState(false)
+  const [copiedState, setCopiedState] = useState<{ ticketId: string; copied: boolean }>({
+    ticketId,
+    copied: false,
+  })
+  const [movingToPlanTicketId, setMovingToPlanTicketId] = useState<string | null>(null)
+  const [actionErrorState, setActionErrorState] = useState<{ ticketId: string; message: string | null }>({
+    ticketId,
+    message: null,
+  })
   const [canStartPlanState, setCanStartPlanState] = useState<{ key: string; allowed: boolean }>({
     key: '',
     allowed: false,
   })
+  const copyTimerRef = useRef<number | null>(null)
+
+  const copiedBranch = copiedState.ticketId === ticketId && copiedState.copied
+  const movingToPlan = movingToPlanTicketId === ticketId
+  const actionError = actionErrorState.ticketId === ticketId ? actionErrorState.message : null
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   const branch = workflow?.column !== 'backlog' ? workflow?.branch ?? null : null
   const workflowStatus = workflow
@@ -391,32 +419,63 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
       return
     }
 
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(branch).catch(() => undefined)
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+
+    if (!clipboard?.writeText) {
+      return
     }
 
-    setCopiedBranch(true)
-    window.setTimeout(() => {
-      setCopiedBranch(false)
-    }, 1500)
+    const targetTicketId = ticketId
+    void clipboard
+      .writeText(branch)
+      .then(() => {
+        setCopiedState({ ticketId: targetTicketId, copied: true })
+
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current)
+        }
+
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedState((prev) =>
+            prev.ticketId === targetTicketId ? { ticketId: targetTicketId, copied: false } : prev,
+          )
+          copyTimerRef.current = null
+        }, 1500)
+      })
+      .catch(() => undefined)
   }
 
   const handleMoveToPlanClick = () => {
+    setActionErrorState({ ticketId, message: null })
+
     if (onMoveToPlan) {
       onMoveToPlan(ticketId)
       return
     }
 
-    setMovingToPlan(true)
-    void dragTicket(ticketId, 'plan')
-      .catch(() => undefined)
+    const targetTicketId = ticketId
+    setMovingToPlanTicketId(targetTicketId)
+    void dragTicket(targetTicketId, 'plan')
+      .catch((error: unknown) => {
+        setActionErrorState({
+          ticketId: targetTicketId,
+          message: apiErrorMessage(error, 'Could not move ticket to Plan.'),
+        })
+      })
       .finally(() => {
-        setMovingToPlan(false)
+        setMovingToPlanTicketId((prev) => (prev === targetTicketId ? null : prev))
       })
   }
 
   const handleMoveBack = (target: Column) => {
-    void dragTicket(ticketId, target).catch(() => undefined)
+    const targetTicketId = ticketId
+    setActionErrorState({ ticketId: targetTicketId, message: null })
+    void dragTicket(targetTicketId, target).catch((error: unknown) => {
+      setActionErrorState({
+        ticketId: targetTicketId,
+        message: apiErrorMessage(error, `Could not move ticket to ${columnLabel(target)}.`),
+      })
+    })
   }
 
   const paneButtonClass = (active: boolean) =>
@@ -427,10 +486,11 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
     }`
 
   return (
-    <header
-      aria-label="Workspace navigation"
-      className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-2"
-    >
+    <>
+      <header
+        aria-label="Workspace navigation"
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-2"
+      >
       {/* Left: ← Board + compact ticket key + title + status badge + Explain-ready Move to Plan CTA */}
       <div className="flex min-w-0 items-center gap-1.5">
         <button
@@ -453,7 +513,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
         <h2
           id={titleId}
           title={ticket?.title}
-          className="sr-only max-w-[220px] truncate text-[12.5px] font-medium text-muted-foreground xl:not-sr-only xl:block"
+          className="max-xl:sr-only max-w-[220px] truncate text-[12.5px] font-medium text-muted-foreground xl:block xl:whitespace-nowrap"
         >
           {ticket?.title ?? 'Ticket workspace'}
         </h2>
@@ -537,6 +597,18 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
               >
                 <AlignJustify aria-hidden="true" className="size-3.5" />
               </button>
+              {onToggleWrapDiffLines && (
+                <button
+                  type="button"
+                  aria-label="Wrap diff lines"
+                  aria-pressed={wrapDiffLines}
+                  title={wrapDiffLines ? 'Disable line wrap' : 'Wrap long diff lines'}
+                  onClick={onToggleWrapDiffLines}
+                  className={paneButtonClass(wrapDiffLines)}
+                >
+                  <WrapText aria-hidden="true" className="size-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 aria-label={allDiffsCollapsed ? 'Expand all diffs' : 'Collapse all diffs'}
@@ -644,6 +716,27 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
           />
         </div>
       </div>
-    </header>
+      </header>
+      {actionError && (
+        <div
+          role="alert"
+          data-testid="workspace-navbar-error"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-danger/10 px-3 py-1.5 text-[12.5px] text-danger"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="truncate">{actionError}</span>
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setActionErrorState({ ticketId, message: null })}
+            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-danger hover:bg-danger/15"
+          >
+            <X aria-hidden="true" className="size-3.5" />
+          </button>
+        </div>
+      )}
+    </>
   )
 })

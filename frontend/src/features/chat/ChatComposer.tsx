@@ -54,7 +54,7 @@ export interface ChatComposerProps {
   draftValue?: string
   containerRef?: RefObject<HTMLDivElement | null>
   onDraftChange?: (text: string) => void
-  onSend: (text: string) => void
+  onSend: (text: string) => void | boolean | Promise<void | boolean>
   onStop?: () => void
   onCancelQueuedMessage?: (messageId: string) => void
   onIntentChange: (intent: ChatIntent) => void
@@ -283,6 +283,11 @@ export function ChatComposer({
   const menuContainerRef = useRef<HTMLDivElement>(null)
   const menuTriggerRef = useRef<HTMLButtonElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const activeTicketIdRef = useRef(ticketId)
+
+  useEffect(() => {
+    activeTicketIdRef.current = ticketId
+  }, [ticketId])
 
   const text = draftValue !== undefined ? draftValue : internalText
 
@@ -341,8 +346,21 @@ export function ChatComposer({
       return
     }
 
-    onSend(trimmed)
-    setText('')
+    const submittedTicketId = ticketId
+    const result = onSend(trimmed)
+
+    if (result instanceof Promise) {
+      void result.then((accepted) => {
+        if (accepted !== false && activeTicketIdRef.current === submittedTicketId) {
+          setText('')
+        }
+      })
+      return
+    }
+
+    if (result !== false) {
+      setText('')
+    }
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

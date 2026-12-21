@@ -28,8 +28,10 @@ import {
   loadTicketChanges,
   setActiveFileInView,
   setDiffViewMode as setStoreDiffViewMode,
+  setDiffWrapText,
   useActiveFileInView,
   useCollapsedDiffPaths,
+  useDiffViewPrefs,
   useWorkspaceChanges,
   useWorkspaceDiffStats,
 } from '../features/git/diffStore'
@@ -38,6 +40,9 @@ import type { TicketDiffStats } from '../features/git/gitApi'
 import { useTicketDiffStats } from '../features/git/useGitStatus'
 import {
   demoteTerminal,
+  getTicketLayout,
+  getWorkspaceLayoutState,
+  LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
   MAX_CHAT_SPLIT_PERCENT,
   MIN_CHAT_SPLIT_PERCENT,
   promoteTerminal,
@@ -118,6 +123,7 @@ export interface TicketWorkspaceOverlayProps {
     diffStats: TicketDiffStats
     onFocusChanges: () => void
     onFocusTerminal: () => void
+    onPromoteTerminal: () => void
   }) => ReactNode
   /** Fallback static left pane for simple test harnesses. */
   chatPane?: ReactNode
@@ -182,6 +188,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(false)
   const lastTicketIdRef = useRef<string | null>(null)
+  const ticketIdRef = useRef<string | null>(ticketId)
   const onCloseRef = useRef(onClose)
   const nestedOpenRef = useRef(nestedOverlayOpen)
 
@@ -206,15 +213,23 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const chatSplitPercent = useChatSplitPercent()
   const rightSectionsExpanded = useRightSectionsExpanded()
   const { diffViewMode, allDiffsCollapsed: layoutAllDiffsCollapsed } = useDiffViewControls()
+  const diffViewPrefs = useDiffViewPrefs()
   const ticketLayout = useTicketWorkspaceLayout(ticketId)
 
   const [selectedFileState, setSelectedFileState] = useState<{ ticketId: string | null; path: string | null }>({
     ticketId: null,
     path: null,
   })
-  const [launchingShell, setLaunchingShell] = useState(false)
-  const [shellError, setShellError] = useState<string | null>(null)
-  const shellInFlightRef = useRef(false)
+  const [launchingShellTicketId, setLaunchingShellTicketId] = useState<string | null>(null)
+  const [shellErrorState, setShellErrorState] = useState<{ ticketId: string | null; message: string | null }>({
+    ticketId: null,
+    message: null,
+  })
+  const [centerWidth, setCenterWidth] = useState(1000)
+  const shellInFlightTicketsRef = useRef<Set<string>>(new Set())
+
+  const launchingShell = ticketId !== null && launchingShellTicketId === ticketId
+  const shellError = shellErrorState.ticketId === ticketId ? shellErrorState.message : null
 
   const selectedFilePath =
     activeFileInView ?? (selectedFileState.ticketId === ticketId ? selectedFileState.path : null)
@@ -259,14 +274,14 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   })
 
   useEffect(() => {
+    ticketIdRef.current = ticketId
     onCloseRef.current = onClose
     nestedOpenRef.current = nestedOverlayOpen
-  }, [onClose, nestedOverlayOpen])
+  }, [ticketId, onClose, nestedOverlayOpen])
 
   useEffect(() => {
     if (isOpen && ticketId) {
       lastTicketIdRef.current = ticketId
-      syncResponsiveWorkspaceLayout(ticketId)
     }
   }, [isOpen, ticketId])
 
@@ -275,17 +290,56 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       return undefined
     }
 
+    let wasNarrow = window.innerWidth <= LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH
+
     const onResize = () => {
-      syncResponsiveWorkspaceLayout(ticketId)
+      const isNarrow = window.innerWidth <= LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH
+
+      if (isNarrow && !wasNarrow) {
+        syncResponsiveWorkspaceLayout(ticketIdRef.current)
+      }
+
+      wasNarrow = isNarrow
     }
 
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [isOpen, ticketId])
+  }, [isOpen])
+
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined
+    }
+
+    const el = centerSplitRef.current
+
+    if (!el) {
+      return undefined
+    }
+
+    const updateWidth = () => {
+      const measured = Math.round(el.clientWidth)
+
+      if (measured > 0) {
+        setCenterWidth((prev) => (prev === measured ? prev : measured))
+      }
+    }
+
+    updateWidth()
+
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined
+    }
+
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isOpen])
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       wasOpenRef.current = true
+      syncResponsiveWorkspaceLayout(ticketIdRef.current)
       openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
 
       if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
@@ -389,29 +443,43 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
   const canLaunchShell = hasWorkspace
 
+  const launchShell = useCallback(
+    (suppressSidebarExpand = false) => {
+      if (!projectId || !ticketId || !canLaunchShell || shellInFlightTicketsRef.current.has(ticketId)) {
+        return
+      }
+
+      const targetTicketId = ticketId
+      const isPromotedNow =
+        suppressSidebarExpand || getTicketLayout(getWorkspaceLayoutState(), targetTicketId).terminalPromoted
+
+      if (!isPromotedNow) {
+        setRightSidebarOpen(true)
+        setRightSectionExpanded('terminal', true)
+      }
+
+      shellInFlightTicketsRef.current.add(targetTicketId)
+      setLaunchingShellTicketId(targetTicketId)
+      setShellErrorState({ ticketId: targetTicketId, message: null })
+
+      void openWorkspaceShellTerminal(projectId, targetTicketId)
+        .catch((error: unknown) => {
+          setShellErrorState({
+            ticketId: targetTicketId,
+            message: apiErrorMessage(error, 'Could not launch a workspace shell right now.'),
+          })
+        })
+        .finally(() => {
+          shellInFlightTicketsRef.current.delete(targetTicketId)
+          setLaunchingShellTicketId((prev) => (prev === targetTicketId ? null : prev))
+        })
+    },
+    [projectId, ticketId, canLaunchShell],
+  )
+
   const handleLaunchShell = useCallback(() => {
-    if (!projectId || !ticketId || !canLaunchShell || shellInFlightRef.current) {
-      return
-    }
-
-    if (!ticketLayout.terminalPromoted) {
-      setRightSidebarOpen(true)
-      setRightSectionExpanded('terminal', true)
-    }
-
-    shellInFlightRef.current = true
-    setLaunchingShell(true)
-    setShellError(null)
-
-    void openWorkspaceShellTerminal(projectId, ticketId)
-      .catch((error: unknown) => {
-        setShellError(apiErrorMessage(error, 'Could not launch a workspace shell right now.'))
-      })
-      .finally(() => {
-        shellInFlightRef.current = false
-        setLaunchingShell(false)
-      })
-  }, [projectId, ticketId, canLaunchShell, ticketLayout.terminalPromoted])
+    launchShell(false)
+  }, [launchShell])
 
   const handleToggleRightSection = useCallback(
     (section: RightSectionKey) => {
@@ -419,10 +487,10 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       toggleRightSection(section)
 
       if (section === 'terminal' && willExpand && !terminalsLoading && ticketTerminals.length === 0 && canLaunchShell) {
-        handleLaunchShell()
+        launchShell(false)
       }
     },
-    [rightSectionsExpanded, terminalsLoading, ticketTerminals.length, canLaunchShell, handleLaunchShell],
+    [rightSectionsExpanded, terminalsLoading, ticketTerminals.length, canLaunchShell, launchShell],
   )
 
   const handlePromoteTerminal = useCallback(() => {
@@ -433,9 +501,17 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     promoteTerminal(ticketId)
 
     if (!terminalsLoading && ticketTerminals.length === 0 && canLaunchShell) {
-      handleLaunchShell()
+      launchShell(true)
     }
-  }, [ticketId, terminalsLoading, ticketTerminals.length, canLaunchShell, handleLaunchShell])
+  }, [ticketId, terminalsLoading, ticketTerminals.length, canLaunchShell, launchShell])
+
+  const handleFocusPromotedTerminal = useCallback(() => {
+    if (!ticketId) {
+      return
+    }
+
+    promoteTerminal(ticketId)
+  }, [ticketId])
 
   const handleDemoteTerminal = useCallback(() => {
     if (!ticketId) {
@@ -465,6 +541,10 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     setLayoutDiffViewMode(mode)
     setStoreDiffViewMode(mode)
   }, [])
+
+  const handleToggleWrapDiffLines = useCallback(() => {
+    setDiffWrapText(!diffViewPrefs.wrapText)
+  }, [diffViewPrefs.wrapText])
 
   const handleToggleCollapseAllDiffs = useCallback(() => {
     if (activeDiffTicketId && workspaceChanges.files.length > 0) {
@@ -553,7 +633,6 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const showChat = ticketLayout.isChatVisible
   const showRightMain = ticketLayout.rightMainMode !== null
   const showSplitHandle = showChat && showRightMain
-  const centerWidth = centerSplitRef.current?.clientWidth ?? 1000
   const currentRightWidthPx = Math.round(((100 - chatSplitPercent) / 100) * centerWidth)
 
   const resolvedChatPane = renderChatPane
@@ -561,6 +640,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         diffStats,
         onFocusChanges: handleFocusChanges,
         onFocusTerminal: handleOpenAgentCli,
+        onPromoteTerminal: handleFocusPromotedTerminal,
       })
     : chatPane
 
@@ -589,6 +669,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             projectId={projectId}
             ticketId={ticketId}
             viewMode={diffViewMode}
+            wrapText={diffViewPrefs.wrapText}
             disabled={workflow?.substate === 'running'}
             realtime={realtime}
             onActiveFileChange={setSelectedFilePath}
@@ -629,6 +710,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         isChatVisible={ticketLayout.isChatVisible}
         rightMainMode={ticketLayout.rightMainMode}
         diffViewMode={diffViewMode}
+        wrapDiffLines={diffViewPrefs.wrapText}
         allDiffsCollapsed={allDiffsCollapsed}
         diffStats={diffStats}
         onToggleLeftSidebar={toggleLeftSidebar}
@@ -636,6 +718,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         onToggleChanges={() => toggleRightMainChanges(ticketId)}
         onToggleRightSidebar={toggleRightSidebar}
         onDiffViewModeChange={handleDiffViewModeChange}
+        onToggleWrapDiffLines={handleToggleWrapDiffLines}
         onToggleCollapseAllDiffs={handleToggleCollapseAllDiffs}
         onMoveToPlan={onMoveToPlan}
         onOpenAgentCli={onOpenAgentCli}
@@ -717,6 +800,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             >
               {ticketLayout.rightMainMode === 'terminal' && ticketLayout.terminalPromoted ? (
                 <WorkspaceTerminalPanel
+                  key={ticketId}
                   projectId={projectId}
                   ticketId={ticketId}
                   realtime={realtime}
