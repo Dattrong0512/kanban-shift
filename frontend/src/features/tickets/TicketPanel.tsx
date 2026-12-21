@@ -79,6 +79,7 @@ export interface TicketPanelProps {
   projectId: string
   realtime: Realtime | null
   jiraConnected?: boolean
+  embedded?: boolean
   initialStartOpen?: boolean
   startRequestKey?: number
   workflowRefreshKey?: number
@@ -104,6 +105,7 @@ export function TicketPanel({
   projectId,
   realtime,
   jiraConnected = false,
+  embedded = false,
   initialStartOpen = false,
   startRequestKey = 0,
   workflowRefreshKey = 0,
@@ -591,8 +593,8 @@ export function TicketPanel({
     activeTerminal.holdsWorkspaceLease &&
     !activeTerminal.isReadOnly
 
-  const canOpenTerminal = !!onOpenTerminal
-  const pausesWorkflow = hasEditingLease && column !== 'explain'
+  const canOpenTerminal = !!onOpenTerminal && !embedded
+  const pausesWorkflow = hasEditingLease && workflow?.waiting === 'workspaceBusy'
 
   const insertTicketBrief = async () => {
     if (!activeTerminal || activeTerminal.status !== 'running') {
@@ -634,6 +636,13 @@ export function TicketPanel({
         break
       case 'confirmAc':
         submitOverviewForm(acFormId)
+        break
+      case 'startPlan':
+        void runWorkflow(() => dragTicket(ticketId, 'plan')).then((ok) => {
+          if (ok) {
+            onStepStarted?.('plan')
+          }
+        })
         break
       case 'answer':
         submitOverviewForm(answerFormId)
@@ -715,10 +724,14 @@ export function TicketPanel({
       {/* Sticky Ticket Panel Header (Overview only) */}
       <header className="sticky top-0 z-10 flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-[12.5px] text-muted-foreground">{ticket.issueKey}</span>
-          <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
-            {status.label}
-          </Chip>
+          {!embedded && (
+            <>
+              <span className="font-mono text-[12.5px] text-muted-foreground">{ticket.issueKey}</span>
+              <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
+                {status.label}
+              </Chip>
+            </>
+          )}
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {hasEditingLease && onHandBackTerminal ? (
               <>
@@ -732,8 +745,8 @@ export function TicketPanel({
                   <RotateCcw aria-hidden="true" className="size-3.5" />
                   Hand back to workflow
                 </Button>
-                {column === 'explain' && primaryAction?.id === 'runStep' && (
-                  <Button variant="primary" disabled={busy} onClick={() => runPrimary('runStep')} className="h-8 px-3 text-[13px]">
+                {column === 'explain' && (primaryAction?.id === 'runStep' || primaryAction?.id === 'startPlan') && (
+                  <Button variant="primary" disabled={busy} onClick={() => runPrimary(primaryAction.id)} className="h-8 px-3 text-[13px]">
                     <primaryAction.icon aria-hidden="true" className="size-3.5" />
                     {primaryAction.label}
                   </Button>
@@ -796,9 +809,11 @@ export function TicketPanel({
           </p>
         )}
 
-        <h2 className="line-clamp-2 font-serif text-[18px] font-medium leading-snug text-foreground" title={ticket.title}>
-          {ticket.title}
-        </h2>
+        {!embedded && (
+          <h2 className="line-clamp-2 font-serif text-[18px] font-medium leading-snug text-foreground" title={ticket.title}>
+            {ticket.title}
+          </h2>
+        )}
 
         {notice && (
           <p role="status" className="flex items-center gap-1.5 text-[12px] text-success">
@@ -857,7 +872,7 @@ export function TicketPanel({
           onAnswerReview={(answers) => runWorkflow(() => answerReview(ticketId, answers))}
           onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
           onResolveApproval={handleResolveApproval}
-          onOpenTerminal={canOpenTerminal ? onOpenTerminal : undefined}
+          onOpenTerminal={onOpenTerminal}
         />
 
         {/* Live structured-step output (especially Explain) */}

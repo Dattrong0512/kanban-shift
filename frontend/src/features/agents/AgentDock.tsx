@@ -155,7 +155,7 @@ export function AgentDock({
   const visibleHeight = Math.min(height, dockLimit)
 
   useLayoutEffect(() => {
-    const workspace = dockRef.current?.parentElement
+    const workspace = dockRef.current?.closest<HTMLElement>('[data-dock-workspace]') ?? dockRef.current?.parentElement
 
     if (!workspace) {
       return

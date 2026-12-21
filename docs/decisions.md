@@ -66,6 +66,8 @@ For structured agent runs (D4), write-capable providers (Claude Code, Codex, and
 
 ## D16. Explain and Plan as SQLite artifacts
 
+Explain stays on its column when the summary is ready. Moving the ticket to Plan confirms that the user is ready to continue. The latest successful Explain must match the ticket version and workflow revision. Subsequent steps use the existing review and verification gates.
+
 Explain summaries and implementation plans are stored in SQLite with version numbers and content hashes rather than written into the Git workspace, so they never pollute diffs or invalidate fingerprints. Approved plans are immutable (enforced by a SQLite trigger); editing a plan in the UI creates a new draft version and re-enters Plan Review. Agents read plans via step briefs and `kanbanshift_get_plan`, while exporting a plan file to the repository is an explicit manual action counted like any workspace change.
 
 ## D17. Concurrency and workspace locking
@@ -136,7 +138,7 @@ Application data lives under `%LOCALAPPDATA%\KanbanShift\` (outside OneDrive syn
 
 ## D30. Deterministic Acceptance Criteria extraction and stable IDs
 
-Acceptance criteria are parsed deterministically from a project-configured Jira custom field (saved by field `id`) or description heading without calling an LLM. Each explicit criterion gets a stable `AC-<n>` ID matched across ticket versions by normalized content hash (preserving IDs on edits, marking removals, and never reusing IDs). When a Jira ticket lacks acceptance criteria, KanbanShift does not invent requirements or pause solely for AC confirmation: Explain uses the ticket description and authorized linked Jira context, persists its summary and open questions in SQLite (`explain_results`, D16), and continues to Plan and structured Plan Review / Testing / Code Review gates with zero explicit AC. Legacy tickets already saved in `AwaitingUser / confirmAc` can still be confirmed with edited criteria or continued explicitly without AC through the normal workflow.
+Acceptance criteria are parsed from a configured Jira custom field or description heading. Explicit criteria keep stable IDs across ticket versions. When Jira has no criteria, Explain uses the description and linked context. The user moves the ticket to Plan after reading Explain. Legacy tickets awaiting AC confirmation can still confirm edited criteria or continue without explicit AC.
 
 ## D31. Single-file packaging and pinned native dependencies
 

@@ -25,6 +25,8 @@ export interface DockContainerProps {
   selectedTicketId: string | null
   /** Incremented by AppShell whenever an action (card click, setup start, terminal launch) should auto-expand the dock. */
   expandRequest: number
+  /** When true (inside the ticket workspace overlay), fill the available pane height without changing saved dock height. */
+  fillHeight?: boolean
   onSelectTicket: (ticketId: string) => void
   onOpenTerminal: (ticketId: string, previous?: TerminalDescriptor) => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
@@ -58,6 +60,7 @@ export const DockContainer = memo(function DockContainer({
   realtime,
   selectedTicketId,
   expandRequest,
+  fillHeight = false,
   onSelectTicket,
   onOpenTerminal,
   onResumeSessionInTerminal,
@@ -175,34 +178,42 @@ export const DockContainer = memo(function DockContainer({
   }, [])
 
   return (
-    <AgentDock
-      terminals={terminals}
-      activeTab={activeTab}
-      onSelectTab={handleSelectTab}
-      collapsed={layout.collapsed}
-      onCollapsedChange={handleCollapsedChange}
-      height={layout.height}
-      onHeightChange={handleHeightChange}
-      activities={activities}
-      realtime={realtime}
-      projectId={projectId}
-      selectedTicketId={selectedTicketId}
-      selectedTicketKey={selectedTicket?.issueKey ?? null}
-      focusRequest={focusRequest}
-      onSelectTicket={onSelectTicket}
-      onOpenTerminalForSelected={handleOpenTerminalForSelected}
-      onOpenTerminalForTicket={onOpenTerminal}
-      onResumeSessionInTerminal={onResumeSessionInTerminal}
-      onRestartTerminal={onRestartTerminal}
-      onSwitchModelEffort={handleSwitchModelEffort}
-      onNewSession={handleNewSession}
-      onSignInProvider={handleSignInProvider}
-      onTerminalInput={handleTerminalInput}
-      onTerminalResize={handleTerminalResize}
-      onHandBack={handleHandBack}
-      onStopTerminal={onStopTerminal}
-      onDismissTerminal={handleDismissTerminal}
-      onHideTerminal={handleHideTerminal}
-    />
+    <div
+      className={
+        fillHeight && !layout.collapsed
+          ? 'flex min-h-0 flex-1 flex-col [&>section]:h-full! [&>section]:min-h-0 [&>section]:flex-1 [&>section>[role=separator]]:hidden'
+          : 'contents'
+      }
+    >
+      <AgentDock
+        terminals={terminals}
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        collapsed={layout.collapsed}
+        onCollapsedChange={handleCollapsedChange}
+        height={layout.height}
+        onHeightChange={handleHeightChange}
+        activities={activities}
+        realtime={realtime}
+        projectId={projectId}
+        selectedTicketId={selectedTicketId}
+        selectedTicketKey={selectedTicket?.issueKey ?? null}
+        focusRequest={focusRequest}
+        onSelectTicket={onSelectTicket}
+        onOpenTerminalForSelected={handleOpenTerminalForSelected}
+        onOpenTerminalForTicket={onOpenTerminal}
+        onResumeSessionInTerminal={onResumeSessionInTerminal}
+        onRestartTerminal={onRestartTerminal}
+        onSwitchModelEffort={handleSwitchModelEffort}
+        onNewSession={handleNewSession}
+        onSignInProvider={handleSignInProvider}
+        onTerminalInput={handleTerminalInput}
+        onTerminalResize={handleTerminalResize}
+        onHandBack={handleHandBack}
+        onStopTerminal={onStopTerminal}
+        onDismissTerminal={handleDismissTerminal}
+        onHideTerminal={handleHideTerminal}
+      />
+    </div>
   )
 })

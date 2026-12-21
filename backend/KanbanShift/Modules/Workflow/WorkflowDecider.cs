@@ -121,7 +121,7 @@ internal sealed record Decision(WorkflowState State, IReadOnlyList<WorkflowEffec
 }
 
 /// <summary>Gate data the decider needs but cannot compute (read by the engine inside the command transaction).</summary>
-internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false, string? ActiveRunId = null, bool AllowZeroAc = false, bool IsConfigured = false)
+internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false, string? ActiveRunId = null, bool AllowZeroAc = false, bool IsConfigured = false, bool HasPassedExplain = false)
 {
     public bool HasScope => HasConfirmedAc || AllowZeroAc;
 }
@@ -167,7 +167,7 @@ internal static class WorkflowDecider
     };
 
     /// <summary>Actions the UI may offer in this state (the decider still re-checks each one).</summary>
-    public static IReadOnlyList<string> AllowedActions(WorkflowState s, bool hasConfirmedAc = false, bool hasApprovedPlan = false)
+    public static IReadOnlyList<string> AllowedActions(WorkflowState s, bool hasConfirmedAc = false, bool hasApprovedPlan = false, bool hasPassedExplain = false)
     {
         var actions = new List<string>();
         if (s.Column == Column.Backlog)
@@ -185,6 +185,11 @@ internal static class WorkflowDecider
             && StepGate(s, hasConfirmedAc, hasApprovedPlan) is null)
         {
             actions.Add("runStep");
+        }
+
+        if (s is { Column: Column.Explain, Substate: Substate.Idle } && hasConfirmedAc && hasPassedExplain)
+        {
+            actions.Add("startPlan");
         }
 
         if (s.Substate is Substate.Blocked or Substate.Interrupted && s.Reason != WorkflowReasons.RetryBudgetExhausted && s.Column != Column.Done)
@@ -224,7 +229,7 @@ internal static class WorkflowDecider
             actions.Add("approveImplementation");
         }
 
-        if (hasConfirmedAc)
+        if (hasConfirmedAc && s.Column != Column.Explain)
         {
             actions.Add("changeScope");
         }
@@ -296,7 +301,8 @@ internal static class WorkflowDecider
         var next = s with { InvalidRetries = 0 };
         return (s.Column, o.Kind) switch
         {
-            (Column.Explain, OutcomeKind.Passed) when ctx.HasScope => Run(next, Column.Plan),
+            (Column.Explain, OutcomeKind.Passed) when ctx.HasScope =>
+                new Decision(next.To(Column.Explain, Substate.Idle), []),
             (Column.Explain, OutcomeKind.Passed or OutcomeKind.NeedsAcConfirmation) =>
                 new Decision(next.To(Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc, o.Detail), []),
             (Column.Plan, OutcomeKind.Passed) => Run(next, Column.PlanReview),
@@ -363,7 +369,7 @@ internal static class WorkflowDecider
             return Decision.Reject(s, "not_awaiting_ac", "This ticket is not waiting for acceptance criteria.");
         }
 
-        return Run(s, Column.Plan);
+        return new Decision(s.To(Column.Explain, Substate.Idle) with { InvalidRetries = 0 }, []);
     }
 
     private static Decision RunStep(WorkflowState s, DecideContext ctx, bool handBack)
@@ -437,6 +443,11 @@ internal static class WorkflowDecider
             return noAc;
         }
 
+        if (r.Scope && s.Column == Column.Explain)
+        {
+            return Decision.Reject(s, "explain_required", "Finish Explain and move the ticket to Plan first.");
+        }
+
         if (!r.Scope && RequirePlanForImplement(s, ctx) is { } rejected)
         {
             return rejected;
@@ -481,6 +492,26 @@ internal static class WorkflowDecider
 
             var reenter = NewRevision(s);
             return new Decision(reenter.To(Column.Explain, Substate.Running), [new StartStepEffect(Column.Explain)]);
+        }
+
+        if (s.Column == Column.Explain && target == Column.Plan)
+        {
+            if (s.Substate != Substate.Idle)
+            {
+                return Decision.Reject(s, "forward_drag", "Wait for Explain to finish successfully before moving to Plan.");
+            }
+
+            if (!ctx.HasPassedExplain)
+            {
+                return Decision.Reject(s, "explain_required", "A successful Explain for the current ticket version and revision is required before moving to Plan.");
+            }
+
+            if (RequireConfirmedAcForPlan(s, ctx) is { } planNoAc)
+            {
+                return planNoAc;
+            }
+
+            return Run(s with { InvalidRetries = 0 }, Column.Plan);
         }
 
         if (Index(target) > Index(s.Column))

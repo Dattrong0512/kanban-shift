@@ -407,4 +407,164 @@ describe('TerminalInfoStrip', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('renders an expandable session token control showing available Claude measurements and closes on Escape with focus restored', () => {
+    render(
+      <TerminalInfoStrip
+        terminal={makeTerminal({ provider: 'claudeCode' })}
+        active
+        agentSummary={makeSummary({
+          contextPercent: 53,
+          tokenUsage: {
+            inputTokens: 1200,
+            outputTokens: 450,
+            cacheReadInputTokens: 14000,
+            cacheCreationInputTokens: 800,
+            totalTokens: 16450,
+            contextWindow: 200000,
+            reportedCostUsd: 0.14,
+          },
+        })}
+        providerStatus={makeProviderStatus()}
+      />,
+    )
+
+    const trigger = screen.getByTestId('terminal-tokens-trigger')
+    expect(trigger).toHaveTextContent('Tokens16k')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+    const dialog = screen.getByRole('dialog', { name: 'Session tokens' })
+    expect(within(dialog).getByText('Input')).toBeInTheDocument()
+    expect(within(dialog).getByText('1.2k')).toBeInTheDocument()
+    expect(within(dialog).getByText('Output')).toBeInTheDocument()
+    expect(within(dialog).getByText('450')).toBeInTheDocument()
+    expect(within(dialog).getByText('Cache read')).toBeInTheDocument()
+    expect(within(dialog).getByText('14k')).toBeInTheDocument()
+    expect(within(dialog).getByText('Cache write')).toBeInTheDocument()
+    expect(within(dialog).getByText('800')).toBeInTheDocument()
+    expect(within(dialog).getByText('Total')).toBeInTheDocument()
+    expect(within(dialog).getByText('16k')).toBeInTheDocument()
+    expect(within(dialog).getByText('53% · 200k window')).toBeInTheDocument()
+    expect(within(dialog).getByText('Reported cost')).toBeInTheDocument()
+    expect(within(dialog).getByText('$0.14')).toBeInTheDocument()
+    expect(within(dialog).getByText('Latest reported usage')).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/ratio|hit rate/i)
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Session tokens' })).not.toBeInTheDocument()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveFocus()
+  })
+
+  it('shows only available fields for partial token telemetry without inventing missing totals or non-Claude cost', () => {
+    render(
+      <TerminalInfoStrip
+        terminal={makeTerminal({ provider: 'codex' })}
+        active
+        agentSummary={makeSummary({
+          provider: 'codex',
+          contextPercent: null,
+          tokenUsage: {
+            inputTokens: 10000,
+            outputTokens: 200,
+            cacheReadInputTokens: 8000,
+            cacheCreationInputTokens: null,
+            totalTokens: null,
+            contextWindow: null,
+            reportedCostUsd: 0.99,
+          },
+        })}
+      />,
+    )
+
+    const trigger = screen.getByTestId('terminal-tokens-trigger')
+    expect(trigger).toHaveTextContent('Tokens')
+    expect(trigger).not.toHaveTextContent('10k')
+
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Session tokens' })
+    expect(within(dialog).getByText('Input')).toBeInTheDocument()
+    expect(within(dialog).getByText('10k')).toBeInTheDocument()
+    expect(within(dialog).getByText('Output')).toBeInTheDocument()
+    expect(within(dialog).getByText('200')).toBeInTheDocument()
+    expect(within(dialog).getByText('Cache read')).toBeInTheDocument()
+    expect(within(dialog).getByText('8.0k')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Cache write')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Total')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Context')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('Reported cost')).not.toBeInTheDocument()
+  })
+
+  it('preserves safe missing state when token telemetry is unavailable or empty', () => {
+    const { rerender } = render(
+      <TerminalInfoStrip
+        terminal={makeTerminal({ provider: 'geminiCli' })}
+        active
+        agentSummary={makeSummary({ provider: 'geminiCli', contextPercent: null, tokenUsage: null })}
+      />,
+    )
+
+    expect(screen.queryByTestId('terminal-tokens-trigger')).not.toBeInTheDocument()
+    expect(screen.getByText('Gemini CLI')).toBeInTheDocument()
+
+    rerender(
+      <TerminalInfoStrip
+        terminal={makeTerminal({ provider: 'geminiCli' })}
+        active
+        agentSummary={makeSummary({
+          provider: 'geminiCli',
+          contextPercent: null,
+          tokenUsage: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadInputTokens: null,
+            cacheCreationInputTokens: null,
+            totalTokens: Number.NaN,
+          },
+        })}
+      />,
+    )
+
+    expect(screen.queryByTestId('terminal-tokens-trigger')).not.toBeInTheDocument()
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
+  })
+
+  it('folds session tokens into the +N details popover when narrow and expands breakdown inline', () => {
+    render(
+      <TerminalInfoStrip
+        terminal={makeTerminal()}
+        active
+        forceNarrow
+        branch="SHOP-1051"
+        agentSummary={makeSummary({
+          contextPercent: 53,
+          tokenUsage: {
+            inputTokens: 1200,
+            outputTokens: 500,
+            totalTokens: 1700,
+          },
+        })}
+        providerStatus={makeProviderStatus()}
+      />,
+    )
+
+    expect(screen.queryByTestId('terminal-tokens-trigger')).not.toBeInTheDocument()
+    const foldBtn = screen.getByTestId('info-strip-folded-trigger')
+    expect(foldBtn).toHaveTextContent('+6')
+
+    fireEvent.click(foldBtn)
+    const popover = screen.getByRole('dialog', { name: 'Session details' })
+    const inlineTokensBtn = within(popover).getByRole('button', { name: '1.7k' })
+    expect(inlineTokensBtn).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(inlineTokensBtn)
+    expect(inlineTokensBtn).toHaveAttribute('aria-expanded', 'true')
+    const breakdown = within(popover).getByTestId('terminal-tokens-breakdown')
+    expect(within(breakdown).getByText('1.2k')).toBeInTheDocument()
+    expect(within(breakdown).getByText('500')).toBeInTheDocument()
+    expect(within(breakdown).getByText('1.7k')).toBeInTheDocument()
+  })
 })

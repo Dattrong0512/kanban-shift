@@ -33,7 +33,7 @@ try {
   await page.getByRole('checkbox', { name: 'Select PROJ-2' }).check()
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
-  await button('Board').click()
+  await button('Back to board').click()
   // Right panel shows Overview only; Start opens the centered Setup Gate Modal.
   const panel = page.getByRole('complementary', { name: 'Ticket panel' })
   await panel.getByRole('button', { name: 'Start', exact: true }).click()
@@ -117,6 +117,17 @@ try {
   await page.keyboard.press('Enter')
   await waitForOutput('fifth')
   assert.ok(inputs.includes('\x1b[200~first\rsecond\rthird\rfourth\rfifth\x1b[201~'), 'Expected a single bracketed paste')
+
+  const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  const overlaySize = await waitForTerminal(() => true, 'workspace terminal size')
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
+  assert.equal(await terminalTab.getAttribute('data-terminal-tab'), id)
+  await waitForTerminal(
+    (snap) => snap.terminal.cols !== overlaySize.terminal.cols || snap.terminal.rows !== overlaySize.terminal.rows,
+    'terminal resize after returning to the board',
+  )
 
   const originalViewport = page.viewportSize()
   const cdp = originalViewport ? null : await context.newCDPSession(page)
@@ -241,8 +252,20 @@ try {
 
   await panel.getByRole('button', { name: 'Run Explain' }).waitFor()
   await panel.getByRole('button', { name: 'Hand back to workflow' }).click()
+  await panel.getByRole('button', { name: 'Start Plan' }).click()
   // Git delivery appears only at Done.
   await panel.getByRole('region', { name: 'Git delivery' }).waitFor({ timeout: 90000 })
+  await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'PROJ-2' }).click()
+  const changes = workspace.getByRole('region', { name: 'Workspace changes' })
+  if (!(await changes.isVisible())) {
+    await workspace.getByRole('button', { name: 'Changes', exact: true }).click()
+  }
+  await changes.getByRole('button', { name: /login.txt/ }).click()
+  await changes.getByText(/validate email/).first().waitFor()
+  if (process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT) {
+    await page.screenshot({ path: process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT })
+  }
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
   await tab(/Changes/).click()
   const readChangedFile = async () => {
     await button(/login.txt/).click()

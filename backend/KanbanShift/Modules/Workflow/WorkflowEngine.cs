@@ -1003,6 +1003,9 @@ internal sealed partial class WorkflowEngine(
 
                     var hasAc = await HasConfirmedAcAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
                     var hasApprovedPlan = await HasApprovedPlanAsync(c, tx, ticketId, ticketVersion, ct).ConfigureAwait(false);
+                    var hasPassedExplain = command is DragCommand { Target: Column.Plan }
+                        && state.Column == Column.Explain
+                        && await HasPassedExplainAsync(c, tx, ticketId, ticketVersion, state.Revision, ct).ConfigureAwait(false);
                     var activeRunId = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
                         "SELECT id FROM step_runs WHERE ticket_id = @ticketId AND status = 'running' LIMIT 1", new
                         {
@@ -1011,7 +1014,7 @@ internal sealed partial class WorkflowEngine(
                     var effectiveCommand = adjustCommand is null
                         ? command
                         : await adjustCommand(c, tx, row, command).ConfigureAwait(false);
-                    var d = WorkflowDecider.Decide(state, effectiveCommand, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId, allowZeroAc, IsPersistedConfigured(row)));
+                    var d = WorkflowDecider.Decide(state, effectiveCommand, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId, allowZeroAc, IsPersistedConfigured(row), hasPassedExplain));
                     if (d.Error is not null)
                     {
                         throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
@@ -1204,6 +1207,33 @@ internal sealed partial class WorkflowEngine(
             ticketId,
             version = ticketVersion,
         }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
+    }
+
+    internal static async Task<bool> HasPassedExplainAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, int revision, CancellationToken ct)
+    {
+        if (ticketVersion is not { } version)
+        {
+            return false;
+        }
+
+        return await c.ExecuteScalarAsync<long>(new CommandDefinition(
+            """
+            SELECT COUNT(*) FROM (
+                SELECT id, status FROM step_runs
+                WHERE ticket_id = @ticketId AND step = 'explain' AND ticket_version = @version AND revision = @revision
+                ORDER BY started_at DESC, rowid DESC LIMIT 1
+            ) latest
+            JOIN explain_results e ON e.step_run_id = latest.id
+            WHERE latest.status = 'succeeded'
+              AND e.ticket_id = @ticketId
+              AND e.ticket_version = @version
+              AND e.revision = @revision
+            """, new
+            {
+                ticketId,
+                version,
+                revision,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
     }
 
     internal int TrackedBackgroundTaskCount => _background.Count;

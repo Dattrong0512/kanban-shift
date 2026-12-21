@@ -109,6 +109,8 @@ internal sealed partial class WorkflowEngine
         var hasScope = hasConfirmedAc || AllowsZeroAc(currentTicket);
         var hasApprovedPlan = plan is { Status: "approved" }
                               && (currentTicket is null || plan.TicketVersion == currentTicket.Version);
+        var hasPassedExplain = state is { Column: Column.Explain, Substate: Substate.Idle }
+            && await HasPassedExplainAsync(c, null, ticketId, currentTicket?.Version, state.Revision, ct).ConfigureAwait(false);
         var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
             "SELECT waiting, waiting_detail FROM ticket_workflow WHERE ticket_id = @ticketId", new
             {
@@ -121,7 +123,7 @@ internal sealed partial class WorkflowEngine
                 "localBranch" => WorkspaceMode.LocalBranch,
                 _ => null,
             }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews,
-            WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan))
+            WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan, hasPassedExplain))
         {
             Tests = tests,
             Explain = explain,

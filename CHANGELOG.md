@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Open a ticket workspace with live activity, terminal, and changes.
+- Review Explain before moving to Plan.
+- See reported token usage in the terminal footer.
+
 ## 0.5.2 — 2026-12-21
 
 - Stream readable Explain output in the ticket and dock. Start work from Jira descriptions and linked issues when no acceptance criteria are provided.

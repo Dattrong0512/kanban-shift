@@ -157,6 +157,7 @@ public sealed class AgentConfigPreviewTests
                 },
             });
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         await WorkflowTests.WaitAsync(env, "testing/blocked");
 
         var db = env.Ctx.F.App.Services.GetRequiredService<SqliteDatabase>();

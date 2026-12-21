@@ -410,6 +410,7 @@ public sealed class CodexReview2SessionSecurityTests
             codeProvider = "claudeCode",
             reviewProvider = "claudeCode",
         });
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
 
         string? implementSessionId = null;
         var deadline = DateTime.UtcNow + WaitLimit;

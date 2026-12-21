@@ -250,6 +250,7 @@ public sealed class WorkflowAuthRetryTests
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var progressed = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var explainRuns = progressed.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
@@ -309,6 +310,7 @@ public sealed class WorkflowAuthRetryTests
             new { match = "Current step: Implement.", structured = new { summary = "Implemented.", filesChanged = new[] { "a.txt" } } });
 
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[0]}/workflow/retry");
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var progressed = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var explainRuns = progressed.GetProperty("steps").EnumerateArray().Where(s => s.GetProperty("step").GetString() == "explain").ToList();
         Assert.Equal(2, explainRuns.Count);
