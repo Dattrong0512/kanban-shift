@@ -661,5 +661,10 @@ describe('TicketChatPane integration', () => {
         body: { approvalMode: 'fullAccess', confirmFullAccess: true },
       }),
     )
+
+    // SessionStatsTrigger is wired by default in non-compact mode and opens the Session statistics popover.
+    const statsTrigger = screen.getByTestId('session-stats-trigger')
+    fireEvent.click(statsTrigger)
+    expect(await screen.findByRole('dialog', { name: 'Session statistics' })).toBeInTheDocument()
   })
 })

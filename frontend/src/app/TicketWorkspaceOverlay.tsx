@@ -33,7 +33,7 @@ import type { TicketDiffStats } from '../features/git/gitApi'
 import { useTicket } from '../features/tickets/useTickets'
 import { TicketOverflowMenu } from '../features/tickets/TicketOverflowMenu'
 import { ticketStatusMeta } from '../features/workflow/WorkflowBadge'
-import { COLUMNS, dragTicket, type Column, type Substate } from '../features/workflow/workflowApi'
+import { COLUMNS, dragTicket, getWorkflow, type Column, type Substate } from '../features/workflow/workflowApi'
 import type { Realtime } from '../lib/realtime'
 
 export type RightPaneMode = 'changes' | 'terminal' | 'both'
@@ -175,6 +175,10 @@ const TicketWorkspaceHeader = memo(function TicketWorkspaceHeader({
   const activeTerminal = useTicketTerminal(projectId, ticketId)
   const [copiedBranch, setCopiedBranch] = useState(false)
   const [movingToPlan, setMovingToPlan] = useState(false)
+  const [canStartPlanState, setCanStartPlanState] = useState<{ key: string; allowed: boolean }>({
+    key: '',
+    allowed: false,
+  })
 
   const branch = workflow?.column !== 'backlog' ? workflow?.branch ?? null : null
   const workflowStatus = workflow
@@ -184,8 +188,37 @@ const TicketWorkspaceHeader = memo(function TicketWorkspaceHeader({
       : null
   const termChip = terminalStatusChip(activeTerminal, workflow?.waitingDetail)
 
-  // D16 explicit manual Explain gate CTA when Explain is Idle and ready.
-  const showMoveToPlan = Boolean(workflow && workflow.column === 'explain' && workflow.substate === 'idle')
+  // D16 explicit manual Explain gate CTA only when Explain has actually passed and allowedActions permits startPlan.
+  const isExplainIdle = Boolean(workflow && workflow.column === 'explain' && workflow.substate === 'idle')
+  const explainGateKey = isExplainIdle ? `${ticketId}:${workflow?.revision ?? 0}:${workflow?.updatedAt ?? 0}` : ''
+
+  useEffect(() => {
+    if (!explainGateKey) {
+      return
+    }
+
+    let cancelled = false
+    getWorkflow(ticketId)
+      .then((full) => {
+        if (cancelled) {
+          return
+        }
+
+        const allowed = Array.isArray(full?.allowedActions) && full.allowedActions.includes('startPlan')
+        setCanStartPlanState({ key: explainGateKey, allowed })
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCanStartPlanState({ key: explainGateKey, allowed: false })
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [ticketId, explainGateKey])
+
+  const showMoveToPlan = isExplainIdle && canStartPlanState.key === explainGateKey && canStartPlanState.allowed
   const colIndex = workflow ? COLUMNS.findIndex((c) => c.id === workflow.column) : -1
   const moveBackTargets =
     workflow && workflow.column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []
@@ -595,10 +628,10 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           return
         }
 
-        // Ignore Escape if an inner popover dialog inside the overlay handles it.
+        // Ignore Escape if an inner popover dialog inside the overlay is open (focus may remain on its trigger).
         const innerDialog = target?.closest('[role="dialog"]')
 
-        if (innerDialog && innerDialog !== dialogRef.current) {
+        if ((innerDialog && innerDialog !== dialogRef.current) || dialogRef.current?.querySelector('[role="dialog"]')) {
           return
         }
 
@@ -652,6 +685,22 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       e.stopPropagation()
     }
   }
+
+  const handleSplitDragStart = useCallback(() => {
+    if (splitContainerRef.current) {
+      splitContainerRef.current.dataset.dockResizing = 'true'
+    }
+  }, [])
+
+  const handleSplitDragEnd = useCallback(() => {
+    if (splitContainerRef.current) {
+      delete splitContainerRef.current.dataset.dockResizing
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('kanbanshift:dock-resize-end'))
+    }
+  }, [])
 
   const handleSplitResize = useCallback((nextRightWidthPx: number) => {
     const total = splitContainerRef.current?.clientWidth ?? 1200
@@ -794,6 +843,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                 value={currentRightWidthPx}
                 min={Math.round(splitTotalWidth * ((100 - MAX_CHAT_PERCENT) / 100))}
                 max={Math.round(splitTotalWidth * ((100 - MIN_CHAT_PERCENT) / 100))}
+                onDragStart={handleSplitDragStart}
+                onDragEnd={handleSplitDragEnd}
                 onChange={handleSplitResize}
               />
             </div>
@@ -821,6 +872,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
                   value={currentTerminalHeightPx}
                   min={Math.round(rightStackHeight * ((100 - MAX_CHANGES_PERCENT) / 100))}
                   max={Math.round(rightStackHeight * ((100 - MIN_CHANGES_PERCENT) / 100))}
+                  onDragStart={handleSplitDragStart}
+                  onDragEnd={handleSplitDragEnd}
                   onChange={handleVerticalSplitResize}
                 />
               </div>

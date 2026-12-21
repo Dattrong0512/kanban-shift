@@ -120,7 +120,8 @@ function streamModeMeta(mode: StreamMode): { label: string; Icon: typeof Radio }
 }
 
 function computeRecentAvgSpeed(stats: SessionStatsDto): number | null {
-  const speeds = stats.recentTurns
+  const recentTurns = Array.isArray(stats.recentTurns) ? stats.recentTurns : []
+  const speeds = recentTurns
     .map((t) => t.speedTokPerSec)
     .filter((v): v is number => v !== null && Number.isFinite(v) && v >= 0)
 
@@ -171,8 +172,9 @@ export function SessionStatsPopoverContent({
 }: SessionStatsPopoverContentProps) {
   const [showMore, setShowMore] = useState(defaultExpandedMore)
 
+  const recentTurns = Array.isArray(stats.recentTurns) ? stats.recentTurns : []
   const recentAvgSpeed = useMemo(() => computeRecentAvgSpeed(stats), [stats])
-  const recentCount = stats.recentTurns.length
+  const recentCount = recentTurns.length
   const { label: modeLabel, Icon: ModeIcon } = streamModeMeta(stats.streamMode)
   const costHint = stats.apiEquivalentUsd !== null ? costSourceSuffix(stats.costSource) : null
   const hasTurnsOrSteps = stats.turns > 0 || stats.steps > 0
@@ -270,7 +272,7 @@ export function SessionStatsPopoverContent({
           </span>
         </div>
 
-        <ThroughputCacheSparkline turns={stats.recentTurns} />
+        <ThroughputCacheSparkline turns={recentTurns} />
 
         <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
@@ -460,7 +462,16 @@ export function SessionStatsTrigger({
           return
         }
 
-        setFetched({ key: activeRequestKey, stats: res })
+        const normalized: SessionStatsDto | null =
+          res && typeof res === 'object' && typeof res.totalTokens === 'number'
+            ? {
+                ...EMPTY_STATS,
+                ...res,
+                recentTurns: Array.isArray(res.recentTurns) ? res.recentTurns : [],
+              }
+            : null
+
+        setFetched({ key: activeRequestKey, stats: normalized })
       })
       .catch(() => {
         if (!active || controller.signal.aborted) {
@@ -570,7 +581,9 @@ export function SessionStatsTrigger({
         aria-label={triggerAriaLabel}
         title="Inspect session statistics"
         onClick={toggleOpen}
-        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-surface px-2.5 font-mono text-[12px] tabular-nums text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground"
+        className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-surface font-mono text-[12px] tabular-nums text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground ${
+          compact ? 'h-[22px] px-2' : 'h-7 px-2.5'
+        }`}
       >
         {resolvedContextPercent !== null ? (
           <ContextRingIcon percent={resolvedContextPercent} />

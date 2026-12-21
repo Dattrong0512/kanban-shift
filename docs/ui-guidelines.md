@@ -1,22 +1,22 @@
 # UI and UX Guidelines
 
-KanbanShift uses a clean-room Warm Charcoal developer workspace theme ([D3](decisions.md#d3-uiux-and-visual-identity), [D19](decisions.md#d19-apache-20-license-and-clean-room-development)): a warm charcoal dark theme as the primary default (`.dark` on `<html>`), a warm paper light theme (`:root`), and a System option following `prefers-color-scheme`. Soft indigo (`--primary`) is reserved for primary actions, focus rings, and selected items.
+KanbanShift uses a clean-room Claude-style pure-white developer workspace theme ([D3](decisions.md#d3-uiux-and-visual-identity), [D19](decisions.md#d19-apache-20-license-and-clean-room-development)): a pure-white light theme (`:root`) as the primary default, a Warm Charcoal dark theme (`.dark` on `<html>`), and a System option following `prefers-color-scheme`. Soft indigo (`--primary`) is reserved for primary actions, focus rings, and selected items.
 
 ## Design tokens
 
 All theme tokens live in [`frontend/src/styles/index.css`](../frontend/src/styles/index.css) and are automatically verified for WCAG 2.x contrast in [`frontend/src/styles/contrast.test.ts`](../frontend/src/styles/contrast.test.ts).
 
-| Token | Light — Warm Paper (`:root`) | Dark — Warm Charcoal (`.dark`, default) | Usage |
+| Token | Light — Pure White (`:root`, default) | Dark — Warm Charcoal (`.dark`) | Usage |
 | --- | --- | --- | --- |
-| `--background` | `#F7F5EF` | `#1B1A17` | App canvas background |
-| `--surface` | `#FBFAF6` | `#22211D` | Sidebar, board column trays, secondary panels |
+| `--background` | `#FFFFFF` | `#1B1A17` | App canvas background |
+| `--surface` | `#F9F8F6` | `#22211D` | Sidebar, board column trays, secondary panels |
 | `--card` | `#FFFFFF` | `#292823` | Ticket cards, settings cards, popovers |
-| `--muted` | `#EFECE3` | `#302E29` | Subtle fills, user chat bubbles, hover fills |
-| `--border` | `#E4E0D5` | `#3A3832` | Decorative dividers and card borders |
-| `--input` | `#8F8A7E` | `#7D786C` | Form control borders (≥ 3:1 contrast) |
-| `--foreground` | `#1C1B18` | `#F2EFE6` | Primary text |
-| `--muted-foreground` | `#5F5C54` | `#B3AEA2` | Secondary text, labels, metadata, placeholders |
-| `--subtle-foreground` | `#8A867B` | `#8E897E` | Icons or non-essential text ≥ 14px only |
+| `--muted` | `#F3F2EE` | `#302E29` | Subtle fills, user chat bubbles, hover fills |
+| `--border` | `#E8E6E0` | `#3A3832` | Decorative dividers and card borders |
+| `--input` | `#78756E` | `#7D786C` | Form control borders (≥ 3:1 contrast) |
+| `--foreground` | `#1A1918` | `#F2EFE6` | Primary text |
+| `--muted-foreground` | `#5C5A55` | `#B3AEA2` | Secondary text, labels, metadata, placeholders |
+| `--subtle-foreground` | `#78756E` | `#8E897E` | Icons or non-essential text ≥ 14px only |
 | `--primary` | `#4B4FC0` | `#8E92F0` | Primary actions and selected state |
 | `--primary-foreground` | `#FFFFFF` | `#16152A` | Text/icons on `--primary` |
 | `--ring` | `#4B4FC0` | `#8E92F0` | Keyboard focus ring |
@@ -36,9 +36,8 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 ## Typography, radii, shadows, and motion
 
 - **Fonts (self-hosted via Vite bundle, no CDN):**
-  - Body and UI (`--font-sans`): **IBM Plex Sans** at `14px` / `1.55` line-height; metadata `13px`; never use font sizes below `12px`.
-  - Headings (`--font-serif`): **Source Serif 4** (`@fontsource/source-serif-4`, weights `400` and `500` only), used strictly for headings.
-  - Code, keys, branches, diffs (`--font-mono`): **JetBrains Mono** at `12.5px`.
+  - Body, UI, and headings (`--font-sans` and `--font-serif`): **Inter** (`@fontsource/inter`) at `14px` / `1.65` line-height with `-0.015em` heading letter-spacing; metadata `13px`; never use font sizes below `12px`.
+  - Code, keys, branches, diffs (`--font-mono`): **JetBrains Mono** (`@fontsource/jetbrains-mono`) at `12.5px`.
   - Section labels use `13px` semibold sans in `--muted-foreground` rather than wide-tracked uppercase.
 - **Radii (medium density):**
   - Cards and sub-panels (`--radius-card`): `12px`
@@ -52,26 +51,27 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
 
 ## Layout and navigation
 
-- **Top bar (`--layout-topbar: 52px`):** Logo, project switcher (with "Manage projects…"), branch selector, `Ctrl+K` search trigger, minimal connection status dot (with text on disconnect), theme toggle, and right-panel toggle.
+- **Top bar (`--layout-topbar: 52px`):** Logo, project switcher (with "Manage projects…"), branch selector, `Ctrl+K` search trigger, minimal connection status dot (with text on disconnect), theme toggle, and optional right-panel toggle.
 - **Left icon rail (`--layout-rail: 64px`):** Fixed rail with Lucide icon and label underneath — **Board** (with warning attention count badge when tickets need user action), **Jira**, **Memory** (with pending review count badge when unverified learnings await review), **Usage**, spacer, and **Settings** pinned to the bottom. Clicking the `KanbanShift` brand logo in the top bar always returns to the **Board** view.
 - **No bottom status bar:** System telemetry (RAM, active agents, queue length, version) lives under **Settings → Diagnostics**.
-- **Board toolbar:** Contains `Board · Changes` tabs (with modified file count badge on `Changes`), `Filter` button, and when a ticket is selected, a compact `Model` control beside `Filter` (`Model · Default` when unset; custom coding/review model and effort apply to the next structured step without restarting open terminals). Global search lives in the `Ctrl+K` command palette.
-- **Right ticket panel (Board view only):** Default `480px`, resizable between `360px` and `760px`, with a sticky header (contextual primary action, `Open terminal` / `Hand back to workflow`, and `⋯` overflow menu) and an uncluttered **Overview**-only body (step progress, Needs your input, Plan/Tests/Code review summary rows, Jira requirements, Git delivery at Done, and Advanced disclosure). Hidden on **Jira**, **Usage**, and **Settings**.
-- **Bottom terminal dock (Board view):** Sits below the Board/Changes canvas, resizable vertically (with double-click maximize/restore on the top grip) and collapsible down to its tab bar; dock height, collapsed state, and active tab persist per project in `localStorage`. Starting a structured step without launching a PTY focuses the `Logs` tab, which embeds `LiveStepStream` for real-time readable Summary/Questions and waiting status.
-  - **Tab bar (`DockTabBar`):** `Activity` | `Logs` | per-ticket terminal tabs (`[status-icon] <KEY> · <Provider> [×]` for coding terminals and `<KEY> · <Provider> review [×]` for read-only review sessions) | `+` quick-launch | `Sessions ▾` (resumable session history dropdown ordered newest first, driven by server-assessed `resume.state`) | `⤢` (maximize/restore) | `⌄` (collapse). Below `1100px`, the tab list scrolls horizontally without overlapping right-side controls. Broadcast input toggle lives in the `⋯` overflow menu; the tab bar shows a `Broadcast · N tabs` pill only while broadcast is enabled.
-  - **Activity-driven tab icons:** Tab icons, tooltips, and `aria-label`s reflect live `AgentSummary` activity rather than process liveness alone — `Working` (spinning `Loader2`), `Needs you` (`Hand` in `--status-warning`), `Your turn` (`MessageSquare` when idle and awaiting user reply), `Resumable` (`RotateCcw` when interrupted or ended and resumable), and `Failed` (`XCircle` in `--status-danger`).
-  - **Terminal surface (`TerminalSurface`):** Lazy-loaded xterm.js WebGL surface (with automatic DOM fallback) taking all remaining vertical height, with an inline `Ctrl+Shift+F` search bar wired to `SearchAddon`.
-  - **Bottom info strip (`TerminalInfoStrip`, `28px`):** Replaces the top terminal header bar with a compact single-row footer: clickable `Model ▾` and `Effort ▾` pickers (confirming before replacing an actively working session atomically while preserving the CLI session), permission mode pill (`Accept edits`, `Read-only`, `Full access`, `Default`), branch badge with copy workspace path button (`⎇ <branch> ⧉`), segmented context meter (`Context ▰▰▰▱ 53%`, warning tone above 70%), subscription quota windows (`5h 20% · 7d 8%`, warning above 70% and danger above 90% with reset-time tooltip), isolated elapsed clock (`TerminalElapsedClock`), one contextual primary action (`Hand back to workflow`, `Resume session`, or `Sign in`), and a `⋯` overflow menu (`Search`, `Clear`, `Copy workspace path`, `Broadcast`, `New session`, `Stop agent`, plus a `"Colors are limited"` diagnostic note when WebGL falls back to DOM). Below `1100px`, secondary metadata folds into a compact `+N` popover button so the strip never wraps or clips.
-  - **Ended session bar (`SessionEndedBar`):** When a terminal ends or is interrupted, its scrollback stays readable and a bottom action bar offers `Session ended · Resume session · New session · Close`.
-  - Clicking an active/configured card selects its Overview on the right and focuses its interactive terminal tab in the bottom dock (auto-expanding the dock if collapsed).
-- **Ticket Setup:** The first workflow start in a project asks for agents and workspace settings. Later tickets start from the project's defaults in a new worktree. A configured ticket returning from Backlog reuses its workspace after validation. Model overrides belong to individual tickets. Explicit terminal setup and recovery are available when needed.
-- **Kanban board (`--layout-column: 296px`):** Horizontally scrollable `--surface` column trays (`12px` radius) with `1px` `--border`, a `3px` top accent border per workflow stage, accent-colored Lucide icon, monospace count pill, and `⋯` column menu; empty columns display a single muted `"No tickets"` line. Dragged cards render in a `document.body` portal `DragOverlay` with `zIndex={9999}` and `pointer-events-none` so no column or container ever clips them.
+- **Board toolbar:** Contains `Board · Changes` tabs (with modified file count badge on `Changes`) and the `Filter` button. Global search lives in the `Ctrl+K` command palette, and model/effort controls live inside the Ticket Workspace composer and terminal info strip.
+- **Clean Board view:** Displays the 8 accented workflow columns (`--layout-column: 296px`) without column overflow menus, without auto-opening the right sidebar on card clicks, and without an expanded bottom terminal dock. When background PTYs are active while on the Board, a slim floating `N terminals running` pill (`data-testid="running-terminals-pill"`) lets you jump straight back into the active ticket workspace.
+- **Focused Ticket Workspace (`TicketWorkspaceOverlay`):** Clicking any ticket card opens a near-fullscreen Vibe-Kanban split workspace (`role="dialog"`) with a slim `44px` header (`← Board`, issue key & title, status chip, manual `Move to Plan` CTA when Explain is ready, copyable branch badge, desktop `Changes · Terminal · Both` mode toggles, collapsible `Info` drawer toggle, and `⋯` overflow menu including demoted `Custom launch…`):
+  - **Left primary pane — Claude-style Chat (`TicketChatPane`):**
+    - `ChatStream`: pure `--background` canvas with borderless Markdown assistant prose, right-aligned `--muted` user bubbles, single-line expandable tool-call and reasoning (`Thought`) rows, a single authoritative `LiveStepStream` for running workflow steps, and inline Explain-ready / approval / review-question banners.
+    - `ChatComposer`: slim top strip with live diff stats pill (`N files +X -Y`), full `SessionStatsTrigger` (`Session statistics` popover), and `Terminal` quick-switch; `rounded-[24px]` pill composer with `+` menu (Insert ticket brief, Continue terminal in chat, Intent modes: Ask / Change code / Change scope), auto-growing textarea, circular Send/Stop button, and subtle footer with `ModelEffortPopover` and `PermissionModePopover`.
+  - **Right workspace pane (`Changes` / `Terminal` / `Both`):**
+    - `ChangesPanel`: single owner of ticket diff inspection, staging, commit message generation, commits, publish/push with secret review, and PR description copy/preview.
+    - `AgentDock` (mounted once at a constant tree slot so PTY/xterm state is never dropped across mode switches): instant interactive terminal launch without a blocking launch modal, `Activity` / `Logs` / per-ticket terminal tabs with `AgentSummary` status icons, `Sessions ▾` resume popover, `SessionEndedBar`, and the `28px` `TerminalInfoStrip` embedding model/effort pickers, permission pill, copyable workspace/branch, context meter, compact `SessionStatsTrigger`, quota windows, elapsed clock, single contextual primary action, and `⋯` overflow menu.
+  - **Collapsible `Info` drawer (`~320px`):** Hosts `TicketPanel` (step progress, summary rows, Jira requirements, linked issues, comments, and Advanced disclosure with Jira watcher, permissions settings link, version history, and step history) with `suppressLiveStream` so live step output is never duplicated.
+- **Usage dashboard (`UsageView`):** Powertools-style 4-tab view (`Overview`, `Requests`, `Errors`, `Quota`) with period/provider/project filters, KPI sparkline cards, activity heatmap, model health strips, model/project/ticket breakdowns, recent turn/error logs, and subscription quota cards with on-demand refresh.
+- **Settings hygiene:** Raw JSON configuration editors (`ProjectJsonEditor`) stay tucked behind an explicit `"Edit JSON"` toggle so forms remain clean and scannable; project permissions live strictly under **Settings → AI agent → Tools & permissions**.
+- **Ticket Setup:** The first workflow start in a project asks for agents and workspace settings. Later tickets start from the project's defaults in a new worktree. A configured ticket returning from Backlog reuses its workspace after validation. Model overrides belong to individual tickets via `ModelEffortPopover` or `TerminalInfoStrip`.
 
 ### Workflow and terminal recovery
 
-- In an idle workflow, show **Run Explain**, **Run Plan**, **Run Plan Review**, **Run Implement**, **Run tests** or **Run Code Review** as appropriate. Explain unmet prerequisites beside disabled actions. Keep the writer controls in the header only.
-- **Keep running** moves the terminal to **Sessions → Running in background**. **Show**, clicking the card and **Go to open terminal** restore that same tab. Active conversations offer **Open**.
-- Start the dock at 45% of the viewport height with room for at least 18 terminal rows where the viewport permits. Preserve the user's saved height. Keep replacement tabs in place and provide scroll controls and **Close ended tabs**.
+- In an idle workflow, show **Run Explain**, **Run Plan**, **Run Plan Review**, **Run Implement**, **Run tests**, **Run Code Review**, or **Move to Plan** as appropriate. Explain unmet prerequisites beside disabled actions.
+- **Keep running** moves the terminal to **Sessions → Running in background**. **Show**, clicking the card, the floating `N terminals running` pill, and **Go to open terminal** restore that same tab. Active conversations offer **Open**.
 - Display **Your turn** while waiting for the first transcript activity. Use **Working** only when a turn is active.
 
 ## Components and patterns
@@ -86,19 +86,19 @@ Automated Vitest checks (`contrast.test.ts`) enforce both light and dark themes:
   1. Monospace issue key, issue type icon, and priority icon (High / Highest / Blocker / Critical only).
   2. Title (`14px` medium, clamped to 2 lines).
   3. One status or reason `Chip` (or on Done cards, a single Git delivery `Chip`: `Uncommitted`, `Committed`, or `Pushed`) plus the provider icon.
-  - Selected cards use a `1.5px` `--primary` border. Branch, AC count, Jira status, test/review status, version, and timestamps remain accessible via `aria-label`, the hover tooltip, and the ticket panel.
+  - Selected cards use a `1.5px` `--primary` border. Branch, AC count, Jira status, test/review status, version, and timestamps remain accessible via `aria-label`, the hover tooltip, and the ticket workspace Info drawer.
 - **Icons and status:** Use **Lucide** icons only (no emoji). Status is always conveyed with icon + text, never color alone: Running (`Loader2` with spin), Waiting (`Hourglass`), Blocked (`AlertTriangle`), Needs you (`Hand`), Interrupted (`PauseCircle`), Passed/Approved (`CheckCircle2`), Failed/Rejected (`XCircle`), Delivery (`CircleDot` / `GitCommitHorizontal` / `CloudUpload`).
 
 ## Accessibility and keyboard interaction
 
 - **Keyboard shortcuts:**
   - `J` / `K`: move focus between board cards in reading order.
-  - `Enter` on a focused card: open or focus the ticket terminal (or select the ticket overview).
+  - `Enter` on a focused card: open the ticket workspace (or Ticket Setup Modal for an unconfigured Backlog ticket).
   - `Ctrl+K`: open the command palette (reaches all views, Settings sections, themes, and tickets).
   - `Ctrl+Shift+F`: open and focus the search bar in the active terminal (`Enter` / `Shift+Enter` navigate matches; `Esc` closes search and returns focus to the terminal).
   - `Alt+1`–`Alt+9`: focus a dock tab by index (`1` = Activity, `2` = Logs, `3`–`9` = terminal tabs).
   - ``Alt+` ``: toggle terminal dock collapse/expand.
-  - `Esc`: close dialogs, popovers, and menus, returning focus to the trigger.
+  - `Esc`: close dialogs, popovers, menus, and the Ticket Workspace overlay, returning focus to the trigger.
 - **Drag-and-drop alternative (WCAG 2.5.7):** Every board card provides a keyboard-accessible `"Move to…"` menu alongside pointer drag-and-drop.
 - **Live announcements:** Real-time status updates announce through a contextual `role="status"` region rather than turning every badge into a live region.
 - **Focus visibility:** `:focus-visible` renders a `2px` `--ring` outline with `2px` offset globally and is never suppressed.

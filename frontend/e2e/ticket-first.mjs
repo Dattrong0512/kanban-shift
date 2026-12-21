@@ -32,8 +32,12 @@ try {
   page.setDefaultTimeout(20000)
 
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' })
+  const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
 
   await page.goto(origin)
+
+  // Default theme is Claude-style pure white light (no .dark class on <html>).
+  assert.equal(await page.locator('html.dark').count(), 0, 'Default theme should be light')
 
   // 1. Jira view must not show the removed "Requirements from Jira" settings card.
   await button('Jira').click()
@@ -47,21 +51,18 @@ try {
   await page.getByRole('checkbox', { name: 'Select PROJ-30' }).check()
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
-  await button('Back to board').click()
-  assert.equal(await page.getByRole('textbox', { name: 'Search board' }).count(), 0)
-  const filterBox = await button('Filter').boundingBox()
-  const modelBox = await button('Model · Default').boundingBox()
-  assert.ok(filterBox && modelBox && modelBox.x > filterBox.x && Math.abs(modelBox.y - filterBox.y) < 8)
+  await workspace.waitFor()
 
-  // 2. Verify linked issue context is visible and no AC confirmation is claimed.
-  const panel = page.getByRole('complementary', { name: 'Ticket panel' })
+  // 2. Open the Info drawer inside the ticket workspace and verify linked issue context and comments.
+  await workspace.getByRole('button', { name: 'Open ticket info' }).click()
+  const panel = workspace.getByRole('complementary', { name: 'Ticket panel' })
   await panel.getByRole('button', { name: 'Show more' }).click()
   await panel.getByRole('region', { name: 'Related issues' }).waitFor()
   const relatedText = await panel.getByRole('region', { name: 'Related issues' }).innerText()
   assert.ok(relatedText.includes('PROJ-31'), 'Expected linked issue PROJ-31 in Overview')
   assert.ok(relatedText.includes('Shared Auth Service'), 'Expected enriched linked issue summary')
   assert.ok(relatedText.includes('Use OIDC with PKCE'), 'Expected enriched linked issue description')
-  await button('Load comments').click()
+  await panel.getByRole('button', { name: 'Load comments' }).click()
   const comments = panel.getByRole('region', { name: 'Comments' })
   await comments.getByRole('button', { name: /Request JSON/ }).click()
   await comments.getByRole('button', { name: /Response JSON/ }).click()
@@ -79,6 +80,13 @@ try {
   assert.equal(imageTab.url(), fixtureImage)
   assert.equal(imageRequests, 1)
   await imageTab.close()
+
+  // Return to clean Board: no Board search box, no Board Model control, no auto-opened right sidebar.
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
+  assert.equal(await page.getByRole('textbox', { name: 'Search board' }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: /^Model ·/ }).count(), 0, 'Model control moved into workspace composer')
+  assert.equal(await page.getByRole('complementary', { name: 'Ticket panel' }).count(), 0, 'Board stays uncluttered without right sidebar')
 
   const dragCardToColumn = async (cardLocator, columnLocator, label) => {
     await cardLocator.scrollIntoViewIfNeeded()
@@ -140,29 +148,27 @@ try {
 
   await startForm.getByRole('button', { name: 'Start', exact: true }).click()
   await setupDialog.waitFor({ state: 'detached' })
+  await workspace.waitFor()
 
-  // 4. Watch real incremental non-JSON Summary arrive BEFORE Explain finishes!
-  const liveExplain = panel.getByRole('region', { name: 'Live Explain output' })
-  const dock = page.getByRole('region', { name: 'Agent terminals' })
-  const dockExplain = dock.getByRole('tabpanel', { name: 'Logs' }).getByRole('region', { name: 'Live Explain output' })
+  // 4. Watch real incremental non-JSON Summary arrive BEFORE Explain finishes in ChatStream (single LiveStepStream).
+  const liveExplain = workspace.getByRole('region', { name: 'Live Explain output' })
   await liveExplain.waitFor()
-  await Promise.all([
-    liveExplain.getByText(/Linked OIDC auth service/).waitFor(),
-    dockExplain.getByText(/Linked OIDC auth service/).waitFor(),
-  ])
+  await liveExplain.getByText(/Linked OIDC auth service/).waitFor()
   const liveText = await liveExplain.innerText()
   assert.ok(!liveText.includes('"summary"'), `Expected non-JSON summary during streaming, got: ${liveText}`)
   assert.ok(!liveText.includes('```json'), `Expected stripped JSON fence during streaming, got: ${liveText}`)
 
-  // Explain stays readable on its column until the user moves the ticket.
-  await panel.getByRole('button', { name: 'Start Plan' }).waitFor()
-  const explainSummary = panel.getByRole('region', { name: 'Explain summary' })
-  await explainSummary.waitFor()
-  const explainText = await explainSummary.innerText()
+  // Explain stays readable on its column with an explicit Move to Plan CTA until the user moves the ticket.
+  const explainReady = workspace.getByRole('region', { name: 'Explain ready' })
+  await explainReady.waitFor()
+  const explainText = await explainReady.innerText()
   assert.ok(explainText.includes('Linked OIDC auth service'), `Expected completed Explain summary, got: ${explainText}`)
   assert.ok(explainText.includes('Should PKCE state persist across tabs?'), `Expected completed Explain question, got: ${explainText}`)
-  assert.equal(await panel.getByRole('button', { name: 'Confirm AC' }).count(), 0, 'No-AC ticket must not pause on Confirm AC')
-  assert.equal(await panel.getByText('Needs your input').count(), 0, 'No-AC ticket must not show Needs your input')
+  assert.equal(await workspace.getByRole('button', { name: 'Confirm AC' }).count(), 0, 'No-AC ticket must not pause on Confirm AC')
+  assert.equal(await workspace.getByText('Needs your input').count(), 0, 'No-AC ticket must not show Needs your input')
+
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
 
   const explainedCard = page.locator('[data-column="explain"] [data-card]').filter({ hasText: 'PROJ-30' })
   await explainedCard.waitFor()
@@ -180,10 +186,12 @@ try {
     return t && (t.column === 'plan' || t.column === 'planReview' || t.column === 'implement')
   }, null, { timeout: 25000 })
 
-  // 6. Test explicit Open terminal, detach via Keep running, then click configured card to reattach SAME terminalId.
-  await panel.getByRole('button', { name: 'Open terminal', exact: true }).click()
-  const launchDialog = page.getByRole('dialog', { name: /Open terminal/i })
-  await launchDialog.getByRole('button', { name: /Open terminal|Launch|Start/i }).last().click()
+  // 6. Clicking a configured board card opens TicketWorkspaceOverlay with instant terminal (no TerminalLaunchDialog),
+  // detaching via Keep running and clicking the card again reattaches the exact same terminalId.
+  await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
+  await workspace.waitFor()
+  assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Instant terminal must not open TerminalLaunchDialog')
+  const dock = workspace.getByRole('region', { name: 'Agent terminals' })
   const terminalTab = dock.locator('[data-terminal-tab]').first()
   await terminalTab.waitFor()
   const firstTerminalId = await terminalTab.getAttribute('data-terminal-tab')
@@ -193,23 +201,37 @@ try {
   await button('Keep running').click()
   await dock.locator(`[data-terminal-tab="${firstTerminalId}"]`).waitFor({ state: 'detached' })
 
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
+
   // Clicking the configured board card reattaches the exact same terminalId with one click.
   await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
-  const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
   await workspace.waitFor()
-  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
   await workspace.getByRole('region', { name: 'Agent terminals' }).waitFor()
   const reattachedTab = dock.locator(`[data-terminal-tab="${firstTerminalId}"]`)
   await reattachedTab.waitFor()
   assert.equal(await reattachedTab.getAttribute('data-terminal-tab'), firstTerminalId)
 
+  await workspace.getByRole('group', { name: 'Workspace pane mode' }).getByRole('button', { name: /^Changes/ }).click()
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+
+  // 7. Model & effort selection lives in the workspace composer ModelEffortPopover and persists across reloads.
+  const modelTrigger = workspace.getByRole('button', { name: /^Model / })
+  await modelTrigger.click()
+  const modelPopover = workspace.getByRole('dialog', { name: 'Model and effort' })
+  await modelPopover.waitFor()
+  await modelPopover.getByRole('button', { name: 'More models' }).click()
+  await modelPopover.getByRole('button', { name: /Opus/ }).first().click()
+  await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
+
+  await page.reload()
+  await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
+  await workspace.waitFor()
+  await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
-  await reattachedTab.waitFor()
 
-  // 7. Forward drop guard: dragging directly to an adjacent later column must show a short actionable error and keep ticket out of it.
-  await button('Collapse terminal dock').click()
-  await page.waitForTimeout(150)
+  // 8. Forward drop guard: dragging directly to an adjacent later column must show a short actionable error and keep ticket out of it.
   const cardForGuard = page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first()
   const planReviewColumn = page.locator('[data-column="planReview"]').first()
   const guardDrag = await dragCardToColumn(cardForGuard, planReviewColumn, 'Plan Review')
@@ -220,25 +242,12 @@ try {
     throw new Error(`Expected forward-drag guard alert after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)
   }
 
-  await button('Model · Default').click()
-  const modelSettings = page.getByRole('dialog', { name: 'Ticket model settings' })
-  await modelSettings.getByRole('combobox', { name: 'Model' }).first().selectOption('opus')
-  await modelSettings.getByRole('button', { name: 'Save', exact: true }).click()
-  const customModel = button(/^Model · (?!Default)/)
-  await customModel.waitFor()
-  await page.reload()
-  await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
-  await workspace.getByRole('button', { name: 'Back to board' }).click()
-  await customModel.click()
-  const savedModel = modelSettings.getByRole('combobox', { name: 'Model' }).first()
-  await savedModel.waitFor()
-  assert.equal(await savedModel.inputValue(), 'opus')
-  await modelSettings.getByRole('button', { name: 'Reset to default' }).click()
-  await button('Model · Default').waitFor()
-
+  // 9. Second backlog ticket reuses saved project defaults without showing Setup dialog again.
   await page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first().click()
-  await panel.getByRole('button', { name: 'Start', exact: true }).click()
+  await workspace.waitFor()
+  await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
   await page.locator('[data-column="explain"] [data-card]').filter({ hasText: 'PROJ-1' }).waitFor()
   assert.equal(await page.getByRole('dialog', { name: /Set up PROJ-1/ }).count(), 0)
 

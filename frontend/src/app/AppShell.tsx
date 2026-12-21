@@ -33,7 +33,6 @@ import {
   useSyncProjectTerminals,
   useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
-import { TicketChatPane } from '../features/chat/TicketChatPane'
 import type { TicketDiffStats } from '../features/git/gitApi'
 import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
@@ -80,6 +79,7 @@ const DialogLoadingFallback = (
 )
 
 const LazyChangesWorkspace = lazy(() => import('./ChangesWorkspace').then((m) => ({ default: m.ChangesWorkspace })))
+const LazyTicketChatPane = lazy(() => import('../features/chat/TicketChatPane').then((m) => ({ default: m.TicketChatPane })))
 const LazyJiraView = lazy(() => import('../features/jira/JiraView').then((m) => ({ default: m.JiraView })))
 const LazyMemoryView = lazy(() => import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView })))
 const LazyUsageView = lazy(() => import('../features/usage/UsageView').then((m) => ({ default: m.UsageView })))
@@ -384,20 +384,28 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   const activeTerminal = useTicketTerminal(projectId, ticketId)
 
   return (
-    <TicketChatPane
-      key={ticketId}
-      projectId={projectId}
-      projectName={projectName}
-      ticketId={ticketId}
-      realtime={realtime}
-      diffStats={diffStats}
-      activeTerminal={activeTerminal}
-      onFocusChanges={onFocusChanges}
-      onFocusTerminal={onFocusTerminal}
-      onRequestStart={onRequestStart}
-      onStepStarted={onStepStarted}
-      onResumeSessionInTerminal={onResumeSessionInTerminal}
-    />
+    <Suspense
+      fallback={
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-background text-[13px] text-muted-foreground">
+          Loading chat…
+        </div>
+      }
+    >
+      <LazyTicketChatPane
+        key={ticketId}
+        projectId={projectId}
+        projectName={projectName}
+        ticketId={ticketId}
+        realtime={realtime}
+        diffStats={diffStats}
+        activeTerminal={activeTerminal}
+        onFocusChanges={onFocusChanges}
+        onFocusTerminal={onFocusTerminal}
+        onRequestStart={onRequestStart}
+        onStepStarted={onStepStarted}
+        onResumeSessionInTerminal={onResumeSessionInTerminal}
+      />
+    </Suspense>
   )
 })
 

@@ -407,7 +407,7 @@ export function deriveFallbackSessionStats(
   const cacheDenominator = inputTokens + cacheReadTokens + cacheCreationTokens
   const cacheHitPercent =
     cacheReadTokens > 0 && cacheDenominator > 0 ? (cacheReadTokens / cacheDenominator) * 100 : null
-  const reportedCost = finiteOrNull(fallback.reportedCostUsd)
+  const reportedCost = provider && provider !== 'claudeCode' ? null : finiteOrNull(fallback.reportedCostUsd)
 
   return {
     turns: 0,

@@ -4,6 +4,7 @@ import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog
 import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../agents/terminalApi'
 import { useAgentSummary } from '../board/useAgentSummaries'
 import type { TicketDiffStats } from '../git/gitApi'
+import { SessionStatsTrigger } from '../usage/SessionStatsPopover'
 import type { Column } from '../workflow/workflowApi'
 import { ChatComposer, type SessionStatsSlotProps } from './ChatComposer'
 import { ChatStream } from './ChatStream'
@@ -95,6 +96,21 @@ export const TicketChatPane = memo(function TicketChatPane({
     [chat],
   )
 
+  const defaultRenderStatsTrigger = useCallback(
+    (slot: SessionStatsSlotProps) => (
+      <SessionStatsTrigger
+        ticketId={slot.ticketId}
+        sessionId={slot.sessionId}
+        fallbackTokenUsage={slot.fallbackTokenUsage}
+        fallbackModel={chat.model}
+        fallbackProvider={chat.provider}
+        contextPercent={slot.contextPercent}
+        compact={false}
+      />
+    ),
+    [chat.model, chat.provider],
+  )
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       <ChatStream
@@ -156,7 +172,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         onApprovalModeChange={(next) => void chat.requestApprovalMode(next)}
         onFocusChanges={onFocusChanges}
         onFocusTerminal={onFocusTerminal}
-        renderStatsTrigger={renderStatsTrigger}
+        renderStatsTrigger={renderStatsTrigger ?? defaultRenderStatsTrigger}
       />
 
       <FullAccessConfirmDialog

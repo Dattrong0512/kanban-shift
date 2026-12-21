@@ -19,6 +19,7 @@ try {
   page.setDefaultTimeout(15000)
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' })
   const tab = (name) => page.getByRole('tab', { name })
+  const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
   const environmentRequests = []
   page.on('request', (request) => {
     if (request.url().includes('/api/onboarding')) {
@@ -33,10 +34,9 @@ try {
   await page.getByRole('checkbox', { name: 'Select PROJ-2' }).check()
   await button('Import 1 to Backlog').click()
   await page.getByLabel('Import results').getByRole('button', { name: 'Open' }).click()
-  await button('Back to board').click()
-  // Right panel shows Overview only; Start opens the centered Setup Gate Modal.
-  const panel = page.getByRole('complementary', { name: 'Ticket panel' })
-  await panel.getByRole('button', { name: 'Start', exact: true }).click()
+  await workspace.waitFor()
+  // Start opens the centered Setup Gate Modal on the first ticket in a project.
+  await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   const setupDialog = page.getByRole('dialog', { name: /Set up PROJ-2/ })
   const startForm = setupDialog.getByRole('form', { name: 'Start ticket' })
   await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
@@ -47,8 +47,10 @@ try {
   await liveTerminalToggle.check()
   await startForm.getByRole('button', { name: 'Start', exact: true }).click()
   await setupDialog.waitFor({ state: 'detached' })
-  const dock = page.getByRole('region', { name: 'Agent terminals' })
+  await workspace.waitFor()
+  const dock = workspace.getByRole('region', { name: 'Agent terminals' })
   const terminalTab = dock.locator('[data-terminal-tab]')
+  await terminalTab.waitFor()
   const id = await terminalTab.getAttribute('data-terminal-tab')
   const terminalUrl = origin + '/api/terminals/' + id
   const waitForTerminal = async (predicate, label, timeoutMs = 45000) => {
@@ -102,12 +104,25 @@ try {
     }
   })
   await page.reload()
-  await button(/^Sessions/).click()
+  // Open PROJ-1 (Backlog) workspace to inspect Sessions -> Running in background without auto-restoring PROJ-2 yet.
+  await page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first().click()
+  await workspace.waitFor()
+  await dock.getByRole('button', { name: /^Sessions/ }).click()
   await page.getByRole('region', { name: 'Running in background' }).getByText('Show').waitFor()
   await page.keyboard.press('Escape')
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
+
+  // Clicking PROJ-2 restores the same running terminal inside TicketWorkspaceOverlay.
+  const snapshotLoaded = page.waitForResponse(
+    (r) => r.url().startsWith(terminalUrl) && r.request().method() === 'GET' && r.status() === 200,
+  )
   await button(/^PROJ-2 .*Explain/).click()
+  await workspace.waitFor()
   await terminalTab.waitFor()
   assert.equal(await terminalTab.getAttribute('data-terminal-tab'), id)
+  await snapshotLoaded
+  await page.waitForTimeout(200)
   await input.focus()
   await input.evaluate((element) => {
     const clipboardData = new DataTransfer()
@@ -118,16 +133,15 @@ try {
   await waitForOutput('fifth')
   assert.ok(inputs.includes('\x1b[200~first\rsecond\rthird\rfourth\rfifth\x1b[201~'), 'Expected a single bracketed paste')
 
-  const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
+  // Switching between Both (split Changes + Terminal) and Terminal mode resizes the active PTY.
+  const fullTerminalSize = await waitForTerminal(() => true, 'workspace full terminal size')
+  await workspace.getByRole('button', { name: 'Both', exact: true }).click()
   await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
-  const overlaySize = await waitForTerminal(() => true, 'workspace terminal size')
-  await workspace.getByRole('button', { name: 'Back to board' }).click()
-  await workspace.waitFor({ state: 'detached' })
-  assert.equal(await terminalTab.getAttribute('data-terminal-tab'), id)
   await waitForTerminal(
-    (snap) => snap.terminal.cols !== overlaySize.terminal.cols || snap.terminal.rows !== overlaySize.terminal.rows,
-    'terminal resize after returning to the board',
+    (snap) => snap.terminal.cols !== fullTerminalSize.terminal.cols || snap.terminal.rows !== fullTerminalSize.terminal.rows,
+    'terminal resize when switching to Both split mode',
   )
+  await workspace.getByRole('button', { name: 'Terminal', exact: true }).click()
 
   const originalViewport = page.viewportSize()
   const cdp = originalViewport ? null : await context.newCDPSession(page)
@@ -181,7 +195,8 @@ try {
       `Failed to resize native window to ${size.width}x${size.height} (bounds=${lastBounds.width}x${lastBounds.height} ${lastBounds.windowState}, viewport=${lastViewport.width}x${lastViewport.height})`,
     )
   }
-  const compactSize = originalViewport ? { width: 820, height: 480 } : { width: 1024, height: 720 }
+  // Keep compactSize >= 1024px wide so the desktop split terminal stays visible during ConPTY resize assertions.
+  const compactSize = originalViewport ? { width: 1080, height: 520 } : { width: 1080, height: 720 }
   const restoreSize = originalViewport ?? (
     nativeWindow.bounds.windowState === 'normal'
       ? { width: nativeWindow.bounds.width, height: nativeWindow.bounds.height }
@@ -250,101 +265,75 @@ try {
     `(backend ${initialBackendSize.cols}x${initialBackendSize.rows} -> ${compactBackendSize.cols}x${compactBackendSize.rows} -> ${restoredBackendSize.cols}x${restoredBackendSize.rows}, events=${resizes.length})`,
   )
 
+  // Open Info drawer, verify Run Explain, hand back terminal lease (starts Explain),
+  // wait for Explain ready (D16 manual gate), then click Move to Plan.
+  await workspace.getByRole('button', { name: 'Open ticket info' }).click()
+  const panel = workspace.getByRole('complementary', { name: 'Ticket panel' })
   await panel.getByRole('button', { name: 'Run Explain' }).waitFor()
   await panel.getByRole('button', { name: 'Hand back to workflow' }).click()
-  await panel.getByRole('button', { name: 'Start Plan' }).click()
-  // Git delivery appears only at Done.
-  await panel.getByRole('region', { name: 'Git delivery' }).waitFor({ timeout: 90000 })
+  const explainReady = workspace.getByRole('region', { name: 'Explain ready' })
+  await explainReady.waitFor({ timeout: 30000 })
+  await explainReady.getByRole('button', { name: 'Move to Plan' }).click()
+
+  // Wait for ticket workflow to reach Done.
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
+  await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'PROJ-2' }).waitFor({ timeout: 90000 })
   await page.locator('[data-column="done"] [data-card]').filter({ hasText: 'PROJ-2' }).click()
+  await workspace.waitFor()
+
+  // ChangesPanel owns staging, diff inspection, commit, push, and PR description copy.
   const changes = workspace.getByRole('region', { name: 'Workspace changes' })
+  const paneModes = workspace.getByRole('group', { name: 'Workspace pane mode' })
   if (!(await changes.isVisible())) {
-    await workspace.getByRole('button', { name: 'Changes', exact: true }).click()
+    await paneModes.getByRole('button', { name: /^Changes/ }).click()
   }
   await changes.getByRole('button', { name: /login.txt/ }).click()
   await changes.getByText(/validate email/).first().waitFor()
   if (process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT) {
     await page.screenshot({ path: process.env.KANBANSHIFT_E2E_WORKSPACE_SCREENSHOT })
   }
-  await workspace.getByRole('button', { name: 'Back to board' }).click()
-  await tab(/Changes/).click()
-  const readChangedFile = async () => {
-    await button(/login.txt/).click()
-    await page.getByText(/validate email/).first().waitFor()
-  }
-  if (originalViewport) {
-    // An expanded terminal must leave the file list and the footer usable in Changes.
-    for (const viewport of [{ width: 1440, height: 740 }, { width: 1024, height: 720 }]) {
-      await page.setViewportSize(viewport)
-      await readChangedFile()
-      const commit = button('Commit 0 files')
-      await commit.scrollIntoViewIfNeeded()
-      assert.ok(await commit.evaluate((element) => {
-        const bounds = element.getBoundingClientRect()
-        return element.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
-      }), 'Changes footer should scroll into view above the terminal dock')
-    }
-    await page.setViewportSize(originalViewport)
-  } else {
-    await readChangedFile()
-  }
-  await tab('Board').click()
-  const delivery = page.getByRole('region', { name: 'Git delivery' })
-  assert.match(await delivery.getByRole('textbox').inputValue(), /^PROJ-2: Add email validation/)
+
+  // Stage login.txt, fill commit message, and commit via ChangesPanel without pushing.
+  await changes.getByRole('checkbox', { name: 'Stage login.txt' }).click()
+  await changes.getByRole('checkbox', { name: 'Unstage login.txt' }).waitFor()
+  await changes.getByRole('textbox', { name: 'Commit message' }).fill('PROJ-2: Add email validation')
   const committed = page.waitForResponse((r) => r.url().endsWith('/delivery/commit'))
-  await delivery.getByRole('button', { name: 'Commit 1 file' }).click()
+  await changes.getByRole('button', { name: 'Commit 1 file' }).click()
   assert.equal((await committed).status(), 200)
-  assert.match((await delivery.getByRole('status').innerText()).trim(), /^Committed [a-f0-9]{7}$/)
-  await page.getByRole('region', { name: 'Done' }).getByText('Committed', { exact: true }).waitFor()
+  await changes.getByRole('status').filter({ hasText: /^Committed [a-f0-9]{7}/ }).waitFor()
+
+  // Verify Logs tab inside workspace dock and Advanced -> Jira watcher inside Info drawer.
+  await paneModes.getByRole('button', { name: 'Terminal', exact: true }).click()
   await dock.getByRole('tab', { name: 'Logs' }).click()
   await dock.getByRole('tabpanel', { name: 'Logs' }).getByText(/Explain|Plan|Implement/).first().waitFor()
-  await panel.getByText(/PROJ-2/).first().waitFor()
 
-  // Persist a saved dock height, verify compact window clamps dock without losing it and leaves Changes/Filter clickable.
-  const resizeHandle = dock.getByRole('separator', { name: 'Resize terminal dock' })
-  await resizeHandle.focus()
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('ArrowUp')
-  const savedDockHeight = await dock.evaluate((element) => element.offsetHeight)
-  const dockStorageKey = `kanbanshift.dock.${projectId}`
-  const savedDockPref = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').height ?? null, dockStorageKey)
-  assert.equal(savedDockPref, savedDockHeight)
+  const infoBtn = workspace.getByRole('button', { name: 'Open ticket info' })
+  if (await infoBtn.isVisible()) {
+    await infoBtn.click()
+  }
+  await panel.getByRole('button', { name: 'Advanced' }).click()
+  await panel.getByText(/Jira watcher · disabled/).click()
+  await panel.getByLabel('Watch mode').selectOption('notify')
+  await panel.getByRole('button', { name: 'Save watcher' }).click()
+  await panel.getByText(/Jira watcher · notify/).waitFor()
+  await panel.getByLabel('Watch mode').selectOption('disabled')
+  await panel.getByRole('button', { name: 'Save watcher' }).click()
+  await panel.getByText(/Jira watcher · disabled/).waitFor()
 
-  await setWindowSize(compactSize)
-  await page.waitForFunction(
-    (height) => document.querySelector('[aria-label="Agent terminals"]').offsetHeight < height,
-    savedDockHeight,
-  )
-  const compactDockHeight = await dock.evaluate((element) => element.offsetHeight)
+  await workspace.getByRole('button', { name: 'Back to board' }).click()
+  await workspace.waitFor({ state: 'detached' })
+  await page.getByRole('region', { name: 'Done' }).getByText('Committed', { exact: true }).waitFor()
+
+  // Verify Board Changes & Filter remain usable at compact viewports.
+  await setWindowSize({ width: 1024, height: 720 })
   await tab(/^Changes/).click({ timeout: 3000 })
   assert.equal(await tab(/^Changes/).getAttribute('aria-selected'), 'true')
   await button('Filter').click({ timeout: 3000 })
   await page.getByRole('menu', { name: 'Board filters' }).waitFor()
   await page.getByRole('menuitemradio', { name: 'All tickets' }).click()
-  assert.equal(
-    await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').height ?? null, dockStorageKey),
-    savedDockHeight,
-    'Compact window clamp must not overwrite saved dock height',
-  )
   await setWindowSize(restoreSize)
-  await page.waitForFunction(
-    (height) => document.querySelector('[aria-label="Agent terminals"]').offsetHeight === height,
-    savedDockHeight,
-  )
-  console.log(
-    `Dock height (${originalViewport ? 'headless' : 'visible-edge'}):`,
-    `${savedDockHeight} -> ${compactDockHeight} -> ${await dock.evaluate((element) => element.offsetHeight)} (saved=${savedDockHeight})`,
-  )
 
-  // Rare controls (Jira watcher, permissions, versions) live behind Advanced.
-  await button('Advanced').click()
-  await page.getByText(/Jira watcher · disabled/).click()
-  await page.getByLabel('Watch mode').selectOption('notify')
-  await button('Save watcher').click()
-  await page.getByText(/Jira watcher · notify/).waitFor()
-  await page.getByLabel('Watch mode').selectOption('disabled')
-  await button('Save watcher').click()
-  await page.getByText(/Jira watcher · disabled/).waitFor()
-  await dock.getByRole('tab', { name: 'Activity' }).click()
   const boardReloads = []
   for (let reload = 0; reload < 5; reload++) {
     const startedAt = performance.now()
@@ -352,11 +341,10 @@ try {
     await button(/^PROJ-2 .*Done/).waitFor()
     boardReloads.push(Math.round(performance.now() - startedAt))
     if (reload === 0) {
-      await terminalTab.waitFor()
-      assert.equal(await dock.locator('.xterm').count(), 0)
+      assert.equal(await page.locator('.xterm').count(), 0)
       const terminalModules = await page.evaluate(() => performance.getEntriesByType('resource')
         .filter(({ name }) => /\/assets\/Terminal(TabPanel|View)-/.test(new URL(name).pathname)))
-      assert.equal(terminalModules.length, 0, 'Activity should not load the terminal renderer')
+      assert.equal(terminalModules.length, 0, 'Clean Board view should not load the terminal renderer')
     }
   }
   console.log('Board reloads in ms:', boardReloads.join(', '))

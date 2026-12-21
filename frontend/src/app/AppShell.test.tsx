@@ -474,23 +474,23 @@ describe('AppShell', () => {
     fireEvent.keyDown(automationInput, { key: 'Enter' })
     expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument()
 
-    // Switch themes via Ctrl+K (dark default -> light -> dark -> system).
+    // Switch themes via Ctrl+K (light default -> dark -> light -> system).
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const darkInput = screen.getByRole('combobox', { name: /command or ticket key/ })
+    fireEvent.change(darkInput, { target: { value: 'dark theme' } })
+    fireEvent.keyDown(darkInput, { key: 'Enter' })
+
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
+    expect(document.documentElement).toHaveClass('dark')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const lightInput = screen.getByRole('combobox', { name: /command or ticket key/ })
     fireEvent.change(lightInput, { target: { value: 'light theme' } })
     fireEvent.keyDown(lightInput, { key: 'Enter' })
 
-    expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
     expect(document.documentElement).not.toHaveClass('dark')
     expect(document.documentElement.dataset.theme).toBe('light')
-
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    const input = screen.getByRole('combobox', { name: /command or ticket key/ })
-    fireEvent.change(input, { target: { value: 'dark theme' } })
-    fireEvent.keyDown(input, { key: 'Enter' })
-
-    expect(document.documentElement).toHaveClass('dark')
-    expect(document.documentElement.dataset.theme).toBe('dark')
 
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const secondInput = screen.getByRole('combobox', { name: /command or ticket key/ })
