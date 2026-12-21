@@ -9,7 +9,6 @@ import {
   Maximize2,
   Minimize2,
   Plus,
-  Radio,
   ScrollText,
   X,
 } from 'lucide-react'
@@ -35,8 +34,6 @@ export interface DockTabBarProps {
   selectedTicketKey: string | null
   activeTerminal: TerminalDescriptor | null
   agentSummaries?: ReadonlyMap<string, AgentSummary>
-  groupedTerminalIds: ReadonlySet<string>
-  isBroadcastActive: boolean
   onTabClick: (event: MouseEvent<HTMLButtonElement>, tabId: string, isTerminalTab: boolean) => void
   onCloseTerminal: (terminalId: string) => void
   onOpenTerminalForSelected?: () => void
@@ -44,7 +41,6 @@ export interface DockTabBarProps {
   onFocusTerminal: (terminalId: string) => void
   onSignIn: (provider: ProviderKind) => Promise<void>
   onNewSessionForTicket?: (ticketId: string) => void
-  onToggleBroadcast?: () => void
   onToggleMaximize: () => void
   onToggleCollapsed: () => void
   tabBarActions?: ReactNode
@@ -54,7 +50,6 @@ interface DockTerminalTabItemProps {
   projectId: string | null
   terminal: TerminalDescriptor
   selected: boolean
-  isGrouped: boolean
   summaryProp?: AgentSummary | null
   onTabClick: (event: MouseEvent<HTMLButtonElement>, tabId: string, isTerminalTab: boolean) => void
 }
@@ -67,7 +62,6 @@ const DockTerminalTabItem = memo(function DockTerminalTabItem({
   projectId,
   terminal,
   selected,
-  isGrouped,
   summaryProp,
   onTabClick,
 }: DockTerminalTabItemProps) {
@@ -92,8 +86,7 @@ const DockTerminalTabItem = memo(function DockTerminalTabItem({
         aria-label={`${terminal.ticketKey} · ${roleLabel}, ${status.label}`}
         data-terminal-tab={terminal.terminalId}
         data-tab-status={status.kind}
-        data-grouped={isGrouped ? 'true' : undefined}
-        title={`${terminal.ticketKey} · ${roleLabel} (${status.label}) — Ctrl+click to toggle broadcast group`}
+        title={`${terminal.ticketKey} · ${roleLabel} (${status.label})`}
         onClick={(e) => onTabClick(e, terminal.terminalId, true)}
         className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap pl-2.5 pr-8 text-[12.5px] ${
           selected ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground hover:text-foreground'
@@ -103,9 +96,7 @@ const DockTerminalTabItem = memo(function DockTerminalTabItem({
           aria-hidden="true"
           className={`size-3.5 shrink-0 ${status.tone} ${status.spin ? 'animate-spin motion-reduce:animate-none' : ''}`}
         />
-        <span className={`font-mono ${isGrouped ? 'underline decoration-primary decoration-2 underline-offset-[3px]' : ''}`}>
-          {terminal.ticketKey}
-        </span>
+        <span className="font-mono">{terminal.ticketKey}</span>
         {' · '}
         <span className="text-[12px] font-normal text-muted-foreground">{roleLabel}</span>
       </button>
@@ -114,8 +105,8 @@ const DockTerminalTabItem = memo(function DockTerminalTabItem({
 })
 
 /**
- * Redesigned dock tab bar:
- * `Activity | Logs | [status] KEY · Provider [×] | + | [Broadcast when ON] | Sessions ▾ | ⤢ | ⌄`
+ * Clean dock tab bar:
+ * `Activity | Logs | [status] KEY · Provider [×] | + | Sessions ▾ | ⤢ | ⌄`
  * Below 1100px, the tab strip scrolls horizontally without overlapping right-side controls.
  */
 export function DockTabBar({
@@ -130,8 +121,6 @@ export function DockTabBar({
   selectedTicketKey,
   activeTerminal,
   agentSummaries,
-  groupedTerminalIds,
-  isBroadcastActive,
   onTabClick,
   onCloseTerminal,
   onOpenTerminalForSelected,
@@ -139,7 +128,6 @@ export function DockTabBar({
   onFocusTerminal,
   onSignIn,
   onNewSessionForTicket,
-  onToggleBroadcast,
   onToggleMaximize,
   onToggleCollapsed,
   tabBarActions,
@@ -228,7 +216,6 @@ export function DockTabBar({
               projectId={projectId}
               terminal={t}
               selected={effectiveTab === t.terminalId}
-              isGrouped={groupedTerminalIds.has(t.terminalId)}
               summaryProp={agentSummaries !== undefined ? (agentSummaries.get(t.ticketId) ?? null) : undefined}
               onTabClick={onTabClick}
             />
@@ -271,22 +258,6 @@ export function DockTabBar({
             className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus aria-hidden="true" className="size-3.5" />
-          </button>
-        )}
-
-        {isBroadcastActive && (
-          <button
-            type="button"
-            data-testid="broadcast-active-indicator"
-            aria-pressed="true"
-            title="Broadcast input is on — click to turn off"
-            onClick={onToggleBroadcast}
-            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-pill bg-primary/15 px-2 text-[12px] font-medium text-primary transition-colors duration-150 hover:bg-primary/25"
-          >
-            <Radio aria-hidden="true" className="size-3 shrink-0" />
-            <span>
-              Broadcast · {groupedTerminalIds.size} {groupedTerminalIds.size === 1 ? 'tab' : 'tabs'}
-            </span>
           </button>
         )}
 

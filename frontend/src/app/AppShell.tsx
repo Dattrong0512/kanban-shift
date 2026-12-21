@@ -31,10 +31,14 @@ import {
   restartProjectTerminal,
   stopProjectTerminal,
   useSyncProjectTerminals,
+  useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
+import { TicketChatPane } from '../features/chat/TicketChatPane'
+import type { TicketDiffStats } from '../features/git/gitApi'
+import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
 import { useSyncAgentSummaries } from '../features/board/useAgentSummaries'
-import { getWorkflowCardSnapshot, getWorkflowCardsSnapshot, refreshWorkflowCards, useSyncWorkflowCards, useWorkflowCard, useWorkflowCardsMap } from '../features/board/useWorkflowCards'
+import { getWorkflowCardSnapshot, refreshWorkflowCards, useSyncWorkflowCards, useWorkflowCard, useWorkflowCardsMap } from '../features/board/useWorkflowCards'
 import { useSyncGitStatus } from '../features/git/useGitStatus'
 import { useJiraConnection } from '../features/jira/useJiraConnection'
 import type { ResumeConversationRequest } from '../features/memory/ConversationsTab'
@@ -50,9 +54,7 @@ import {
 } from '../features/tickets/useTickets'
 import { ApiError, apiErrorMessage } from '../lib/api'
 import type { ConnectionStatus, Realtime, SystemStatus } from '../lib/realtime'
-import { getConcurrencyLimits } from '../features/providers/concurrencyApi'
-import { isProviderReady, listProviders } from '../features/providers/providerApi'
-import { isTerminalActive, listProjectTerminals, type StartTerminalRequest, type TerminalDescriptor } from '../features/agents/terminalApi'
+import { isTerminalActive, type StartTerminalRequest, type TerminalDescriptor } from '../features/agents/terminalApi'
 import { applyTheme, loadTheme, subscribeSystemTheme, type Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
 import { dragTicket, getProjectWorkflowDefaults, startTicket, type Column, type StartTicketBody, type Workflow } from '../features/workflow/workflowApi'
@@ -356,6 +358,49 @@ const LaunchTerminalDialogHost = memo(function LaunchTerminalDialogHost({
   )
 })
 
+const WorkspaceChatHost = memo(function WorkspaceChatHost({
+  projectId,
+  projectName,
+  ticketId,
+  realtime,
+  diffStats,
+  onFocusChanges,
+  onFocusTerminal,
+  onRequestStart,
+  onStepStarted,
+  onResumeSessionInTerminal,
+}: {
+  projectId: string
+  projectName: string | null
+  ticketId: string
+  realtime: Realtime | null
+  diffStats: TicketDiffStats
+  onFocusChanges: () => void
+  onFocusTerminal: () => void
+  onRequestStart: (ticketId: string) => void
+  onStepStarted: (ticketId: string, column: Column) => void
+  onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<void>
+}) {
+  const activeTerminal = useTicketTerminal(projectId, ticketId)
+
+  return (
+    <TicketChatPane
+      key={ticketId}
+      projectId={projectId}
+      projectName={projectName}
+      ticketId={ticketId}
+      realtime={realtime}
+      diffStats={diffStats}
+      activeTerminal={activeTerminal}
+      onFocusChanges={onFocusChanges}
+      onFocusTerminal={onFocusTerminal}
+      onRequestStart={onRequestStart}
+      onStepStarted={onStepStarted}
+      onResumeSessionInTerminal={onResumeSessionInTerminal}
+    />
+  )
+})
+
 interface Props {
   connection: ConnectionStatus
   system?: SystemStatus | null
@@ -406,17 +451,11 @@ export function AppShell({
   const [selection, setSelection] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [workspaceOverlay, setWorkspaceOverlay] = useState<{ projectId: string; ticketId: string } | null>(null)
   const [autoLaunchNotice, setAutoLaunchNotice] = useState<{ projectId: string; ticketId: string; message: string } | null>(null)
-  const [autoLaunchPendingKey, setAutoLaunchPendingKey] = useState<string | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const startingDefaultsRef = useRef<Set<string>>(new Set())
   const autoLaunchInFlightRef = useRef<Set<string>>(new Set())
 
   const projectId = currentProject?.id ?? null
-  const projectIdRef = useRef<string | null>(projectId)
-
-  useEffect(() => {
-    projectIdRef.current = projectId
-  }, [projectId])
 
   // Sync project-scoped external stores without subscribing AppShell itself to live data changes.
   useSyncGitStatus(projectId, realtime)
@@ -438,14 +477,6 @@ export function AppShell({
     autoLaunchNotice && autoLaunchNotice.projectId === projectId && autoLaunchNotice.ticketId === workspaceTicketId
       ? autoLaunchNotice.message
       : null
-  const isAutoLaunchPending = Boolean(
-    workspaceTicketId && projectId && autoLaunchPendingKey === `${projectId}:${workspaceTicketId}`,
-  )
-
-  const setRightPanelOpen = useCallback((open: boolean) => {
-    setPanelOpen(open)
-    savePanelOpen(open)
-  }, [])
 
   const toggleRightPanel = useCallback(() => {
     setPanelOpen((prev) => {
@@ -493,6 +524,10 @@ export function AppShell({
 
   const openJiraSettings = useCallback(() => {
     openSettingsSection('jira')
+  }, [openSettingsSection])
+
+  const openPermissionsSettings = useCallback(() => {
+    openSettingsSection('permissions')
   }, [openSettingsSection])
 
   const openJiraBoardSource = useCallback(() => {
@@ -582,7 +617,6 @@ export function AppShell({
         .then(() => {
           setView('board')
           setSelection({ projectId, ticketId })
-          setRightPanelOpen(true)
           setWorkflowRefreshKey((n) => n + 1)
           refreshWorkflowCards(projectId)
           refreshTickets(projectId)
@@ -604,7 +638,7 @@ export function AppShell({
           setBoardError(message)
         })
     },
-    [projectId, setRightPanelOpen, expandDock, openSetupModal],
+    [projectId, expandDock, openSetupModal],
   )
 
   const handleStepStarted = useCallback(
@@ -625,12 +659,16 @@ export function AppShell({
     [projectId, expandDock],
   )
 
-  const launchReadOnlyTerminal = useCallback(
-    async (ticketId: string, automatic: boolean) => {
+  const launchInstantTerminal = useCallback(
+    async (
+      ticketId: string,
+      opts?: { automatic?: boolean; previous?: TerminalDescriptor },
+    ) => {
       if (!projectId) {
         return
       }
 
+      const automatic = opts?.automatic ?? false
       const key = `${projectId}:${ticketId}`
 
       if (autoLaunchInFlightRef.current.has(key)) {
@@ -639,116 +677,39 @@ export function AppShell({
 
       const existing = findProjectTicketTerminal(projectId, ticketId)
 
-      if (existing && isTerminalActive(existing.status)) {
+      if (!opts?.previous && existing && isTerminalActive(existing.status)) {
         expandDock()
         focusProjectTab(projectId, existing.terminalId, true)
+        setAutoLaunchNotice((prev) => (prev?.projectId === projectId && prev?.ticketId === ticketId ? null : prev))
         return
       }
 
       const card = getWorkflowCardSnapshot(projectId, ticketId)
-      const provider = card?.codeProvider
+      const provider = opts?.previous?.provider ?? card?.codeProvider ?? null
 
       if (!card || !card.branch || (provider !== 'claudeCode' && provider !== 'codex')) {
         return
       }
 
-      if (automatic) {
-        if (card.substate === 'running' || Boolean(card.waiting)) {
-          setAutoLaunchNotice({
-            projectId,
-            ticketId,
-            message: 'Workflow is active — showing live Logs so it is not interrupted.',
-          })
-          return
-        }
-
-        if (card.substate !== 'idle') {
-          setAutoLaunchNotice({
-            projectId,
-            ticketId,
-            message: 'Ticket needs workflow attention — showing live workflow and Logs.',
-          })
-          return
-        }
-      }
-
       autoLaunchInFlightRef.current.add(key)
-      setAutoLaunchPendingKey(key)
 
       try {
-        if (automatic) {
-          const [activeTerminals, limits, providers] = await Promise.all([
-            listProjectTerminals(projectId, false),
-            getConcurrencyLimits(),
-            listProviders(),
-          ])
-
-          if (projectIdRef.current !== projectId) {
-            return
-          }
-
-          const current = getWorkflowCardSnapshot(projectId, ticketId)
-
-          if (!current || current.substate !== 'idle' || current.waiting) {
-            return
-          }
-
-          const concurrent = findProjectTicketTerminal(projectId, ticketId)
-
-          if (concurrent && isTerminalActive(concurrent.status)) {
-            expandDock()
-            focusProjectTab(projectId, concurrent.terminalId, true)
-            setAutoLaunchNotice((prev) => (prev?.projectId === projectId && prev?.ticketId === ticketId ? null : prev))
-            return
-          }
-
-          const providerStatus = providers.find((p) => p.kind === provider)
-
-          if (!providerStatus || !isProviderReady(providerStatus)) {
-            if (providers.length > 0) {
-              setAutoLaunchNotice({
-                projectId,
-                ticketId,
-                message: 'Provider is not ready — showing live Logs.',
-              })
-            }
-
-            return
-          }
-
-          const activeTerms = activeTerminals.filter((t) => isTerminalActive(t.status))
-          const activeWorkflows = Array.from(getWorkflowCardsSnapshot(projectId).values()).filter(
-            (c) => c.substate === 'running' || Boolean(c.waiting),
-          )
-          const usedGlobal = activeTerms.length + activeWorkflows.length
-          const usedSub =
-            activeTerms.filter((t) => t.provider === provider).length +
-            activeWorkflows.filter((c) => {
-              const activeProvider =
-                c.substate === 'running' && (c.column === 'planReview' || c.column === 'codeReview')
-                  ? (c.reviewProvider ?? c.codeProvider)
-                  : c.codeProvider
-              return activeProvider === provider
-            }).length
-
-          // Leave at least one spare shared slot so a read-only terminal never blocks Plan or another step.
-          if (limits.maxConcurrentAgents - usedGlobal < 2 || limits.maxPerSubscription - usedSub < 2) {
-            setAutoLaunchNotice({
-              projectId,
-              ticketId,
-              message: 'Shared agent slots are nearly full — showing live Logs so workflows are not blocked.',
-            })
-            return
-          }
-        }
+        const permissionMode = automatic
+          ? 'readOnly'
+          : opts?.previous?.permissionMode && opts.previous.permissionMode !== 'readOnly'
+            ? opts.previous.permissionMode
+            : provider === 'claudeCode'
+              ? 'acceptEdits'
+              : 'default'
 
         await openNewProjectTerminal(projectId, ticketId, {
           provider,
-          model: card.codeModel ?? undefined,
-          effort: card.codeEffort ?? undefined,
-          permissionMode: 'readOnly',
+          model: opts?.previous?.model ?? card.codeModel ?? undefined,
+          effort: opts?.previous?.effort ?? card.codeEffort ?? undefined,
+          permissionMode,
           role: 'code',
         })
+        expandDock()
         setAutoLaunchNotice((prev) => (prev?.projectId === projectId && prev?.ticketId === ticketId ? null : prev))
       } catch (e: unknown) {
         const conflictId = extractConflictTerminalId(e)
@@ -763,25 +724,15 @@ export function AppShell({
         setAutoLaunchNotice({
           projectId,
           ticketId,
-          message: automatic
-            ? 'Could not auto-start read-only terminal — showing live Logs.'
-            : apiErrorMessage(e, 'Could not open read-only terminal.'),
+          message: apiErrorMessage(e, 'Could not start the ticket terminal right now.'),
         })
         expandDock()
         focusProjectTab(projectId, LOGS_TAB_ID)
       } finally {
         autoLaunchInFlightRef.current.delete(key)
-        setAutoLaunchPendingKey((prev) => (prev === key ? null : prev))
       }
     },
     [projectId, expandDock],
-  )
-
-  const handleOpenReadOnlyTerminal = useCallback(
-    (ticketId: string) => {
-      void launchReadOnlyTerminal(ticketId, false)
-    },
-    [launchReadOnlyTerminal],
   )
 
   const openTicketWorkspace = useCallback(
@@ -797,13 +748,12 @@ export function AppShell({
 
       setView('board')
       setSelection({ projectId, ticketId })
-      setRightPanelOpen(true)
       setWorkspaceOverlay({ projectId, ticketId })
       setAutoLaunchNotice((prev) => (prev?.projectId === projectId && prev?.ticketId === ticketId ? prev : null))
 
       const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
 
-      if (existingTerminal) {
+      if (existingTerminal && isTerminalActive(existingTerminal.status)) {
         expandDock()
         focusProjectTab(projectId, existingTerminal.terminalId, true)
         return
@@ -811,11 +761,10 @@ export function AppShell({
 
       if (!isBacklogTicket(ticketId) || isConfiguredTicket(ticketId)) {
         expandDock()
-        focusProjectTab(projectId, LOGS_TAB_ID)
-        void launchReadOnlyTerminal(ticketId, true)
+        void launchInstantTerminal(ticketId, { automatic: true })
       }
     },
-    [projectId, isBacklogTicket, isConfiguredTicket, openSetupModal, setRightPanelOpen, expandDock, launchReadOnlyTerminal],
+    [projectId, isBacklogTicket, isConfiguredTicket, openSetupModal, expandDock, launchInstantTerminal],
   )
 
   const selectTicket = useCallback(
@@ -832,7 +781,8 @@ export function AppShell({
     [openTicketWorkspace],
   )
 
-  const openExplicitTerminalDialog = useCallback(
+  /** Demoted to "Custom launch…" inside the ⋯ overflow menu; normal clicks launch immediately without blocking dialogs. */
+  const openCustomTerminalDialog = useCallback(
     (ticketId: string) => {
       if (!projectId) {
         return
@@ -861,19 +811,93 @@ export function AppShell({
 
       setView('board')
       setSelection({ projectId, ticketId })
-      setRightPanelOpen(true)
+      setWorkspaceOverlay({ projectId, ticketId })
+      void launchInstantTerminal(ticketId, { automatic: false, previous })
+    },
+    [projectId, isBacklogTicket, isConfiguredTicket, openSetupModal, launchInstantTerminal],
+  )
 
-      const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
-
-      if (!previous && existingTerminal && isTerminalActive(existingTerminal.status)) {
-        expandDock()
-        focusProjectTab(projectId, existingTerminal.terminalId)
+  const ensureTicketTerminal = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
         return
       }
 
-      setLaunchDialog({ ticketId, previous: previous ?? existingTerminal })
+      const existing = findProjectTicketTerminal(projectId, ticketId)
+
+      if (existing && isTerminalActive(existing.status)) {
+        expandDock()
+        focusProjectTab(projectId, existing.terminalId, true)
+        return
+      }
+
+      if (!isBacklogTicket(ticketId) || isConfiguredTicket(ticketId)) {
+        void launchInstantTerminal(ticketId, { automatic: false })
+      }
     },
-    [projectId, isBacklogTicket, isConfiguredTicket, openSetupModal, setRightPanelOpen, expandDock],
+    [projectId, isBacklogTicket, isConfiguredTicket, expandDock, launchInstantTerminal],
+  )
+
+  const handleMoveToPlan = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
+        return
+      }
+
+      setBoardError(null)
+      dragTicket(ticketId, 'plan')
+        .then(() => {
+          setWorkflowRefreshKey((n) => n + 1)
+          refreshWorkflowCards(projectId)
+          refreshTickets(projectId)
+        })
+        .catch((e: unknown) => {
+          setBoardError(apiErrorMessage(e, 'Could not move the ticket to Plan.'))
+        })
+    },
+    [projectId],
+  )
+
+  const handleOverlayRefreshTicket = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
+        return
+      }
+
+      void refreshTicket(ticketId)
+        .then(() => {
+          refreshTickets(projectId)
+          refreshWorkflowCards(projectId)
+          setWorkflowRefreshKey((n) => n + 1)
+        })
+        .catch((e: unknown) => {
+          setBoardError(apiErrorMessage(e, 'Could not refresh the ticket from Jira.'))
+        })
+    },
+    [projectId],
+  )
+
+  const handleOverlayRemoveTicket = useCallback(
+    (ticketId: string) => {
+      if (!projectId) {
+        return
+      }
+
+      if (!window.confirm('Remove this ticket from the board? Jira is not changed.')) {
+        return
+      }
+
+      void removeTicket(ticketId)
+        .then(() => {
+          clearSelection()
+          refreshTickets(projectId)
+          refreshWorkflowCards(projectId)
+        })
+        .catch((e: unknown) => {
+          setBoardError(apiErrorMessage(e, 'Could not remove the ticket.'))
+        })
+    },
+    [projectId, clearSelection],
   )
 
   const [conflict, setConflict] = useState<(BusyConflict & { ticketId: string; projectId: string }) | null>(null)
@@ -884,13 +908,13 @@ export function AppShell({
     if (projectId) {
       setView('board')
       setSelection({ projectId, ticketId })
-      setRightPanelOpen(true)
+      setWorkspaceOverlay({ projectId, ticketId })
       expandDock()
       if (terminalId) {
         focusProjectTab(projectId, terminalId, true)
       }
     }
-  }, [projectId, setRightPanelOpen, expandDock])
+  }, [projectId, expandDock])
 
   const launchTerminal = useCallback(async (ticketId: string, request: StartTerminalRequest) => {
     if (!projectId) {
@@ -938,7 +962,7 @@ export function AppShell({
 
       setStartModalRequest(null)
       setSelection({ projectId, ticketId })
-      setRightPanelOpen(true)
+      setWorkspaceOverlay({ projectId, ticketId })
       setWorkflowRefreshKey((n) => n + 1)
       refreshWorkflowCards(projectId)
       refreshTickets(projectId)
@@ -964,7 +988,7 @@ export function AppShell({
       const existingTerminal = findProjectTicketTerminal(projectId, ticketId)
       focusProjectTab(projectId, existingTerminal ? existingTerminal.terminalId : LOGS_TAB_ID)
     },
-    [projectId, setRightPanelOpen, expandDock, launchTerminal],
+    [projectId, expandDock, launchTerminal],
   )
 
   const handleResumeSessionInTerminal = useCallback(
@@ -1247,14 +1271,33 @@ export function AppShell({
                     open={workspaceOpen}
                     projectId={projectId}
                     ticketId={workspaceTicketId}
+                    realtime={realtime}
                     autoLaunchNotice={currentAutoLaunchNotice}
-                    autoLaunchPending={isAutoLaunchPending}
                     onDismissAutoLaunchNotice={dismissAutoLaunchNotice}
-                    onOpenReadOnlyTerminal={handleOpenReadOnlyTerminal}
-                    onOpenTerminalDialog={openExplicitTerminalDialog}
+                    onOpenCustomTerminalDialog={openCustomTerminalDialog}
+                    onMoveToPlan={handleMoveToPlan}
+                    onEnsureTerminal={ensureTicketTerminal}
+                    onRefreshTicket={handleOverlayRefreshTicket}
+                    onRemoveTicket={handleOverlayRemoveTicket}
                     nestedOverlayOpen={Boolean(startModalRequest || launchDialog || conflict || paletteOpen)}
                     onClose={closeWorkspaceOverlay}
-                    ticketPanel={
+                    renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal }) =>
+                      workspaceOpen && projectId && workspaceTicketId ? (
+                        <WorkspaceChatHost
+                          projectId={projectId}
+                          projectName={currentProject?.name ?? null}
+                          ticketId={workspaceTicketId}
+                          realtime={realtime}
+                          diffStats={diffStats}
+                          onFocusChanges={onFocusChanges}
+                          onFocusTerminal={onFocusTerminal}
+                          onRequestStart={requestStartFromPanel}
+                          onStepStarted={handleStepStarted}
+                          onResumeSessionInTerminal={handleResumeSessionInTerminal}
+                        />
+                      ) : null
+                    }
+                    infoPanel={
                       workspaceOpen ? (
                         <TicketPanelContainer
                           projectId={projectId}
@@ -1263,11 +1306,14 @@ export function AppShell({
                           jiraConnected={jiraConnected}
                           workflowRefreshKey={workflowRefreshKey}
                           embedded
+                          suppressLiveStream
                           onRemoved={clearSelection}
                           onTicketRefreshed={refreshCurrentTickets}
                           onRequestStart={requestStartFromPanel}
                           onStepStarted={handleStepStarted}
                           onOpenTerminal={openTicketTerminal}
+                          onCustomTerminalLaunch={openCustomTerminalDialog}
+                          onOpenPermissionsSettings={openPermissionsSettings}
                           onResumeSessionInTerminal={handleResumeSessionInTerminal}
                           onHandBackTerminal={handleHandBackTerminal}
                         />
@@ -1291,6 +1337,8 @@ export function AppShell({
                         selectedTicketId={selectedTicketId}
                         expandRequest={dockExpandRequest}
                         fillHeight={workspaceOpen}
+                        boardHidden={!workspaceOpen}
+                        suppressLiveStream={workspaceOpen}
                         onSelectTicket={selectTicket}
                         onOpenTerminal={openTicketTerminal}
                         onResumeSessionInTerminal={handleResumeSessionInTerminal}
@@ -1358,6 +1406,8 @@ export function AppShell({
               onRequestStart={requestStartFromPanel}
               onStepStarted={handleStepStarted}
               onOpenTerminal={openTicketTerminal}
+              onCustomTerminalLaunch={openCustomTerminalDialog}
+              onOpenPermissionsSettings={openPermissionsSettings}
               onResumeSessionInTerminal={handleResumeSessionInTerminal}
               onHandBackTerminal={handleHandBackTerminal}
             />

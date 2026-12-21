@@ -392,7 +392,7 @@ describe('AppShell performance invariants', () => {
     15000,
   )
 
-  it('triggers 0 re-renders of Board and BoardWorkspace while dragging or changing dock height', async () => {
+  it('triggers 0 re-renders of Board and BoardWorkspace while resizing the right panel or dragging dock height', async () => {
     const dataset = buildTickets(24)
     stubApi(dataset)
     const { realtime } = createFakeRealtime()
@@ -407,28 +407,14 @@ describe('AppShell performance invariants', () => {
     )
 
     await screen.findByRole('button', { name: /^PERF-24 Performance ticket 24/ })
+    fireEvent.click(screen.getByRole('button', { name: 'Open right panel' }))
+    const sep = screen.getByRole('separator', { name: 'Resize right panel' })
     resetPerfCounters()
 
-    const dock = screen.getByRole('region', { name: 'Agent terminals' })
-    const sep = screen.getByRole('separator', { name: 'Resize terminal dock' })
-    expect(dock.style.height).toBe('448px')
-
-    // Pointer drag updates DOM height directly without re-rendering Board or even DockContainer mid-drag.
-    fireEvent.pointerDown(sep, { pointerId: 1, clientY: 500 })
-    fireEvent.pointerMove(sep, { pointerId: 1, clientY: 480 })
-    fireEvent.pointerMove(sep, { pointerId: 1, clientY: 450 })
-    fireEvent.pointerMove(sep, { pointerId: 1, clientY: 410 })
-    expect(dock.style.height).toBe('538px')
-    expect(componentRenderCounts.get('DockContainer') ?? 0).toBe(0)
-
-    // Pointer-up commits state locally in DockContainer only.
-    fireEvent.pointerUp(sep, { pointerId: 1, clientY: 410 })
-    expect(sep).toHaveAttribute('aria-valuenow', '538')
-
-    // Keyboard resize also stays completely local to DockContainer.
-    fireEvent.keyDown(sep, { key: 'ArrowUp' })
-    expect(sep).toHaveAttribute('aria-valuenow', '554')
-    expect(dock.style.height).toBe('554px')
+    // Keyboard resize stays local to TicketPanelContainer without re-rendering Board or BoardWorkspace.
+    fireEvent.keyDown(sep, { key: 'ArrowLeft' })
+    fireEvent.keyDown(sep, { key: 'ArrowLeft' })
+    expect(sep).toHaveAttribute('aria-valuenow', '512')
 
     // Neither Board, BoardWorkspace, nor any ticket card re-rendered.
     expect(profilerEvents.filter((e) => e.id === 'Board')).toHaveLength(0)

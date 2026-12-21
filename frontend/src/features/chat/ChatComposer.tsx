@@ -1,0 +1,567 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  ArrowRightLeft,
+  ArrowUp,
+  BarChart3,
+  Check,
+  Code2,
+  FileDiff,
+  FileText,
+  GitBranch,
+  MessageSquare,
+  Plus,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react'
+import type { AgentTokenUsage } from '../agents/agentApi'
+import type { ApprovalMode } from '../agents/approvals'
+import { terminalProviderLabel } from '../agents/terminalApi'
+import type { TicketDiffStats } from '../git/gitApi'
+import type { ProviderKind, ProviderStatus } from '../providers/providerApi'
+import { formatCompactTokens, formatUsd } from '../usage/usageApi'
+import type { ChatIntent } from './chatApi'
+import { ModelEffortPopover } from './ModelEffortPopover'
+import { PermissionModePopover } from './PermissionModePopover'
+
+export interface SessionStatsSlotProps {
+  ticketId: string
+  sessionId: string | null
+  fallbackTokenUsage: AgentTokenUsage | null
+  contextPercent: number | null
+  compact?: boolean
+}
+
+export interface ChatComposerProps {
+  ticketId: string
+  sessionId: string | null
+  provider: ProviderKind
+  providers: readonly ProviderStatus[]
+  model: string | null
+  effort: string | null
+  approvalMode: ApprovalMode
+  intent: ChatIntent
+  diffStats: TicketDiffStats
+  tokenUsage: AgentTokenUsage | null
+  contextPercent: number | null
+  streaming: boolean
+  busy: boolean
+  disabled?: boolean
+  disabledHint?: string | null
+  canInsertBrief?: boolean
+  hasActiveTerminal?: boolean
+  draftValue?: string
+  onDraftChange?: (text: string) => void
+  onSend: (text: string) => void
+  onStop?: () => void
+  onIntentChange: (intent: ChatIntent) => void
+  onInsertTicketBrief?: () => void
+  onContinueFromTerminal?: () => void
+  onModelEffortChange: (next: { provider: ProviderKind; model: string; effort: string }) => void
+  onApprovalModeChange: (mode: ApprovalMode) => void
+  onFocusChanges: () => void
+  onFocusTerminal: () => void
+  /** Optional integration slot allowing `fe-usage-stats`'s `SessionStatsTrigger` to plug in seamlessly. */
+  renderStatsTrigger?: (props: SessionStatsSlotProps) => ReactNode
+}
+
+const INTENT_OPTIONS: ReadonlyArray<{
+  id: ChatIntent
+  label: string
+  description: string
+  icon: typeof MessageSquare
+}> = [
+  {
+    id: 'ask',
+    label: 'Ask',
+    description: 'Read-only Q&A — never edits files or workflow state.',
+    icon: MessageSquare,
+  },
+  {
+    id: 'changeCode',
+    label: 'Change code',
+    description: 'Chat and apply edits in this ticket workspace.',
+    icon: Code2,
+  },
+  {
+    id: 'changeScope',
+    label: 'Change scope',
+    description: 'Move back to Plan to revise acceptance criteria and approach.',
+    icon: GitBranch,
+  },
+]
+
+function computeCacheHitPercent(usage: AgentTokenUsage | null): number | null {
+  if (!usage) {
+    return null
+  }
+
+  const cacheRead = typeof usage.cacheReadInputTokens === 'number' && Number.isFinite(usage.cacheReadInputTokens) ? usage.cacheReadInputTokens : 0
+  const input = typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : 0
+  const cacheWrite = typeof usage.cacheCreationInputTokens === 'number' && Number.isFinite(usage.cacheCreationInputTokens) ? usage.cacheCreationInputTokens : 0
+  const denominator = input + cacheRead + cacheWrite
+
+  if (cacheRead <= 0 || denominator <= 0) {
+    return null
+  }
+
+  return Math.round((cacheRead / denominator) * 1000) / 10
+}
+
+function DefaultCompactStatsPill({
+  tokenUsage,
+  contextPercent,
+}: {
+  tokenUsage: AgentTokenUsage | null
+  contextPercent: number | null
+}) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) {
+      return undefined
+    }
+
+    const onMouseDown = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const totalTokens =
+    typeof tokenUsage?.totalTokens === 'number' && Number.isFinite(tokenUsage.totalTokens) && tokenUsage.totalTokens > 0
+      ? tokenUsage.totalTokens
+      : null
+  const roundedCtx =
+    typeof contextPercent === 'number' && Number.isFinite(contextPercent)
+      ? Math.max(0, Math.min(100, Math.round(contextPercent)))
+      : null
+
+  if (totalTokens === null && roundedCtx === null) {
+    return null
+  }
+
+  const cacheHit = computeCacheHitPercent(tokenUsage)
+  const summaryParts = [
+    totalTokens !== null ? formatCompactTokens(totalTokens) : null,
+    roundedCtx !== null ? `${roundedCtx}%` : null,
+  ].filter((part): part is string => part !== null)
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`Session statistics: ${summaryParts.join(' · ')}`}
+        onClick={() => setOpen((prev) => !prev)}
+        className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-surface px-2 font-mono text-[12px] tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+      >
+        <BarChart3 aria-hidden="true" className="size-3 shrink-0" />
+        <span>{summaryParts.join(' · ')}</span>
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Session statistics"
+          className="absolute right-0 bottom-full z-40 mb-2 w-[264px] rounded-[16px] border border-border bg-card p-3.5 text-[12.5px] shadow-card-drag"
+        >
+          <p className="mb-2 text-[13px] font-semibold text-foreground">Session statistics</p>
+          <dl className="m-0 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">Total tokens</dt>
+              <dd className="m-0 font-mono tabular-nums text-foreground">
+                {totalTokens !== null ? formatCompactTokens(totalTokens) : '—'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">Input / Output</dt>
+              <dd className="m-0 font-mono tabular-nums text-foreground">
+                {typeof tokenUsage?.inputTokens === 'number' ? formatCompactTokens(tokenUsage.inputTokens) : '—'}
+                {' / '}
+                {typeof tokenUsage?.outputTokens === 'number' ? formatCompactTokens(tokenUsage.outputTokens) : '—'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">Cache hit</dt>
+              <dd className="m-0 font-mono tabular-nums text-foreground">
+                {cacheHit !== null ? `${cacheHit.toFixed(1)}%` : '—'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">Context</dt>
+              <dd className="m-0 font-mono tabular-nums text-foreground">
+                {roundedCtx !== null ? `${roundedCtx}%` : '—'}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">Reported cost</dt>
+              <dd className="m-0 font-mono tabular-nums text-foreground">
+                {formatUsd(typeof tokenUsage?.reportedCostUsd === 'number' ? tokenUsage.reportedCostUsd : null)}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Claude-Desktop-inspired rounded pill composer (`rounded-[24px]`) with slim top status strip
+ * (diff pill, stats trigger slot, terminal quick-switch), `+` intent/brief menu, auto-growing
+ * textarea, circular send/stop button, and subtle footer with Model+Effort and Permission popovers.
+ */
+export function ChatComposer({
+  ticketId,
+  sessionId,
+  provider,
+  providers,
+  model,
+  effort,
+  approvalMode,
+  intent,
+  diffStats,
+  tokenUsage,
+  contextPercent,
+  streaming,
+  busy,
+  disabled = false,
+  disabledHint = null,
+  canInsertBrief = false,
+  hasActiveTerminal = false,
+  draftValue,
+  onDraftChange,
+  onSend,
+  onStop,
+  onIntentChange,
+  onInsertTicketBrief,
+  onContinueFromTerminal,
+  onModelEffortChange,
+  onApprovalModeChange,
+  onFocusChanges,
+  onFocusTerminal,
+  renderStatsTrigger,
+}: ChatComposerProps) {
+  const [internalText, setInternalText] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuContainerRef = useRef<HTMLDivElement>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const text = draftValue !== undefined ? draftValue : internalText
+
+  const setText = (next: string) => {
+    if (onDraftChange) {
+      onDraftChange(next)
+    } else {
+      setInternalText(next)
+    }
+  }
+
+  useEffect(() => {
+    const el = textareaRef.current
+
+    if (!el) {
+      return
+    }
+
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+  }, [text])
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return undefined
+    }
+
+    const onMouseDown = (event: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(event.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMenuOpen(false)
+        menuTriggerRef.current?.focus()
+      }
+    }
+
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [menuOpen])
+
+  const submit = () => {
+    const trimmed = text.trim()
+
+    if (!trimmed || disabled || busy) {
+      return
+    }
+
+    onSend(trimmed)
+    setText('')
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      submit()
+    }
+  }
+
+  const placeholder =
+    disabled && disabledHint
+      ? disabledHint
+      : intent === 'ask'
+        ? 'Ask about this ticket (read-only)…'
+        : intent === 'changeScope'
+          ? 'Describe the scope change to re-plan…'
+          : 'Reply…'
+
+  const fileCountLabel = `${diffStats.filesChanged} ${diffStats.filesChanged === 1 ? 'file' : 'files'}`
+  const hasLineCounts = diffStats.linesAdded !== null || diffStats.linesRemoved !== null
+
+  return (
+    <div className="shrink-0 bg-background px-4 pt-2 pb-3">
+      <div className="mx-auto flex w-full max-w-[740px] flex-col">
+        {/* Slim top strip above pill: diff pill · stats trigger · Terminal quick-switch */}
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+          <button
+            type="button"
+            onClick={onFocusChanges}
+            aria-label={
+              diffStats.filesChanged > 0
+                ? `View ${fileCountLabel} changed`
+                : 'View workspace changes'
+            }
+            className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-surface px-2.5 text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+          >
+            <FileDiff aria-hidden="true" className="size-3 shrink-0" />
+            <span className={diffStats.filesChanged > 0 ? 'font-medium text-foreground' : ''}>
+              {diffStats.filesChanged > 0 ? fileCountLabel : 'No changes'}
+            </span>
+            {diffStats.filesChanged > 0 && hasLineCounts && (
+              <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                <span className="text-success">+{diffStats.linesAdded ?? 0}</span>
+                <span className="text-danger">-{diffStats.linesRemoved ?? 0}</span>
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            {renderStatsTrigger ? (
+              renderStatsTrigger({
+                ticketId,
+                sessionId,
+                fallbackTokenUsage: tokenUsage,
+                contextPercent,
+                compact: true,
+              })
+            ) : (
+              <DefaultCompactStatsPill tokenUsage={tokenUsage} contextPercent={contextPercent} />
+            )}
+
+            <button
+              type="button"
+              onClick={onFocusTerminal}
+              aria-label="Open or focus live terminal"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-pill border border-border bg-surface px-2.5 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+            >
+              <Terminal aria-hidden="true" className="size-3 shrink-0" />
+              <span>Terminal</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Rounded pill composer (Claude Desktop aesthetic) */}
+        <div className="flex items-end gap-2 rounded-[24px] border border-input/70 bg-card px-3 py-2 shadow-card transition-colors duration-150 focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/25">
+          <div ref={menuContainerRef} className="relative shrink-0">
+            <button
+              ref={menuTriggerRef}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label="Prompt options and intent"
+              title="Insert ticket brief or switch intent"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+            >
+              <Plus aria-hidden="true" className="size-4" />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="Composer options"
+                className="absolute bottom-full left-0 z-40 mb-2 w-[284px] max-w-[calc(100vw-32px)] rounded-[16px] border border-border bg-card p-1.5 shadow-card-drag"
+              >
+                {canInsertBrief && onInsertTicketBrief && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onInsertTicketBrief()
+                      textareaRef.current?.focus()
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-[10px] px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                  >
+                    <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                    <span>Insert ticket brief</span>
+                  </button>
+                )}
+
+                {hasActiveTerminal && onContinueFromTerminal && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onContinueFromTerminal()
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-[10px] px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                  >
+                    <ArrowRightLeft aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                    <span>Continue terminal in chat</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-border" />
+                <p className="px-2.5 py-1 text-[12px] font-semibold text-muted-foreground">Intent mode</p>
+                {INTENT_OPTIONS.map((opt) => {
+                  const Icon = opt.icon
+                  const selected = intent === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onIntentChange(opt.id)
+                        textareaRef.current?.focus()
+                      }}
+                      className={`flex w-full cursor-pointer items-start justify-between gap-2 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 hover:bg-muted ${
+                        selected ? 'bg-muted' : ''
+                      }`}
+                    >
+                      <span className="flex items-start gap-2">
+                        <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="flex flex-col">
+                          <span className="text-[13px] font-medium text-foreground">{opt.label}</span>
+                          <span className="text-[12px] leading-snug text-muted-foreground">{opt.description}</span>
+                        </span>
+                      </span>
+                      {selected && <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-primary" />}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <label htmlFor={`chat-composer-${ticketId}`} className="sr-only">
+            Message to agent
+          </label>
+          <textarea
+            id={`chat-composer-${ticketId}`}
+            ref={textareaRef}
+            rows={1}
+            value={text}
+            disabled={disabled}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            className="max-h-[180px] min-h-[32px] flex-1 resize-none border-0 bg-transparent py-1.5 text-[14px] leading-snug text-foreground placeholder:text-muted-foreground focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          />
+
+          {streaming && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              aria-label="Stop response"
+              title="Stop response"
+              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-danger/15 text-danger transition-colors duration-150 hover:bg-danger/25"
+            >
+              <Square aria-hidden="true" className="size-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={disabled || busy || text.trim().length === 0}
+              onClick={submit}
+              aria-label="Send message"
+              title="Send message (Enter)"
+              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ArrowUp aria-hidden="true" className="size-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Subtle footer row directly below pill */}
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-2 text-[12px] text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2">
+            <span>{terminalProviderLabel(provider)}</span>
+            {intent !== 'changeCode' && (
+              <button
+                type="button"
+                onClick={() => onIntentChange('changeCode')}
+                title="Click to reset intent to Change code"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-pill bg-muted px-2 py-0.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-border/60"
+              >
+                <span>{intent === 'ask' ? 'Ask · Read-only' : 'Change scope'}</span>
+                <X aria-hidden="true" className="size-3 text-muted-foreground" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <ModelEffortPopover
+              provider={provider}
+              providers={providers}
+              model={model}
+              effort={effort}
+              disabled={disabled}
+              onChange={onModelEffortChange}
+            />
+            <PermissionModePopover
+              mode={approvalMode}
+              readOnlyLocked={intent === 'ask'}
+              supportsFullAccess={provider === 'claudeCode' || provider === 'codex'}
+              disabled={disabled}
+              onSelect={onApprovalModeChange}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

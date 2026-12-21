@@ -291,10 +291,9 @@ describe('TerminalInfoStrip', () => {
     expect(onResumeTerminal).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 'term-1' }))
   })
 
-  it('exposes Search, Clear, Copy workspace path, Broadcast toggle, New session, Stop agent, and Colors are limited inside the overflow menu', () => {
+  it('exposes Search, Clear, Copy workspace path, New session, Stop agent, and Colors are limited inside the overflow menu without Broadcast clutter', () => {
     const onOpenSearch = vi.fn()
     const onClear = vi.fn()
-    const onToggleBroadcast = vi.fn()
     const onNewSession = vi.fn()
     const onStop = vi.fn()
 
@@ -305,10 +304,8 @@ describe('TerminalInfoStrip', () => {
         branch="DSDR-2468"
         colorsLimited
         diagnosticNote="WebGL unavailable; using DOM fallback"
-        broadcastEnabled={false}
         onOpenSearch={onOpenSearch}
         onClear={onClear}
-        onToggleBroadcast={onToggleBroadcast}
         onNewSession={onNewSession}
         onStop={onStop}
       />,
@@ -320,16 +317,12 @@ describe('TerminalInfoStrip', () => {
     expect(within(menu).getByRole('menuitem', { name: /Search/ })).toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: 'Clear' })).toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: 'Copy workspace path' })).toBeInTheDocument()
-    expect(within(menu).getByRole('menuitemcheckbox', { name: /Broadcast input/ })).toHaveAttribute('aria-checked', 'false')
+    expect(within(menu).queryByRole('menuitemcheckbox', { name: /Broadcast/i })).not.toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: 'New session' })).toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: 'Stop agent' })).toBeInTheDocument()
 
     fireEvent.click(within(menu).getByRole('menuitem', { name: /Search/ }))
     expect(onOpenSearch).toHaveBeenCalledTimes(1)
-
-    fireEvent.click(screen.getByRole('button', { name: 'More terminal actions' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Broadcast input/ }))
-    expect(onToggleBroadcast).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'More terminal actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Stop agent' }))

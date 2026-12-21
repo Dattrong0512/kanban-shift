@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Hourglass, Loader2, RotateCcw, Terminal, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Hourglass, Loader2, RotateCcw, ShieldCheck, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Chip } from '../../shared/ui/Chip'
@@ -26,21 +26,17 @@ import {
   editPlan,
   getWorkflow,
   markFinding,
-  pushDelivery,
   workflowAction,
   type Column,
-  type Delivery,
   type ReviewResult,
   type StepRun,
   type Substate,
   type Workflow,
   type WorkflowAction,
 } from '../workflow/workflowApi'
-import { DeliveryPanel } from '../workflow/DeliveryPanel'
 import { InlineRework, NeedsInputSection } from '../workflow/NeedsInputSection'
 import { LiveStepStream } from '../workflow/LiveExplainPanel'
-import { PermissionSettings } from '../workflow/PermissionSettings'
-import { focusGitDelivery, resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from '../workflow/primaryAction'
+import { resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from '../workflow/primaryAction'
 import { StartTicketModal } from '../workflow/StartTicketModal'
 import { StepProgressBar } from '../workflow/StepProgressBar'
 import { SummaryRows } from '../workflow/SummaryRows'
@@ -80,6 +76,8 @@ export interface TicketPanelProps {
   realtime: Realtime | null
   jiraConnected?: boolean
   embedded?: boolean
+  /** Suppresses LiveStepStream when another surface (e.g. ChatStream) already renders live step output. */
+  suppressLiveStream?: boolean
   initialStartOpen?: boolean
   startRequestKey?: number
   workflowRefreshKey?: number
@@ -93,6 +91,10 @@ export interface TicketPanelProps {
   activeTerminal?: TerminalDescriptor | null
   /** Focuses the ticket's open terminal tab, launches a terminal, or opens Setup Modal if Backlog. */
   onOpenTerminal?: () => void
+  /** Opens the optional custom TerminalLaunchDialog from the overflow menu. */
+  onCustomTerminalLaunch?: () => void
+  /** Opens Settings -> AI agent -> Tools & permissions. */
+  onOpenPermissionsSettings?: () => void
   /** Resumes a structured workflow step or read-only review session in the terminal dock. */
   onResumeSessionInTerminal?: (request: StartTerminalRequest) => Promise<void>
   /** Stops an editing terminal holding the workspace writer lease and wakes the workflow queue. */
@@ -106,6 +108,7 @@ export function TicketPanel({
   realtime,
   jiraConnected = false,
   embedded = false,
+  suppressLiveStream = false,
   initialStartOpen = false,
   startRequestKey = 0,
   workflowRefreshKey = 0,
@@ -115,12 +118,13 @@ export function TicketPanel({
   onStepStarted,
   activeTerminal = null,
   onOpenTerminal,
+  onCustomTerminalLaunch,
+  onOpenPermissionsSettings,
   onResumeSessionInTerminal,
   onHandBackTerminal,
 }: TicketPanelProps) {
   const [ticket, setTicket] = useState<TicketDetail | null>(null)
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
-  const [delivery, setDelivery] = useState<Delivery | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionAlert, setActionAlert] = useState<PanelAlert | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -305,9 +309,6 @@ export function TicketPanel({
       }
     })
   }, [realtime])
-
-  const isDoneWithWorkspace = workflow?.column === 'done' && !!workflow.workspacePath
-  const deliveryRefreshKey = workflow ? `${workflow.revision}:${workflow.column}:${workflow.substate}` : 'none'
 
   const runWorkflow = useCallback(async (action: () => Promise<Workflow>) => {
     setBusy(true)
@@ -530,34 +531,6 @@ export function TicketPanel({
     setExportRequested((n) => n + 1)
   }, [])
 
-  const focusDeliverySection = () => {
-    setTimeout(focusGitDelivery, 0)
-  }
-
-  const handleHeaderPush = async (current: Delivery) => {
-    if (current.secretWarnings.length > 0) {
-      focusDeliverySection()
-      return
-    }
-
-    setBusy(true)
-    setActionAlert(null)
-    setNotice(null)
-
-    try {
-      const result = await pushDelivery(ticketId, false)
-      setDelivery(result.delivery)
-      setNotice(`Pushed ${result.delivery.branch ?? ''}`.trim())
-    } catch (e) {
-      setActionAlert({
-        message: apiErrorMessage(e, 'The push did not go through.'),
-        reauthRequired: false,
-      })
-    } finally {
-      setBusy(false)
-    }
-  }
-
   if (!ticket) {
     return loadError ? (
       <p role="alert" className="flex items-center gap-1.5 p-4 text-[13px] text-danger">
@@ -578,12 +551,11 @@ export function TicketPanel({
   const colIndex = COLUMNS.findIndex((c) => c.id === column)
   const moveBackTargets = column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []
 
-  const headerDelivery = isDoneWithWorkspace ? delivery : null
   const primaryAction = resolvePrimaryAction({
     column,
     substate,
     workflow,
-    delivery: headerDelivery,
+    delivery: null,
     startFormVisible: false,
   })
 
@@ -677,12 +649,7 @@ export function TicketPanel({
         })
         break
       case 'commit':
-        focusDeliverySection()
-        break
       case 'push':
-        if (headerDelivery) {
-          void handleHeaderPush(headerDelivery)
-        }
         break
     }
   }
@@ -793,6 +760,7 @@ export function TicketPanel({
               onMoveBack={handleMoveBack}
               onRemoveWorktree={() => void handleRemoveWorktree()}
               onRemoveTicket={() => void handleRemoveTicket()}
+              onCustomTerminalLaunch={onCustomTerminalLaunch}
             />
           </div>
         </div>
@@ -875,8 +843,8 @@ export function TicketPanel({
           onOpenTerminal={onOpenTerminal}
         />
 
-        {/* Live structured-step output (especially Explain) */}
-        {workflow && workflow.substate === 'running' && (
+        {/* Live structured-step output (rendered only when not already shown in ChatStream) */}
+        {!suppressLiveStream && workflow && workflow.substate === 'running' && (
           <LiveStepStream ticketId={ticketId} workflow={workflow} realtime={realtime} />
         )}
 
@@ -894,21 +862,10 @@ export function TicketPanel({
         {/* 4. Jira requirements & AC (collapsed to 4 lines by default) */}
         <RequirementsSection ticket={ticket} workflowAc={workflow?.acceptanceCriteria ?? null} realtime={realtime} />
 
-        {/* 5. Git delivery (ONLY when ticket is in Done) */}
-        {isDoneWithWorkspace && (
-          <DeliveryPanel
-            ticketId={ticketId}
-            realtime={realtime}
-            refreshKey={deliveryRefreshKey}
-            onDeliveryChange={setDelivery}
-            primaryCommit={false}
-          />
-        )}
-
-        {/* 6. Advanced Disclosure */}
+        {/* 5. Advanced Disclosure */}
         <Disclosure title="Advanced">
           <div className="flex flex-col gap-4">
-            {workflow && workflow.column !== 'backlog' && workflow.reason !== 'retryBudgetExhausted' && (
+            {!embedded && workflow && workflow.column !== 'backlog' && workflow.reason !== 'retryBudgetExhausted' && (
               <InlineRework
                 busy={busy}
                 onSend={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
@@ -957,9 +914,24 @@ export function TicketPanel({
 
             <TicketWatch ticketId={ticket.id} realtime={realtime} onReconnectChange={setWatchNeedsReconnect} />
 
-            <div className="rounded-card border border-border bg-card">
-              <PermissionSettings projectId={projectId} />
-            </div>
+            <section aria-label="Agent permissions" className="flex flex-col gap-1.5 rounded-card border border-border bg-card p-3 text-[12.5px]">
+              <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-muted-foreground">
+                <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>Tools &amp; permissions</span>
+              </h4>
+              <p className="text-[12px] text-muted-foreground">
+                Built-in guardrails and allow/deny rules are managed per project in Settings → AI agent → Tools &amp; permissions.
+              </p>
+              {onOpenPermissionsSettings && (
+                <Button
+                  variant="secondary"
+                  onClick={onOpenPermissionsSettings}
+                  className="mt-0.5 h-7 self-start px-2.5 text-[12px]"
+                >
+                  Open permissions settings
+                </Button>
+              )}
+            </section>
 
             {ticket.versions.length > 0 && (
               <section aria-label="Versions" className="flex flex-col gap-2">

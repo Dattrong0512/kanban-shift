@@ -21,9 +21,6 @@ interface TerminalTabPanelProps {
   workflowProp?: WorkflowCard | null
   summaryProp?: AgentSummary | null
   providerProp?: ProviderStatus | null
-  broadcastEnabled: boolean
-  broadcastGroupedCount: number
-  onToggleBroadcast?: () => void
   onInput: (terminalId: string, data: string) => void
   onResize: (terminalId: string, cols: number, rows: number) => void
   onSwitchModelEffort?: (terminal: TerminalDescriptor, next: { model: string; effort: string }) => Promise<void> | void
@@ -45,9 +42,6 @@ export const TerminalTabPanel = memo(function TerminalTabPanel({
   workflowProp,
   summaryProp,
   providerProp,
-  broadcastEnabled,
-  broadcastGroupedCount,
-  onToggleBroadcast,
   onInput,
   onResize,
   onSwitchModelEffort,
@@ -131,8 +125,6 @@ export const TerminalTabPanel = memo(function TerminalTabPanel({
         providerStatus={providerStatus}
         colorsLimited={surfaceState.colorsLimited}
         diagnosticNote={surfaceState.diagnosticNote}
-        broadcastEnabled={broadcastEnabled}
-        broadcastGroupedCount={broadcastGroupedCount}
         hidePrimaryAction={isEnded}
         onSwitchModelEffort={onSwitchModelEffort}
         onHandBack={onHandBack}
@@ -140,7 +132,6 @@ export const TerminalTabPanel = memo(function TerminalTabPanel({
         onSignIn={onSignIn}
         onOpenSearch={handleOpenSearch}
         onClear={handleClear}
-        onToggleBroadcast={onToggleBroadcast}
         onNewSession={onNewSession}
         onStop={onStop}
       />
