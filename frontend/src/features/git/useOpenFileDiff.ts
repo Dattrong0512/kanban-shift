@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../lib/api'
-import { useGitChanged, type Realtime } from '../../lib/realtime'
+import type { Realtime } from '../../lib/realtime'
 import { gitFileDiff, normalizeRepoPathKey, type DiffMode, type FileDiff } from './gitApi'
+import { useTicketGitChanged } from './useGitStatus'
 
 type DiffRequestState =
   | { key: null; status: 'idle' }
@@ -55,7 +56,7 @@ export function useOpenFileDiff({
       setDiffRetryTick((version) => version + 1)
     }
   }, [openFile])
-  useGitChanged(realtime, projectId, refreshOpenDiff, ticketId)
+  useTicketGitChanged(realtime, projectId, ticketId, refreshOpenDiff)
 
   const diffRequestKey = openFile ? `${projectId}|${ticketId ?? ''}|${mode}|${committedBaseRef}|${openFile}` : null
   const forceScopeKey = `${diffRequestKey ?? ''}|${version}|${retryTick}|${diffRetryTick}`
