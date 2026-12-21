@@ -1,67 +1,36 @@
+<div align="center">
+
+<img src="frontend/public/favicon.svg" alt="KanbanShift logo" width="64" height="64" />
+
 # KanbanShift
 
-KanbanShift turns Jira tickets into tested, reviewed changes on your Windows machine. It runs your installed Claude Code, Codex, or Gemini CLI and keeps each ticket in a Git worktree or local branch.
+**Shift Jira tickets into verified code, with the AI agent you already use.**
 
-## Install and launch
+[![npm](https://img.shields.io/npm/v/kanban-shift)](https://www.npmjs.com/package/kanban-shift)
+![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
-You need Windows 10 or 11 x64, Git, and a supported agent CLI. To launch through npm, install Node.js 18 or later and run this command.
+</div>
+
+## Quick start
+
+Windows x64 · Git · Node.js 18+ · One supported CLI
 
 ```powershell
 npx kanban-shift
 ```
 
-For a portable install, download the Windows x64 ZIP, verify it against `SHA256SUMS.txt`, and run `kanban-shift.exe`. The executable includes the browser UI and the .NET runtime. [GitHub Releases](https://github.com/Dattrong0512/kanban-shift/releases) · [Installation guide](docs/release/INSTALL.md)
+[Portable ZIP](https://github.com/Dattrong0512/kanban-shift/releases) · [Install guide](docs/release/INSTALL.md). First launch adds a desktop shortcut with default settings.
 
-On the first interactive launch with the default data folder, KanbanShift creates **KanbanShift** on your Windows desktop. Double-click it to open the app again. For npm installs, the shortcut opens the locally cached executable. Stop KanbanShift before launching a newer npm version to refresh the shortcut.
+## How it works
 
-| Command | What it does |
-| --- | --- |
-| `kanban-shift` | Start the server and open the browser |
-| `kanban-shift .` | Open the browser and offer to add the current repository |
-| `kanban-shift doctor` | Check Git, agent CLIs, and Windows settings |
-| `kanban-shift status` | Check whether the server is running |
-| `kanban-shift stop` | Stop the server |
+[![Ticket workflow from Backlog to Done](docs/media/workflow-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#workflow)
 
-## Explore the workflow and architecture
+[Interactive guide](https://dattrong0512.github.io/kanban-shift/guide.html) · [Architecture](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
 
-This diagram follows a Jira ticket through implementation, verification, and delivery.
+## CLI and Jira
 
-```mermaid
-flowchart TD
-    Backlog["Backlog"] -->|Start ticket| Explain["Explain"]
-    Explain -->|Acceptance criteria ready| Plan["Plan"]
-    Explain -->|Missing criteria| Confirm["Confirm acceptance criteria"]
-    Confirm --> Plan
-    Plan --> PlanReview["Plan Review"]
-    PlanReview -->|Approved| Implement["Implement"]
-    PlanReview -->|Changes requested| Plan
-    Implement --> Testing["Testing"]
-    Testing -->|Required checks pass| Review["Code Review"]
-    Testing -->|Checks fail| Implement
-    Review -->|Changes requested| Implement
-    Review -->|Approved on the verified fingerprint| Done["Done"]
-    Done -->|User chooses to deliver| Delivery["Commit, merge, or push from Changes"]
-    Done -->|Workspace content changes| Recheck["Testing waits for the user"]
-    Recheck -->|Run checks| Testing
-```
+- [CLI compatibility](docs/cli-compatibility.md) — Claude Code `2.1.346`, Codex `0.175.0`, Gemini CLI `0.74.0`.
+- [Jira setup](docs/jira.md) — Connect via OAuth or API token → choose a project or paste a link → Load → Import.
 
-A review question can pause the workflow for your answer. The [interactive HTML guide](docs/guide.html) lets you try the transitions and explore the architecture. Open the file in your browser from a local checkout.
-
-The **Terminal Dock** opens Claude Code and Codex in the ticket workspace. **Memory** is where you review knowledge and search redacted conversations. **Usage** shows token counts and subscription quotas. [Jira setup](docs/jira.md) · [Supported CLIs](docs/cli-compatibility.md) · [Feature history](FEATURES.md)
-
-## Local data
-
-KanbanShift stores its database and settings under `%LOCALAPPDATA%\KanbanShift`. Set `KANBANSHIFT_HOME` to use another data folder. New Git worktrees sit beside the project repository. Windows Credential Manager holds Jira credentials and configured provider API keys. [Architecture decisions](docs/decisions.md) · [Security](SECURITY.md)
-
-## Build from source
-
-Install .NET SDK 11 and Node.js 22. Run these commands at the repository root.
-
-```powershell
-dotnet publish backend/KanbanShift/KanbanShift.csproj -c Release -o .artifacts/publish
-.\.artifacts\publish\kanban-shift.exe
-```
-
-C# code lives in [backend/](backend/), React code in [frontend/](frontend/), and backend tests in [tests/](tests/). [Contributing](CONTRIBUTING.md) · [Agent instructions](AGENTS.md) · [Changelog](CHANGELOG.md)
-
-KanbanShift is licensed under the [Apache License 2.0](LICENSE).
+[Apache-2.0](LICENSE) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)

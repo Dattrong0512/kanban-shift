@@ -10,16 +10,14 @@ npx kanban-shift@latest doctor             # check Windows, SQLite, Git and the 
 
 ## How it works
 
-On first run for a published version, the launcher downloads `kanban-shift.exe` from GitHub Releases into `%LOCALAPPDATA%\KanbanShift\bin\<version>\`, verifies its SHA-256 digest against the `checksums.json` shipped inside this npm package, and starts the local server on `127.0.0.1`.
+On first run for a published version, the launcher downloads `kanban-shift.exe` from GitHub Releases into `%LOCALAPPDATA%\KanbanShift\bin\<version>\`, verifies its SHA-256 digest against the bundled `checksums.json`, and starts the local server on `127.0.0.1`. On first interactive launch it creates a **KanbanShift** desktop shortcut; stop KanbanShift before running a newer npm version to refresh it.
 
-The executable creates a **KanbanShift** shortcut on your desktop on first interactive launch. Launch a newer npm version to update the shortcut target.
-
-Pre-release reservation builds without a bundled release checksum exit with instructions to wait for or install a published GitHub Release.
+Reservation builds without a bundled checksum exit with instructions to wait for or install a published GitHub Release.
 
 ## Requirements
 
-- Windows 10/11 **x64** only for now (other operating systems and CPU architectures are rejected with an error). Linux and macOS support is planned for a later release.
-- Node.js 18+ (only for this launcher; the downloaded `kanban-shift.exe` needs neither .NET nor Node.js)
-- Git for Windows and one locally installed agent CLI: Claude Code, Codex or Gemini CLI
+- Windows 10/11 **x64** only (Linux and macOS planned later)
+- Node.js 18+ (launcher only; `kanban-shift.exe` needs neither .NET nor Node.js)
+- Git for Windows and one installed agent CLI: Claude Code, Codex, or Gemini CLI
 
 Licensed under [Apache-2.0](https://github.com/Dattrong0512/kanban-shift/blob/main/LICENSE).
