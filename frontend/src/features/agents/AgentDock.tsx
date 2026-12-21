@@ -148,15 +148,45 @@ export function AgentDock({
     : broadcast.broadcastEnabled && effectiveGroupedIds.size > 0
 
   const [maximized, setMaximized] = useState(false)
+  const [dockLimit, setDockLimit] = useState<number>(DOCK.max)
   const restoreHeightRef = useRef<number>(height)
   const dockRef = useRef<HTMLElement | null>(null)
   const prevTerminalIdsRef = useRef<Set<string>>(new Set())
+  const visibleHeight = Math.min(height, dockLimit)
+
+  useLayoutEffect(() => {
+    const workspace = dockRef.current?.parentElement
+
+    if (!workspace) {
+      return
+    }
+
+    const measure = () => {
+      const workspaceHeight = workspace.clientHeight
+
+      if (workspaceHeight > 0) {
+        // Preserve room for the board toolbar and content without changing the saved height.
+        const boardSpace = Math.min(192, Math.floor(workspaceHeight / 2))
+        setDockLimit(Math.max(DOCK.collapsedHeight, Math.min(DOCK.max, workspaceHeight - boardSpace)))
+      }
+    }
+
+    measure()
+
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+
+    const observer = new ResizeObserver(measure)
+    observer.observe(workspace)
+    return () => observer.disconnect()
+  }, [])
 
   useLayoutEffect(() => {
     if (dockRef.current) {
-      dockRef.current.style.height = `${collapsed ? DOCK.collapsedHeight : height}px`
+      dockRef.current.style.height = `${collapsed ? DOCK.collapsedHeight : visibleHeight}px`
     }
-  }, [collapsed, height])
+  }, [collapsed, visibleHeight])
 
   useEffect(() => {
     const currentSet = new Set(openTerminalIds)
@@ -210,7 +240,7 @@ export function AgentDock({
 
     restoreHeightRef.current = height
     const viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900
-    const targetHeight = Math.max(DOCK.initial, Math.min(DOCK.max, Math.round(viewportHeight * 0.75)))
+    const targetHeight = Math.min(dockLimit, Math.max(DOCK.initial, Math.round(viewportHeight * 0.75)))
 
     if (collapsed) {
       onCollapsedChange(false)
@@ -218,7 +248,7 @@ export function AgentDock({
 
     setMaximized(true)
     onHeightChange(targetHeight)
-  }, [maximized, height, collapsed, onCollapsedChange, onHeightChange])
+  }, [maximized, height, dockLimit, collapsed, onCollapsedChange, onHeightChange])
 
   const handleToggleCollapsed = useCallback(() => {
     onCollapsedChange(!collapsed)
@@ -511,23 +541,16 @@ export function AgentDock({
   return (
     <section
       aria-label="Agent terminals"
-      ref={(el) => {
-        dockRef.current = el
-
-        // Height via CSSOM (CSP style-src 'self' compatible; no inline style attribute).
-        if (el) {
-          el.style.height = `${collapsed ? DOCK.collapsedHeight : height}px`
-        }
-      }}
+      ref={dockRef}
       className="flex shrink-0 flex-col border-t border-border bg-card"
     >
       {!collapsed && (
         <ResizeHandle
           orientation="horizontal"
           label="Resize terminal dock"
-          value={height}
-          min={DOCK.min}
-          max={DOCK.max}
+          value={visibleHeight}
+          min={Math.min(DOCK.min, dockLimit)}
+          max={dockLimit}
           onDragStart={handleHeightDragStart}
           onDrag={handleHeightDrag}
           onDragEnd={handleHeightDragEnd}

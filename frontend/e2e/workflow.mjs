@@ -51,11 +51,23 @@ try {
   const terminalTab = dock.locator('[data-terminal-tab]')
   const id = await terminalTab.getAttribute('data-terminal-tab')
   const terminalUrl = origin + '/api/terminals/' + id
+  const waitForTerminal = async (predicate, label, timeoutMs = 45000) => {
+    const deadline = Date.now() + timeoutMs
+    let last = null
+    while (Date.now() < deadline) {
+      last = await page.evaluate(async (url) => {
+        const result = await fetch(url)
+        return result.ok ? await result.json() : null
+      }, terminalUrl)
+      if (last && predicate(last)) {
+        return last
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+    throw new Error(`Timed out waiting for ${label} (last terminal=${JSON.stringify(last?.terminal ? { cols: last.terminal.cols, rows: last.terminal.rows } : null)})`)
+  }
   const waitForOutput = async (text) => {
-    await page.waitForFunction(async ({ url, text }) => {
-      const result = await fetch(url)
-      return result.ok && (await result.json()).scrollback.includes(text)
-    }, { url: terminalUrl, text }, { polling: 250, timeout: 45000 })
+    await waitForTerminal((snap) => snap.scrollback.includes(text), `output containing ${JSON.stringify(text)}`)
   }
   await waitForOutput('FAKE_TERM_READY')
   const input = dock.locator('.xterm-helper-textarea')
@@ -70,15 +82,24 @@ try {
   await button('Keep running').click()
   await terminalTab.waitFor({ state: 'detached' })
   const inputs = []
+  const resizes = []
   page.on('websocket', (socket) => {
     socket.on('framesent', ({ payload }) => {
       for (const part of payload.toString().split('\x1e').filter(Boolean)) {
         const message = JSON.parse(part)
         if (message.target === 'SendTerminalInput' && message.arguments[0] === id) {
           inputs.push(message.arguments[1])
+        } else if (message.target === 'ResizeTerminal' && message.arguments[0] === id) {
+          resizes.push({ via: 'signalr', cols: message.arguments[1], rows: message.arguments[2] })
         }
       }
     })
+  })
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url() === `${terminalUrl}/resize`) {
+      const data = request.postDataJSON()
+      resizes.push({ via: 'rest', cols: data?.cols, rows: data?.rows })
+    }
   })
   await page.reload()
   await button(/^Sessions/).click()
@@ -96,11 +117,89 @@ try {
   await page.keyboard.press('Enter')
   await waitForOutput('fifth')
   assert.ok(inputs.includes('\x1b[200~first\rsecond\rthird\rfourth\rfifth\x1b[201~'), 'Expected a single bracketed paste')
+
+  const originalViewport = page.viewportSize()
+  const cdp = originalViewport ? null : await context.newCDPSession(page)
+  const nativeWindow = cdp ? await cdp.send('Browser.getWindowForTarget') : null
+  const setWindowSize = async (size) => {
+    if (originalViewport) {
+      await page.setViewportSize(size)
+      return
+    }
+    await cdp.send('Browser.setWindowBounds', {
+      windowId: nativeWindow.windowId,
+      bounds: { width: size.width, height: size.height, windowState: 'normal' },
+    })
+  }
+  const compactSize = originalViewport ? { width: 820, height: 480 } : { width: 1024, height: 720 }
+  const restoreSize = originalViewport ?? { width: nativeWindow.bounds.width, height: nativeWindow.bounds.height }
+  const readTerminalSize = async () => {
+    const beforeSnapshot = await waitForTerminal(() => true, 'terminal snapshot')
+    const beforeCount = (beforeSnapshot.scrollback.match(/SIZE:\d+x\d+/g) ?? []).length
+    await input.focus()
+    await page.keyboard.type('SIZE')
+    await page.keyboard.press('Enter')
+    const afterSnapshot = await waitForTerminal(
+      (snap) => (snap.scrollback.match(/SIZE:\d+x\d+/g) ?? []).length > beforeCount,
+      'SIZE response from fake terminal',
+    )
+    const matches = afterSnapshot.scrollback.match(/SIZE:(\d+)x(\d+)/g) ?? []
+    const match = /SIZE:(\d+)x(\d+)/.exec(matches[matches.length - 1])
+    return { cols: Number(match[1]), rows: Number(match[2]) }
+  }
+
+  // Validate normal input, ConPTY resize on compact window, and restoration when the window grows.
+  await input.focus()
+  await page.keyboard.type('PING')
+  await page.keyboard.press('Enter')
+  await waitForTerminal((snap) => snap.scrollback.includes('PONG'), 'PONG output')
+  const readBackendSize = async () => {
+    const snap = await waitForTerminal(() => true, 'backend terminal size')
+    return { cols: snap.terminal.cols, rows: snap.terminal.rows }
+  }
+  const initialBackendSize = await readBackendSize()
+  const initialTermSize = await readTerminalSize()
+  const resizesBeforeCompact = resizes.length
+  await setWindowSize(compactSize)
+  const compactSnapshot = await waitForTerminal(
+    (snap) => snap.terminal.cols < initialBackendSize.cols || snap.terminal.rows < initialBackendSize.rows,
+    'compact terminal resize',
+  )
+  const compactBackendSize = { cols: compactSnapshot.terminal.cols, rows: compactSnapshot.terminal.rows }
+  assert.ok(
+    resizes.length > resizesBeforeCompact,
+    `Expected ResizeTerminal when shrinking window (initial=${JSON.stringify(initialBackendSize)}, compact=${JSON.stringify(compactBackendSize)}, pty=${JSON.stringify(initialTermSize)}, resizes=${JSON.stringify(resizes)})`,
+  )
+  await input.focus()
+  await page.keyboard.type('ECHO COMPACT_OK')
+  await page.keyboard.press('Enter')
+  await waitForTerminal((snap) => snap.scrollback.includes('ECHOED:COMPACT_OK'), 'ECHOED:COMPACT_OK output')
+  const compactTermSize = await readTerminalSize()
+  assert.ok(
+    compactTermSize.cols < initialTermSize.cols || compactTermSize.rows < initialTermSize.rows,
+    `Expected compact PTY size (${compactTermSize.cols}x${compactTermSize.rows}) to shrink from ${initialTermSize.cols}x${initialTermSize.rows}`,
+  )
+  await setWindowSize(restoreSize)
+  const restoredSnapshot = await waitForTerminal(
+    (snap) => snap.terminal.cols > compactBackendSize.cols || snap.terminal.rows > compactBackendSize.rows,
+    'restored terminal resize',
+  )
+  const restoredBackendSize = { cols: restoredSnapshot.terminal.cols, rows: restoredSnapshot.terminal.rows }
+  const restoredTermSize = await readTerminalSize()
+  assert.ok(
+    restoredTermSize.cols > compactTermSize.cols || restoredTermSize.rows > compactTermSize.rows,
+    `Expected restored PTY size (${restoredTermSize.cols}x${restoredTermSize.rows}) to grow from ${compactTermSize.cols}x${compactTermSize.rows}`,
+  )
+  console.log(
+    `Terminal resize (${originalViewport ? 'headless' : 'visible-edge'}):`,
+    `${initialTermSize.cols}x${initialTermSize.rows} -> ${compactTermSize.cols}x${compactTermSize.rows} -> ${restoredTermSize.cols}x${restoredTermSize.rows}`,
+    `(backend ${initialBackendSize.cols}x${initialBackendSize.rows} -> ${compactBackendSize.cols}x${compactBackendSize.rows} -> ${restoredBackendSize.cols}x${restoredBackendSize.rows}, events=${resizes.length})`,
+  )
+
   await panel.getByRole('button', { name: 'Hand back to workflow' }).click()
   // Git delivery appears only at Done.
   await panel.getByRole('region', { name: 'Git delivery' }).waitFor({ timeout: 90000 })
   await tab(/Changes/).click()
-  const originalViewport = page.viewportSize()
   const readChangedFile = async () => {
     await button(/login.txt/).click()
     await page.getByText(/validate email/).first().waitFor()
@@ -132,6 +231,43 @@ try {
   await dock.getByRole('tab', { name: 'Logs' }).click()
   await dock.getByRole('tabpanel', { name: 'Logs' }).getByText(/Explain|Plan|Implement/).first().waitFor()
   await panel.getByText(/PROJ-2/).first().waitFor()
+
+  // Persist a saved dock height, verify compact window clamps dock without losing it and leaves Changes/Filter clickable.
+  const resizeHandle = dock.getByRole('separator', { name: 'Resize terminal dock' })
+  await resizeHandle.focus()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowUp')
+  const savedDockHeight = await dock.evaluate((element) => element.offsetHeight)
+  const dockStorageKey = `kanbanshift.dock.${projectId}`
+  const savedDockPref = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').height ?? null, dockStorageKey)
+  assert.equal(savedDockPref, savedDockHeight)
+
+  await setWindowSize(compactSize)
+  await page.waitForFunction(
+    (height) => document.querySelector('[aria-label="Agent terminals"]').offsetHeight < height,
+    savedDockHeight,
+  )
+  const compactDockHeight = await dock.evaluate((element) => element.offsetHeight)
+  await tab(/^Changes/).click({ timeout: 3000 })
+  assert.equal(await tab(/^Changes/).getAttribute('aria-selected'), 'true')
+  await button('Filter').click({ timeout: 3000 })
+  await page.getByRole('menu', { name: 'Board filters' }).waitFor()
+  await page.getByRole('menuitemradio', { name: 'All tickets' }).click()
+  assert.equal(
+    await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').height ?? null, dockStorageKey),
+    savedDockHeight,
+    'Compact window clamp must not overwrite saved dock height',
+  )
+  await setWindowSize(restoreSize)
+  await page.waitForFunction(
+    (height) => document.querySelector('[aria-label="Agent terminals"]').offsetHeight === height,
+    savedDockHeight,
+  )
+  console.log(
+    `Dock height (${originalViewport ? 'headless' : 'visible-edge'}):`,
+    `${savedDockHeight} -> ${compactDockHeight} -> ${await dock.evaluate((element) => element.offsetHeight)} (saved=${savedDockHeight})`,
+  )
+
   // Rare controls (Jira watcher, permissions, versions) live behind Advanced.
   await button('Advanced').click()
   await page.getByText(/Jira watcher · disabled/).click()
