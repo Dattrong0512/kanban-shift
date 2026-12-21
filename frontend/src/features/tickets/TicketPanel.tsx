@@ -719,8 +719,8 @@ export function TicketPanel({
           <Chip tone={status.tone} icon={status.icon} spin={status.spin}>
             {status.label}
           </Chip>
-          <div className="ml-auto flex items-center gap-1.5">
-            {pausesWorkflow && onHandBackTerminal ? (
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {hasEditingLease && onHandBackTerminal ? (
               <>
                 {canOpenTerminal && (
                   <Button variant="secondary" disabled={busy} onClick={onOpenTerminal} className="h-8 px-3 text-[13px]">
@@ -728,10 +728,16 @@ export function TicketPanel({
                     Open terminal
                   </Button>
                 )}
-                <Button variant="primary" disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-[13px]">
+                <Button variant={pausesWorkflow ? 'primary' : 'secondary'} disabled={busy} onClick={() => void handleHandBack()} className="h-8 px-3 text-[13px]">
                   <RotateCcw aria-hidden="true" className="size-3.5" />
                   Hand back to workflow
                 </Button>
+                {column === 'explain' && primaryAction?.id === 'runStep' && (
+                  <Button variant="primary" disabled={busy} onClick={() => runPrimary('runStep')} className="h-8 px-3 text-[13px]">
+                    <primaryAction.icon aria-hidden="true" className="size-3.5" />
+                    {primaryAction.label}
+                  </Button>
+                )}
               </>
             ) : primaryAction ? (
               <>
