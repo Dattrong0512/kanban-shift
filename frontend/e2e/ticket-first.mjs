@@ -33,6 +33,40 @@ try {
 
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' })
   const workspace = page.getByRole('dialog').filter({ has: button('Back to board') })
+  // Retries opening the workspace if a card remounts across columns mid-click or lands inside dnd-kit's 50ms post-drag click suppression.
+  const openCardWorkspace = async (issueKey, { cardSelector = '[data-card]', timeout = 20000 } = {}) => {
+    const deadline = Date.now() + timeout
+    let lastError = null
+
+    while (Date.now() < deadline) {
+      if (await workspace.isVisible()) {
+        return
+      }
+
+      const targetCard = page.locator(cardSelector).filter({ hasText: issueKey }).first()
+      const remaining = Math.max(500, deadline - Date.now())
+
+      try {
+        await targetCard.waitFor({ state: 'visible', timeout: Math.min(5000, remaining) })
+        await targetCard.click({ timeout: Math.min(3000, remaining) })
+      } catch (err) {
+        lastError = err
+        if (await workspace.isVisible()) {
+          return
+        }
+        continue
+      }
+
+      try {
+        await workspace.waitFor({ state: 'visible', timeout: Math.min(1500, Math.max(500, deadline - Date.now())) })
+        return
+      } catch (err) {
+        lastError = err
+      }
+    }
+
+    throw new Error(`Workspace dialog did not open for ${issueKey}: ${lastError?.message ?? 'timeout'}`)
+  }
 
   await page.goto(origin)
 
@@ -185,11 +219,12 @@ try {
     const t = tickets.find((x) => x.issueKey === 'PROJ-30')
     return t && (t.column === 'plan' || t.column === 'planReview' || t.column === 'implement')
   }, null, { timeout: 25000 })
+  await explainedCard.waitFor({ state: 'detached' })
+  await page.locator('[data-column]:not([data-column="explain"]) [data-card]').filter({ hasText: 'PROJ-30' }).first().waitFor({ state: 'visible' })
 
   // 6. Clicking a configured board card opens TicketWorkspaceOverlay with instant terminal (no TerminalLaunchDialog),
   // detaching via Keep running and clicking the card again reattaches the exact same terminalId.
-  await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
-  await workspace.waitFor()
+  await openCardWorkspace('PROJ-30', { cardSelector: '[data-column]:not([data-column="explain"]) [data-card]' })
   assert.equal(await page.getByRole('dialog', { name: /Open terminal/i }).count(), 0, 'Instant terminal must not open TerminalLaunchDialog')
   const dock = workspace.getByRole('region', { name: 'Agent terminals' })
   const terminalTab = dock.locator('[data-terminal-tab]').first()
@@ -205,8 +240,7 @@ try {
   await workspace.waitFor({ state: 'detached' })
 
   // Clicking the configured board card reattaches the exact same terminalId with one click.
-  await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
-  await workspace.waitFor()
+  await openCardWorkspace('PROJ-30')
   await workspace.getByRole('region', { name: 'Agent terminals' }).waitFor()
   const reattachedTab = dock.locator(`[data-terminal-tab="${firstTerminalId}"]`)
   await reattachedTab.waitFor()
@@ -225,8 +259,7 @@ try {
   await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
 
   await page.reload()
-  await page.locator('[data-card]').filter({ hasText: 'PROJ-30' }).first().click()
-  await workspace.waitFor()
+  await openCardWorkspace('PROJ-30')
   await workspace.getByRole('button', { name: /^Model .*Opus/ }).waitFor()
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
@@ -243,8 +276,7 @@ try {
   }
 
   // 9. Second backlog ticket reuses saved project defaults without showing Setup dialog again.
-  await page.locator('[data-card]').filter({ hasText: 'PROJ-1' }).first().click()
-  await workspace.waitFor()
+  await openCardWorkspace('PROJ-1')
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })

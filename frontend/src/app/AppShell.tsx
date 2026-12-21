@@ -1133,9 +1133,15 @@ export function AppShell({
       }
 
       setBoardError(null)
-      dragTicket(ticketId, target).catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
+      dragTicket(ticketId, target)
+        .then(() => {
+          setWorkflowRefreshKey((n) => n + 1)
+          refreshWorkflowCards(projectId)
+          refreshTickets(projectId)
+        })
+        .catch((e: unknown) => setBoardError(apiErrorMessage(e, 'Could not move the ticket.')))
     },
-    [isBacklogTicket, isConfiguredTicket, reenterExplain, startWithProjectDefaults],
+    [projectId, isBacklogTicket, isConfiguredTicket, reenterExplain, startWithProjectDefaults],
   )
 
   const closeStartModal = useCallback(() => {

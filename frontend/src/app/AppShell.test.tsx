@@ -1696,4 +1696,150 @@ describe('AppShell', () => {
     expect(screen.queryByText(/Workflow paused/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Ticket needs workflow attention/i)).not.toBeInTheDocument()
   })
+
+  it('refreshes workflow cards and tickets immediately after a non-backlog move and opens the moved card workspace while running', async () => {
+    const project: Project = { ...sampleProjects[0]!, id: 'p-ws-move' }
+    let movedToPlan = false
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (method === 'POST' && url.endsWith('/tickets/t1/workflow/drag')) {
+          movedToPlan = true
+          return Promise.resolve(
+            Response.json({
+              ticketId: 't1',
+              projectId: project.id,
+              column: 'plan',
+              substate: 'running',
+              reason: null,
+              detail: null,
+              revision: 1,
+              budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+              workspacePath: 'C:/wt/PROJ-42',
+              workspaceMode: 'worktree',
+              branch: 'PROJ-42-audit',
+              codeProvider: 'claudeCode',
+              reviewProvider: null,
+              steps: [],
+              acceptanceCriteria: null,
+              plan: null,
+              reviews: [],
+              tests: [],
+              allowedActions: ['cancel'],
+            }),
+          )
+        }
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                ticketId: 't1',
+                column: movedToPlan ? 'plan' : 'planReview',
+                substate: movedToPlan ? 'running' : 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'PROJ-42-audit',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: movedToPlan ? 2 : 1,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/projects/') && url.endsWith('/tickets')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                id: 't1',
+                issueKey: 'PROJ-42',
+                title: 'Add audit trail',
+                type: 'Story',
+                priority: 'Medium',
+                labels: [],
+                jiraStatus: 'In Progress',
+                column: movedToPlan ? 'plan' : 'planReview',
+                substate: movedToPlan ? 'running' : 'idle',
+                version: 1,
+                acCount: 1,
+                acFound: true,
+                lastActivityAt: 0,
+              },
+            ]),
+          )
+        }
+
+        if (url.endsWith('/tickets/t1')) {
+          return Promise.resolve(
+            Response.json({
+              id: 't1',
+              projectId: project.id,
+              issueKey: 'PROJ-42',
+              title: 'Add audit trail',
+              type: 'Story',
+              priority: 'Medium',
+              labels: [],
+              jiraStatus: 'In Progress',
+              jiraUrl: null,
+              column: movedToPlan ? 'plan' : 'planReview',
+              substate: movedToPlan ? 'running' : 'idle',
+              version: 1,
+              description: 'Track user changes.',
+              acFound: true,
+              acceptanceCriteria: [{ key: 'AC-1', text: 'Log writes', state: 'active' }],
+              versions: [{ number: 1, changeSummary: 'Imported from Jira.', createdAt: 1 }],
+              lastRefreshedAt: 1,
+              createdAt: 1,
+              links: [],
+              commentCount: 0,
+            }),
+          )
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            Response.json({
+              branch: 'main',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: 'origin/main',
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+              files: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    // Render without SignalR (realtime=null) to prove moveTicket refreshes the board directly on HTTP 200.
+    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+
+    const planReviewColumn = screen.getByRole('region', { name: 'Plan Review' })
+    await within(planReviewColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move PROJ-42 to…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Plan' }))
+
+    const planColumn = screen.getByRole('region', { name: 'Plan' })
+    const movedCard = await within(planColumn).findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    expect(within(planReviewColumn).queryByRole('button', { name: /^PROJ-42 Add audit trail/ })).not.toBeInTheDocument()
+
+    // Clicking the moved card while its step is running opens TicketWorkspaceOverlay immediately.
+    fireEvent.click(movedCard)
+    const overlay = await screen.findByRole('dialog')
+    expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
+  })
 })
