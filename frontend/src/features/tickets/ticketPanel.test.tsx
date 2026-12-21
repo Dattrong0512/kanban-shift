@@ -407,6 +407,7 @@ describe('TicketPanel', () => {
         workflow({
           column: 'codeReview',
           substate: 'running',
+          waiting: 'workspaceBusy',
           codeProvider: 'claudeCode',
           reviewProvider: 'codex',
           allowedActions: ['cancel'],

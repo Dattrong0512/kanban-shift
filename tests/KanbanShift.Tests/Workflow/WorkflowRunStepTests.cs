@@ -37,6 +37,7 @@ public sealed class WorkflowRunStepTests
             await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/workflow/runStep");
         }
 
+        await MoveToPlanAfterExplainAsync(env);
         var plan = await WaitAsync(env, "plan/running");
         Assert.Single(plan.GetProperty("steps").EnumerateArray(), step => step.GetProperty("step").GetString() == "explain");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"{ticket}/workflow/cancel");

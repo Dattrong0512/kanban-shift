@@ -28,7 +28,21 @@ public sealed class WorkflowDeciderTests
         Assert.Equal((Column.Explain, Substate.Running), (d.State.Column, d.State.Substate));
         Assert.Equal(Column.Explain, Started(d));
 
-        var expected = new[] { Column.Plan, Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview };
+        d = Done(d.State, OutcomeKind.Passed);
+        Assert.Equal((Column.Explain, Substate.Idle), (d.State.Column, d.State.Substate));
+        Assert.Empty(d.Effects);
+        Assert.Equal(1, d.State.Revision);
+
+        var passedExplain = WithAc with { HasPassedExplain = true };
+        var actions = WorkflowDecider.AllowedActions(d.State, hasConfirmedAc: true, hasApprovedPlan: false, hasPassedExplain: true);
+        Assert.Contains("startPlan", actions);
+        Assert.Contains("runStep", actions);
+
+        d = WorkflowDecider.Decide(d.State, new DragCommand(Column.Plan), passedExplain);
+        Assert.Equal((Column.Plan, Substate.Running, 1), (d.State.Column, d.State.Substate, d.State.Revision));
+        Assert.Equal(Column.Plan, Started(d));
+
+        var expected = new[] { Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview };
         var s = d.State;
         foreach (var next in expected)
         {
@@ -46,26 +60,43 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
-    public void Explain_without_confirmed_ac_waits_for_the_user_and_confirm_goes_to_plan()
+    public void Explain_without_confirmed_ac_waits_for_the_user_and_confirm_stays_in_explain()
     {
         var d = Done(At(Column.Explain), OutcomeKind.NeedsAcConfirmation, NoAc);
         Assert.Equal((Column.Explain, Substate.AwaitingUser, WorkflowReasons.ConfirmAc), (d.State.Column, d.State.Substate, d.State.Reason));
         Assert.Contains("confirmAc", WorkflowDecider.AllowedActions(d.State));
 
         var confirmed = WorkflowDecider.Decide(d.State, new ConfirmAcCommand(), WithAc);
-        Assert.Equal(Column.Plan, confirmed.State.Column);
-        Assert.Equal(Column.Plan, Started(confirmed));
+        Assert.Equal((Column.Explain, Substate.Idle), (confirmed.State.Column, confirmed.State.Substate));
+        Assert.Empty(confirmed.Effects);
+
+        var withoutExplainActions = WorkflowDecider.AllowedActions(confirmed.State, hasConfirmedAc: true, hasApprovedPlan: false, hasPassedExplain: false);
+        Assert.DoesNotContain("startPlan", withoutExplainActions);
+        Assert.Contains("runStep", withoutExplainActions);
+        Assert.Equal("explain_required", WorkflowDecider.Decide(confirmed.State, new DragCommand(Column.Plan), WithAc).Error);
+
+        var withExplainActions = WorkflowDecider.AllowedActions(confirmed.State, hasConfirmedAc: true, hasApprovedPlan: false, hasPassedExplain: true);
+        Assert.Contains("startPlan", withExplainActions);
+        Assert.Contains("runStep", withExplainActions);
+        var toPlan = WorkflowDecider.Decide(confirmed.State, new DragCommand(Column.Plan), WithAc with { HasPassedExplain = true });
+        Assert.Equal((Column.Plan, Substate.Running, 1), (toPlan.State.Column, toPlan.State.Substate, toPlan.State.Revision));
+        Assert.Equal(Column.Plan, Started(toPlan));
 
         Assert.Equal("not_awaiting_ac", WorkflowDecider.Decide(At(Column.Plan), new ConfirmAcCommand(), WithAc).Error);
     }
 
     [Fact]
-    public void Explain_without_ac_advances_to_plan_when_zero_ac_is_allowed()
+    public void Explain_without_ac_stays_idle_and_allows_plan_drag_when_zero_ac_is_allowed()
     {
         var allowZero = new DecideContext(false, new RetryLimits(), false, AllowZeroAc: true);
         var d = Done(At(Column.Explain), OutcomeKind.Passed, allowZero);
-        Assert.Equal((Column.Plan, Substate.Running), (d.State.Column, d.State.Substate));
-        Assert.Equal(Column.Plan, Started(d));
+        Assert.Equal((Column.Explain, Substate.Idle), (d.State.Column, d.State.Substate));
+        Assert.Empty(d.Effects);
+
+        Assert.Equal("explain_required", WorkflowDecider.Decide(d.State, new DragCommand(Column.Plan), allowZero).Error);
+        var toPlan = WorkflowDecider.Decide(d.State, new DragCommand(Column.Plan), allowZero with { HasPassedExplain = true });
+        Assert.Equal((Column.Plan, Substate.Running), (toPlan.State.Column, toPlan.State.Substate));
+        Assert.Equal(Column.Plan, Started(toPlan));
 
         // Still requires an approved plan before implementing or Done.
         var planBlocked = Done(At(Column.PlanReview), OutcomeKind.Passed, allowZero);
@@ -79,6 +110,32 @@ public sealed class WorkflowDeciderTests
         var approved = new StepContracts.ReviewOutput("approved", "Looks fine.", [], []);
         Assert.Empty(StepContracts.ReviewGate(approved, [], allowZeroAc: true));
         Assert.NotEmpty(StepContracts.ReviewGate(approved, [], allowZeroAc: false));
+    }
+
+    [Fact]
+    public void Explain_to_plan_drag_requires_idle_passed_explain_and_scope_and_blocks_skips()
+    {
+        var passedWithScope = WithAc with { HasPassedExplain = true };
+        var idleExplain = At(Column.Explain, Substate.Idle);
+
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Explain, Substate.Running), new DragCommand(Column.Plan), passedWithScope).Error);
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Explain, Substate.Blocked), new DragCommand(Column.Plan), passedWithScope).Error);
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Explain, Substate.Interrupted), new DragCommand(Column.Plan), passedWithScope).Error);
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(At(Column.Explain, Substate.AwaitingUser), new DragCommand(Column.Plan), passedWithScope).Error);
+
+        Assert.Equal("explain_required", WorkflowDecider.Decide(idleExplain, new DragCommand(Column.Plan), WithAc).Error);
+        Assert.Equal("ac_required", WorkflowDecider.Decide(idleExplain, new DragCommand(Column.Plan), NoAc with { HasPassedExplain = true }).Error);
+
+        Assert.DoesNotContain("startPlan", WorkflowDecider.AllowedActions(At(Column.Explain, Substate.Running), hasConfirmedAc: true, hasPassedExplain: true));
+        Assert.DoesNotContain("startPlan", WorkflowDecider.AllowedActions(idleExplain, hasConfirmedAc: true, hasPassedExplain: false));
+        Assert.DoesNotContain("startPlan", WorkflowDecider.AllowedActions(idleExplain, hasConfirmedAc: false, hasPassedExplain: true));
+        Assert.DoesNotContain("startPlan", WorkflowDecider.AllowedActions(At(Column.Plan, Substate.Idle), hasConfirmedAc: true, hasPassedExplain: true));
+
+        var skipTargets = new[] { Column.PlanReview, Column.Implement, Column.Testing, Column.CodeReview, Column.Done };
+        foreach (var target in skipTargets)
+        {
+            Assert.Equal("forward_drag", WorkflowDecider.Decide(idleExplain, new DragCommand(target), passedWithScope).Error);
+        }
     }
 
     [Fact]

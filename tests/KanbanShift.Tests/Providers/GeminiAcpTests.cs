@@ -365,6 +365,11 @@ public sealed class GeminiAcpTests
         Assert.Equal("geminiCli", started.GetProperty("codeProvider").GetString());
         Assert.Equal("geminiCli", started.GetProperty("reviewProvider").GetString());
 
+        await WaitWorkflowAsync(env, w => WorkflowTests.State(w) == "explain/idle", "Explain completed");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.TicketId}/workflow/drag", new
+        {
+            column = "plan",
+        });
         var done = await WaitWorkflowAsync(env, w => w.GetProperty("column").GetString() == "done", "workflow done");
         Assert.Equal("done", done.GetProperty("column").GetString());
         Assert.Equal("idle", done.GetProperty("substate").GetString());

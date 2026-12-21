@@ -23,6 +23,7 @@ public sealed class TicketWatcherTest
             new { match = "Current step: PlanReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         await WaitAsync(env, "testing/blocked");
         await env.Ctx.JsonAsync(HttpMethod.Put, watch, new { mode = "auto", minutes = 5, dailyLimit = 1 });
         env.Ctx.Fake.AddIssue("PROJ-1", "Updated login", WithAc);

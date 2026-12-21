@@ -97,6 +97,7 @@ public sealed class VerificationTests
             new { match = "Current step: CodeReview.", structured = Review("approved", ("AC-1", "met"), ("AC-2", "met")) });
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "done/idle");
 
         var tests = w.GetProperty("tests").EnumerateArray().ToList();
@@ -169,6 +170,7 @@ public sealed class VerificationTests
 
         // The verification config changes while the code review runs: the approval does not count (D27).
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         await WaitAsync(env, "codeReview/running");
         await AddCommandAsync(env, "lint", "echo lint");
         var w = await WaitAsync(env, "codeReview/blocked");
@@ -215,6 +217,7 @@ public sealed class VerificationTests
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
         Assert.Equal("noVerificationCommands", w.GetProperty("reason").GetString());
         Assert.Empty(w.GetProperty("tests").EnumerateArray());
@@ -248,6 +251,7 @@ public sealed class VerificationTests
         await using var env = await SessionsTests.SetupAsync(description: WithAc);
         Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "testing/blocked");
         var workspace = w.GetProperty("workspacePath").GetString()!;
 
@@ -287,6 +291,7 @@ public sealed class VerificationTests
         await AddCommandAsync(env, "long", "ping -n 120 127.0.0.1 >nul");
         Script(env.Claude, Explain, PlanStep, PlanReview, Implement);
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         await WaitForTestAsync(env, "running");
 
         // Crash recovery (D9): what a restart sees for a test run that was still going.

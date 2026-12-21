@@ -219,6 +219,8 @@ public sealed class BrowserWorkflowTest
         // PROJ-1 runs the whole workflow and is committed from the app.
         Script(env.Claude, Steps(0));
         await StartTicketAsync(env, ids[0], "claudeCode");
+        await WaitTicketAsync(env, ids[0], w => State(w) == "explain/idle");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ids[0]}/workflow/drag", new { column = "plan" });
         await WaitTicketAsync(env, ids[0], w => State(w) == "done/idle");
         var delivery = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ids[0]}/workflow/delivery");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ids[0]}/workflow/delivery/commit", new
@@ -230,6 +232,8 @@ public sealed class BrowserWorkflowTest
         // PROJ-2 is implementing; PROJ-3 waits for the one Claude subscription session (D5, D17).
         Script(env.Claude, Steps(600_000));
         await StartTicketAsync(env, ids[1], "claudeCode");
+        await WaitTicketAsync(env, ids[1], w => State(w) == "explain/idle");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ids[1]}/workflow/drag", new { column = "plan" });
         await WaitTicketAsync(env, ids[1], w => State(w) == "implement/running");
         await StartTicketAsync(env, ids[2], "claudeCode");
         await WaitTicketAsync(env, ids[2], w => w.GetProperty("waiting").ValueKind == JsonValueKind.String);

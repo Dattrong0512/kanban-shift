@@ -255,6 +255,7 @@ public sealed class CodexReviewJiraGitTests
             new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var workflow = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var workspace = workflow.GetProperty("workspacePath").GetString()!;
 
@@ -372,6 +373,7 @@ public sealed class CodexReviewJiraGitTests
             new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var workflow = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var workspace = workflow.GetProperty("workspacePath").GetString()!;
         var branch = workflow.GetProperty("branch").GetString()!;

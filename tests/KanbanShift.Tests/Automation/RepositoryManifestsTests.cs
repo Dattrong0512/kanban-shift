@@ -469,6 +469,7 @@ public sealed class RepositoryManifestsTests
             new { match = "Current step: PlanReview.", structured = WorkflowTests.Review("approved", ("AC-1", "met"), ("AC-2", "met")) },
             new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var workflow = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var worktreePath = workflow.GetProperty("workspacePath").GetString()!;
         Assert.NotEqual(Path.GetFullPath(env.Repo.Path), Path.GetFullPath(worktreePath), StringComparer.OrdinalIgnoreCase);

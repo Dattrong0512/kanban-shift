@@ -23,15 +23,9 @@ public sealed class MemoryTest
                     questions = Array.Empty<string>(),
                     learnings = new[] { new Learning("test", "Use the browser harness", "password=placeholder", ["a.txt"]) },
                 },
-            },
-            new
-            {
-                match = "Current step: Plan.",
-                delayMs = 30_000,
-                structured = WorkflowTests.Plan,
             });
         await WorkflowTests.StartAsync(env);
-        await WorkflowTests.WaitAsync(env, "plan/running");
+        await WorkflowTests.WaitAsync(env, "explain/idle");
         var store = env.Ctx.F.App.Services.GetRequiredService<MemoryStore>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         List<MemoryItem> entries;

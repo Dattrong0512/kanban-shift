@@ -232,6 +232,7 @@ public sealed class ReviewDialogueTest
             Implement);
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "planReview/awaitingUser");
         Assert.Equal("reviewQuestion", w.GetProperty("reason").GetString());
         Assert.Contains("How many failed attempts", w.GetProperty("detail").GetString(), StringComparison.Ordinal);
@@ -278,6 +279,7 @@ public sealed class ReviewDialogueTest
             Implement);
 
         await StartAsync(env);
+        await MoveToPlanAfterExplainAsync(env);
         var w = await WaitAsync(env, "planReview/awaitingUser");
 
         // The planner first left F-1 unanswered: that answer was refused and retried with the reason.

@@ -123,6 +123,7 @@ public sealed class CodexReview2JiraGitTests
             new { match = "Current step: Implement.", structured = new { summary = "Done", filesChanged = Array.Empty<string>() } });
 
         await WorkflowTests.StartAsync(env);
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var wf = await WorkflowTests.WaitAsync(env, "testing/blocked");
         var workspace = wf.GetProperty("workspacePath").GetString()!;
 

@@ -21,6 +21,16 @@ public static class AgentSummaryEventTypes
     public const string Changed = "AgentSummaryChanged";
 }
 
+/// <summary>Latest measured token usage reported for an agent session; unavailable fields remain null.</summary>
+public sealed record AgentTokenUsageDto(
+    long? InputTokens,
+    long? OutputTokens,
+    long? CacheReadInputTokens,
+    long? CacheCreationInputTokens,
+    long? TotalTokens,
+    long? ContextWindow,
+    decimal? ReportedCostUsd = null);
+
 /// <summary>Board-card summary of the active or most recent agent (terminal or structured) on one ticket.</summary>
 public sealed record AgentSummaryDto(
     string TicketId,
@@ -59,6 +69,9 @@ public sealed record AgentSummaryDto(
     public string? SessionId { get; init; }
 
     public string? TerminalId { get; init; }
+
+    /// <summary>Latest measured token usage when reported by the provider; null when unavailable.</summary>
+    public AgentTokenUsageDto? TokenUsage { get; init; }
 }
 
 /// <summary>Descriptor of a live or recently ended interactive terminal, matching the Terminals module metadata.</summary>

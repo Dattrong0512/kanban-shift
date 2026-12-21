@@ -192,6 +192,7 @@ public sealed class ModelEffortTests
             reviewModel = "gpt-6.2-mini",
             reviewEffort = "medium",
         });
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
 
         await WorkflowTests.WaitAsync(env, "testing/blocked");
 
@@ -235,6 +236,7 @@ public sealed class ModelEffortTests
             reviewModel = "opus",
             reviewEffort = "max",
         });
+        await WorkflowTests.MoveToPlanAfterExplainAsync(env);
 
         Assert.Equal("main", started.GetProperty("baseBranch").GetString());
         var baseSha = started.GetProperty("baseSha").GetString();

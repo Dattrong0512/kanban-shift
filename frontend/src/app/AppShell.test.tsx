@@ -1242,4 +1242,436 @@ describe('AppShell', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Start…' }))
     expect(await screen.findByRole('dialog', { name: /Set up PROJ-42/ })).toBeInTheDocument()
   })
+
+  it('opens the ticket workspace overlay from a card click, preserves active terminal on Escape/Back to board, and reuses one dock', async () => {
+    const project: Project = { ...sampleProjects[0]!, id: 'p-ws-open' }
+    const calls: string[] = []
+    const openTerm: TerminalDescriptor = {
+      terminalId: 'term-ws-42',
+      projectId: project.id,
+      ticketId: 't1',
+      ticketKey: 'PROJ-42',
+      provider: 'claudeCode',
+      profileId: null,
+      model: 'sonnet',
+      effort: 'medium',
+      role: 'code',
+      isReadOnly: false,
+      permissionMode: 'acceptEdits',
+      cliSessionId: 'cli-42',
+      resumedFromSessionId: null,
+      workspacePath: 'C:/wt/PROJ-42',
+      codexHomePath: null,
+      status: 'running',
+      waitingCode: null,
+      waitingDetail: null,
+      holdsWorkspaceLease: true,
+      exitCode: null,
+      errorDetail: null,
+      cols: 80,
+      rows: 24,
+      createdAt: 1000,
+      startedAt: 1001,
+      endedAt: null,
+    }
+
+    stubEmptyApiFetch({
+      terminals: [openTerm],
+      workflows: [
+        {
+          ticketId: 't1',
+          column: 'implement',
+          substate: 'running',
+          reason: null,
+          revision: 1,
+          branch: 'PROJ-42-audit',
+          codeProvider: 'claudeCode',
+          lastTest: null,
+          lastCodeReview: null,
+          updatedAt: 1,
+        },
+      ],
+    })
+    const fallback = fetch
+    vi.stubGlobal('fetch', vi.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      calls.push(`${method} ${url}`)
+      return fallback(input, init)
+    }))
+
+    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+
+    const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    await waitFor(() => expect(screen.getByRole('tab', { name: /PROJ-42 · Claude Code/ })).toBeInTheDocument())
+    fireEvent.click(cardBtn)
+
+    const overlay = await screen.findByRole('dialog')
+    expect(overlay).toHaveAttribute('aria-modal', 'true')
+    expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
+    expect(within(overlay).getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
+    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    expect(screen.getAllByRole('region', { name: 'Agent terminals' })).toHaveLength(1)
+    expect(within(overlay).getByRole('tab', { name: /PROJ-42 · Claude Code/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(overlay).getByText('Editing terminal')).toBeInTheDocument()
+
+    // Explicit manual terminal options opens TerminalLaunchDialog.
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Terminal options…' }))
+    const launchModal = await screen.findByRole('dialog', { name: /Open terminal for PROJ-42/ })
+    expect(within(launchModal).getByText('CLI permission mode')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBe(overlay)
+
+    // Closing overlay via Back to board preserves active terminal without stop/delete calls.
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Back to board' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('region', { name: 'Agent terminals' })).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: /PROJ-42 · Claude Code/ })).toHaveAttribute('aria-selected', 'true')
+    expect(calls.some((c) => c.includes('/stop') || c.startsWith('DELETE '))).toBe(false)
+  })
+
+  it('auto-launches a read-only terminal once with configured model/effort on eligible Done cards', async () => {
+    const project: Project = { ...sampleProjects[0]!, id: 'p-ws-auto' }
+    const startBodies: unknown[] = []
+    const workflowRow = {
+      ticketId: 't1',
+      column: 'done',
+      substate: 'idle',
+      reason: null as string | null,
+      revision: 1,
+      branch: 'PROJ-42-audit',
+      codeProvider: 'claudeCode',
+      codeModel: 'sonnet',
+      codeEffort: 'high',
+      lastTest: 'passed',
+      lastCodeReview: 'passed',
+      updatedAt: 1,
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url.includes('/settings/concurrency')) {
+          return Promise.resolve(Response.json({ maxConcurrentAgents: 3, maxPerSubscription: 3, updatedAt: 1 }))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(
+            Response.json([
+              {
+                kind: 'claudeCode',
+                displayName: 'Claude Code',
+                installed: true,
+                executablePath: 'claude.exe',
+                pathOverridden: false,
+                version: '2.1.346',
+                verifiedVersion: '2.1.346',
+                versionVerified: true,
+                auth: { state: 'loggedIn', method: 'subscription', plan: 'pro', account: 'dev@example.com', detail: null, checkedAt: 1 },
+                models: [{ id: 'sonnet', displayName: 'Sonnet', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'medium' }],
+                profiles: [{ id: 'pr1', provider: 'claudeCode', name: 'Subscription', authMode: 'subscription', hasKey: false, defaultModel: null, isDefault: true }],
+                loginCommand: 'claude auth login',
+                installHint: 'npm install -g @anthropic-ai/claude-code',
+                sandboxStatus: null,
+                detectedAt: 1,
+              },
+            ]),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/tickets/t1/terminals')) {
+          startBodies.push(JSON.parse(String(init?.body ?? '{}')))
+          return Promise.resolve(
+            Response.json({
+              terminalId: 'term-ro-auto',
+              projectId: project.id,
+              ticketId: 't1',
+              ticketKey: 'PROJ-42',
+              provider: 'claudeCode',
+              profileId: null,
+              model: 'sonnet',
+              effort: 'high',
+              role: 'code',
+              isReadOnly: true,
+              permissionMode: 'readOnly',
+              cliSessionId: 'cli-ro-auto',
+              resumedFromSessionId: null,
+              workspacePath: 'C:/wt/PROJ-42',
+              codexHomePath: null,
+              status: 'running',
+              waitingCode: null,
+              waitingDetail: null,
+              holdsWorkspaceLease: false,
+              exitCode: null,
+              errorDetail: null,
+              cols: 80,
+              rows: 24,
+              createdAt: 1000,
+              startedAt: 1001,
+              endedAt: null,
+            }),
+          )
+        }
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(Response.json([workflowRow]))
+        }
+
+        if (url.includes('/terminals')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (url.includes('/projects/') && url.endsWith('/tickets')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                id: 't1',
+                issueKey: 'PROJ-42',
+                title: 'Add audit trail',
+                type: 'Story',
+                priority: 'Medium',
+                labels: [],
+                jiraStatus: 'Done',
+                column: 'done',
+                substate: 'idle',
+                version: 1,
+                acCount: 1,
+                acFound: true,
+                lastActivityAt: 0,
+              },
+            ]),
+          )
+        }
+
+        if (url.endsWith('/tickets/t1')) {
+          return Promise.resolve(
+            Response.json({
+              id: 't1',
+              projectId: project.id,
+              issueKey: 'PROJ-42',
+              title: 'Add audit trail',
+              type: 'Story',
+              priority: 'Medium',
+              labels: [],
+              jiraStatus: 'Done',
+              jiraUrl: null,
+              column: 'done',
+              substate: 'idle',
+              version: 1,
+              description: 'Track user changes.',
+              acFound: true,
+              acceptanceCriteria: [{ key: 'AC-1', text: 'Log writes', state: 'active' }],
+              versions: [{ number: 1, changeSummary: 'Imported from Jira.', createdAt: 1 }],
+              lastRefreshedAt: 1,
+              createdAt: 1,
+              links: [],
+              commentCount: 0,
+            }),
+          )
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            Response.json({
+              branch: 'main',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: 'origin/main',
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+              files: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    render(<AppShell connection="connected" system={system} projects={[project]} currentProject={project} />)
+
+    const cardBtn = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
+    fireEvent.click(cardBtn)
+    fireEvent.click(cardBtn)
+
+    await waitFor(() => expect(startBodies).toHaveLength(1))
+    expect(startBodies[0]).toEqual({
+      provider: 'claudeCode',
+      model: 'sonnet',
+      effort: 'high',
+      permissionMode: 'readOnly',
+      role: 'code',
+    })
+    expect(await screen.findByText('Read-only terminal')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
+  })
+
+  it('skips auto-launch and shows live Logs when shared slots are tight or a ticket needs input', async () => {
+    const tightProject: Project = { ...sampleProjects[0]!, id: 'p-ws-tight' }
+    const startBodies: unknown[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url.includes('/settings/concurrency')) {
+          return Promise.resolve(Response.json({ maxConcurrentAgents: 1, maxPerSubscription: 1, updatedAt: 2 }))
+        }
+
+        if (url === '/api/providers') {
+          return Promise.resolve(
+            Response.json([
+              {
+                kind: 'claudeCode',
+                displayName: 'Claude Code',
+                installed: true,
+                executablePath: 'claude.exe',
+                pathOverridden: false,
+                version: '2.1.346',
+                verifiedVersion: '2.1.346',
+                versionVerified: true,
+                auth: { state: 'loggedIn', method: 'subscription', plan: 'pro', account: 'dev@example.com', detail: null, checkedAt: 1 },
+                models: [{ id: 'sonnet', displayName: 'Sonnet', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'medium' }],
+                profiles: [{ id: 'pr1', provider: 'claudeCode', name: 'Subscription', authMode: 'subscription', hasKey: false, defaultModel: null, isDefault: true }],
+                loginCommand: 'claude auth login',
+                installHint: 'npm install -g @anthropic-ai/claude-code',
+                sandboxStatus: null,
+                detectedAt: 1,
+              },
+            ]),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/terminals')) {
+          startBodies.push(JSON.parse(String(init?.body ?? '{}')))
+          return Promise.resolve(Response.json({}))
+        }
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                ticketId: 't1',
+                column: url.includes('p-ws-plan') ? 'plan' : 'done',
+                substate: url.includes('p-ws-plan') ? 'awaitingUser' : 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'PROJ-42-audit',
+                codeProvider: 'claudeCode',
+                codeModel: 'sonnet',
+                codeEffort: 'high',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1,
+              },
+            ]),
+          )
+        }
+
+        if (url.includes('/terminals')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (url.includes('/projects/') && url.endsWith('/tickets')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                id: 't1',
+                issueKey: 'PROJ-42',
+                title: 'Add audit trail',
+                type: 'Story',
+                priority: 'Medium',
+                labels: [],
+                jiraStatus: 'To Do',
+                column: url.includes('p-ws-plan') ? 'plan' : 'done',
+                substate: url.includes('p-ws-plan') ? 'awaitingUser' : 'idle',
+                version: 1,
+                acCount: 1,
+                acFound: true,
+                lastActivityAt: 0,
+              },
+            ]),
+          )
+        }
+
+        if (url.endsWith('/tickets/t1')) {
+          return Promise.resolve(
+            Response.json({
+              id: 't1',
+              projectId: tightProject.id,
+              issueKey: 'PROJ-42',
+              title: 'Add audit trail',
+              type: 'Story',
+              priority: 'Medium',
+              labels: [],
+              jiraStatus: 'To Do',
+              jiraUrl: null,
+              column: 'done',
+              substate: 'idle',
+              version: 1,
+              description: 'Track user changes.',
+              acFound: true,
+              acceptanceCriteria: [{ key: 'AC-1', text: 'Log writes', state: 'active' }],
+              versions: [{ number: 1, changeSummary: 'Imported from Jira.', createdAt: 1 }],
+              lastRefreshedAt: 1,
+              createdAt: 1,
+              links: [],
+              commentCount: 0,
+            }),
+          )
+        }
+
+        if (url.includes('/git/status')) {
+          return Promise.resolve(
+            Response.json({
+              branch: 'main',
+              detached: false,
+              headSha: 'abc1234',
+              upstream: 'origin/main',
+              ahead: 0,
+              behind: 0,
+              hasCommits: true,
+              lastFetchedAt: null,
+              hasTrackedChanges: false,
+              isClean: true,
+              files: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json([]))
+      }),
+    )
+
+    const tightView = render(<AppShell connection="connected" system={system} projects={[tightProject]} currentProject={tightProject} />)
+    const tightCard = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
+    fireEvent.click(tightCard)
+
+    expect(await screen.findByText(/Shared agent slots are nearly full/)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Open read-only' })).toBeInTheDocument()
+    expect(startBodies).toHaveLength(0)
+    tightView.unmount()
+
+    const planProject: Project = { ...sampleProjects[0]!, id: 'p-ws-plan' }
+    render(<AppShell connection="connected" system={system} projects={[planProject]} currentProject={planProject} />)
+    const planCard = await screen.findByRole('button', { name: /^PROJ-42 Add audit trail/ })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move PROJ-42 to…' })).toBeInTheDocument())
+    fireEvent.click(planCard)
+
+    expect(await screen.findByText(/Ticket needs workflow attention/)).toBeInTheDocument()
+    expect(startBodies).toHaveLength(0)
+  })
 })

@@ -223,6 +223,8 @@ export interface BoardWorkspaceProps {
   onDismissBoardError: () => void
   jiraConnected: boolean
   jiraDisconnected: boolean
+  /** True while the ticket workspace overlay is open on top of the board, avoiding a duplicate Changes workspace. */
+  overlayOpen?: boolean
   onSelectTicket: (ticketId: string) => void
   onOpenTerminal: (ticketId: string) => void
   onMoveTicket: (ticketId: string, target: Column) => void
@@ -242,6 +244,7 @@ export const BoardWorkspace = memo(function BoardWorkspace({
   onDismissBoardError,
   jiraConnected,
   jiraDisconnected,
+  overlayOpen = false,
   onSelectTicket,
   onOpenTerminal,
   onMoveTicket,
@@ -310,7 +313,7 @@ export const BoardWorkspace = memo(function BoardWorkspace({
       </div>
       <div id="main-panel-changes" role="tabpanel" aria-labelledby="main-tab-changes" hidden={mainTab !== 'changes'}
         className={mainTab === 'changes' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-        {mainTab === 'changes' && (
+        {mainTab === 'changes' && !overlayOpen && (
           <div className="flex min-h-0 flex-1 flex-col">
             <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading changes…</div>}>
               <LazyChangesWorkspace currentProject={currentProject} selectedTicketId={selectedTicketId} onAddProject={onAddProject} />

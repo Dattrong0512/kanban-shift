@@ -2,6 +2,12 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.6.0
+
+- Open a ticket workspace with live activity, terminal, and changes.
+- Review Explain before moving to Plan.
+- See reported token usage in the terminal footer.
+
 ## v0.5.2 — 2026-12-21
 
 - Live Explain, project setup defaults, and per-ticket model overrides.

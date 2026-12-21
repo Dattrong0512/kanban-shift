@@ -15,6 +15,8 @@ export interface TicketPanelContainerProps {
   realtime: Realtime | null
   jiraConnected: boolean
   workflowRefreshKey: number
+  /** When true (inside the ticket workspace overlay), fill the host container without a resize handle or fixed width. */
+  embedded?: boolean
   onRemoved: () => void
   onTicketRefreshed: () => void
   onRequestStart: (ticketId: string) => void
@@ -31,6 +33,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
   realtime,
   jiraConnected,
   workflowRefreshKey,
+  embedded = false,
   onRemoved,
   onTicketRefreshed,
   onRequestStart,
@@ -78,6 +81,41 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
     [selectedTicketId, onResumeSessionInTerminal],
   )
 
+  const panelBody =
+    projectId && selectedTicketId ? (
+      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading ticket…</div>}>
+        <LazyTicketPanel
+          key={selectedTicketId}
+          ticketId={selectedTicketId}
+          projectId={projectId}
+          realtime={realtime}
+          embedded={embedded}
+          jiraConnected={jiraConnected}
+          workflowRefreshKey={workflowRefreshKey}
+          onRemoved={onRemoved}
+          onTicketRefreshed={onTicketRefreshed}
+          onRequestStart={handleRequestStart}
+          onStepStarted={handleStepStarted}
+          activeTerminal={selectedTicketTerminal}
+          onOpenTerminal={handleOpenTerminal}
+          onResumeSessionInTerminal={handleResumeSession}
+          onHandBackTerminal={onHandBackTerminal}
+        />
+      </Suspense>
+    ) : (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+        <p className="max-w-xs text-[14px]">Select a ticket to see its overview.</p>
+      </div>
+    )
+
+  if (embedded) {
+    return (
+      <aside aria-label="Ticket panel" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        {panelBody}
+      </aside>
+    )
+  }
+
   return (
     <>
       <ResizeHandle
@@ -100,30 +138,7 @@ export const TicketPanelContainer = memo(function TicketPanelContainer({
         }}
         className="flex min-h-0 shrink-0 flex-col border-l border-border bg-surface"
       >
-        {projectId && selectedTicketId ? (
-          <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading ticket…</div>}>
-            <LazyTicketPanel
-              key={selectedTicketId}
-              ticketId={selectedTicketId}
-              projectId={projectId}
-              realtime={realtime}
-              jiraConnected={jiraConnected}
-              workflowRefreshKey={workflowRefreshKey}
-              onRemoved={onRemoved}
-              onTicketRefreshed={onTicketRefreshed}
-              onRequestStart={handleRequestStart}
-              onStepStarted={handleStepStarted}
-              activeTerminal={selectedTicketTerminal}
-              onOpenTerminal={handleOpenTerminal}
-              onResumeSessionInTerminal={handleResumeSession}
-              onHandBackTerminal={onHandBackTerminal}
-            />
-          </Suspense>
-        ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-            <p className="max-w-xs text-[14px]">Select a ticket to see its overview.</p>
-          </div>
-        )}
+        {panelBody}
       </aside>
     </>
   )

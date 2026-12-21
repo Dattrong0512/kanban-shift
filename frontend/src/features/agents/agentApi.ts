@@ -12,6 +12,16 @@ export type AgentSummaryStatus =
   | 'cancelled'
   | 'interrupted'
 
+export interface AgentTokenUsage {
+  inputTokens?: number | null
+  outputTokens?: number | null
+  cacheReadInputTokens?: number | null
+  cacheCreationInputTokens?: number | null
+  totalTokens?: number | null
+  contextWindow?: number | null
+  reportedCostUsd?: number | null
+}
+
 export interface AgentSummary {
   ticketId: string
   projectId: string
@@ -35,6 +45,7 @@ export interface AgentSummary {
   source?: 'terminal' | 'session' | null
   sessionId?: string | null
   terminalId?: string | null
+  tokenUsage?: AgentTokenUsage | null
 }
 
 const PROVIDER_DISPLAY: Record<string, string> = {
