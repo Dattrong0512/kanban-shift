@@ -1,0 +1,5 @@
+# D14. Read-only KanbanShift MCP Proxy for agents
+
+[Back to the decision index](../decisions.md)
+
+KanbanShift holds the sole Atlassian credential and exposes a loopback Streamable HTTP MCP proxy (`/mcp/agent`) authenticated with per-session in-memory bearer tokens scoped to the session's project, ticket, provider, and workflow step. The proxy enforces an explicit tool and `executeRead` operation allowlist (hiding `discover`, `executeWrite`, `executeDestructive`, Rovo `search`, and beta tools), exposes read-only KanbanShift artifact tools (`kanbanshift_get_ticket_context`, `kanbanshift_get_plan`, `kanbanshift_get_findings`, `kanbanshift_get_test_output`, `kanbanshift_search_memory`, `kanbanshift_search_conversations`, `kanbanshift_get_skill`) and approved read-only project MCP tools, forces compact/evidence views, truncates and redacts responses, and wraps all output as untrusted data. Agents are launched with strict/isolated MCP configuration so only the `kanbanshift` proxy is visible.

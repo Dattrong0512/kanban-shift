@@ -1,0 +1,5 @@
+# D11. Structured review output and approval gates
+
+[Back to the decision index](../decisions.md)
+
+Plan Review and Final Code Review run strictly read-only with before/after workspace fingerprint checks, and use native structured JSON schemas (Claude Code `--json-schema`, Codex `outputSchema`) or strict JSON/fenced-JSON extraction (Gemini CLI ACP) with one invalid-output retry before blocking — verdicts are never inferred from free text. The Plan gate requires an approved verdict, zero blocker/major findings, and every acceptance criterion addressed; the Final Code Review gate additionally requires passing required verification on the exact same fingerprint, ticket version, workflow revision, and verification config hash. Structured review dialogue tracks app-assigned finding IDs (`F-n`), producer `findingResponses`, reviewer `previousFindings`, and `question` findings that pause at `AwaitingUser` without consuming retry budgets (defaults: 3 Plan Review, 3 Testing, 3 Code Review, 5 total implementation rework loops per revision).

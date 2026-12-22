@@ -14,6 +14,9 @@ public sealed partial class ReadmeLinksTest
         "docs/automation.md",
         "docs/cli-compatibility.md",
         "docs/decisions.md",
+        "backend/AGENTS.md",
+        "frontend/AGENTS.md",
+        "docs/plans/README.md",
         "docs/guide.html",
         "docs/jira.md",
         "docs/ui-guidelines.md",
@@ -30,7 +33,7 @@ public sealed partial class ReadmeLinksTest
         var root = FindRepoRoot();
         var broken = new List<string>();
 
-        foreach (var relative in PublicDocs)
+        foreach (var relative in PublicDocs.Concat(DecisionDetailDocs(root)))
         {
             var filePath = Path.Combine(root, relative);
             Assert.True(File.Exists(filePath), $"Missing public document: {relative}");
@@ -107,6 +110,15 @@ public sealed partial class ReadmeLinksTest
         }
 
         return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    private static IEnumerable<string> DecisionDetailDocs(string root)
+    {
+        var directory = Path.Combine(root, "docs", "decisions");
+        Assert.True(Directory.Exists(directory), "Missing docs/decisions directory");
+        return Directory.EnumerateFiles(directory, "*.md")
+            .Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal);
     }
 
     private static string FindRepoRoot()

@@ -37,6 +37,11 @@ id_ecdsa*
 **/.codex/
 **/codex-home/
 **/.claude/settings.local.json
+**/.claude/worktrees/
+CLAUDE.local.md
+**/CLAUDE.local.md
+AGENTS.override.md
+**/AGENTS.override.md
 **/.claude/.credentials.json
 **/.claude.json
 *.har

@@ -74,6 +74,9 @@ public sealed partial class EnglishOnlyCodeTest
         "docs/automation.md",
         "docs/cli-compatibility.md",
         "docs/decisions.md",
+        "backend/AGENTS.md",
+        "frontend/AGENTS.md",
+        "docs/plans/README.md",
         "docs/guide.html",
         "docs/jira.md",
         "docs/ui-guidelines.md",
@@ -119,7 +122,7 @@ public sealed partial class EnglishOnlyCodeTest
     {
         var root = FindRepoRoot();
         var violations = new List<string>();
-        foreach (var relative in PublicDocs)
+        foreach (var relative in PublicDocs.Concat(DecisionDetailDocs(root)))
         {
             var fullPath = Path.Combine(root, relative);
             Assert.True(File.Exists(fullPath), $"Missing public doc: {relative}");
@@ -205,6 +208,15 @@ public sealed partial class EnglishOnlyCodeTest
                 yield return entry;
             }
         }
+    }
+
+    private static IEnumerable<string> DecisionDetailDocs(string root)
+    {
+        var directory = Path.Combine(root, "docs", "decisions");
+        Assert.True(Directory.Exists(directory), "Missing docs/decisions directory");
+        return Directory.EnumerateFiles(directory, "*.md")
+            .Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal);
     }
 
     private static string FindRepoRoot()
