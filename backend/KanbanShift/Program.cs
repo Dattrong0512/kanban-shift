@@ -1,6 +1,8 @@
 // kanban-shift.exe — CLI entry, composition root and startup sequence (D9, D12, D31):
 // parse CLI → single instance → app data dir → app Job Object → build host → migrations + process recovery
 // → Kestrel 127.0.0.1 → browser.
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -51,7 +53,22 @@ switch (cli.Command)
         return await CliCommands.UpdateAsync(Console.Out);
 }
 
-using var instance = SingleInstance.Acquire(identity);
+JobObject? appJob = null;
+if (cli.WaitPid is { } waitPid)
+{
+    WaitForPreviousProcessExit(waitPid);
+}
+
+if (cli.ReplaceExePath is { } replaceTarget)
+{
+    if (TryReplaceAndRelaunch(replaceTarget, cli.NoBrowser, ref appJob))
+    {
+        GC.KeepAlive(appJob);
+        return CliCommands.ExitOk;
+    }
+}
+
+using var instance = AcquireSingleInstance(identity, retryForRestart: cli.WaitPid is not null);
 if (!instance.IsPrimary)
 {
     // Already running: ask it to open a new tab (and suggest the folder, if one was given), then exit (D12).
@@ -63,10 +80,15 @@ if (!instance.IsPrimary)
 var paths = AppPaths.Default();
 
 // D9: put ourselves in an app-level job first, so every child/grandchild dies with us.
+// Allow explicit CREATE_BREAKAWAY_FROM_JOB ONLY for the self-updater restart handoff;
+// all normal child jobs keep allowBreakaway = false so agents/hooks/terminals stay locked.
 // Deliberately never disposed: closing the handle (KILL_ON_JOB_CLOSE) would kill this process before Main returns
 // its exit code. Windows closes it when the process exits, which still kills every child.
-var appJob = new JobObject();
-appJob.AssignCurrentProcess();
+if (appJob is null)
+{
+    appJob = new JobObject(allowBreakaway: true);
+    appJob.AssignCurrentProcess();
+}
 
 WebApplication? app = null;
 try
@@ -77,7 +99,7 @@ try
     var launch = new LaunchContext();
     launch.SuggestProject(cli.ProjectPath);
 
-    app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch), args);
+    app = KanbanShiftHost.Build(new KanbanShiftHostOptions(paths, port, identity, Modules: AppModules.All(), Launch: launch, NoBrowser: cli.NoBrowser), args);
     await KanbanShiftHost.InitializeAsync(app);
     await app.StartAsync();
 }
@@ -136,6 +158,124 @@ else
 await app.WaitForShutdownAsync();
 GC.KeepAlive(appJob);
 return CliCommands.ExitOk;
+
+static void WaitForPreviousProcessExit(int oldPid)
+{
+    if (oldPid <= 0 || oldPid == Environment.ProcessId)
+    {
+        return;
+    }
+
+    try
+    {
+        using var previous = Process.GetProcessById(oldPid);
+        previous.WaitForExit(30_000);
+    }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+    {
+        // Previous process already exited or cannot be opened.
+    }
+}
+
+static bool TryReplaceAndRelaunch(string replaceTarget, bool noBrowser, ref JobObject? appJob)
+{
+    var currentExe = Environment.ProcessPath;
+    if (!AppUpdater.IsValidReplaceTarget(replaceTarget, currentExe, out var fullTarget, out var parentDir))
+    {
+        Console.Error.WriteLine($"Ignoring invalid --replace-exe target '{replaceTarget}'; continuing from current binary.");
+        return false;
+    }
+
+    var fullCurrent = Path.GetFullPath(currentExe!);
+    var tempPath = Path.Combine(parentDir, $".kanban-shift.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
+    var deadline = Environment.TickCount64 + 5_000;
+    Exception? lastError = null;
+    var replaced = false;
+
+    try
+    {
+        while (true)
+        {
+            try
+            {
+                File.Copy(fullCurrent, tempPath, overwrite: true);
+                File.Move(tempPath, fullTarget, overwrite: true);
+                replaced = true;
+                break;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                lastError = ex;
+                if (Environment.TickCount64 >= deadline)
+                {
+                    break;
+                }
+
+                Thread.Sleep(100);
+            }
+        }
+    }
+    finally
+    {
+        if (!replaced)
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best-effort temp cleanup.
+            }
+        }
+    }
+
+    if (!replaced)
+    {
+        Console.Error.WriteLine($"Could not replace '{fullTarget}' ({lastError?.Message ?? "unknown error"}); continuing from current binary.");
+        return false;
+    }
+
+    try
+    {
+        if (appJob is null)
+        {
+            appJob = new JobObject(allowBreakaway: true);
+            appJob.AssignCurrentProcess();
+        }
+
+        var forwardArgs = noBrowser ? new[] { "--no-browser" } : Array.Empty<string>();
+        DetachedProcessLauncher.StartDetached(fullTarget, forwardArgs, parentDir);
+        return true;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Replaced '{fullTarget}' but could not launch it ({ex.Message}); continuing from current binary.");
+        return false;
+    }
+}
+
+static SingleInstance AcquireSingleInstance(InstanceIdentity identity, bool retryForRestart)
+{
+    var instance = SingleInstance.Acquire(identity);
+    if (instance.IsPrimary || !retryForRestart)
+    {
+        return instance;
+    }
+
+    var deadline = Environment.TickCount64 + 10_000;
+    while (!instance.IsPrimary && Environment.TickCount64 < deadline)
+    {
+        instance.Dispose();
+        Thread.Sleep(100);
+        instance = SingleInstance.Acquire(identity);
+    }
+
+    return instance;
+}
 
 static bool PortIsFree(int port)
 {
