@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowRight,
+  ArrowRightLeft,
   Brain,
   Check,
   CheckCircle2,
@@ -30,6 +31,7 @@ import {
   Sparkles,
   Terminal,
   Wrench,
+  X,
   XCircle,
 } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
@@ -73,9 +75,12 @@ export interface ChatStreamProps {
   approvalError: string | null
   workflowBusy: boolean
   streamError: string | null
+  autoSwitchNotice?: string | null
+  isBacklogUnconfigured?: boolean
   composerRef?: RefObject<HTMLDivElement | null>
   onMoveToPlan?: () => void
   onStartTicket?: () => void
+  onDismissAutoSwitchNotice?: () => void
   onRunWorkflowAction?: (action: 'approveImplementation' | 'continue' | 'runStep' | 'runTests' | 'retry') => void
   onConfirmAc?: (items: string[]) => Promise<boolean>
   onAnswerReview?: (answers: ReviewAnswer[]) => Promise<boolean>
@@ -435,6 +440,15 @@ function AssistantMessageBlock({
   onPromoteAskToCode?: (assistantText: string) => void
 }) {
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   const handleCopy = () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -442,8 +456,14 @@ function AssistantMessageBlock({
     }
 
     setCopied(true)
-    window.setTimeout(() => {
+
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+    }
+
+    copyTimerRef.current = window.setTimeout(() => {
       setCopied(false)
+      copyTimerRef.current = null
     }, 1500)
   }
 
@@ -551,9 +571,12 @@ export function ChatStream({
   approvalError,
   workflowBusy,
   streamError,
+  autoSwitchNotice = null,
+  isBacklogUnconfigured: isBacklogUnconfiguredProp,
   composerRef,
   onMoveToPlan,
   onStartTicket,
+  onDismissAutoSwitchNotice,
   onRunWorkflowAction,
   onConfirmAc,
   onAnswerReview,
@@ -568,9 +591,18 @@ export function ChatStream({
   const lastScrollTopRef = useRef(0)
   const accordionAnchorUntilRef = useRef(0)
   const prevComposerHeightRef = useRef<number | null>(null)
-  const [showJumpToBottom, setShowJumpToBottom] = useState(false)
+  const [jumpState, setJumpState] = useState<{ ticketId: string; visible: boolean }>({
+    ticketId,
+    visible: false,
+  })
+  const showJumpToBottom = jumpState.ticketId === ticketId && jumpState.visible
   const acFormId = useId()
   const answerFormId = useId()
+
+  useEffect(() => {
+    stuckToBottomRef.current = true
+    lastScrollTopRef.current = 0
+  }, [ticketId])
 
   const displayTimeline = useMemo(() => buildDisplayTimeline(timeline), [timeline])
   const hasStreamingEntry = useMemo(
@@ -637,30 +669,30 @@ export function ChatStream({
     lastScrollTopRef.current = currentScrollTop
     const distanceFromBottom = el.scrollHeight - currentScrollTop - el.clientHeight
 
-    if (deltaUp > UPWARD_SCROLL_RELEASE_PX) {
+    if (deltaUp > UPWARD_SCROLL_RELEASE_PX || (deltaUp > 0 && distanceFromBottom > BOTTOM_LOCK_THRESHOLD_PX)) {
       stuckToBottomRef.current = false
-      setShowJumpToBottom(true)
+      setJumpState({ ticketId, visible: true })
       return
     }
 
     if (distanceFromBottom <= BOTTOM_LOCK_THRESHOLD_PX) {
       stuckToBottomRef.current = true
-      setShowJumpToBottom(false)
+      setJumpState({ ticketId, visible: false })
     } else if (!stuckToBottomRef.current) {
-      setShowJumpToBottom(true)
+      setJumpState({ ticketId, visible: true })
     }
-  }, [])
+  }, [ticketId])
 
   const handleJumpToBottom = useCallback(() => {
     const el = scrollRef.current
     stuckToBottomRef.current = true
-    setShowJumpToBottom(false)
+    setJumpState({ ticketId, visible: false })
 
     if (el) {
       el.scrollTop = el.scrollHeight
       lastScrollTopRef.current = el.scrollTop
     }
-  }, [])
+  }, [ticketId])
 
   // useLayoutEffect bottom-lock: stays pinned during live streaming unless user scrolled up > 5px or toggled an accordion within 250ms.
   useLayoutEffect(() => {
@@ -672,7 +704,7 @@ export function ChatStream({
 
     el.scrollTop = el.scrollHeight
     lastScrollTopRef.current = el.scrollTop
-  }, [displayTimeline, pendingApprovals.length, workflow?.column, workflow?.substate])
+  }, [displayTimeline, pendingApprovals.length, workflow?.column, workflow?.substate, autoSwitchNotice, streamError])
 
   // Compensate scrollTop when composer grows/shrinks so chat content stays visually anchored.
   useEffect(() => {
@@ -727,7 +759,10 @@ export function ChatStream({
     return () => observer.disconnect()
   }, [composerRef])
 
-  const isBacklogUnconfigured = (!workflow || workflow.column === 'backlog') && !workflow?.branch
+  const isBacklogUnconfigured =
+    isBacklogUnconfiguredProp !== undefined
+      ? isBacklogUnconfiguredProp
+      : (!workflow || workflow.column === 'backlog') && !workflow?.branch
   const explainReady = Boolean(
     workflow &&
       workflow.column === 'explain' &&
@@ -772,7 +807,8 @@ export function ChatStream({
     !explainReady &&
     pendingApprovals.length === 0 &&
     !isAuthExpiredBlocked &&
-    !hasWorkflowAttention
+    !hasWorkflowAttention &&
+    !autoSwitchNotice
 
   const renderEntry = (entry: ChatDisplayEntry, absoluteIndex: number) => {
     if (entry.kind === 'user') {
@@ -792,7 +828,7 @@ export function ChatStream({
           key={entry.id}
           text={entry.text}
           streaming={entry.streaming}
-          isAskSession={session?.mode === 'ask'}
+          isAskSession={entry.sessionMode ? entry.sessionMode === 'ask' : session?.mode === 'ask'}
           precedingUserPrompt={promptForRetry}
           onRetryPrompt={onRetryPrompt}
           onOpenInTerminal={onOpenInTerminal}
@@ -1086,6 +1122,27 @@ export function ChatStream({
 
           {/* Unvirtualized tail rows (8 idle / 24 streaming) so streaming prose never jitters */}
           {tailEntries.map((entry, idx) => renderEntry(entry, splitIndex + idx))}
+
+          {autoSwitchNotice && (
+            <div
+              role="status"
+              data-testid="chat-auto-switch-notice"
+              className="flex items-start gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-[13px] text-foreground"
+            >
+              <ArrowRightLeft aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1">{autoSwitchNotice}</span>
+              {onDismissAutoSwitchNotice && (
+                <button
+                  type="button"
+                  aria-label="Dismiss model switch notice"
+                  onClick={onDismissAutoSwitchNotice}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+                >
+                  <X aria-hidden="true" className="size-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {streamError && (
             <div

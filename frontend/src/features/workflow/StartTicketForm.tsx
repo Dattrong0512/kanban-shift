@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, GitBranch, Loader2, Play, RotateCcw, Terminal, XCircle } from 'lucide-react'
+import { AlertTriangle, Folder, FolderGit2, GitBranch, Loader2, Play, RotateCcw, Terminal, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Disclosure } from '../../shared/ui/Disclosure'
@@ -16,7 +16,15 @@ import {
   type ProviderModel,
 } from '../providers/providerApi'
 import type { TerminalPermissionMode } from '../agents/terminalApi'
-import { previewStart, type Column, type StartPreview, type StartTicketBody, type WorkspaceMode } from './workflowApi'
+import {
+  columnLabel,
+  getProjectWorkflowDefaults,
+  previewStart,
+  type Column,
+  type StartPreview,
+  type StartTicketBody,
+  type WorkspaceMode,
+} from './workflowApi'
 import { permissionModesForProvider } from '../agents/terminalPermissions'
 import { BaseBranchCombobox, resolveRecommendedBase } from '../git/BaseBranchCombobox'
 import { DEFAULT_CHOICE, ModelEffortPicker, type ModelChoice } from '../providers/ModelEffortPicker'
@@ -46,6 +54,7 @@ interface Props {
   ticketKey?: string
   busy: boolean
   embedded?: boolean
+  compact?: boolean
   previewRefreshKey?: number
   startError?: string | null
   defaultOpenTerminal?: boolean
@@ -66,6 +75,7 @@ export function StartTicketForm({
   ticketKey,
   busy,
   embedded = false,
+  compact = false,
   previewRefreshKey = 0,
   startError = null,
   defaultOpenTerminal,
@@ -90,12 +100,18 @@ export function StartTicketForm({
   const [reuse, setReuse] = useState(false)
   const [code, setCode] = useState<ProviderKind | ''>('')
   const [review, setReview] = useState<ProviderKind | ''>('')
+  const [codeProfileId, setCodeProfileId] = useState<string | null>(null)
+  const [reviewProfileId, setReviewProfileId] = useState<string | null>(null)
   const [codeChoice, setCodeChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
   const [reviewChoice, setReviewChoice] = useState<ModelChoice>(DEFAULT_CHOICE)
   const [permissionMode, setPermissionMode] = useState<TerminalPermissionMode>('acceptEdits')
   const [openTerminal, setOpenTerminal] = useState<boolean>(defaultOpenTerminal ?? false)
   const [preview, setPreview] = useState<StartPreview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const [agentOptionsOpen, setAgentOptionsOpen] = useState(false)
+  const userToggledAgentOptionsRef = useRef(false)
+  const userPickedCodeRef = useRef(false)
+  const userPickedReviewRef = useRef(false)
 
   const showTerminalToggle = defaultOpenTerminal !== undefined
   const canOpenInteractiveTerminal = code === 'claudeCode' || code === 'codex'
@@ -111,8 +127,9 @@ export function StartTicketForm({
     Promise.all([
       listProviders().catch(() => []),
       listAdditionalProviders().catch(() => []),
+      compact ? getProjectWorkflowDefaults(projectId).catch(() => null) : Promise.resolve(null),
     ])
-      .then(([primary, additional]) => {
+      .then(([primary, additional, defaults]) => {
         if (cancelled) {
           return
         }
@@ -145,32 +162,53 @@ export function StartTicketForm({
         const reviewOptions = [...installed, ...reviewAdditional]
         setProviders(codeOptions)
         setReviewProviders(reviewOptions)
-        setCode((current) => {
-          if (current) {
-            return current
+
+        const defaultCodeOption = defaults
+          ? codeOptions.find((p) => p.kind === defaults.codeProvider && !p.needsSignIn)
+          : undefined
+        const fallbackCodeOption = installed.find((p) => !p.needsSignIn)
+        const resolvedCode = defaultCodeOption?.kind ?? fallbackCodeOption?.kind ?? ''
+
+        if (!userPickedCodeRef.current && resolvedCode) {
+          setCode(resolvedCode)
+          setPermissionMode(defaultSetupPermissionMode(resolvedCode))
+
+          if (defaultCodeOption && defaults?.codeProfileId) {
+            setCodeProfileId(defaults.codeProfileId)
           }
+        }
 
-          // Keep primary coding provider defaults; never force Gemini CLI into coding unless explicitly selected.
-          const initial = installed.find((p) => !p.needsSignIn)?.kind ?? ''
+        if (!userPickedReviewRef.current && defaults?.reviewProvider) {
+          const validReview = reviewOptions.find((p) => p.kind === defaults.reviewProvider && !p.needsSignIn)
 
-          if (initial) {
-            setPermissionMode(defaultSetupPermissionMode(initial))
+          if (validReview) {
+            setReview(validReview.kind)
+
+            if (defaults.reviewProfileId) {
+              setReviewProfileId(defaults.reviewProfileId)
+            }
           }
+        }
 
-          return initial
-        })
+        if (compact && !resolvedCode && !userToggledAgentOptionsRef.current) {
+          setAgentOptionsOpen(true)
+        }
       })
       .catch(() => {
         if (!cancelled) {
           setProviders([])
           setReviewProviders([])
+
+          if (compact && !userToggledAgentOptionsRef.current) {
+            setAgentOptionsOpen(true)
+          }
         }
       })
 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [projectId, compact])
 
   const refreshProviderModels = async (kind: ProviderKind) => {
     if (refreshingKind !== null || busy) {
@@ -430,7 +468,9 @@ export function StartTicketForm({
   }
 
   const handleCodeProviderChange = (nextKind: ProviderKind) => {
+    userPickedCodeRef.current = true
     setCode(nextKind)
+    setCodeProfileId(null)
     setCodeChoice(DEFAULT_CHOICE)
 
     if (!review) {
@@ -458,7 +498,9 @@ export function StartTicketForm({
       branchName: effectiveBranchParam,
       reuseExisting: reuse,
       codeProvider: code,
+      codeProfileId: codeProfileId ?? undefined,
       reviewProvider: review || undefined,
+      reviewProfileId: review ? (reviewProfileId ?? undefined) : undefined,
       codeModel: codeChoice.model || undefined,
       codeEffort: codeChoice.effort || undefined,
       reviewModel: reviewChoice.model || undefined,
@@ -487,78 +529,80 @@ export function StartTicketForm({
       : `<repo>.worktrees\\${ticketKey ?? 'TICKET-KEY'}`
   const currentFolderHint =
     mode === 'localBranch' && preview?.path ? preview.path : 'Works directly in your current repo folder'
+  const agentOptionsSummary = (() => {
+    if (!code) {
+      return 'Select agent'
+    }
 
-  const formContent = (
-    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3.5 text-[13px]">
-      {startError && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12.5px] text-danger">
-          <p className="flex min-w-0 flex-1 items-start gap-1.5">
-            <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>
-              <InlineCodeText text={startError} />
-            </span>
-          </p>
-          {needsWorktreeEscapeHatch(startError) && (
-            <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
-              Use a worktree instead
-            </Button>
-          )}
-        </div>
-      )}
-      <p className="text-muted-foreground">Choose the agent, workspace, and branch. Nothing is committed or pushed until you click.</p>
+    const codeLabel = codeProviderEntry?.displayName ?? code
+    const reviewLabel = review && review !== code ? (reviewProviderEntry?.displayName ?? review) : null
+    const parts = [reviewLabel ? `${codeLabel} → ${reviewLabel}` : codeLabel]
 
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Agents</legend>
-        <label className="flex items-center justify-between gap-3">
-          <span>Code agent</span>
-          <select
-            value={code}
-            onChange={(e) => handleCodeProviderChange(e.target.value as ProviderKind)}
-            className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
-          >
-            {!code && <option value="">No agent ready</option>}
-            {providers.map((p) => (
-              <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
-                {p.displayName}{p.needsSignIn && ' · Not signed in'}
-              </option>
-            ))}
-          </select>
-        </label>
-        {providers.filter((p) => p.needsSignIn).map((p) => (
-          <ProviderSignIn
-            key={p.kind}
-            kind={p.kind}
-            label={p.displayName}
-            onSignedIn={(status) => {
-              const updateList = (prev: ProviderOption[]) =>
-                prev.map((entry) => (entry.kind === status.kind ? { ...entry, needsSignIn: false, models: status.models } : entry))
-              setProviders(updateList)
-              setReviewProviders(updateList)
-              if (!code) {
-                handleCodeProviderChange(status.kind)
-              }
-            }}
-          />
-        ))}
-        <label className="flex items-center justify-between gap-3">
-          <span>Review agent</span>
-          <select
-            value={review}
-            onChange={(e) => {
-              setReview(e.target.value as ProviderKind | '')
-              setReviewChoice(DEFAULT_CHOICE)
-            }}
-            className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
-          >
-            <option value="">Same as code agent</option>
-            {reviewProviders.map((p) => (
-              <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
-                {p.displayName}{p.needsSignIn && ' · Not signed in'}
-              </option>
-            ))}
-          </select>
-        </label>
-        {(code || effectiveReviewKind) && (
+    if (codeChoice.model) {
+      parts.push(codeChoice.model)
+    }
+
+    return parts.join(' · ')
+  })()
+  const compactSubmitLabel =
+    targetColumn && targetColumn !== 'explain' ? `Start ${columnLabel(targetColumn)}` : 'Start Explain'
+
+  const renderAgentControls = (nestedModelPickers: boolean) => (
+    <div className="flex flex-col gap-2">
+      <label className="flex items-center justify-between gap-3">
+        <span>Code agent</span>
+        <select
+          value={code}
+          onChange={(e) => handleCodeProviderChange(e.target.value as ProviderKind)}
+          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
+        >
+          {!code && <option value="">No agent ready</option>}
+          {providers.map((p) => (
+            <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
+              {p.displayName}{p.needsSignIn && ' · Not signed in'}
+            </option>
+          ))}
+        </select>
+      </label>
+      {providers.filter((p) => p.needsSignIn).map((p) => (
+        <ProviderSignIn
+          key={p.kind}
+          kind={p.kind}
+          label={p.displayName}
+          onSignedIn={(status) => {
+            const updateList = (prev: ProviderOption[]) =>
+              prev.map((entry) => (entry.kind === status.kind ? { ...entry, needsSignIn: false, models: status.models } : entry))
+            setProviders(updateList)
+            setReviewProviders(updateList)
+
+            if (!code) {
+              handleCodeProviderChange(status.kind)
+            }
+          }}
+        />
+      ))}
+      <label className="flex items-center justify-between gap-3">
+        <span>Review agent</span>
+        <select
+          value={review}
+          onChange={(e) => {
+            userPickedReviewRef.current = true
+            setReview(e.target.value as ProviderKind | '')
+            setReviewProfileId(null)
+            setReviewChoice(DEFAULT_CHOICE)
+          }}
+          className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground"
+        >
+          <option value="">Same as code agent</option>
+          {reviewProviders.map((p) => (
+            <option key={p.kind} value={p.kind} disabled={p.needsSignIn}>
+              {p.displayName}{p.needsSignIn && ' · Not signed in'}
+            </option>
+          ))}
+        </select>
+      </label>
+      {(code || effectiveReviewKind) &&
+        (nestedModelPickers ? (
           <Disclosure title="Model & reasoning" summary={modelSummary}>
             <div className="flex flex-col gap-2.5">
               {code && (
@@ -599,31 +643,308 @@ export function StartTicketForm({
               )}
             </div>
           </Disclosure>
-        )}
-
-        {canOpenInteractiveTerminal && permissionOptions.length > 0 && (
-          <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2">
-            <label htmlFor={`start-${ticketId}-permission`} className="flex items-center justify-between gap-3">
-              <span>CLI permission mode</span>
-              <select
-                id={`start-${ticketId}-permission`}
-                value={permissionMode}
-                disabled={busy}
-                onChange={(e) => setPermissionMode(e.target.value as TerminalPermissionMode)}
-                className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground disabled:opacity-50"
-              >
-                {permissionOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {selectedPermissionOption && (
-              <p className="text-right text-[12px] text-muted-foreground">{selectedPermissionOption.hint}</p>
+        ) : (
+          <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
+            {code && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] font-medium text-muted-foreground">Code model</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <ModelEffortPicker
+                    idPrefix={`start-${ticketId}-code`}
+                    providerKind={code}
+                    models={codeProviderEntry?.models ?? []}
+                    unavailableReason={codeProviderEntry?.modelsUnavailableReason}
+                    value={codeChoice}
+                    disabled={busy}
+                    refreshing={refreshingKind === code}
+                    onRefresh={() => void refreshProviderModels(code)}
+                    onChange={setCodeChoice}
+                  />
+                </div>
+              </div>
+            )}
+            {effectiveReviewKind && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] font-medium text-muted-foreground">Review model</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <ModelEffortPicker
+                    idPrefix={`start-${ticketId}-review`}
+                    providerKind={effectiveReviewKind}
+                    models={reviewProviderEntry?.models ?? []}
+                    unavailableReason={reviewProviderEntry?.modelsUnavailableReason}
+                    value={reviewChoice}
+                    disabled={busy}
+                    refreshing={refreshingKind === effectiveReviewKind}
+                    onRefresh={() => void refreshProviderModels(effectiveReviewKind)}
+                    onChange={setReviewChoice}
+                  />
+                </div>
+              </div>
             )}
           </div>
+        ))}
+
+      {canOpenInteractiveTerminal && permissionOptions.length > 0 && (
+        <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2">
+          <label htmlFor={`start-${ticketId}-permission`} className="flex items-center justify-between gap-3">
+            <span>CLI permission mode</span>
+            <select
+              id={`start-${ticketId}-permission`}
+              value={permissionMode}
+              disabled={busy}
+              onChange={(e) => setPermissionMode(e.target.value as TerminalPermissionMode)}
+              className="h-9 min-w-44 rounded-input border border-input bg-card px-3 text-[13px] text-foreground disabled:opacity-50"
+            >
+              {permissionOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedPermissionOption && (
+            <p className="text-right text-[12px] text-muted-foreground">{selectedPermissionOption.hint}</p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
+  const compactFormContent = (
+    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3 text-[13px]">
+      {startError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12.5px] text-danger">
+          <p className="flex min-w-0 flex-1 items-start gap-1.5">
+            <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>
+              <InlineCodeText text={startError} />
+            </span>
+          </p>
+          {needsWorktreeEscapeHatch(startError) && (
+            <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
+              Use a worktree instead
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* 1. Compact Workspace selector: Worktree vs Local branch */}
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 text-[12.5px] font-semibold text-muted-foreground">Workspace</legend>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={mode === 'worktree'}
+            onClick={() => handleModeChange('worktree')}
+            className={`flex cursor-pointer flex-col items-start gap-0.5 rounded-card border px-3 py-2 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+              mode === 'worktree'
+                ? 'border-primary bg-surface text-foreground ring-1 ring-primary/30'
+                : 'border-border bg-card text-foreground hover:bg-muted/50'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium">
+              <FolderGit2 aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+              <span>Worktree</span>
+            </span>
+            <span className="text-[12px] text-muted-foreground">Isolated folder · recommended</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={mode === 'localBranch'}
+            onClick={() => handleModeChange('localBranch')}
+            className={`flex cursor-pointer flex-col items-start gap-0.5 rounded-card border px-3 py-2 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+              mode === 'localBranch'
+                ? 'border-primary bg-surface text-foreground ring-1 ring-primary/30'
+                : 'border-border bg-card text-foreground hover:bg-muted/50'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium">
+              <Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span>Local branch</span>
+            </span>
+            <span className="text-[12px] text-muted-foreground">Current repo folder</span>
+          </button>
+        </div>
+
+        {mode === 'localBranch' && (
+          <p className="flex items-center gap-1.5 text-[12px] text-warning">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>Writes directly in your current repo folder.</span>
+          </p>
         )}
+      </fieldset>
+
+      {/* 2. Compact Branch selector: Base branch (or Existing local branch) + Branch name + Use existing branch */}
+      <div aria-label="Branch options" className="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-3">
+        {reuse ? (
+          <label className="flex flex-col gap-1 text-[12px] font-medium text-muted-foreground">
+            <span>Existing local branch</span>
+            <select
+              aria-label="Existing local branch"
+              value={localBranchNames.includes(displayedBranch) ? displayedBranch : ''}
+              disabled={busy}
+              onChange={(e) => handleLocalBranchSelect(e.target.value)}
+              className={`${FIELD_INPUT_CLASS} h-8 w-full font-mono text-[12px]`}
+            >
+              <option value="">Choose a local branch…</option>
+              {localBranchNames.map((name) => (
+                <option key={name} value={name}>
+                  {name === currentRepoBranch ? `${name} (current)` : name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <BaseBranchCombobox
+            id={`start-${ticketId}-base`}
+            label="Base branch"
+            compact
+            value={displayedBaseBranch}
+            recommendedBase={recommendedBase}
+            branches={branches}
+            disabled={busy}
+            fetching={fetching}
+            error={branchError}
+            onChange={handleBaseBranchChange}
+            onFetch={fetchBranches}
+          />
+        )}
+
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={`start-${ticketId}-branch`} className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+              <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Branch name</span>
+            </label>
+            <div className="flex items-center gap-2 text-[12px]">
+              {preview?.branchExists && <span className="rounded-pill bg-muted px-2 py-0.5 text-muted-foreground">exists</span>}
+              {!preview && !previewError && <span className="text-muted-foreground">Checking…</span>}
+              {branchEdited && recommendedBranch && branchName !== recommendedBranch && (
+                <button
+                  type="button"
+                  onClick={resetBranchToRecommended}
+                  className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-link hover:underline"
+                >
+                  <RotateCcw aria-hidden="true" className="size-3" />
+                  <span>Recommended</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <input
+            id={`start-${ticketId}-branch`}
+            type="text"
+            value={displayedBranch}
+            disabled={busy}
+            placeholder={recommendedBranch || 'Recommended branch name'}
+            onChange={(e) => {
+              setPreview(null)
+              setBranchName(e.target.value)
+              setBranchEdited(true)
+            }}
+            className={`${FIELD_INPUT_CLASS} h-8 font-mono text-[12px]`}
+          />
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-foreground">
+          <input
+            type="checkbox"
+            checked={reuse}
+            disabled={busy}
+            onChange={(e) => handleReuseChange(e.target.checked)}
+          />
+          <span>Use existing branch</span>
+        </label>
+      </div>
+
+      {/* 3. Collapsed 1-line Agent & options disclosure (auto-expands if no ready provider) */}
+      <Disclosure
+        title="Agent & options"
+        summary={agentOptionsSummary}
+        open={agentOptionsOpen}
+        onOpenChange={(next) => {
+          userToggledAgentOptionsRef.current = true
+          setAgentOptionsOpen(next)
+        }}
+      >
+        <div className="flex flex-col gap-3">
+          {renderAgentControls(false)}
+          {showTerminalToggle && (
+            <label className="flex cursor-pointer items-start gap-2 border-t border-border/60 pt-2 text-[12.5px]">
+              <input
+                type="checkbox"
+                checked={openTerminal && canOpenInteractiveTerminal}
+                disabled={busy || !canOpenInteractiveTerminal}
+                onChange={(e) => setOpenTerminal(e.target.checked)}
+                className="mt-0.5 shrink-0"
+              />
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                <Terminal aria-hidden="true" className="size-3.5 text-primary" />
+                <span>Open live interactive terminal</span>
+              </span>
+            </label>
+          )}
+        </div>
+      </Disclosure>
+
+      {problems.length > 0 && (
+        <ul role="alert" className="flex flex-col gap-1.5 text-[12px] text-warning">
+          {problems.map((p) => (
+            <li key={p} className="flex flex-wrap items-center gap-2">
+              <span className="flex min-w-0 flex-1 items-start gap-1.5">
+                <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <span>{p}</span>
+              </span>
+              {needsWorktreeEscapeHatch(p) && (
+                <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
+                  Use a worktree instead
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="flex items-center justify-end gap-2 pt-1">
+        {onCancel && (
+          <Button variant="ghost" disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+        <Button variant="primary" type="submit" disabled={busy || !code || !preview || fetching || problems.length > 0}>
+          {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-4" />}
+          {compactSubmitLabel}
+        </Button>
+      </div>
+    </form>
+  )
+
+  const formContent = compact ? compactFormContent : (
+    <form onSubmit={submit} aria-label="Start ticket" className="flex flex-col gap-3.5 text-[13px]">
+      {startError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-[12.5px] text-danger">
+          <p className="flex min-w-0 flex-1 items-start gap-1.5">
+            <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>
+              <InlineCodeText text={startError} />
+            </span>
+          </p>
+          {needsWorktreeEscapeHatch(startError) && (
+            <Button variant="secondary" disabled={busy} onClick={switchToWorktree} className="h-7 shrink-0 px-2.5 text-[12px]">
+              Use a worktree instead
+            </Button>
+          )}
+        </div>
+      )}
+      <p className="text-muted-foreground">Choose the agent, workspace, and branch. Nothing is committed or pushed until you click.</p>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">Agents</legend>
+        {renderAgentControls(true)}
       </fieldset>
 
       <fieldset className="flex flex-col gap-2">
