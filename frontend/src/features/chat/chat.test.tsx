@@ -1660,12 +1660,32 @@ describe('TicketChatPane integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /More models/ }))
     fireEvent.click(screen.getByRole('button', { name: /GPT-6\.2 Sol/ }))
 
+    // Changing agent ends the conversation, so it asks first. Cancel keeps Claude.
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
+    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
+    fireEvent.click(screen.getByRole('button', { name: /GPT-6\.2 Sol/ }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })
+    expect(within(dialog).getByRole('checkbox', { name: /Include a summary/ })).toBeChecked()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to Codex' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(startedBodies).toHaveLength(0)
+
     fireEvent.change(textarea, { target: { value: 'Add unit tests' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
     expect(await screen.findByText('Added unit tests with Codex.')).toBeInTheDocument()
     expect(startedBodies).toHaveLength(1)
-    expect(startedBodies[0]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Add unit tests' })
+    expect(startedBodies[0]).toMatchObject({
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      text: 'Add unit tests',
+      continueConversation: true,
+      includeSummary: true,
+    })
+    expect(screen.getByText('Switched from Claude Code to Codex')).toBeInTheDocument()
     expect(screen.getByText('Explain token refresh')).toBeInTheDocument()
     expect(screen.getByText('Implemented rotateToken().')).toBeInTheDocument()
 
@@ -1827,7 +1847,7 @@ describe('TicketChatPane integration', () => {
     await waitFor(() => expect(backlogInput).toBeEnabled())
   })
 
-  it('auto-switches fallback model on sync model_unavailable error and switches providers on rate_limited error with strict 2-switch loop cap', async () => {
+  it('replaces a broken model with one from the same provider, and never changes provider or resends on its own', async () => {
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
     const codexProvider = makeProvider({
       kind: 'codex',
@@ -1857,7 +1877,7 @@ describe('TicketChatPane integration', () => {
     })
 
     const startBodies: Array<{ provider: string; model?: string | null; text: string }> = []
-    let scenario: 'same-provider-model' | 'cross-provider' | 'loop-cap' = 'same-provider-model'
+    let scenario: 'same-provider-model' | 'provider-error' | 'busy' = 'same-provider-model'
 
     vi.stubGlobal(
       'fetch',
@@ -1903,23 +1923,18 @@ describe('TicketChatPane integration', () => {
             return Promise.resolve(Response.json(okSession))
           }
 
-          if (scenario === 'cross-provider') {
-            if (body.provider === 'claudeCode') {
-              return Promise.resolve(
-                new Response(JSON.stringify({ code: 'rate_limited', error: 'Rate limit reached' }), {
-                  status: 429,
-                  headers: { 'Content-Type': 'application/json' },
-                }),
-              )
-            }
-
-            const codexOk = makeSession({ id: 'sess-codex-fb', provider: 'codex', model: 'gpt-6.2-sol', status: 'completed' })
-            return Promise.resolve(Response.json(codexOk))
+          if (scenario === 'provider-error') {
+            return Promise.resolve(
+              new Response(JSON.stringify({ code: 'rate_limited', error: 'Rate limit reached' }), {
+                status: 429,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
           }
 
           return Promise.resolve(
-            new Response(JSON.stringify({ code: 'provider_unavailable', error: `${body.provider} unavailable` }), {
-              status: 503,
+            new Response(JSON.stringify({ code: 'ticket_busy', error: 'Plan Review is running. Wait for it to finish or stop it first.' }), {
+              status: 409,
               headers: { 'Content-Type': 'application/json' },
             }),
           )
@@ -1930,16 +1945,6 @@ describe('TicketChatPane integration', () => {
             Response.json({
               session: makeSession({ id: 'sess-sonnet', provider: 'claudeCode', model: 'claude-sonnet-5-5', status: 'completed' }),
               messages: [{ id: 'a-s', role: 'assistant', content: 'Handled by Sonnet 5.5', seq: 1, seqLast: 1, status: 'complete', createdAt: 1000, completedAt: 1000 }],
-              events: [],
-            }),
-          )
-        }
-
-        if (url.endsWith('/sessions/sess-codex-fb')) {
-          return Promise.resolve(
-            Response.json({
-              session: makeSession({ id: 'sess-codex-fb', provider: 'codex', model: 'gpt-6.2-sol', status: 'completed' }),
-              messages: [{ id: 'a-c', role: 'assistant', content: 'Handled by Codex fallback', seq: 1, seqLast: 1, status: 'complete', createdAt: 2000, completedAt: 2000 }],
               events: [],
             }),
           )
@@ -1977,32 +1982,28 @@ describe('TicketChatPane integration', () => {
       'claudeCode:claude-sonnet-5-5',
     ])
 
-    // 2. Provider-level rate_limited error switches cross-provider (Claude Code -> Codex) and keeps prior history!
+    // 2. A provider error is reported. The message is not sent anywhere else and stays in the composer.
     startBodies.length = 0
-    scenario = 'cross-provider'
+    scenario = 'provider-error'
     fireEvent.change(textarea, { target: { value: 'Write tests' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
-    expect(await screen.findByText('Handled by Codex fallback')).toBeInTheDocument()
-    const notice2 = screen.getByTestId('chat-auto-switch-notice')
-    expect(notice2).toHaveTextContent('Switched to Codex (gpt-6.2-sol) because Claude Code failed: Rate limit reached')
-    expect(screen.getByText('Handled by Sonnet 5.5')).toBeInTheDocument()
-    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual([
-      'claudeCode:claude-sonnet-5-5',
-      'codex:gpt-6.2-sol',
-    ])
+    expect(await screen.findByRole('alert')).toHaveTextContent('Rate limit reached')
+    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual(['claudeCode:claude-sonnet-5-5'])
+    expect(textarea).toHaveValue('Write tests')
+    expect(screen.queryByTestId('chat-auto-switch-notice')).not.toBeInTheDocument()
 
-    // 3. Strict loop cap (<= 2 switches per user prompt): 3 failing providers stop after 1 initial + 2 fallbacks = 3 calls!
+    // 3. A busy ticket is reported as is: no fallback model is tried.
     startBodies.length = 0
-    scenario = 'loop-cap'
-    fireEvent.change(textarea, { target: { value: 'Trigger cap' } })
+    scenario = 'busy'
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
-    await waitFor(() => expect(startBodies).toHaveLength(3))
-    expect(await screen.findByRole('alert')).toHaveTextContent('unavailable')
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Plan Review is running.'))
+    expect(startBodies).toHaveLength(1)
+    expect(textarea).toHaveValue('Write tests')
   })
 
-  it('auto-switches on asynchronous SignalR session error event and ignores historical failed sessions loaded on open', async () => {
+  it('explains a failed answer and lets the user decide who gets the message next, without sending it twice in the chat', async () => {
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
     const codexProvider = makeProvider({
       kind: 'codex',
@@ -2040,7 +2041,7 @@ describe('TicketChatPane integration', () => {
       statusDetail: 'Old rate limit',
       createdAt: 500,
     })
-    const liveClaudeSession = makeSession({
+    let liveClaudeSession = makeSession({
       id: 'sess-async-claude',
       provider: 'claudeCode',
       status: 'running',
@@ -2121,7 +2122,9 @@ describe('TicketChatPane integration', () => {
           return Promise.resolve(
             Response.json({
               session: fallbackCodexSession,
-              messages: [{ id: 'a-live-fb', role: 'assistant', content: 'Recovered via Codex async fallback', seq: 1, seqLast: 1, status: 'complete', createdAt: 2001, completedAt: 2001 }],
+              messages: [
+                { id: 'u-live-fb', role: 'user', content: 'Fix async bug', seq: 1, seqLast: 1, status: 'complete', createdAt: 2001, completedAt: 2001 },
+                { id: 'a-live-fb', role: 'assistant', content: 'Recovered via Codex async fallback', seq: 2, seqLast: 2, status: 'complete', createdAt: 2001, completedAt: 2001 }],
               events: [],
             }),
           )
@@ -2148,7 +2151,7 @@ describe('TicketChatPane integration', () => {
     expect(await screen.findByText('Old failed prompt')).toBeInTheDocument()
     expect(startBodies).toHaveLength(0)
 
-    // Send fresh prompt -> Claude starts running -> SignalR emits async error event -> auto-switches to Codex!
+    // The answer fails while it runs.
     const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
     fireEvent.change(textarea, { target: { value: 'Fix async bug' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
@@ -2156,6 +2159,12 @@ describe('TicketChatPane integration', () => {
     await waitFor(() => expect(startBodies).toHaveLength(1))
     expect(startBodies[0]?.provider).toBe('claudeCode')
 
+    liveClaudeSession = {
+      ...liveClaudeSession,
+      status: 'failed',
+      statusCode: 'rate_limited',
+      statusDetail: 'Claude quota exceeded',
+    }
     act(() => {
       for (const sub of subscribers) {
         sub([
@@ -2178,12 +2187,24 @@ describe('TicketChatPane integration', () => {
       }
     })
 
+    const stopped = await screen.findByRole('region', { name: 'Agent stopped' })
+    expect(stopped).toHaveTextContent('Claude Code reached its usage limit')
+    expect(stopped).toHaveTextContent('Your message was not answered.')
+    expect(within(stopped).getByRole('button', { name: 'Try again' })).toBeEnabled()
+    expect(startBodies).toHaveLength(1)
+
+    fireEvent.click(within(stopped).getByRole('button', { name: 'Switch to Codex' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })
+    expect(dialog).toHaveTextContent('Your last message is sent again.')
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Include a summary/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to Codex' }))
+
     expect(await screen.findByText('Recovered via Codex async fallback')).toBeInTheDocument()
     expect(startBodies).toHaveLength(2)
-    expect(startBodies[1]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Fix async bug' })
-    expect(screen.getByTestId('chat-auto-switch-notice')).toHaveTextContent(
-      'Switched to Codex (gpt-6.2-sol) because Claude Code failed: Claude quota exceeded',
-    )
+    expect(startBodies[1]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Fix async bug', includeSummary: false })
+    expect(screen.queryByRole('region', { name: 'Agent stopped' })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Fix async bug')).toHaveLength(1)
+    expect(screen.getByText('Switched from Claude Code to Codex')).toBeInTheDocument()
     expect(screen.getByText('Old failed prompt')).toBeInTheDocument()
   })
 })

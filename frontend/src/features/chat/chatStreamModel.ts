@@ -1,4 +1,5 @@
 import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
+import { terminalProviderLabel } from '../agents/terminalApi'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -84,12 +85,22 @@ export interface ChatErrorEntry {
   at: number
 }
 
+/** A calm line between messages: the agent changed, or a conversation was restarted. */
+export interface ChatNoticeEntry {
+  kind: 'notice'
+  id: string
+  seq: number
+  text: string
+  at: number
+}
+
 export type ChatTimelineEntry =
   | ChatUserEntry
   | ChatAssistantEntry
   | ChatToolEntry
   | ChatReasoningEntry
   | ChatErrorEntry
+  | ChatNoticeEntry
 
 export type ChatDisplayEntry =
   | ChatUserEntry
@@ -98,6 +109,7 @@ export type ChatDisplayEntry =
   | ChatToolGroupEntry
   | (ChatReasoningEntry & { isPreviousTurn: boolean })
   | ChatErrorEntry
+  | ChatNoticeEntry
 
 const KNOWN_ACTION_KINDS = new Set<NormalizedActionKind>([
   'fileRead',
@@ -848,6 +860,16 @@ export function buildChatTimeline(
       continue
     }
 
+    if (event.type === 'notice') {
+      const text = readString(data.message)
+
+      if (text) {
+        timeline.push({ kind: 'notice', id: scopeEntryId(`ev-notice-${event.seq}`, sessionId), seq: event.seq, text, at: event.at })
+      }
+
+      continue
+    }
+
     if (event.type === 'error') {
       const message = readString(data.message) ?? readString(data.detail) ?? readString(data.error) ?? 'The agent encountered an error.'
       timeline.push({
@@ -1041,6 +1063,33 @@ export function buildMultiSessionTimeline(
     .sort((a, b) => (a.session.createdAt - b.session.createdAt) || a.session.id.localeCompare(b.session.id))
 
   const combined: ChatTimelineEntry[] = []
+  let previous: Session | null = null
+
+  const append = (session: Session, entries: ChatTimelineEntry[]) => {
+    const unanswered = previous?.status === 'failed' ? unansweredPrompt(combined) : null
+    const firstUser = entries.find((entry) => entry.kind === 'user')
+    // A prompt that failed and was sent again is one message to the user, not two.
+    const visible =
+      unanswered !== null && firstUser && normalizeMessageText(firstUser.text) === normalizeMessageText(unanswered)
+        ? entries.filter((entry) => entry !== firstUser)
+        : entries
+
+    if (previous && previous.provider !== session.provider && entries.length > 0) {
+      combined.push({
+        kind: 'notice',
+        id: `switch-${session.id}`,
+        seq: 0,
+        text: `Switched from ${terminalProviderLabel(previous.provider)} to ${terminalProviderLabel(session.provider)}`,
+        at: session.createdAt,
+      })
+    }
+
+    for (const entry of visible) {
+      combined.push(entry)
+    }
+
+    previous = session
+  }
 
   for (const prior of orderedPrior) {
     const entries = buildChatTimeline(prior.messages, prior.events, false, {
@@ -1048,9 +1097,18 @@ export function buildMultiSessionTimeline(
       sessionMode: prior.session.mode,
     })
 
-    for (const entry of entries) {
-      combined.push(entry)
+    if (prior.session.status === 'failed' && prior.session.statusDetail && !entries.some((entry) => entry.kind === 'error')) {
+      entries.push({
+        kind: 'error',
+        id: `failed-${prior.session.id}`,
+        seq: Number.MAX_SAFE_INTEGER,
+        message: prior.session.statusDetail,
+        code: prior.session.statusCode,
+        at: prior.session.endedAt ?? prior.session.createdAt,
+      })
     }
+
+    append(prior.session, entries)
   }
 
   if (activeSession) {
@@ -1059,10 +1117,25 @@ export function buildMultiSessionTimeline(
       sessionMode: activeSession.session.mode,
     })
 
-    for (const entry of activeEntries) {
-      combined.push(entry)
-    }
+    append(activeSession.session, activeEntries)
   }
 
   return combined
+}
+
+/** The last user message when no agent answered it. */
+export function unansweredPrompt(entries: readonly ChatTimelineEntry[]): string | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!
+
+    if (entry.kind === 'user') {
+      return entry.text
+    }
+
+    if (entry.kind === 'assistant' || entry.kind === 'tool') {
+      return null
+    }
+  }
+
+  return null
 }

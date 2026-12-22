@@ -31,6 +31,15 @@ public enum SteeringMode
     Inject,
 }
 
+/// <summary>Error codes other modules react to.</summary>
+public static class AgentErrorCodes
+{
+    public const string AgentError = "agent_error";
+
+    /// <summary>The CLI no longer has the conversation it was asked to resume.</summary>
+    public const string ResumeNotFound = "resume_not_found";
+}
+
 public sealed record AgentCapabilities(SteeringMode LiveSteering, bool Resume, bool Interrupt, bool NativeStructuredOutput, bool ApprovalRequests,
     bool Streaming = true, bool ReadOnly = true, bool StrictMcp = true, string? BlockedReason = null, bool StructuredOutputFallback = false)
 {

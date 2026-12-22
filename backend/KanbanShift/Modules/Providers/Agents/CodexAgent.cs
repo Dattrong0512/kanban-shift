@@ -82,7 +82,14 @@ internal sealed class CodexAgent : IAgentSession
             if (spec.ResumeCliSessionId is not null)
             {
                 parameters["threadId"] = spec.ResumeCliSessionId;
-                started = await rpc.RequestAsync("thread/resume", parameters, rpcTimeout, ct).ConfigureAwait(false);
+                try
+                {
+                    started = await rpc.RequestAsync("thread/resume", parameters, rpcTimeout, ct).ConfigureAwait(false);
+                }
+                catch (CodexRpcException ex) when (ex.Code != -1)
+                {
+                    throw new AgentStartException(ProviderSignals.ResumeNotFound, "Codex could not reopen the conversation: " + ex.Message);
+                }
             }
             else
             {

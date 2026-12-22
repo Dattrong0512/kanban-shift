@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Button } from './Button'
+import { useModalFocus } from './useModalFocus'
 
 interface Props {
   open: boolean
@@ -10,85 +10,12 @@ interface Props {
   onConfirm: () => void
 }
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
 /**
  * First-time-per-project confirmation before enabling Full access (D15).
  * Explains workspace-scoped autonomy and confirms always-denied Git and credential guardrails stay active.
  */
 export function FullAccessConfirmDialog({ open, projectName = null, busy = false, onCancel, onConfirm }: Props) {
-  const dialogRef = useRef<HTMLElement>(null)
-  const cancelRef = useRef<HTMLButtonElement>(null)
-  const onCancelRef = useRef(onCancel)
-  const busyRef = useRef(busy)
-
-  useEffect(() => {
-    onCancelRef.current = onCancel
-    busyRef.current = busy
-  }, [onCancel, busy])
-
-  useEffect(() => {
-    if (!open) {
-      return undefined
-    }
-
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    cancelRef.current?.focus()
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (!busyRef.current) {
-          e.preventDefault()
-          onCancelRef.current()
-        }
-
-        return
-      }
-
-      if (e.key !== 'Tab') {
-        return
-      }
-
-      const container = dialogRef.current
-
-      if (!container) {
-        return
-      }
-
-      const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-
-      if (focusable.length === 0) {
-        e.preventDefault()
-        container.focus()
-        return
-      }
-
-      const first = focusable[0]!
-      const last = focusable[focusable.length - 1]!
-      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      const inside = active !== null && container.contains(active)
-
-      if (e.shiftKey) {
-        if (!inside || active === first) {
-          e.preventDefault()
-          last.focus()
-        }
-      } else if (!inside || active === last) {
-        e.preventDefault()
-        first.focus()
-      }
-    }
-
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-
-      if (previousFocus && previousFocus.isConnected) {
-        previousFocus.focus()
-      }
-    }
-  }, [open])
+  const { dialogRef, initialFocusRef: cancelRef } = useModalFocus<HTMLElement, HTMLButtonElement>({ open, busy, onCancel })
 
   if (!open) {
     return null

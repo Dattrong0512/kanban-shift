@@ -849,6 +849,17 @@ export function ChatStream({
       return <ReasoningRow key={entry.id} entry={entry} onToggleAccordion={handleToggleAccordion} />
     }
 
+    if (entry.kind === 'notice') {
+      return (
+        <div key={entry.id} role="note" className="flex items-center gap-3 text-[13px] text-muted-foreground">
+          <span aria-hidden="true" className="h-px flex-1 bg-border" />
+          <ArrowRightLeft aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>{entry.text}</span>
+          <span aria-hidden="true" className="h-px flex-1 bg-border" />
+        </div>
+      )
+    }
+
     return (
       <div
         key={entry.id}

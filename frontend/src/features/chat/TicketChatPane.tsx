@@ -8,7 +8,9 @@ import type { TicketDiffStats } from '../git/gitApi'
 import { SessionStatsTrigger } from '../usage/SessionStatsPopover'
 import type { Column } from '../workflow/workflowApi'
 import { ChatComposer, type SessionStatsSlotProps } from './ChatComposer'
+import { ChatDock } from './ChatDock'
 import { ChatStream } from './ChatStream'
+import { SwitchAgentDialog } from './SwitchAgentDialog'
 import { useTicketChat } from './useTicketChat'
 
 const DRAFT_STORAGE_PREFIX = 'kanbanshift.chatDraft.'
@@ -269,6 +271,13 @@ export const TicketChatPane = memo(function TicketChatPane({
         }}
       />
 
+      <ChatDock
+        failure={chat.failure}
+        busy={chat.busy}
+        onRetryFailed={() => void chat.retryFailed()}
+        onSwitchAfterFailure={chat.switchAfterFailure}
+      />
+
       <ChatComposer
         ticketId={ticketId}
         sessionId={chat.session?.id ?? summary?.sessionId ?? null}
@@ -317,6 +326,17 @@ export const TicketChatPane = memo(function TicketChatPane({
         onFocusTerminal={onFocusTerminal}
         renderStatsTrigger={renderStatsTrigger ?? defaultRenderStatsTrigger}
       />
+
+      {chat.pendingSwitch && (
+        <SwitchAgentDialog
+          key={`${ticketId}:${chat.pendingSwitch.provider}`}
+          pending={chat.pendingSwitch}
+          workflowProvider={chat.workflow?.codeProvider ?? null}
+          busy={chat.busy}
+          onCancel={chat.cancelSwitch}
+          onConfirm={(includeSummary) => void chat.confirmSwitch(includeSummary)}
+        />
+      )}
 
       <FullAccessConfirmDialog
         open={chat.fullAccessDialogOpen}

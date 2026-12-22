@@ -167,6 +167,7 @@ internal sealed partial class SessionManager
                         Effort = row.Effort,
                         WorkflowStep = row.Workflow_Step,
                         ApprovalMode = approvalMode,
+                        ReopenedConversation = row.Cli_Session_Id is not null,
                         HoldsWorkspaceLease = mode == AgentMode.Write,
                     };
                     _live[row.Id] = live;
@@ -222,8 +223,14 @@ internal sealed partial class SessionManager
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            if (ex is AgentStartException { Code: AgentErrorCodes.ResumeNotFound } && await RestartAfterFailedLaunchAsync(live).ConfigureAwait(false))
+            {
+                return;
+            }
+
             var (code, message) = ex switch
             {
+                AgentStartException { Code: AgentErrorCodes.ResumeNotFound } a => (AgentErrorCodes.AgentError, a.Message),
                 AgentStartException a => (a.Code, a.Message),
                 ProviderException p => (p.Code, p.Message),
                 OperationCanceledException => (live.StopCode ?? "cancelled", "The session was stopped before it started."),
@@ -276,6 +283,26 @@ internal sealed partial class SessionManager
         {
             gate.Release();
         }
+    }
+
+    private async Task<bool> RestartAfterFailedLaunchAsync(Live live)
+    {
+        var gate = Gate(live.Id);
+        await gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            if (!await RestartWithoutResumeAsync(live).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        await FinishAsync(live, SessionStatus.Completed, live.StopCode, null).ConfigureAwait(false);
+        return true;
     }
 
     private async Task VerifyExpectedBranchAsync(string workspacePath, string expectedBranch, CancellationToken ct)

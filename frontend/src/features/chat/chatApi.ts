@@ -27,6 +27,10 @@ export interface StartChatSessionRequest {
   confirmFullAccess?: boolean
   resumeCliSessionId?: string | null
   resumeTerminalId?: string | null
+  /** Reopen this provider's latest chat on the ticket when its CLI still has it. */
+  continueConversation?: boolean
+  /** Give the agent a summary of the chat messages it has not seen. */
+  includeSummary?: boolean
 }
 
 export interface SendChatMessageRequest {
@@ -102,10 +106,10 @@ export function interruptSession(sessionId: string): Promise<void> {
   })
 }
 
-export function stopSession(sessionId: string): Promise<Session> {
+export function stopSession(sessionId: string, reason?: 'switched_agent'): Promise<Session> {
   return api<Session>(`/api/sessions/${encodeURIComponent(sessionId)}/stop`, {
     method: 'POST',
-    body: {},
+    body: reason ? { reason } : {},
   })
 }
 
