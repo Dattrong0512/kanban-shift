@@ -202,6 +202,10 @@ internal sealed partial class WorkflowEngine
                 runs.Add(await RunCommandAsync(workspacePath, command, cts.Token).ConfigureAwait(false));
             }
         }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Cancelled between inserting the running test_results row and finishing commands: finalize as aborted below.
+        }
         finally
         {
             _verifications.TryRemove(new KeyValuePair<string, CancellationTokenSource>(ticketId, cts));
