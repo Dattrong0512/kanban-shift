@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Realtime } from '../../lib/realtime'
+import { IconRail } from '../../app/IconRail'
 import type { TerminalDescriptor } from '../agents/terminalApi'
 import { defaultTerminalPool } from '../agents/terminalPool'
+import { TerminalSession } from '../agents/terminalSession'
 import { TerminalSurface } from '../agents/TerminalSurface'
 import { refreshWorkflowCards } from '../board/useWorkflowCards'
 import {
@@ -20,6 +22,9 @@ import { useWorkspaceShortcuts } from './useWorkspaceShortcuts'
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
+let workspaceFitCalls = 0
+let workspaceClearAtlasCalls = 0
+
 vi.mock('@xterm/xterm', () => {
   class FakeTerminal {
     options: Record<string, unknown> = {}
@@ -36,6 +41,9 @@ vi.mock('@xterm/xterm', () => {
     write() {}
     reset() {}
     clear() {}
+    clearTextureAtlas() {
+      workspaceClearAtlasCalls += 1
+    }
     scrollToBottom() {}
     hasSelection() {
       return false
@@ -60,7 +68,9 @@ vi.mock('@xterm/xterm', () => {
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class {
-    fit() {}
+    fit() {
+      workspaceFitCalls += 1
+    }
     dispose() {}
   },
 }))
@@ -136,6 +146,8 @@ describe('4-Zone Workspace modules', () => {
   beforeEach(() => {
     localStorage.clear()
     defaultTerminalPool.disposeAll()
+    workspaceFitCalls = 0
+    workspaceClearAtlasCalls = 0
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
     resetWorkspaceLayoutForTests()
   })
@@ -659,5 +671,146 @@ describe('4-Zone Workspace modules', () => {
 
     const warningBox = await screen.findByTestId('right-sidebar-secret-warnings')
     expect(warningBox).toHaveTextContent('Could not verify outgoing commits for secrets')
+  })
+
+  it('promotes terminal to full Center-Right on Terminal header or + click, gives docked panel generous sizing, and renders IconRail without pending memory badge', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url.includes('/workflows')) {
+          return Promise.resolve(
+            json([
+              {
+                ticketId: 't-prom',
+                column: 'implement',
+                substate: 'idle',
+                reason: null,
+                revision: 1,
+                branch: 'DSDR-2472-term',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 1000,
+              },
+            ]),
+          )
+        }
+
+        return Promise.resolve(json({}))
+      }),
+    )
+
+    refreshWorkflowCards('p-prom')
+
+    const onPromoteTerminal = vi.fn()
+    const onLaunchShell = vi.fn()
+    const onToggleSection = vi.fn()
+
+    render(
+      <WorkspaceRightSidebar
+        projectId="p-prom"
+        projectName="kanban-shift"
+        ticketId="t-prom"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        selectedFilePath={null}
+        expandedSections={{ changes: false, git: false, terminal: true, ticket: false }}
+        terminalPromoted={false}
+        launchingShell={false}
+        shellError={null}
+        onToggleSection={onToggleSection}
+        onSelectFile={vi.fn()}
+        onLaunchShell={onLaunchShell}
+        onOpenAgentCli={vi.fn()}
+        onPromoteTerminal={onPromoteTerminal}
+        onDemoteTerminal={vi.fn()}
+      />,
+    )
+
+    // Docked sidebar terminal has generous minimum height and full width, plus "Open full terminal" action.
+    const dockedPanel = screen.getByTestId('sidebar-workspace-terminal')
+    expect(dockedPanel.className).toContain('h-[360px]')
+    expect(dockedPanel.className).toContain('min-h-[280px]')
+    expect(dockedPanel.className).toContain('min-w-0')
+    expect(dockedPanel.className).toContain('w-full')
+
+    // One click on Terminal header promotes cleanly instead of trapping inside sidebar.
+    fireEvent.click(screen.getByRole('button', { name: /^Terminal/ }))
+    expect(onPromoteTerminal).toHaveBeenCalledTimes(1)
+    expect(onToggleSection).not.toHaveBeenCalled()
+
+    // Clicking '+' promotes and launches shell.
+    const addShellBtn = screen.getByRole('button', { name: 'New workspace shell' })
+    await waitFor(() => expect(addShellBtn).toBeEnabled())
+    fireEvent.click(addShellBtn)
+    expect(onPromoteTerminal).toHaveBeenCalledTimes(2)
+    expect(onLaunchShell).toHaveBeenCalledTimes(1)
+
+    // IconRail never renders pending review badge on Memory icon.
+    render(<IconRail view="board" projectId="p-prom" memoryPendingCount={5} onSelectView={vi.fn()} />)
+    expect(screen.queryByTestId('memory-pending-badge')).not.toBeInTheDocument()
+  })
+
+  it('ignores transient tiny terminal measurements (93x154) until layout settles and clears WebGL texture atlas on document.fonts.ready', async () => {
+    vi.useFakeTimers()
+
+    let resolveFontsReady!: () => void
+    const fontsReady = new Promise<void>((resolve) => {
+      resolveFontsReady = resolve
+    })
+    const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
+
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: {
+        ready: fontsReady,
+        load: vi.fn(() => Promise.resolve([])),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    })
+
+    const container = document.createElement('div')
+    let width = 93
+    let height = 154
+    Object.defineProperty(container, 'clientWidth', { configurable: true, get: () => width })
+    Object.defineProperty(container, 'clientHeight', { configurable: true, get: () => height })
+    document.body.appendChild(container)
+
+    const session = new TerminalSession({ terminalId: 'term-tiny-guard', realtime: null })
+
+    try {
+      session.attach(container)
+
+      // Frame 1 with 93x154 is ignored (never locks PTY to tiny cols/rows).
+      await vi.advanceTimersByTimeAsync(20)
+      expect(workspaceFitCalls).toBe(0)
+
+      // Once container expands to normal workspace size, rescheduled rAF fits cleanly.
+      width = 640
+      height = 480
+      await vi.advanceTimersByTimeAsync(20)
+      expect(workspaceFitCalls).toBe(1)
+
+      // When web fonts finish loading, xterm clears its texture atlas and re-fits.
+      resolveFontsReady()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(workspaceClearAtlasCalls).toBeGreaterThanOrEqual(1)
+
+      await vi.advanceTimersByTimeAsync(20)
+      expect(workspaceFitCalls).toBeGreaterThanOrEqual(2)
+    } finally {
+      session.dispose()
+      container.remove()
+
+      if (originalFonts) {
+        Object.defineProperty(document, 'fonts', originalFonts)
+      } else {
+        delete (document as unknown as Record<string, unknown>).fonts
+      }
+    }
   })
 })

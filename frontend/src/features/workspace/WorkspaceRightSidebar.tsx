@@ -20,7 +20,7 @@ import { useActiveFileInView, useWorkspaceChanges } from '../git/diffStore'
 import type { TicketDiffStats, WorkspaceFileChangeDto } from '../git/gitApi'
 import { RightSidebarGitCard } from './RightSidebarGitCard'
 import { WorkspaceTerminalPanel } from './WorkspaceTerminalPanel'
-import type { RightSectionKey } from './workspaceLayoutStore'
+import { promoteTerminal, type RightSectionKey } from './workspaceLayoutStore'
 
 const EMPTY_FILES: readonly WorkspaceFileChangeDto[] = []
 
@@ -187,7 +187,14 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
           <button
             type="button"
             aria-expanded={expandedSections.terminal}
-            onClick={() => onToggleSection('terminal')}
+            onClick={() => {
+              if (!terminalPromoted) {
+                onPromoteTerminal()
+                return
+              }
+
+              onToggleSection('terminal')
+            }}
             className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pl-3 text-left text-[13px] font-semibold text-foreground transition-colors duration-150 hover:bg-muted/60"
           >
             <Terminal aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -205,6 +212,11 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
               disabled={!canLaunchShell || launchingShell}
               onClick={(e) => {
                 e.stopPropagation()
+
+                if (!terminalPromoted) {
+                  onPromoteTerminal()
+                }
+
                 onLaunchShell()
               }}
               aria-label="New workspace shell"
@@ -218,6 +230,11 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
               type="button"
               onClick={(e) => {
                 e.stopPropagation()
+
+                if (canLaunchShell && !terminalPromoted) {
+                  promoteTerminal(ticketId)
+                }
+
                 onOpenAgentCli()
               }}
               aria-label="Open in CLI"
@@ -265,7 +282,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
         </div>
 
         {expandedSections.terminal && (
-          <div className="border-t border-border/60">
+          <div className="w-full min-w-0 border-t border-border/60">
             {terminalPromoted ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-[12px] text-muted-foreground">
                 <span>Terminal expanded in workspace</span>
@@ -290,6 +307,7 @@ export const WorkspaceRightSidebar = memo(function WorkspaceRightSidebar({
                 launchError={shellError}
                 onLaunchShell={onLaunchShell}
                 onOpenAgentCli={onOpenAgentCli}
+                onPromote={onPromoteTerminal}
               />
             )}
           </div>
