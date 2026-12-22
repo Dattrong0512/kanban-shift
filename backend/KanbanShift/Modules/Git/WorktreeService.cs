@@ -291,6 +291,137 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         cache?.InvalidateRepository(repo);
     }
 
+    /// <summary>
+    /// Post-merge cleanup (D26): safely removes a clean worktree whose commits are either merged into the main checkout
+    /// or pushed to a remote, and optionally deletes its merged local branch with <c>git branch -d</c> (never <c>-D</c>).
+    /// </summary>
+    public async Task<CleanupResult> CleanupAsync(
+        string repo,
+        string? worktreePath,
+        string? branchName,
+        bool deleteBranch,
+        CancellationToken ct = default)
+    {
+        var resolvedBranch = string.IsNullOrWhiteSpace(branchName) ? null : branchName.Trim();
+        string? removedPath = null;
+        var worktreeRemoved = false;
+        string? deletedBranch = null;
+        var branchDeleted = false;
+
+        if (deleteBranch && resolvedBranch is not null)
+        {
+            resolvedBranch = await GitRefs.ValidateBranchNameAsync(repo, resolvedBranch, ct).ConfigureAwait(false);
+            var mainStatus = await git.GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+            if (!mainStatus.Detached && string.Equals(mainStatus.Branch, resolvedBranch, StringComparison.Ordinal))
+            {
+                throw new GitOperationException(
+                    "branch_checked_out",
+                    $"Branch '{resolvedBranch}' is currently checked out in the main repository and cannot be deleted.");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(worktreePath))
+        {
+            var worktrees = await ListAsync(repo, ct).ConfigureAwait(false);
+            var target = worktrees.FirstOrDefault(w => SamePath(w.Path, worktreePath));
+
+            if (target is not null)
+            {
+                if (target.IsMain)
+                {
+                    throw new GitOperationException("main_worktree", "The main working tree cannot be removed.");
+                }
+
+                if (resolvedBranch is null && !string.IsNullOrWhiteSpace(target.Branch))
+                {
+                    resolvedBranch = target.Branch;
+                }
+
+                if (Directory.Exists(target.Path))
+                {
+                    var status = await git.GetStatusAsync(target.Path, ct).ConfigureAwait(false);
+
+                    if (!status.IsClean)
+                    {
+                        throw new GitOperationException("dirty", "The worktree has uncommitted changes. Commit or discard them first.");
+                    }
+
+                    if (status.HasCommits)
+                    {
+                        var unpushed = await GitRunner
+                            .RunAsync(target.Path, ["rev-list", "--count", "HEAD", "--not", "--remotes"], readOnly: true, ct: ct)
+                            .ConfigureAwait(false);
+                        var allPushed = unpushed.Ok
+                            && int.TryParse(unpushed.Stdout.Trim(), out var unpushedCount)
+                            && unpushedCount == 0;
+
+                        var isMerged = false;
+
+                        if (!allPushed)
+                        {
+                            var mainHead = await GitRunner
+                                .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], readOnly: true, ct: ct)
+                                .ConfigureAwait(false);
+                            var mainHeadSha = mainHead.Ok ? mainHead.Stdout.Trim() : string.Empty;
+
+                            if (mainHeadSha.Length > 0)
+                            {
+                                var ancestor = await GitRunner
+                                    .RunAsync(target.Path, ["merge-base", "--is-ancestor", "HEAD", mainHeadSha], readOnly: true, ct: ct)
+                                    .ConfigureAwait(false);
+                                isMerged = ancestor.Ok;
+                            }
+                        }
+
+                        if (!allPushed && !isMerged)
+                        {
+                            throw new GitOperationException(
+                                "unmerged_or_unpushed",
+                                "This worktree has commits that are neither merged into the target branch nor pushed to a remote. Merge or push them first.");
+                        }
+                    }
+                }
+
+                await GitRunner.RunCheckedAsync(repo, ["worktree", "remove", target.Path], "worktree_failed", ct: ct).ConfigureAwait(false);
+                await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
+                watcher?.UnwatchPath(target.Path);
+                cache?.Invalidate(target.Path);
+                cache?.InvalidateRepository(repo);
+                removedPath = target.Path;
+                worktreeRemoved = true;
+            }
+        }
+
+        if (deleteBranch && !string.IsNullOrWhiteSpace(resolvedBranch))
+        {
+            var branch = await GitRefs.ValidateBranchNameAsync(repo, resolvedBranch, ct).ConfigureAwait(false);
+            var mainStatus = await git.GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+            if (!mainStatus.Detached && string.Equals(mainStatus.Branch, branch, StringComparison.Ordinal))
+            {
+                throw new GitOperationException(
+                    "branch_checked_out",
+                    $"Branch '{branch}' is currently checked out in the main repository and cannot be deleted.");
+            }
+
+            var remainingWorktrees = await ListAsync(repo, ct).ConfigureAwait(false);
+
+            if (remainingWorktrees.Any(w => string.Equals(w.Branch, branch, StringComparison.Ordinal)))
+            {
+                throw new GitOperationException(
+                    "branch_checked_out",
+                    $"Branch '{branch}' is checked out in another worktree and cannot be deleted.");
+            }
+
+            await git.DeleteBranchAsync(repo, branch, ct).ConfigureAwait(false);
+            deletedBranch = branch;
+            branchDeleted = true;
+        }
+
+        return new CleanupResult(removedPath, deletedBranch, worktreeRemoved, branchDeleted);
+    }
+
     private static bool SamePath(string a, string b) =>
         string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
 

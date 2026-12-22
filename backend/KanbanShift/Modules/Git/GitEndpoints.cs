@@ -21,6 +21,14 @@ public sealed record MergeRequest(string? SourceBranch);
 
 public sealed record RemoveWorktreeRequest(string? Path);
 
+public sealed record CleanupWorktreeRequest(string? Path, string? Branch, bool DeleteBranch = true);
+
+public sealed record DeleteBranchRequest(string? Branch);
+
+public sealed record SyncRequest(string? BaseBranch = null, string? Strategy = null, bool FetchFirst = false, bool? Fetch = null);
+
+public sealed record RevertRequest(string? Sha);
+
 /// <summary>REST surface of the Git module: <c>/api/projects/{projectId}/git/...</c>.</summary>
 internal static class GitEndpoints
 {
@@ -76,9 +84,41 @@ internal static class GitEndpoints
                     ? await git.CommitStagedAsync(p.RepoPath, body.Message ?? "", ct).ConfigureAwait(false)
                     : await git.CommitAsync(p.RepoPath, body.Message ?? "", body.Paths, ct).ConfigureAwait(false)), ct));
 
+        g.MapGet("/merge/preview", (string projectId, string? source, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await git.PreviewMergeAsync(p.RepoPath, source ?? "", ct).ConfigureAwait(false)), ct));
+
         g.MapPost("/merge", (string projectId, MergeRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
             WithProjectAsync(projectId, projects, async p =>
                 Results.Ok(await git.MergeAsync(p.RepoPath, body.SourceBranch ?? "", ct).ConfigureAwait(false)), ct));
+
+        g.MapPost("/branches/delete", (string projectId, DeleteBranchRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+            {
+                await git.DeleteBranchAsync(p.RepoPath, body.Branch ?? "", ct).ConfigureAwait(false);
+                return Results.NoContent();
+            }, ct));
+
+        g.MapPost("/sync", async (string projectId, HttpRequest request, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+        {
+            var body = request.HasJsonContentType() && request.ContentLength != 0
+                ? await request.ReadFromJsonAsync<SyncRequest>(ct).ConfigureAwait(false)
+                : null;
+            return await WithProjectAsync(projectId, projects, async p =>
+            {
+                var baseBranch = string.IsNullOrWhiteSpace(body?.BaseBranch) ? p.DefaultBaseBranch : body.BaseBranch;
+                var fetchFirst = (body?.FetchFirst ?? false) || (body?.Fetch ?? false);
+                return Results.Ok(await git.SyncFromBaseAsync(p.RepoPath, baseBranch, body?.Strategy, fetchFirst, ct).ConfigureAwait(false));
+            }, ct).ConfigureAwait(false);
+        });
+
+        g.MapGet("/commits", (string projectId, int? limit, string? @base, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await git.ListCommitsAsync(p.RepoPath, limit ?? 15, @base, ct).ConfigureAwait(false)), ct));
+
+        g.MapPost("/revert", (string projectId, RevertRequest body, IProjectsFacade projects, GitService git, CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await git.RevertCommitAsync(p.RepoPath, body.Sha ?? "", ct).ConfigureAwait(false)), ct));
 
         g.MapGet("/changes", (string projectId, string? mode, string? @base, bool? includeContent, bool? force, HttpRequest request,
             IProjectsFacade projects, GitDiffService diff, CancellationToken ct) =>
@@ -149,6 +189,11 @@ internal static class GitEndpoints
                 await worktrees.RemoveAsync(p.RepoPath, body.Path ?? "", ct).ConfigureAwait(false);
                 return Results.NoContent();
             }, ct));
+
+        g.MapPost("/worktrees/cleanup", (string projectId, CleanupWorktreeRequest body, IProjectsFacade projects, WorktreeService worktrees,
+            CancellationToken ct) =>
+            WithProjectAsync(projectId, projects, async p =>
+                Results.Ok(await worktrees.CleanupAsync(p.RepoPath, body.Path, body.Branch, body.DeleteBranch, ct).ConfigureAwait(false)), ct));
     }
 
     /// <summary>Folder name under the worktree root: the random tail of the project ULID (short, stable, unique enough).</summary>

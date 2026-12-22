@@ -620,6 +620,120 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
     }
 
     /// <summary>
+    /// Read-only pre-merge check between <paramref name="sourceBranch"/> and the current branch of <paramref name="repo"/>.
+    /// Never modifies the index, refs, or working tree (D26).
+    /// </summary>
+    public async Task<MergePreview> PreviewMergeAsync(string repo, string sourceBranch, CancellationToken ct = default)
+    {
+        var source = await GitRefs.ValidateBranchNameAsync(repo, sourceBranch, ct).ConfigureAwait(false);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (status.Detached || status.Branch is null)
+        {
+            throw new GitOperationException("detached", "Check out a target branch before previewing a merge.");
+        }
+
+        if (string.Equals(status.Branch, source, StringComparison.Ordinal))
+        {
+            throw new GitOperationException("same_branch", $"'{source}' is already the current branch.");
+        }
+
+        var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
+
+        if (!branches.Local.Any(b => string.Equals(b.Name, source, StringComparison.Ordinal)))
+        {
+            throw new GitOperationException("unknown_ref", $"Local branch '{source}' does not exist.");
+        }
+
+        var targetRef = $"refs/heads/{status.Branch}";
+        var sourceRef = $"refs/heads/{source}";
+
+        var aheadRes = await GitRunner
+            .RunAsync(repo, ["rev-list", "--count", $"{targetRef}..{sourceRef}"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        if (!aheadRes.Ok || !int.TryParse(aheadRes.Stdout.Trim(), out var aheadCommits))
+        {
+            var detail = string.IsNullOrWhiteSpace(aheadRes.Stderr) ? aheadRes.Stdout.Trim() : aheadRes.Stderr.Trim();
+            throw new GitOperationException(
+                "merge_preview_failed",
+                $"Could not compare '{source}' against '{status.Branch}'.",
+                string.IsNullOrWhiteSpace(detail) ? null : redactor.Redact(detail));
+        }
+
+        var behindRes = await GitRunner
+            .RunAsync(repo, ["rev-list", "--count", $"{sourceRef}..{targetRef}"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        if (!behindRes.Ok || !int.TryParse(behindRes.Stdout.Trim(), out var behindCommits))
+        {
+            var detail = string.IsNullOrWhiteSpace(behindRes.Stderr) ? behindRes.Stdout.Trim() : behindRes.Stderr.Trim();
+            throw new GitOperationException(
+                "merge_preview_failed",
+                $"Could not compare '{status.Branch}' against '{source}'.",
+                string.IsNullOrWhiteSpace(detail) ? null : redactor.Redact(detail));
+        }
+
+        var targetDirty = status.HasTrackedChanges;
+
+        if (aheadCommits == 0)
+        {
+            return new MergePreview(
+                source,
+                status.Branch,
+                CanMerge: !targetDirty,
+                HasConflicts: false,
+                AlreadyUpToDate: true,
+                TargetDirty: targetDirty,
+                AheadCommits: 0,
+                BehindCommits: behindCommits,
+                ConflictingFiles: []);
+        }
+
+        var mergeTree = await GitRunner
+            .RunAsync(repo, ["merge-tree", "--write-tree", "--name-only", targetRef, sourceRef], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        if (mergeTree.ExitCode == 0)
+        {
+            return new MergePreview(
+                source,
+                status.Branch,
+                CanMerge: !targetDirty,
+                HasConflicts: false,
+                AlreadyUpToDate: false,
+                TargetDirty: targetDirty,
+                AheadCommits: aheadCommits,
+                BehindCommits: behindCommits,
+                ConflictingFiles: []);
+        }
+
+        var rawOutput = (mergeTree.Stdout + "\n" + mergeTree.Stderr).Trim();
+        var redactedDetail = string.IsNullOrWhiteSpace(rawOutput) ? null : redactor.Redact(rawOutput);
+
+        if (mergeTree.ExitCode == 1)
+        {
+            var conflictingFiles = ParseMergeTreeConflicts(mergeTree.Stdout, mergeTree.Stderr);
+            return new MergePreview(
+                source,
+                status.Branch,
+                CanMerge: false,
+                HasConflicts: true,
+                AlreadyUpToDate: false,
+                TargetDirty: targetDirty,
+                AheadCommits: aheadCommits,
+                BehindCommits: behindCommits,
+                ConflictingFiles: conflictingFiles,
+                Detail: redactedDetail);
+        }
+
+        throw new GitOperationException(
+            "merge_preview_failed",
+            mergeTree.Message,
+            redactedDetail);
+    }
+
+    /// <summary>
     /// Merges a local branch into the current branch of <paramref name="repo"/>. Refuses cleanly when the target working tree
     /// has tracked changes or when merge conflicts occur (automatically aborting conflicted merges so the tree stays clean, D26).
     /// </summary>
@@ -693,6 +807,480 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
         {
             _cache.InvalidateRepository(repo);
         }
+    }
+
+    /// <summary>
+    /// Safely deletes a local branch using <c>git branch -d</c> (never <c>-D</c>). Refuses if checked out in the
+    /// main checkout or any linked worktree, or if the branch is not fully merged (D26).
+    /// </summary>
+    public async Task DeleteBranchAsync(string repo, string branchName, CancellationToken ct = default)
+    {
+        var name = await GitRefs.ValidateBranchNameAsync(repo, branchName, ct).ConfigureAwait(false);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (!status.Detached && string.Equals(status.Branch, name, StringComparison.Ordinal))
+        {
+            throw new GitOperationException("branch_checked_out", $"Branch '{name}' is currently checked out and cannot be deleted.");
+        }
+
+        var branches = await GetBranchesAsync(repo, ct).ConfigureAwait(false);
+        var target = branches.Local.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal))
+            ?? throw new GitOperationException("unknown_ref", $"Local branch '{name}' does not exist.");
+
+        if (target.IsCurrent || target.WorktreePath is not null)
+        {
+            throw new GitOperationException("branch_checked_out", $"Branch '{name}' is checked out in a worktree and cannot be deleted.");
+        }
+
+        try
+        {
+            var result = await GitRunner.RunAsync(repo, ["branch", "-d", "--", name], ct: ct).ConfigureAwait(false);
+
+            if (!result.Ok)
+            {
+                var output = (result.Stdout + "\n" + result.Stderr).Trim();
+                var redacted = string.IsNullOrWhiteSpace(output) ? null : redactor.Redact(output);
+
+                if (output.Contains("not fully merged", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new GitOperationException(
+                        "branch_not_merged",
+                        $"Branch '{name}' is not fully merged. Merge it before deleting.",
+                        redacted);
+                }
+
+                if (output.Contains("used by worktree", StringComparison.OrdinalIgnoreCase)
+                    || output.Contains("checked out at", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new GitOperationException(
+                        "branch_checked_out",
+                        $"Branch '{name}' is checked out in a worktree and cannot be deleted.",
+                        redacted);
+                }
+
+                throw new GitOperationException(
+                    "branch_delete_failed",
+                    $"Could not delete branch '{name}'.",
+                    redacted);
+            }
+        }
+        finally
+        {
+            _cache.InvalidateRepository(repo);
+        }
+    }
+
+    /// <summary>
+    /// Syncs the current branch from <paramref name="baseBranch"/> using merge or rebase. Refuses dirty working trees
+    /// (never auto-stashes) and automatically aborts conflicted merges or rebases so the tree stays clean (D26).
+    /// </summary>
+    public async Task<SyncResult> SyncFromBaseAsync(
+        string repo,
+        string? baseBranch,
+        string? strategy,
+        bool fetchFirst,
+        CancellationToken ct = default)
+    {
+        var normalizedStrategy = string.IsNullOrWhiteSpace(strategy) ? "merge" : strategy.Trim().ToLowerInvariant();
+
+        if (normalizedStrategy is not ("merge" or "rebase"))
+        {
+            throw new GitOperationException("invalid_strategy", "Sync strategy must be 'merge' or 'rebase'.");
+        }
+
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (status.Detached || status.Branch is null)
+        {
+            throw new GitOperationException("detached", "Check out a branch before syncing.");
+        }
+
+        if (status.HasTrackedChanges)
+        {
+            throw new GitOperationException("dirty", "Commit or discard tracked changes before syncing. KanbanShift never stashes for you.");
+        }
+
+        if (!status.HasCommits)
+        {
+            throw new GitOperationException("no_commits", "Make a first commit before syncing.");
+        }
+
+        var resolvedBase = string.IsNullOrWhiteSpace(baseBranch)
+            ? await GitDiffService.DetectDefaultBaseAsync(repo, ct).ConfigureAwait(false)
+            : baseBranch.Trim();
+
+        if (resolvedBase.StartsWith('-') || resolvedBase.Length > 250)
+        {
+            throw new GitOperationException("invalid_ref", "Choose a valid base branch.");
+        }
+
+        if (string.Equals(resolvedBase, status.Branch, StringComparison.Ordinal))
+        {
+            throw new GitOperationException("same_branch", $"'{resolvedBase}' is already the current branch.");
+        }
+
+        GitResult? fetchResult = null;
+
+        if (fetchFirst && status.HasRemote)
+        {
+            fetchResult = await GitRunner
+                .RunAsync(repo, ["fetch", "--prune", "--quiet"], GitRunner.NetworkTimeout, ct: ct)
+                .ConfigureAwait(false);
+            _cache.InvalidateRepository(repo);
+        }
+
+        var baseExists = await GitRunner
+            .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", resolvedBase + "^{commit}"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        if (!baseExists.Ok)
+        {
+            if (fetchResult is not null && !fetchResult.Ok)
+            {
+                var detail = string.IsNullOrWhiteSpace(fetchResult.Stderr) ? fetchResult.Stdout.Trim() : fetchResult.Stderr.Trim();
+                throw new GitOperationException(
+                    "fetch_failed",
+                    fetchResult.Message,
+                    string.IsNullOrWhiteSpace(detail) ? null : redactor.Redact(detail));
+            }
+
+            throw new GitOperationException("unknown_ref", $"Base branch '{resolvedBase}' does not exist in this repository.");
+        }
+
+        var behindRes = await GitRunner
+            .RunCheckedAsync(repo, ["rev-list", "--count", $"HEAD..{resolvedBase}"], "sync_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        if (!int.TryParse(behindRes.Trim(), out var behindCount))
+        {
+            throw new GitOperationException("sync_failed", $"Could not determine commits behind '{resolvedBase}'.");
+        }
+
+        if (behindCount == 0)
+        {
+            var headSha = status.HeadSha
+                ?? (await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "sync_failed", readOnly: true, ct: ct).ConfigureAwait(false)).Trim();
+            return new SyncResult(status.Branch, resolvedBase, normalizedStrategy, headSha, AlreadyUpToDate: true, Output: string.Empty);
+        }
+
+        try
+        {
+            string[] syncArgs = normalizedStrategy == "rebase"
+                ? ["rebase", resolvedBase]
+                : ["merge", "--no-edit", resolvedBase];
+            var sync = await GitRunner.RunAsync(repo, syncArgs, GitRunner.HookTimeout, ct: ct).ConfigureAwait(false);
+            var output = (sync.Stdout + "\n" + sync.Stderr).Trim();
+
+            if (!sync.Ok)
+            {
+                var conflicted = false;
+
+                if (normalizedStrategy == "merge")
+                {
+                    var mergeHead = await GitRunner
+                        .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], readOnly: true, ct: ct)
+                        .ConfigureAwait(false);
+                    conflicted = mergeHead.Ok
+                        || output.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase)
+                        || output.Contains("Automatic merge failed", StringComparison.OrdinalIgnoreCase);
+
+                    if (mergeHead.Ok)
+                    {
+                        _ = await GitRunner.RunAsync(repo, ["merge", "--abort"], ct: ct).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    var rebaseInProgress = await IsRebaseInProgressAsync(repo, ct).ConfigureAwait(false);
+                    conflicted = rebaseInProgress
+                        || output.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase)
+                        || output.Contains("could not apply", StringComparison.OrdinalIgnoreCase);
+
+                    if (rebaseInProgress)
+                    {
+                        _ = await GitRunner.RunAsync(repo, ["rebase", "--abort"], ct: ct).ConfigureAwait(false);
+                    }
+                }
+
+                var redactedOutput = string.IsNullOrWhiteSpace(output) ? null : redactor.Redact(output);
+
+                if (conflicted)
+                {
+                    throw new GitOperationException(
+                        "sync_conflict",
+                        $"Syncing '{status.Branch}' with '{resolvedBase}' via {normalizedStrategy} has conflicts. The {normalizedStrategy} was aborted so your working tree stays clean; resolve conflicts in your terminal.",
+                        redactedOutput);
+                }
+
+                throw new GitOperationException(
+                    "sync_failed",
+                    $"Could not sync '{status.Branch}' with '{resolvedBase}' via {normalizedStrategy}.",
+                    redactedOutput);
+            }
+
+            var newHeadSha = (await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "sync_failed", readOnly: true, ct: ct).ConfigureAwait(false)).Trim();
+            return new SyncResult(status.Branch, resolvedBase, normalizedStrategy, newHeadSha, AlreadyUpToDate: false, Output: redactor.Redact(output));
+        }
+        finally
+        {
+            _cache.InvalidateRepository(repo);
+        }
+    }
+
+    /// <summary>Lists recent commits on HEAD (or <c>baseRef..HEAD</c> when <paramref name="baseRef"/> resolves to a commit).</summary>
+    public async Task<IReadOnlyList<CommitInfo>> ListCommitsAsync(
+        string repo,
+        int limit = 15,
+        string? baseRef = null,
+        CancellationToken ct = default)
+    {
+        var clampedLimit = Math.Clamp(limit, 1, 50);
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (!status.HasCommits)
+        {
+            return [];
+        }
+
+        var range = "HEAD";
+
+        if (!string.IsNullOrWhiteSpace(baseRef))
+        {
+            var trimmedBase = baseRef.Trim();
+
+            if (!trimmedBase.StartsWith('-') && trimmedBase.Length <= 250)
+            {
+                var baseExists = await GitRunner
+                    .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", trimmedBase + "^{commit}"], readOnly: true, ct: ct)
+                    .ConfigureAwait(false);
+
+                if (baseExists.Ok)
+                {
+                    range = $"{trimmedBase}..HEAD";
+                }
+            }
+        }
+
+        var output = await GitRunner
+            .RunCheckedAsync(repo, ["log", $"-n{clampedLimit}", "--format=%H%x00%h%x00%s%x00%an%x00%ct%x00%P", range], "commits_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        var commits = new List<CommitInfo>();
+
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fields = line.TrimEnd('\r').Split('\0');
+
+            if (fields.Length < 6)
+            {
+                continue;
+            }
+
+            var committedAt = long.TryParse(fields[4], out var unixSeconds) ? unixSeconds * 1000 : 0;
+            var isMerge = fields[5].Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > 1;
+            commits.Add(new CommitInfo(fields[0], fields[1], fields[2], fields[3], committedAt, isMerge));
+        }
+
+        return commits;
+    }
+
+    /// <summary>
+    /// Creates a non-destructive revert commit for <paramref name="sha"/> (<c>git revert --no-edit</c>; never <c>git reset --hard</c>).
+    /// Refuses detached HEAD, dirty working trees, and merge commits; auto-aborts conflicted reverts so the working tree stays clean (D26).
+    /// </summary>
+    public async Task<RevertResult> RevertCommitAsync(string repo, string sha, CancellationToken ct = default)
+    {
+        var trimmedSha = sha?.Trim() ?? string.Empty;
+
+        if (!CommitShaRegex().IsMatch(trimmedSha))
+        {
+            throw new GitOperationException("invalid_ref", "Provide a valid commit SHA (7 to 40 hexadecimal characters).");
+        }
+
+        var status = await GetStatusAsync(repo, ct).ConfigureAwait(false);
+
+        if (status.Detached || status.Branch is null)
+        {
+            throw new GitOperationException("detached", "Check out a branch before reverting a commit.");
+        }
+
+        if (status.HasTrackedChanges)
+        {
+            throw new GitOperationException("dirty", "Commit or discard tracked changes before reverting a commit.");
+        }
+
+        var resolved = await GitRunner
+            .RunAsync(repo, ["rev-parse", "--verify", "--quiet", trimmedSha + "^{commit}"], readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+
+        if (!resolved.Ok || string.IsNullOrWhiteSpace(resolved.Stdout))
+        {
+            throw new GitOperationException("unknown_ref", $"Commit '{trimmedSha}' does not exist in this repository.");
+        }
+
+        var fullSha = resolved.Stdout.Trim();
+        var parentsRes = await GitRunner
+            .RunCheckedAsync(repo, ["rev-list", "--parents", "-n", "1", fullSha], "revert_failed", readOnly: true, ct: ct)
+            .ConfigureAwait(false);
+        var parentTokens = parentsRes.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        if (parentTokens.Length > 2)
+        {
+            throw new GitOperationException(
+                "merge_commit_unsupported",
+                "Reverting merge commits automatically is not supported; revert it in your terminal with git revert -m 1.");
+        }
+
+        try
+        {
+            var revert = await GitRunner
+                .RunAsync(repo, ["revert", "--no-edit", fullSha], GitRunner.HookTimeout, ct: ct)
+                .ConfigureAwait(false);
+            var output = (revert.Stdout + "\n" + revert.Stderr).Trim();
+
+            if (!revert.Ok)
+            {
+                var revertHead = await GitRunner
+                    .RunAsync(repo, ["rev-parse", "--verify", "--quiet", "REVERT_HEAD"], readOnly: true, ct: ct)
+                    .ConfigureAwait(false);
+                var isEmpty = output.Contains("nothing to commit", StringComparison.OrdinalIgnoreCase)
+                    || output.Contains("previous cherry-pick is now empty", StringComparison.OrdinalIgnoreCase);
+                var conflicted = !isEmpty
+                    && (revertHead.Ok
+                        || output.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase)
+                        || output.Contains("could not revert", StringComparison.OrdinalIgnoreCase));
+
+                if (revertHead.Ok)
+                {
+                    _ = await GitRunner.RunAsync(repo, ["revert", "--abort"], ct: ct).ConfigureAwait(false);
+                }
+
+                var redactedOutput = string.IsNullOrWhiteSpace(output) ? null : redactor.Redact(output);
+
+                if (conflicted)
+                {
+                    throw new GitOperationException(
+                        "revert_conflict",
+                        $"Reverting commit '{fullSha[..7]}' has conflicts. The revert was aborted so your working tree stays clean; resolve it in your terminal.",
+                        redactedOutput);
+                }
+
+                throw new GitOperationException(
+                    "revert_failed",
+                    $"Could not revert commit '{fullSha[..7]}'.",
+                    redactedOutput);
+            }
+
+            var newHeadSha = (await GitRunner.RunCheckedAsync(repo, ["rev-parse", "HEAD"], "revert_failed", readOnly: true, ct: ct).ConfigureAwait(false)).Trim();
+            var subject = (await GitRunner.RunCheckedAsync(repo, ["log", "-1", "--format=%s", "HEAD"], "revert_failed", readOnly: true, ct: ct).ConfigureAwait(false)).Trim();
+            return new RevertResult(fullSha, newHeadSha, subject, redactor.Redact(output));
+        }
+        finally
+        {
+            _cache.InvalidateRepository(repo);
+        }
+    }
+
+    private static async Task<bool> IsRebaseInProgressAsync(string repo, CancellationToken ct)
+    {
+        foreach (var marker in new[] { "rebase-merge", "rebase-apply" })
+        {
+            var res = await GitRunner
+                .RunAsync(repo, ["rev-parse", "--git-path", marker], readOnly: true, ct: ct)
+                .ConfigureAwait(false);
+
+            if (!res.Ok)
+            {
+                continue;
+            }
+
+            var rawPath = res.Stdout.Trim();
+
+            if (rawPath.Length == 0)
+            {
+                continue;
+            }
+
+            var fullPath = Path.IsPathRooted(rawPath) ? rawPath : Path.Combine(repo, rawPath);
+
+            if (Directory.Exists(fullPath) || File.Exists(fullPath))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IReadOnlyList<string> ParseMergeTreeConflicts(string stdout, string stderr)
+    {
+        var files = new HashSet<string>(StringComparer.Ordinal);
+        var lines = stdout.Split('\n');
+
+        if (lines.Length > 1)
+        {
+            var firstLine = lines[0].Trim();
+            var startIndex = IsHexOid(firstLine) ? 1 : 0;
+
+            for (var i = startIndex; i < lines.Length; i++)
+            {
+                var line = lines[i].TrimEnd('\r');
+
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    break;
+                }
+
+                if (line.StartsWith("CONFLICT ", StringComparison.Ordinal) || line.StartsWith("Auto-merging ", StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                files.Add(line.Trim());
+            }
+        }
+
+        if (files.Count == 0)
+        {
+            foreach (var source in new[] { stdout, stderr })
+            {
+                foreach (var raw in source.Split('\n'))
+                {
+                    var line = raw.TrimEnd('\r').Trim();
+                    var match = MergeConflictLineRegex().Match(line);
+
+                    if (match.Success)
+                    {
+                        var path = match.Groups[1].Value.Trim();
+
+                        if (path.Length > 0)
+                        {
+                            files.Add(path);
+                        }
+                    }
+                }
+            }
+        }
+
+        return [.. files.OrderBy(f => f, StringComparer.Ordinal)];
+    }
+
+    private static bool IsHexOid(string value)
+    {
+        if (value.Length is not (40 or 64))
+        {
+            return false;
+        }
+
+        foreach (var ch in value)
+        {
+            if (!Uri.IsHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static List<string> ExpandUnstageRenamePaths(string repo, WorkingTreeStatus status, List<string> relative)
@@ -828,6 +1416,12 @@ internal sealed partial class GitService(SecretRedactor redactor, WorkspaceGitCa
 
     [GeneratedRegex(@"^([A-Z][A-Z0-9]+-\d+)(?:[-/_](.+))?$")]
     private static partial Regex BranchTicketRegex();
+
+    [GeneratedRegex(@"^[0-9a-fA-F]{7,40}$")]
+    private static partial Regex CommitShaRegex();
+
+    [GeneratedRegex(@"^CONFLICT\s*\([^)]*\):\s*Merge conflict in\s+(.+)$")]
+    private static partial Regex MergeConflictLineRegex();
 
     /// <summary>
     /// Expands any selected rename destination path to also include its deleted source path so path-limited commits record
