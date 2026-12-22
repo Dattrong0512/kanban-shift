@@ -286,6 +286,8 @@ internal sealed partial class WorkflowEngine : IEventHandler
             fingerprint = await TryFingerprintAsync(row.Workspace_Path).ConfigureAwait(false);
         }
 
+        var fallbackNote = TakePendingFallbackNote(ticketId, revision, step);
+        var stepRunNote = string.IsNullOrWhiteSpace(note) ? fallbackNote : note;
         var runId = Ulid.NewUlid(time.GetUtcNow());
         try
         {
@@ -327,7 +329,7 @@ internal sealed partial class WorkflowEngine : IEventHandler
                         brief,
                         sections = StepContracts.Json(sections),
                         delta = resume?.Delta,
-                        note,
+                        note = stepRunNote,
                         fingerprint,
                         open = StepContracts.Json(openFindings),
                         now = Now(),
@@ -382,6 +384,24 @@ internal sealed partial class WorkflowEngine : IEventHandler
             {
                 id = runId,
             }, tx))).ConfigureAwait(false);
+            if (ex.Code != "ticket_busy"
+                && await TryAutoSwitchModelAsync(
+                    ticketId,
+                    revision,
+                    step,
+                    sessionId: null,
+                    knownProvider: provider,
+                    knownProfileId: profile,
+                    knownModel: model,
+                    failureCode: ex.Code,
+                    failureDetail: ex.Message,
+                    isSessionFailed: false).ConfigureAwait(false) is { } switched)
+            {
+                await CompleteAsync(ticketId, step, revision, runId,
+                    new StepOutcome(OutcomeKind.AuthRetry, "model_fallback", switched.Note)).ConfigureAwait(false);
+                return;
+            }
+
             var reason = ex.Code == "ticket_busy" ? WorkflowReasons.TicketBusy : WorkflowReasons.ProviderUnavailable;
             await CompleteAsync(ticketId, step, revision, runId, new StepOutcome(OutcomeKind.Blocked, reason, ex.Message)).ConfigureAwait(false);
             return;

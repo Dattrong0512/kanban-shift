@@ -108,6 +108,25 @@ internal sealed partial class WorkflowEngine
                     {
                         outcome = new StepOutcome(OutcomeKind.AuthRetry, WorkflowReasons.AuthExpired, outcome.Detail);
                     }
+                    else if (status == "failed")
+                    {
+                        var switched = await TryAutoSwitchModelAsync(
+                            run.Ticket_Id,
+                            (int)run.Revision,
+                            ColumnOf(run.Step),
+                            sessionId,
+                            knownProvider: null,
+                            knownProfileId: null,
+                            knownModel: null,
+                            failedCode,
+                            failedDetail,
+                            isSessionFailed: true,
+                            ct).ConfigureAwait(false);
+                        if (switched is not null)
+                        {
+                            outcome = new StepOutcome(OutcomeKind.AuthRetry, "model_fallback", switched.Note);
+                        }
+                    }
 
                     await CompleteAsync(run.Ticket_Id, ColumnOf(run.Step), (int)run.Revision, run.Id, outcome).ConfigureAwait(false);
                 }
@@ -129,12 +148,14 @@ internal sealed partial class WorkflowEngine
         Learning[] learnings = [];
         string? failureCode = null;
         string? failureMessage = null;
+        var isTurnFailure = false;
         if (turnStatus == "interrupted")
         {
             result = new StepOutcome(OutcomeKind.Interrupted, WorkflowReasons.Cancelled, "The step was interrupted.");
         }
         else if (isError || turnStatus is not ("completed" or "success" or null))
         {
+            isTurnFailure = true;
             var code = StringProp(p, "code");
             failureCode = code;
             var message = StringProp(p, "message");
@@ -164,6 +185,7 @@ internal sealed partial class WorkflowEngine
         // Re-check the sign-in before closing the run, and retry in-place (staying Running) on a transient auth flake
         // so Activity and the UI never flash Blocked twice.
         var retryAuth = false;
+        var fallbackSwitched = false;
         if (failureCode == "auth_expired")
         {
             retryAuth = await ShouldAutoRetryAfterAuthFailureAsync(sessionId, stepRun.Ticket_Id, (int)stepRun.Revision, step, failureMessage)
@@ -178,9 +200,33 @@ internal sealed partial class WorkflowEngine
             ResetAuthRetries(stepRun.Ticket_Id, (int)stepRun.Revision, step);
         }
 
+        if (!retryAuth && isTurnFailure)
+        {
+            var switched = await TryAutoSwitchModelAsync(
+                stepRun.Ticket_Id,
+                (int)stepRun.Revision,
+                step,
+                sessionId,
+                knownProvider: null,
+                knownProfileId: null,
+                knownModel: null,
+                failureCode,
+                failureMessage ?? result.Detail,
+                isSessionFailed: false,
+                ct).ConfigureAwait(false);
+            if (switched is not null)
+            {
+                fallbackSwitched = true;
+                result = new StepOutcome(OutcomeKind.AuthRetry, "model_fallback", switched.Note);
+            }
+        }
+
         // End the step's session first: the next step starts a new session on the same ticket (one active session per ticket, D17).
         // Its SessionChanged(completed) is handled after this event, when the run is already closed.
-        await EndSessionQuietlyAsync(sessionId, SessionStatus.Completed, "step_completed").ConfigureAwait(false);
+        await EndSessionQuietlyAsync(
+            sessionId,
+            fallbackSwitched ? SessionStatus.Cancelled : SessionStatus.Completed,
+            fallbackSwitched ? "model_fallback" : "step_completed").ConfigureAwait(false);
         await CompleteAsync(stepRun.Ticket_Id, step, (int)stepRun.Revision, stepRun.Id, result, learnings, (int)stepRun.Ticket_Version).ConfigureAwait(false);
     }
 
@@ -841,6 +887,11 @@ internal sealed partial class WorkflowEngine
             if (decision.Changed && decision.State.Column == Column.Done && active?.Workspace_Path is { } path)
             {
                 await automation.FireAsync("AfterWorkflowComplete", new(active.Project_Id, ticketId, path, "done")).ConfigureAwait(false);
+            }
+
+            if (outcome.Kind is not (OutcomeKind.AuthRetry or OutcomeKind.Invalid))
+            {
+                ResetModelFallbacks(ticketId, revision, step);
             }
         }
         catch (WorkflowException ex)
