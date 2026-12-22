@@ -9,6 +9,7 @@ using KanbanShift.Infrastructure.Redaction;
 using KanbanShift.Infrastructure.Sqlite;
 using KanbanShift.Infrastructure.Text;
 using KanbanShift.Modules.Memory.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -39,8 +40,22 @@ internal sealed partial class MemoryStore(
     ITickets tickets,
     TimeProvider time) : IMemory, IEventHandler
 {
+    private const int MinAutoMemoryLength = 20;
+    private const int MaxAutoMemoryLength = 600;
+    private static readonly string[] JsonSummaryKeys = ["summary", "explanation", "rationale"];
+
     [GeneratedRegex(@"[\p{L}\p{N}]+")]
     private static partial Regex Words();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
+
+    private sealed class DeleteTargetRow
+    {
+        public string Id { get; init; } = "";
+        public long RowId { get; init; }
+        public int Depth { get; init; }
+    }
 
     private sealed class RecallSummaryRow
     {
@@ -62,9 +77,18 @@ internal sealed partial class MemoryStore(
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
     }
 
-    public bool CanHandle(string eventType) => eventType == MemoryEvents.Proposed;
+    public bool CanHandle(string eventType) =>
+        eventType is MemoryEvents.Proposed or SessionEventTypes.TurnCompleted;
 
-    public async Task HandleAsync(EventEnvelope envelope, CancellationToken ct)
+    public Task HandleAsync(EventEnvelope envelope, CancellationToken ct) =>
+        envelope.Type switch
+        {
+            MemoryEvents.Proposed => HandleProposedAsync(envelope, ct),
+            SessionEventTypes.TurnCompleted => HandleTurnCompletedAsync(envelope, ct),
+            _ => Task.CompletedTask,
+        };
+
+    private async Task HandleProposedAsync(EventEnvelope envelope, CancellationToken ct)
     {
         if (envelope.ProjectId is not { } project || envelope.TicketId is not { } ticket)
         {
@@ -81,6 +105,11 @@ internal sealed partial class MemoryStore(
             foreach (var item in items)
             {
                 var body = redactor.Redact(item.Content.Trim());
+                if (string.IsNullOrWhiteSpace(body))
+                {
+                    continue;
+                }
+
                 var id = await InsertAsync(c, tx, project, body, item.Type, envelope.At, ct).ConfigureAwait(false);
                 await c.ExecuteAsync(new CommandDefinition("""
                     INSERT INTO memory_sources(memory_id,run_id,ticket_id,ticket_version,workflow_revision,workflow_step,evidence,files)
@@ -100,6 +129,219 @@ internal sealed partial class MemoryStore(
         }, ct).ConfigureAwait(false);
     }
 
+    private async Task HandleTurnCompletedAsync(EventEnvelope envelope, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(envelope.ProjectId) || envelope.Payload.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var payload = envelope.Payload;
+        if (payload.TryGetProperty("isError", out var isErrorProp) && isErrorProp.ValueKind == JsonValueKind.True)
+        {
+            return;
+        }
+
+        if (!payload.TryGetProperty("outcomeStatus", out var outcomeProp)
+            || outcomeProp.ValueKind != JsonValueKind.String
+            || !string.Equals(outcomeProp.GetString(), "ok", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var rawAssistantText = payload.TryGetProperty("assistantText", out var textProp) && textProp.ValueKind == JsonValueKind.String
+            ? textProp.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(rawAssistantText))
+        {
+            return;
+        }
+
+        var candidate = ExtractTurnMemoryCandidate(rawAssistantText, payload);
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return;
+        }
+
+        var redacted = redactor.Redact(candidate);
+        var normalized = Whitespace().Replace(redacted, " ").Trim();
+        if (normalized.Length < MinAutoMemoryLength)
+        {
+            return;
+        }
+
+        var body = TruncateCleanly(normalized, MaxAutoMemoryLength);
+        if (body.Length < MinAutoMemoryLength)
+        {
+            return;
+        }
+
+        var workflowStep = payload.TryGetProperty("workflowStep", out var stepProp) && stepProp.ValueKind == JsonValueKind.String
+            ? stepProp.GetString()
+            : null;
+        workflowStep = string.IsNullOrWhiteSpace(workflowStep) ? null : workflowStep.Trim();
+
+        var sessionId = envelope.SessionId;
+        if (string.IsNullOrWhiteSpace(sessionId)
+            && payload.TryGetProperty("sessionId", out var sessionIdProp)
+            && sessionIdProp.ValueKind == JsonValueKind.String)
+        {
+            sessionId = sessionIdProp.GetString();
+        }
+
+        sessionId = string.IsNullOrWhiteSpace(sessionId) ? "unknown" : sessionId.Trim();
+        var kind = workflowStep is null ? "reply" : "step";
+        var runId = $"turn:{sessionId}:{envelope.Id}";
+        var ticketId = envelope.TicketId ?? "";
+
+        await db.WriteAsync(async (c, tx) =>
+        {
+            var id = await InsertAsync(c, tx, envelope.ProjectId, body, kind, envelope.At, ct).ConfigureAwait(false);
+            await c.ExecuteAsync(new CommandDefinition("""
+                INSERT INTO memory_sources(memory_id,run_id,ticket_id,ticket_version,workflow_revision,workflow_step,evidence,files)
+                VALUES(@id,@run,@ticket,0,0,@step,'','[]') ON CONFLICT DO NOTHING
+                """, new
+            {
+                id,
+                run = runId,
+                ticket = ticketId,
+                step = workflowStep,
+            }, tx, cancellationToken: ct)).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    private static string? ExtractTurnMemoryCandidate(string rawText, JsonElement payload)
+    {
+        var trimmed = UnwrapSingleCodeFence(rawText.Trim());
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        if (trimmed.StartsWith('{'))
+        {
+            if (trimmed.EndsWith('}'))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(trimmed);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        return TryExtractJsonSummary(doc.RootElement);
+                    }
+                }
+                catch (JsonException)
+                {
+                    if (LooksLikeJsonObjectPrefix(trimmed))
+                    {
+                        return TryExtractStructuredSummary(payload);
+                    }
+
+                    return trimmed;
+                }
+            }
+            else if (LooksLikeJsonObjectPrefix(trimmed))
+            {
+                return TryExtractStructuredSummary(payload);
+            }
+        }
+
+        return trimmed;
+    }
+
+    private static string UnwrapSingleCodeFence(string text)
+    {
+        if (!text.StartsWith("```", StringComparison.Ordinal) || !text.EndsWith("```", StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        var firstNewline = text.IndexOf('\n');
+        var lastFence = text.LastIndexOf("```", StringComparison.Ordinal);
+        if (firstNewline < 0 || lastFence <= firstNewline)
+        {
+            return text;
+        }
+
+        var inner = text[(firstNewline + 1)..lastFence].Trim();
+        return inner.StartsWith('{') ? inner : text;
+    }
+
+    private static bool LooksLikeJsonObjectPrefix(string text)
+    {
+        for (var i = 1; i < text.Length; i++)
+        {
+            if (!char.IsWhiteSpace(text[i]))
+            {
+                return text[i] == '"';
+            }
+        }
+
+        return false;
+    }
+
+    private static string? TryExtractStructuredSummary(JsonElement payload)
+    {
+        if (payload.TryGetProperty("structured", out var structured) && structured.ValueKind == JsonValueKind.Object)
+        {
+            return TryExtractJsonSummary(structured);
+        }
+
+        return null;
+    }
+
+    private static string? TryExtractJsonSummary(JsonElement obj)
+    {
+        if (obj.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        foreach (var key in JsonSummaryKeys)
+        {
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, key, StringComparison.OrdinalIgnoreCase)
+                    && prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    var value = prop.Value.GetString();
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        return value;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string TruncateCleanly(string text, int maxLength)
+    {
+        if (text.Length <= maxLength)
+        {
+            return text;
+        }
+
+        var minBoundary = maxLength / 2;
+        for (var i = maxLength - 1; i >= minBoundary; i--)
+        {
+            if (text[i] is '.' or '!' or '?' && i + 1 < text.Length && text[i + 1] == ' ')
+            {
+                return text[..(i + 1)].TrimEnd();
+            }
+        }
+
+        var limitForEllipsis = maxLength - 1;
+        var lastSpace = text.LastIndexOf(' ', limitForEllipsis);
+        if (lastSpace >= minBoundary)
+        {
+            return text[..lastSpace].TrimEnd() + "\u2026";
+        }
+
+        return text[..limitForEllipsis].TrimEnd() + "\u2026";
+    }
+
     private static async Task<string> InsertAsync(SqliteConnection c, SqliteTransaction tx, string project, string body, string kind, long now, CancellationToken ct)
     {
         var hash = Hash(body);
@@ -117,7 +359,7 @@ internal sealed partial class MemoryStore(
         var id = Ulid.NewUlid();
         await c.ExecuteAsync(new CommandDefinition("""
             INSERT INTO memories(id,project_id,body,body_hash,kind,state,revision,updated_at)
-            VALUES(@id,@project,@body,@hash,@kind,'candidate',1,@now);
+            VALUES(@id,@project,@body,@hash,@kind,'verified',1,@now);
             INSERT INTO memory_fts(rowid,body,body_folded) SELECT rowid,body,@folded FROM memories WHERE id=@id;
             """, new
         {
@@ -167,9 +409,99 @@ internal sealed partial class MemoryStore(
                 return true;
             }
 
+            if (change.Action == "delete")
+            {
+                if (string.IsNullOrWhiteSpace(change.Id))
+                {
+                    return false;
+                }
+
+                var exists = await c.ExecuteScalarAsync<int>(new CommandDefinition("""
+                    SELECT COUNT(*)
+                    FROM memories
+                    WHERE project_id = @project AND id = @Id AND (@Revision <= 0 OR revision = @Revision)
+                    """, new
+                {
+                    project,
+                    change.Id,
+                    change.Revision,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                if (exists == 0)
+                {
+                    return false;
+                }
+
+                var targets = (await c.QueryAsync<DeleteTargetRow>(new CommandDefinition("""
+                    WITH RECURSIVE to_delete(id, rowid, depth) AS (
+                        SELECT id, rowid, 0
+                        FROM memories
+                        WHERE project_id = @project AND id = @Id
+                        UNION ALL
+                        SELECT m.id, m.rowid, d.depth + 1
+                        FROM memories m
+                        JOIN to_delete d ON m.merged_into = d.id
+                        WHERE m.project_id = @project
+                    )
+                    SELECT id AS Id, rowid AS RowId, depth AS Depth
+                    FROM to_delete
+                    ORDER BY depth DESC
+                    """, new
+                {
+                    project,
+                    change.Id,
+                }, tx, cancellationToken: ct)).ConfigureAwait(false)).ToList();
+
+                var ids = targets.Select(t => t.Id).ToArray();
+                var rowIds = targets.Select(t => t.RowId).ToArray();
+
+                await c.ExecuteAsync(new CommandDefinition(
+                    "DELETE FROM memory_fts WHERE rowid IN @rowIds",
+                    new
+                    {
+                        rowIds,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition(
+                    "DELETE FROM memory_vectors WHERE memory_id IN @ids",
+                    new
+                    {
+                        ids,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition(
+                    "DELETE FROM memory_recalls WHERE memory_id IN @ids",
+                    new
+                    {
+                        ids,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition(
+                    "DELETE FROM memory_sources WHERE memory_id IN @ids",
+                    new
+                    {
+                        ids,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                await c.ExecuteAsync(new CommandDefinition(
+                    "DELETE FROM memory_versions WHERE memory_id IN @ids",
+                    new
+                    {
+                        ids,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+
+                foreach (var target in targets)
+                {
+                    await c.ExecuteAsync(new CommandDefinition(
+                        "DELETE FROM memories WHERE project_id = @project AND id = @id",
+                        new
+                        {
+                            project,
+                            id = target.Id,
+                        }, tx, cancellationToken: ct)).ConfigureAwait(false);
+                }
+
+                return true;
+            }
+
             var state = change.Action switch
             {
-                "edit" => "candidate",
+                "edit" => "verified",
                 "verify" => "verified",
                 "archive" or "merge" => "archived",
                 _ => null,
