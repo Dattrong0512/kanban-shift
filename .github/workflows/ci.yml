@@ -145,12 +145,13 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet restore kanban-shift.slnx --locked-mode
           dotnet build kanban-shift.slnx -c Release --no-restore -p:AnalysisLevel=none -p:EnforceCodeStyleInBuild=false
-      # Paths are stored relative to tests/ (their common parent), so consumers download into tests/.
+      # Paths are stored relative to the repo root (common parent of backend/ and tests/), so consumers download into '.'.
       - name: Upload test binaries
         uses: actions/upload-artifact@v7
         with:
           name: test-build
           path: |
+            backend/KanbanShift/bin/Release/
             tests/KanbanShift.Tests/bin/Release/
             tests/FakeAgents/*/bin/Release/
           if-no-files-found: error
@@ -247,7 +248,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: test-build
-          path: tests
+          path: .
       # Only the browser workflow needs Node (Playwright); the web bundle is already embedded in the binaries.
       - uses: ./.github/actions/frontend
         if: matrix.shard == 'rest'
@@ -318,6 +319,6 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: test-build
-          path: tests
+          path: .
       - name: Test (docs)
         run: dotnet test --test-modules tests/KanbanShift.Tests/bin/Release/net11.0-windows/win-x64/KanbanShift.Tests.dll --results-directory .artifacts/test-results -- --filter-class "KanbanShift.Tests.ReadmeLinksTest" --filter-class "KanbanShift.Tests.EnglishOnlyCodeTest"
