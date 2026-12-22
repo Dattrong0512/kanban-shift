@@ -259,14 +259,14 @@ function CopyRuleDialogBody({
           <div className="flex items-start gap-2.5">
             <Copy aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
             <div className="flex flex-col gap-0.5">
-              <h2 id={`${baseId}-title`} className="font-serif text-[20px] font-medium leading-snug text-foreground">
+              <h2 id={`${baseId}-title`} className="font-serif text-title font-medium leading-snug text-foreground">
                 Copy to projects
               </h2>
-              <p id={`${baseId}-body`} className="text-[13px] text-muted-foreground">
-                Copy {formatRuleKindLabel(ruleKind)} <span className="font-mono text-[12.5px] text-foreground">{ruleName}</span> into selected projects.
+              <p id={`${baseId}-body`} className="text-ui text-muted-foreground">
+                Copy {formatRuleKindLabel(ruleKind)} <span className="font-mono text-code text-foreground">{ruleName}</span> into selected projects.
               </p>
               {ruleSteps !== undefined && (
-                <p className="text-[12px] text-muted-foreground">
+                <p className="text-meta text-muted-foreground">
                   {ruleKind === 'skill'
                     ? `Step: ${formatStepScope(ruleSteps)} · Provider: ${formatProviderScope(ruleProviders)}`
                     : `Step: ${formatStepScope(ruleSteps)}`}
@@ -287,14 +287,14 @@ function CopyRuleDialogBody({
           </Button>
         </div>
 
-        <p className="flex items-start gap-2 rounded-card border border-warning/40 bg-surface px-3 py-2.5 text-[13px] text-foreground">
+        <p className="flex items-start gap-2 rounded-card border border-warning/40 bg-surface px-3 py-2.5 text-ui text-foreground">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
           <span>Copied items start disabled and untrusted in target projects.</span>
         </p>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
           {loading && (
-            <p className="flex items-center gap-2 py-3 text-[13px] text-muted-foreground">
+            <p className="flex items-center gap-2 py-3 text-ui text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
               <span>Loading projects…</span>
             </p>
@@ -302,7 +302,7 @@ function CopyRuleDialogBody({
 
           {loadError && (
             <div className="flex flex-col items-start gap-2">
-              <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+              <p role="alert" className="flex items-start gap-1.5 text-ui text-danger">
                 <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                 <span>{loadError}</span>
               </p>
@@ -314,7 +314,7 @@ function CopyRuleDialogBody({
           )}
 
           {!loading && !loadError && availableProjects.length === 0 && (
-            <p className="rounded-card border border-border bg-surface p-3.5 text-[13px] text-muted-foreground">
+            <p className="rounded-card border border-border bg-surface p-3.5 text-ui text-muted-foreground">
               {excludeProjectId
                 ? 'No other projects available to copy to. Add another project in Settings -> General first.'
                 : 'No projects configured yet. Add a project in Settings -> General first.'}
@@ -323,7 +323,7 @@ function CopyRuleDialogBody({
 
           {!loading && !loadError && availableProjects.length > 0 && (
             <fieldset disabled={submitting} className="flex flex-col gap-2">
-              <legend className="mb-1.5 text-[13px] font-semibold text-muted-foreground">Target projects</legend>
+              <legend className="mb-1.5 text-ui font-semibold text-muted-foreground">Target projects</legend>
               <div className="flex flex-col gap-2">
                 {availableProjects.map((project) => {
                   const checked = selectedSet.has(project.id)
@@ -331,7 +331,7 @@ function CopyRuleDialogBody({
                   return (
                     <label
                       key={project.id}
-                      className={`flex cursor-pointer items-center gap-2.5 rounded-card border px-3 py-2.5 text-[14px] transition-colors duration-150 ease-out ${
+                      className={`flex cursor-pointer items-center gap-2.5 rounded-card border px-3 py-2.5 text-ui transition-colors duration-150 ease-out ${
                         checked ? 'border-primary bg-card text-foreground' : 'border-border bg-surface text-foreground hover:bg-muted/60'
                       }`}
                     >
@@ -351,7 +351,7 @@ function CopyRuleDialogBody({
           )}
 
           {submitError && (
-            <p role="alert" className="flex items-start gap-1.5 text-[13px] text-danger">
+            <p role="alert" className="flex items-start gap-1.5 text-ui text-danger">
               <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
               <span>{submitError}</span>
             </p>

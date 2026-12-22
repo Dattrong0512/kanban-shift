@@ -231,7 +231,7 @@ export const TicketCardView = memo(function TicketCardView({
         className="flex w-full cursor-grab flex-col gap-2 rounded-card p-3 text-left active:cursor-grabbing"
       >
         <span className="flex w-full items-center gap-1.5 pr-7 text-muted-foreground">
-          <span className="font-mono text-[12.5px] leading-none">{ticket.issueKey}</span>
+          <span className="font-mono text-code leading-none">{ticket.issueKey}</span>
           <TypeGlyph type={ticket.type} />
           {priority && <priority.icon aria-label={`Priority ${ticket.priority}`} className={`size-3.5 shrink-0 ${priority.tone}`} />}
           {agentRunning && (
@@ -240,7 +240,7 @@ export const TicketCardView = memo(function TicketCardView({
             </span>
           )}
         </span>
-        <span className="line-clamp-2 text-[14px] font-medium leading-snug text-foreground">{ticket.title}</span>
+        <span className="line-clamp-2 text-ui font-medium leading-snug text-foreground">{ticket.title}</span>
         {showChipRow && (
           <span className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
             {agentNeedsUser && (
@@ -270,7 +270,7 @@ export const TicketCardView = memo(function TicketCardView({
           <span
             data-agent-line
             title={agentLine}
-            className={`block w-full rounded-[8px] px-[9px] py-[7px] font-mono text-[12px] leading-[1.45] ${
+            className={`block w-full rounded-[8px] px-[9px] py-[7px] font-mono text-code ${
               agentNeedsUser ? 'agent-live-ask' : 'bg-muted text-muted-foreground'
             }`}
           >
@@ -279,7 +279,7 @@ export const TicketCardView = memo(function TicketCardView({
         )}
         {hasAgentFooter && (
           <span className="flex w-full min-w-0 flex-col gap-1.5">
-            <span className="flex w-full min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+            <span className="flex w-full min-w-0 items-center gap-2 text-meta text-muted-foreground">
               {agentFooterLabel && <span className="truncate">{agentFooterLabel}</span>}
               {contextPercent !== null && (
                 <span className="ml-auto shrink-0 font-mono" aria-label={`Context ${contextPercent}%`}>
@@ -373,7 +373,7 @@ const MoveMenu = memo(function MoveMenu({
         <ul
           role="menu"
           aria-label={`Move ${ticket.issueKey} to`}
-          className="absolute right-0 z-20 mt-1 w-44 rounded-card border border-border bg-card p-1 text-[13px] shadow-card-drag"
+          className="absolute right-0 z-20 mt-1 w-44 rounded-card border border-border bg-card p-1 text-ui shadow-card-drag"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               setOpen(false)

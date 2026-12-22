@@ -221,6 +221,7 @@ public sealed class BrowserWorkflowTest
         await StartTicketAsync(env, ids[0], "claudeCode");
         await WaitTicketAsync(env, ids[0], w => State(w) == "explain/idle");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ids[0]}/workflow/drag", new { column = "plan" });
+        await ApprovePlanAsync(env, ids[0]);
         await WaitTicketAsync(env, ids[0], w => State(w) == "done/idle");
         var delivery = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/tickets/{ids[0]}/workflow/delivery");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ids[0]}/workflow/delivery/commit", new
@@ -234,6 +235,7 @@ public sealed class BrowserWorkflowTest
         await StartTicketAsync(env, ids[1], "claudeCode");
         await WaitTicketAsync(env, ids[1], w => State(w) == "explain/idle");
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ids[1]}/workflow/drag", new { column = "plan" });
+        await ApprovePlanAsync(env, ids[1]);
         await WaitTicketAsync(env, ids[1], w => State(w) == "implement/running");
         await StartTicketAsync(env, ids[2], "claudeCode");
         await WaitTicketAsync(env, ids[2], w => w.GetProperty("waiting").ValueKind == JsonValueKind.String);
@@ -302,6 +304,12 @@ public sealed class BrowserWorkflowTest
             reuseExisting = false,
             codeProvider = provider,
         });
+
+    private static async Task ApprovePlanAsync(SessionsTests.Env env, string ticketId)
+    {
+        await WaitTicketAsync(env, ticketId, w => State(w) == "planReview/awaitingUser");
+        await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{ticketId}/workflow/approveImplementation");
+    }
 
     private static async Task<JsonElement> WaitTicketAsync(SessionsTests.Env env, string ticketId, Func<JsonElement, bool> done)
     {

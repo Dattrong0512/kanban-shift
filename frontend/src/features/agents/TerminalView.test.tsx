@@ -588,7 +588,7 @@ describe('TerminalView', () => {
     )
 
     await waitFor(() => expect(instances).toHaveLength(1))
-    expect(instances[0]?.options.fontSize).toBe(13)
+    expect(instances[0]?.options.fontSize).toBe(13.5)
     expect(instances[0]?.options.lineHeight).toBe(1.35)
     expect(instances[0]?.options.scrollback).toBe(10000)
 

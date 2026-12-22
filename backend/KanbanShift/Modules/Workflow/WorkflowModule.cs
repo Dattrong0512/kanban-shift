@@ -87,6 +87,11 @@ public sealed class WorkflowModule : IAppModule
                 : Results.Ok(defaults);
         });
 
+        api.MapGet("/projects/{projectId}/workflow-settings", async (string projectId, WorkflowEngine engine, CancellationToken ct) =>
+            Results.Ok(await engine.GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)));
+        api.MapPut("/projects/{projectId}/workflow-settings", (string projectId, ProjectWorkflowSettingsDto body, WorkflowEngine engine, CancellationToken ct) =>
+            Run(() => engine.SaveWorkflowSettingsAsync(projectId, body, ct)));
+
         var g = api.MapGroup("/tickets/{ticketId}/workflow");
         g.MapGet("", async (string ticketId, WorkflowEngine engine, CancellationToken ct) =>
             await engine.GetAsync(ticketId, ct).ConfigureAwait(false) is { } dto ? Results.Ok(dto) : NotFound());

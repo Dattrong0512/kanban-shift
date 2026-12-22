@@ -12,7 +12,7 @@ export function SignInRequired({ updatedToVersion = null }: SignInRequiredProps 
     return (
       <main className="flex h-full items-center justify-center p-6">
         <div className="max-w-md rounded-card border border-border bg-surface p-6">
-          <div className="mb-3 flex items-center gap-2 text-[16px] font-semibold text-foreground">
+          <div className="mb-3 flex items-center gap-2 text-body font-semibold text-foreground">
             <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
             <span>Updated to {versionLabel}</span>
           </div>
@@ -27,7 +27,7 @@ export function SignInRequired({ updatedToVersion = null }: SignInRequiredProps 
   return (
     <main className="flex h-full items-center justify-center p-6">
       <div className="max-w-md rounded-card border border-border bg-surface p-6">
-        <div className="mb-3 flex items-center gap-2 text-[16px] font-semibold">
+        <div className="mb-3 flex items-center gap-2 text-body font-semibold">
           <KeyRound aria-hidden="true" className="size-4 text-link" />
           Sign-in required
         </div>

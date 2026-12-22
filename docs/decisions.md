@@ -14,7 +14,7 @@ Windows x64 only; use Job Objects, Credential Manager, Named Mutex and Named Pip
 
 ## D3. UI/UX and visual identity
 
-Pure-white light default, neutral dark theme, indigo accent for actions only, Inter + JetBrains Mono, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
+Pure-white light default, neutral dark theme, indigo accent for actions only, Inter + JetBrains Mono in six text sizes, plan in its own pane, actions always in view, Lucide icons, status = icon + text. → [D03](decisions/D03-ui-ux-and-visual-identity.md)
 
 ## D4. Official agent CLI integration over structured stdio
 
@@ -34,7 +34,7 @@ A fingerprint change after Testing invalidates evidence and waits for the user; 
 
 ## D8. Explicit chat intent modes
 
-Chat uses explicit Ask / Change code / Change scope modes; Ask is read-only at the CLI layer. → [D08](decisions/D08-explicit-chat-intent-modes.md)
+Chat uses explicit Ask / Change code / Change scope modes; Ask is read-only at the CLI layer. Switching provider always asks first. → [D08](decisions/D08-explicit-chat-intent-modes.md)
 
 ## D9. Process management and crash recovery
 
@@ -46,7 +46,7 @@ Only the Verification module runs user-approved commands; agent-run tests never 
 
 ## D11. Structured review output and approval gates
 
-Reviews are read-only and return schema-validated JSON; verdicts are never inferred from free text. → [D11](decisions/D11-structured-review-output-and-approval.md)
+Reviews are read-only and return schema-validated JSON; verdicts are never inferred from free text. The user approves the plan before code changes. → [D11](decisions/D11-structured-review-output-and-approval.md)
 
 ## D12. Local API security and single instance
 

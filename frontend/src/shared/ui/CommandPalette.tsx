@@ -96,12 +96,12 @@ function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
             }}
             onKeyDown={onKeyDown}
             placeholder="Type a command or ticket key…"
-            className="h-11 flex-1 border-0 bg-transparent text-[14px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="h-11 flex-1 border-0 bg-transparent text-ui text-foreground outline-none placeholder:text-muted-foreground"
           />
-          <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">Esc</kbd>
+          <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-code text-muted-foreground">Esc</kbd>
         </div>
         <ul id={listId} role="listbox" aria-label="Commands" className="max-h-80 overflow-y-auto p-1.5">
-          {matches.length === 0 && <li className="px-3 py-4 text-center text-[13px] text-muted-foreground">No matching command</li>}
+          {matches.length === 0 && <li className="px-3 py-4 text-center text-ui text-muted-foreground">No matching command</li>}
           {matches.map((c, i) => (
             <li
               key={c.id}
@@ -110,13 +110,13 @@ function CommandPaletteDialog({ commands, onClose }: Omit<Props, 'open'>) {
               aria-selected={i === current}
               onMouseEnter={() => setActive(i)}
               onClick={() => run(c)}
-              className={`flex cursor-pointer items-center gap-2.5 rounded-input px-2.5 py-2 text-[14px] transition-colors duration-150 ease-out ${
+              className={`flex cursor-pointer items-center gap-2.5 rounded-input px-2.5 py-2 text-ui transition-colors duration-150 ease-out ${
                 i === current ? 'bg-muted text-foreground' : 'text-foreground'
               }`}
             >
               {c.icon && <c.icon aria-hidden="true" className={`size-4 shrink-0 ${i === current ? 'text-primary' : 'text-muted-foreground'}`} />}
               <span className="min-w-0 flex-1 truncate">{c.label}</span>
-              {c.hint && <span className="shrink-0 text-[12px] text-muted-foreground">{c.hint}</span>}
+              {c.hint && <span className="shrink-0 text-meta text-muted-foreground">{c.hint}</span>}
             </li>
           ))}
         </ul>

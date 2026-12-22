@@ -56,7 +56,7 @@ const BoardNavButton = memo(function BoardNavButton({
       onClick={() => onSelectView(item.id)}
       aria-current={active ? 'page' : undefined}
       aria-label={showBadge ? `${item.label} (${attentionCount} needing attention)` : undefined}
-      className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-[12px] leading-tight transition-colors duration-150 ease-out ${
+      className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-meta leading-tight transition-colors duration-150 ease-out ${
         active ? 'bg-muted font-semibold text-foreground' : 'font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground'
       }`}
     >
@@ -66,7 +66,7 @@ const BoardNavButton = memo(function BoardNavButton({
         <span
           aria-hidden="true"
           data-testid="board-attention-badge"
-          className="absolute right-1.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-pill bg-warning px-1 font-mono text-[12px] font-semibold leading-none text-primary-foreground"
+          className="absolute right-1.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-pill bg-warning px-1 font-mono text-code font-semibold leading-none text-primary-foreground"
         >
           {attentionCount}
         </span>
@@ -101,7 +101,7 @@ export const IconRail = memo(function IconRail({
             type="button"
             onClick={() => onSelectView(item.id)}
             aria-current={active ? 'page' : undefined}
-            className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-[12px] leading-tight transition-colors duration-150 ease-out ${
+            className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-meta leading-tight transition-colors duration-150 ease-out ${
               active ? 'bg-muted font-semibold text-foreground' : 'font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground'
             }`}
           >
@@ -117,7 +117,7 @@ export const IconRail = memo(function IconRail({
         type="button"
         onClick={() => onSelectView(SETTINGS_NAV.id)}
         aria-current={view === SETTINGS_NAV.id ? 'page' : undefined}
-        className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-[12px] leading-tight transition-colors duration-150 ease-out ${
+        className={`relative flex cursor-pointer flex-col items-center gap-0.5 rounded-[12px] py-2 text-meta leading-tight transition-colors duration-150 ease-out ${
           view === SETTINGS_NAV.id
             ? 'bg-muted font-semibold text-foreground'
             : 'font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground'

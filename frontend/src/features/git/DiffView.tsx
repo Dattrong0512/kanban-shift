@@ -161,7 +161,7 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
   if (diff.kind === 'nestedRepository') {
     const displayPath = diff.path.replace(/\/+$/, '')
     return (
-      <p className="p-4 text-[13px] text-muted-foreground">
+      <p className="p-4 text-ui text-muted-foreground">
         <InlineCodeText
           text={`\`${displayPath}\` is a separate Git repository inside this workspace, so its files are not shown here.`}
         />
@@ -172,7 +172,7 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
   if (diff.kind === 'directory') {
     const displayPath = diff.path.replace(/\/+$/, '')
     return (
-      <p className="p-4 text-[13px] text-muted-foreground">
+      <p className="p-4 text-ui text-muted-foreground">
         <InlineCodeText text={`\`${displayPath}\` is a directory, so no file diff is shown.`} />
       </p>
     )
@@ -180,24 +180,24 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
 
   if (diff.kind === 'symlink' && !diff.patch) {
     return (
-      <p className="p-4 text-[13px] text-muted-foreground">
+      <p className="p-4 text-ui text-muted-foreground">
         <InlineCodeText text={`\`${diff.path}\` is a symbolic link.`} />
       </p>
     )
   }
 
   if (diff.binary) {
-    return <p className="p-4 text-[13px] text-muted-foreground">Binary file — no text diff.</p>
+    return <p className="p-4 text-ui text-muted-foreground">Binary file — no text diff.</p>
   }
 
   if (diff.tooLarge) {
     return (
-      <div className="flex flex-wrap items-center gap-3 p-4 text-[13px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-3 p-4 text-ui text-muted-foreground">
         <span>
           File is too large to show by default (over 1 MB or 5 000 lines{diff.lines > 0 ? `, ${diff.lines.toLocaleString()} lines` : ''}).
         </span>
         {onLoadAnyway && (
-          <Button variant="secondary" onClick={onLoadAnyway} disabled={loadingAnyway} className="h-8 px-3 text-[12.5px]">
+          <Button variant="secondary" onClick={onLoadAnyway} disabled={loadingAnyway} className="h-8 px-3 text-meta">
             {loadingAnyway && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
             <span>Load anyway</span>
           </Button>
@@ -212,7 +212,7 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
       : diff.untracked || /^(?:new|deleted) file mode /m.test(diff.patch)
         ? 'Empty file'
         : diff.patch ? 'No content changes' : 'No changes.'
-    return <p className="break-all p-4 text-[13px] text-muted-foreground">{message}</p>
+    return <p className="break-all p-4 text-ui text-muted-foreground">{message}</p>
   }
 
   const shouldVirtualize = lines.length > VIRTUALIZE_LINE_THRESHOLD
@@ -220,10 +220,10 @@ export function DiffView({ diff, highlightLine, onLoadAnyway, loadingAnyway = fa
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface">
       <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-1.5">
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted-foreground" title={diff.path}>
+        <span className="min-w-0 flex-1 truncate font-mono text-code text-muted-foreground" title={diff.path}>
           {diff.path}
         </span>
-        <div role="group" aria-label="Diff layout" className="inline-flex shrink-0 items-center rounded-pill border border-border bg-muted p-0.5 text-[12px]">
+        <div role="group" aria-label="Diff layout" className="inline-flex shrink-0 items-center rounded-pill border border-border bg-muted p-0.5 text-meta">
           {[false, true].map((s) => (
             <button
               key={String(s)}
@@ -278,7 +278,7 @@ function PlainDiffBody({
 }) {
   return (
     <div className="min-h-0 flex-1 overflow-auto">
-      <pre aria-label={`Diff of ${path}`} className="min-w-full font-mono text-[12.5px] leading-[1.55] text-foreground">
+      <pre aria-label={`Diff of ${path}`} className="min-w-full font-mono text-code text-foreground">
         {split
           ? splitRows.map((row, i) => <SplitDiffRow key={i} index={i} row={row} />)
           : lines.map((line, i) => <UnifiedDiffRow key={i} index={i} line={line} highlightLine={highlightLine} autoScrollHighlight />)}
@@ -381,7 +381,7 @@ function VirtualizedDiffBody({
         data-virtualized="true"
         onMouseDown={handleMouseDown}
         onCopy={handleCopy}
-        className="min-w-full font-mono text-[12.5px] leading-[1.55] text-foreground"
+        className="min-w-full font-mono text-code text-foreground"
       >
         {paddingTop > 0 && <div aria-hidden="true" style={{ height: `${paddingTop}px` }} />}
         {virtualItems.map((item) =>

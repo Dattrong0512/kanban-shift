@@ -642,7 +642,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
 
   if (!status) {
     return (
-      <p className="flex items-center gap-2 p-4 text-[13px] text-muted-foreground">
+      <p className="flex items-center gap-2 p-4 text-ui text-muted-foreground">
         <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" /> Reading Git status…
       </p>
     )
@@ -664,7 +664,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
             {ticketId ? (
               <span
-                className="inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-pill border border-border bg-card px-2.5 font-mono text-[12.5px] text-foreground"
+                className="inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-pill border border-border bg-card px-2.5 font-mono text-code text-foreground"
                 title={activeBranch ?? 'Detached HEAD'}
               >
                 <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -682,7 +682,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                   role="radio"
                   aria-checked={mode === m}
                   onClick={() => setMode(m)}
-                  className={`h-7 cursor-pointer rounded-pill border px-2.5 text-[12px] transition-colors duration-150 ease-out ${
+                  className={`h-7 cursor-pointer rounded-pill border px-2.5 text-meta transition-colors duration-150 ease-out ${
                     mode === m
                       ? 'border-border bg-muted font-semibold text-foreground'
                       : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -694,7 +694,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
             </div>
 
             {running && (
-              <Chip tone="warning" icon={Loader2} spin className="text-[12px]">
+              <Chip tone="warning" icon={Loader2} spin className="text-meta">
                 Step running
               </Chip>
             )}
@@ -769,7 +769,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
             )}
 
             {notice && (
-              <p role="status" className="flex items-center gap-1.5 text-[13px] text-success">
+              <p role="status" className="flex items-center gap-1.5 text-ui text-success">
                 <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
                 <span>{notice}</span>
               </p>
@@ -791,7 +791,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                     variant="secondary"
                     onClick={() => void generateMessage()}
                     disabled={Boolean(running) || busy !== null || !hasFiles}
-                    className="h-8 px-3 text-[12.5px]"
+                    className="h-8 px-3 text-meta"
                   >
                     {busy === 'generate' ? (
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -812,7 +812,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                   onKeyDown={onMessageKey}
                   rows={3}
                   placeholder="Commit message (Ctrl+Enter to commit)"
-                  className="resize-none rounded-input border border-input bg-card px-2.5 py-2 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground"
+                  className="resize-none rounded-input border border-input bg-card px-2.5 py-2 font-mono text-code text-foreground placeholder:text-muted-foreground"
                 />
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -820,7 +820,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                     variant="primary"
                     onClick={() => void commit()}
                     disabled={Boolean(running) || busy !== null || stagedCount === 0 || !message.trim()}
-                    className="h-8 px-3 text-[12.5px]"
+                    className="h-8 px-3 text-meta"
                   >
                     {busy === 'commit' ? (
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -843,7 +843,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                           ? `Push to ${status.upstream}`
                           : 'Publish branch'
                     }
-                    className="h-8 px-3 text-[12.5px]"
+                    className="h-8 px-3 text-meta"
                   >
                     {busy === 'preview' ? (
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -857,7 +857,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                     variant="secondary"
                     onClick={() => setMergeOpen(true)}
                     disabled={Boolean(running) || busy !== null || !activeBranch}
-                    className="ml-auto h-8 px-3 text-[12.5px]"
+                    className="ml-auto h-8 px-3 text-meta"
                   >
                     <GitMerge aria-hidden="true" className="size-3.5" />
                     <span>Merge into current…</span>
@@ -871,7 +871,7 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                         variant="ghost"
                         onClick={() => void copyPrDescription()}
                         disabled={loadingPr}
-                        className="h-8 px-2.5 text-[12.5px]"
+                        className="h-8 px-2.5 text-meta"
                       >
                         {loadingPr ? (
                           <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -887,20 +887,20 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
                       onOpenChange={handlePrPreviewToggle}
                     >
                       {loadingPr ? (
-                        <p className="text-[12px] text-muted-foreground">Loading PR description…</p>
+                        <p className="text-meta text-muted-foreground">Loading PR description…</p>
                       ) : prDescription ? (
-                        <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-[12px] text-foreground">
+                        <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-code text-foreground">
                           {prDescription}
                         </pre>
                       ) : (
-                        <p className="text-[12px] text-muted-foreground">No PR description available yet.</p>
+                        <p className="text-meta text-muted-foreground">No PR description available yet.</p>
                       )}
                     </Disclosure>
                   </div>
                 )}
 
                 {noRemoteBlocked && (
-                  <p className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+                  <p className="flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground">
                     <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
                     <span>
                       <InlineCodeText text="No remote configured. Add one with `git remote add origin <url>`." />
@@ -915,15 +915,15 @@ export function ChangesPanel({ projectId, git, ticketId, branch, running, realti
         {/* Right column: unified diff viewer with explicit unselected / loading / error / ready states */}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
           {effectiveDiffState.status === 'idle' ? (
-            <p className="p-4 text-[13px] text-muted-foreground">Select a file to see its diff.</p>
+            <p className="p-4 text-ui text-muted-foreground">Select a file to see its diff.</p>
           ) : effectiveDiffState.status === 'loading' ? (
-            <div className="flex flex-wrap items-center gap-3 p-4 text-[13px] text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-3 p-4 text-ui text-muted-foreground">
               <span className="inline-flex items-center gap-2">
                 <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
                 <span>{isDiffSlow ? 'Still reading the diff…' : 'Loading diff…'}</span>
               </span>
               {isDiffSlow && (
-                <Button variant="secondary" onClick={cancelDiff} className="h-7 px-2.5 text-[12px]">
+                <Button variant="secondary" onClick={cancelDiff} className="h-7 px-2.5 text-meta">
                   Cancel
                 </Button>
               )}
@@ -990,7 +990,7 @@ function WorkingTreeGroups(props: {
 
   if (conflicted.length === 0 && staged.length === 0 && unstaged.length === 0 && untrackedCount === 0) {
     return (
-      <p className="flex items-center gap-2 p-3 text-[13px] text-muted-foreground">
+      <p className="flex items-center gap-2 p-3 text-ui text-muted-foreground">
         <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
         <span>Working tree is clean.</span>
       </p>
@@ -1001,9 +1001,9 @@ function WorkingTreeGroups(props: {
     <div className="flex flex-col gap-1 py-1">
       {conflicted.length > 0 && (
         <section aria-label="Conflicts" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-[13px] font-semibold text-danger">
+          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-danger">
             <span>Conflicts</span>
-            <span className="font-mono text-[12px]">{conflicted.length}</span>
+            <span className="font-mono text-code">{conflicted.length}</span>
           </h3>
           <ul>
             {conflicted.map((f) => {
@@ -1022,8 +1022,8 @@ function WorkingTreeGroups(props: {
                     aria-current={isSelected ? 'true' : undefined}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
                   >
-                    <span className="w-4 shrink-0 font-mono text-[12.5px] font-semibold text-danger">U</span>
-                    <span className="truncate font-mono text-[12.5px] text-foreground" title={f.path}>
+                    <span className="w-4 shrink-0 font-mono text-code font-semibold text-danger">U</span>
+                    <span className="truncate font-mono text-code text-foreground" title={f.path}>
                       {f.path}
                     </span>
                   </button>
@@ -1036,9 +1036,9 @@ function WorkingTreeGroups(props: {
 
       {staged.length > 0 && (
         <section aria-label="Staged changes" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-[13px] font-semibold text-muted-foreground">
+          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-muted-foreground">
             <span>Staged changes</span>
-            <span className="font-mono text-[12px]">{staged.length}</span>
+            <span className="font-mono text-code">{staged.length}</span>
           </h3>
           <ul>
             {staged.map((f) => {
@@ -1065,9 +1065,9 @@ function WorkingTreeGroups(props: {
                     aria-current={isSelected ? 'true' : undefined}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
                   >
-                    <span className={`w-4 shrink-0 font-mono text-[12.5px] font-semibold ${statusLetterTone('staged', letter)}`}>{letter}</span>
+                    <span className={`w-4 shrink-0 font-mono text-code font-semibold ${statusLetterTone('staged', letter)}`}>{letter}</span>
                     <span
-                      className={`truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
+                      className={`truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
                       title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}
                     >
                       {f.path}
@@ -1082,9 +1082,9 @@ function WorkingTreeGroups(props: {
 
       {unstaged.length > 0 && (
         <section aria-label="Changes" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-[13px] font-semibold text-muted-foreground">
+          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-muted-foreground">
             <span>Changes</span>
-            <span className="font-mono text-[12px]">{unstaged.length}</span>
+            <span className="font-mono text-code">{unstaged.length}</span>
           </h3>
           <ul>
             {unstaged.map((f) => {
@@ -1115,9 +1115,9 @@ function WorkingTreeGroups(props: {
                     aria-current={isSelected ? 'true' : undefined}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
                   >
-                    <span className={`w-4 shrink-0 font-mono text-[12.5px] font-semibold ${statusLetterTone('unstaged', letter)}`}>{letter}</span>
+                    <span className={`w-4 shrink-0 font-mono text-code font-semibold ${statusLetterTone('unstaged', letter)}`}>{letter}</span>
                     <span
-                      className={`truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
+                      className={`truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
                       title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path}
                     >
                       {f.path}
@@ -1132,9 +1132,9 @@ function WorkingTreeGroups(props: {
 
       {untrackedCount > 0 && (
         <section aria-label="Untracked" className="px-3 py-1">
-          <h3 className="flex items-center justify-between py-1 text-[13px] font-semibold text-muted-foreground">
+          <h3 className="flex items-center justify-between py-1 text-ui font-semibold text-muted-foreground">
             <span>Untracked</span>
-            <span className="font-mono text-[12px]">{untrackedCount}</span>
+            <span className="font-mono text-code">{untrackedCount}</span>
           </h3>
           <UntrackedNodeList
             nodes={untrackedTree}
@@ -1188,9 +1188,9 @@ function UntrackedNodeList(props: {
                   onClick={() => onToggleFolder(node.path)}
                   className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-left"
                 >
-                  <span className="w-4 shrink-0 font-mono text-[12.5px] font-semibold text-running">U</span>
+                  <span className="w-4 shrink-0 font-mono text-code font-semibold text-running">U</span>
                   <Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate font-mono text-[12.5px] text-foreground" title={`${node.path}/ (${node.fileCount} files)`}>
+                  <span className="min-w-0 truncate font-mono text-code text-foreground" title={`${node.path}/ (${node.fileCount} files)`}>
                     {node.name}/
                   </span>
                   {expanded ? (
@@ -1243,9 +1243,9 @@ function UntrackedNodeList(props: {
               aria-current={isSelected ? 'true' : undefined}
               className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 text-left"
             >
-              <span className="w-4 shrink-0 font-mono text-[12.5px] font-semibold text-running">U</span>
+              <span className="w-4 shrink-0 font-mono text-code font-semibold text-running">U</span>
               <span
-                className={`truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
+                className={`truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
                 title={node.path}
               >
                 {node.name}
@@ -1260,18 +1260,18 @@ function UntrackedNodeList(props: {
 
 function BaseList({ summary, selectedFile, onOpen }: { summary: DiffSummary | null; selectedFile: string | null; onOpen: (p: string) => void }) {
   if (!summary) {
-    return <p className="p-3 text-[13px] text-muted-foreground">Computing diff…</p>
+    return <p className="p-3 text-ui text-muted-foreground">Computing diff…</p>
   }
 
   if (summary.files.length === 0 && summary.untracked.length === 0) {
-    return <p className="p-3 text-[13px] text-muted-foreground">No differences from {summary.baseRef}.</p>
+    return <p className="p-3 text-ui text-muted-foreground">No differences from {summary.baseRef}.</p>
   }
 
   return (
     <div className="py-1">
-      <p className="px-3 py-1 text-[12px] text-muted-foreground">
-        vs <code className="font-mono text-[12.5px] text-foreground">{summary.baseRef}</code>
-        {summary.mergeBase && <span className="font-mono text-[12.5px]"> ({summary.mergeBase.slice(0, 7)})</span>}
+      <p className="px-3 py-1 text-meta text-muted-foreground">
+        vs <code className="font-mono text-code text-foreground">{summary.baseRef}</code>
+        {summary.mergeBase && <span className="font-mono text-code"> ({summary.mergeBase.slice(0, 7)})</span>}
       </p>
       <ul>
         {summary.files.map((f) => {
@@ -1285,14 +1285,14 @@ function BaseList({ summary, selectedFile, onOpen }: { summary: DiffSummary | nu
                 aria-current={isSelected ? 'true' : undefined}
                 className="flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left"
               >
-                <span className={`w-4 shrink-0 font-mono text-[12.5px] font-medium ${statusLetterTone('unstaged', f.status)}`}>{f.status}</span>
-                <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}>
+                <span className={`w-4 shrink-0 font-mono text-code font-medium ${statusLetterTone('unstaged', f.status)}`}>{f.status}</span>
+                <span className={`min-w-0 flex-1 truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}>
                   {f.path}
                 </span>
                 {f.binary ? (
-                  <span className="text-[12px] text-muted-foreground">binary</span>
+                  <span className="text-meta text-muted-foreground">binary</span>
                 ) : (
-                  <span className="shrink-0 font-mono text-[12.5px] tabular-nums">
+                  <span className="shrink-0 font-mono text-code tabular-nums">
                     <span className="text-success">+{f.additions}</span> <span className="text-danger">−{f.deletions}</span>
                   </span>
                 )}
@@ -1311,11 +1311,11 @@ function BaseList({ summary, selectedFile, onOpen }: { summary: DiffSummary | nu
                 aria-current={isSelected ? 'true' : undefined}
                 className="flex w-full cursor-pointer items-center gap-2 px-3 py-1 text-left"
               >
-                <span className="w-4 shrink-0 font-mono text-[12.5px] font-medium text-running">U</span>
-                <span className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}>
+                <span className="w-4 shrink-0 font-mono text-code font-medium text-running">U</span>
+                <span className={`min-w-0 flex-1 truncate font-mono text-code ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}>
                   {p}
                 </span>
-                <span className="text-[12px] text-muted-foreground">untracked</span>
+                <span className="text-meta text-muted-foreground">untracked</span>
               </button>
             </li>
           )
@@ -1339,28 +1339,28 @@ function PushConfirm(props: {
 
   return (
     <div role="alertdialog" aria-labelledby="push-title" className="flex flex-col gap-2.5 rounded-[16px] border border-border bg-card p-3.5 shadow-card">
-      <h3 id="push-title" className="flex items-center gap-2 text-[14px] font-semibold text-foreground">
+      <h3 id="push-title" className="flex items-center gap-2 text-ui font-semibold text-foreground">
         <ArrowUp aria-hidden="true" className="size-4 text-primary" />
         <span>
           {preview.hasUpstream ? 'Push' : 'Publish branch'} — {preview.commitsToPush} commit{preview.commitsToPush === 1 ? '' : 's'}
         </span>
       </h3>
-      <code className="rounded-input bg-muted px-2.5 py-1.5 font-mono text-[12.5px] text-foreground">{preview.command}</code>
-      <p className="text-[12px] text-muted-foreground">Never forced. If the remote has new commits, the push is rejected.</p>
+      <code className="rounded-input bg-muted px-2.5 py-1.5 font-mono text-code text-foreground">{preview.command}</code>
+      <p className="text-meta text-muted-foreground">Never forced. If the remote has new commits, the push is rejected.</p>
       {hasSecretAlert && (
-        <div className="flex flex-col gap-1.5 rounded-card border border-warning/40 bg-warning/10 p-2.5 text-[13px] text-foreground">
+        <div className="flex flex-col gap-1.5 rounded-card border border-warning/40 bg-warning/10 p-2.5 text-ui text-foreground">
           <p className="flex items-center gap-1.5 font-semibold text-foreground">
             <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning" />
             <span>{preview.secretScanFailed ? 'Could not verify outgoing commits for secrets' : 'Possible secrets in outgoing commits'}</span>
           </p>
           {preview.secretWarnings.length > 0 && (
-            <ul className="list-disc pl-5 font-mono text-[12.5px] text-foreground">
+            <ul className="list-disc pl-5 font-mono text-code text-foreground">
               {preview.secretWarnings.map((w) => (
                 <li key={w}>{w}</li>
               ))}
             </ul>
           )}
-          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
+          <label className="flex cursor-pointer items-center gap-2 text-ui text-foreground">
             <input type="checkbox" checked={reviewed} onChange={(e) => onReviewed(e.target.checked)} />
             <span>I reviewed these and they are not real secrets</span>
           </label>

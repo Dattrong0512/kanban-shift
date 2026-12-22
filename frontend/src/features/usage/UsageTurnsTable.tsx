@@ -90,8 +90,8 @@ export function UsageTurnsTable({
     <Card as="section" aria-label={heading} className="flex flex-col gap-3.5 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-[14px] font-semibold text-foreground">{heading}</h2>
-          <span className="rounded-pill bg-muted px-2 py-0.5 font-mono text-[12px] tabular-nums text-muted-foreground">
+          <h2 className="m-0 text-ui font-semibold text-foreground">{heading}</h2>
+          <span className="rounded-pill bg-muted px-2 py-0.5 font-mono text-code tabular-nums text-muted-foreground">
             {filtered.length}
           </span>
         </div>
@@ -108,7 +108,7 @@ export function UsageTurnsTable({
               onChange={(event) => setQuery(event.target.value)}
               placeholder={mode === 'errors' ? 'Filter model, ticket, error…' : 'Filter model or ticket…'}
               aria-label={mode === 'errors' ? 'Filter errors' : 'Filter requests'}
-              className="h-8 w-[220px] rounded-pill border bg-background pr-3 pl-8 text-[12.5px] text-foreground placeholder:text-muted-foreground"
+              className="h-8 w-[220px] rounded-pill border bg-background pr-3 pl-8 text-meta text-foreground placeholder:text-muted-foreground"
             />
           </div>
 
@@ -127,7 +127,7 @@ export function UsageTurnsTable({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setStatusFilter(option.id)}
-                    className={`cursor-pointer rounded-pill px-2.5 py-0.5 text-[12px] transition-colors duration-150 ease-out ${
+                    className={`cursor-pointer rounded-pill px-2.5 py-0.5 text-meta transition-colors duration-150 ease-out ${
                       selected
                         ? 'bg-card font-semibold text-foreground shadow-card'
                         : 'text-muted-foreground hover:text-foreground'
@@ -143,7 +143,7 @@ export function UsageTurnsTable({
       </div>
 
       {filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center text-[13px] text-muted-foreground">
+        <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center text-ui text-muted-foreground">
           {mode === 'errors' && rows.length === 0 ? (
             <>
               <CheckCircle2 aria-hidden="true" className="size-5 text-success" />
@@ -155,36 +155,36 @@ export function UsageTurnsTable({
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-[13px]">
+          <table className="w-full border-collapse text-ui">
             <thead>
               <tr>
-                <th className="border-b border-border px-2 py-1.5 text-left text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-left text-meta font-semibold text-muted-foreground">
                   Time
                 </th>
-                <th className="border-b border-border px-2 py-1.5 text-left text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-left text-meta font-semibold text-muted-foreground">
                   Provider / Model
                 </th>
-                <th className="border-b border-border px-2 py-1.5 text-left text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-left text-meta font-semibold text-muted-foreground">
                   Ticket
                 </th>
-                <th className="border-b border-border px-2 py-1.5 text-left text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-left text-meta font-semibold text-muted-foreground">
                   Status
                 </th>
                 {mode === 'errors' && (
-                  <th className="border-b border-border px-2 py-1.5 text-left text-[12px] font-semibold text-muted-foreground">
+                  <th className="border-b border-border px-2 py-1.5 text-left text-meta font-semibold text-muted-foreground">
                     Error code
                   </th>
                 )}
-                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                   Tokens
                 </th>
-                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                   Cache hit
                 </th>
-                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                   Cost
                 </th>
-                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-muted-foreground">
+                <th className="border-b border-border px-2 py-1.5 text-right font-mono text-code font-semibold text-muted-foreground">
                   Duration / TTFT
                 </th>
               </tr>
@@ -197,13 +197,13 @@ export function UsageTurnsTable({
 
                 return (
                   <tr key={row.id} className="hover:bg-surface/70">
-                    <td className="whitespace-nowrap border-b border-border px-2 py-2 font-mono text-[12px] tabular-nums text-muted-foreground">
+                    <td className="whitespace-nowrap border-b border-border px-2 py-2 font-mono text-code tabular-nums text-muted-foreground">
                       {formatShortDateTime(row.atMs)}
                     </td>
                     <td className="border-b border-border px-2 py-2 text-foreground">
                       {formatAgentLabel(row.provider, row.model)}
                     </td>
-                    <td className="border-b border-border px-2 py-2 font-mono text-[12.5px] text-foreground">
+                    <td className="border-b border-border px-2 py-2 font-mono text-code text-foreground">
                       {row.ticketId && resolvedTicketKey && onOpenTicket ? (
                         <button
                           type="button"
@@ -217,12 +217,12 @@ export function UsageTurnsTable({
                       )}
                     </td>
                     <td className="border-b border-border px-2 py-2">
-                      <Chip tone={meta.tone} icon={meta.Icon} className="text-[12px]">
+                      <Chip tone={meta.tone} icon={meta.Icon} className="text-meta">
                         {meta.label}
                       </Chip>
                     </td>
                     {mode === 'errors' && (
-                      <td className="border-b border-border px-2 py-2 font-mono text-[12px] text-danger">
+                      <td className="border-b border-border px-2 py-2 font-mono text-code text-danger">
                         {row.errorCode ?? '—'}
                       </td>
                     )}
@@ -238,7 +238,7 @@ export function UsageTurnsTable({
                     <td className="border-b border-border px-2 py-2 text-right font-mono tabular-nums text-foreground">
                       {formatUsd(row.costUsd)}
                     </td>
-                    <td className="whitespace-nowrap border-b border-border px-2 py-2 text-right font-mono text-[12px] tabular-nums text-foreground">
+                    <td className="whitespace-nowrap border-b border-border px-2 py-2 text-right font-mono text-code tabular-nums text-foreground">
                       <div>{formatDurationMs(row.durationMs)}</div>
                       {row.ttftMs !== null && (
                         <div className="text-muted-foreground">TTFT {formatDurationMs(row.ttftMs)}</div>

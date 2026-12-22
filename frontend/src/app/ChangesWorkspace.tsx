@@ -27,8 +27,8 @@ export const ChangesWorkspace = memo(function ChangesWorkspace({
   if (!currentProject) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-        <h2 className="font-serif text-[24px] font-medium leading-tight text-foreground">No project selected</h2>
-        <p className="max-w-xs text-[13px]">Add a local Git repository to inspect diffs and working tree changes.</p>
+        <h2 className="font-serif text-heading font-medium leading-tight text-foreground">No project selected</h2>
+        <p className="max-w-xs text-ui">Add a local Git repository to inspect diffs and working tree changes.</p>
         {onAddProject && (
           <Button variant="primary" onClick={onAddProject} className="mt-1">
             Add project
@@ -52,7 +52,7 @@ export const ChangesWorkspace = memo(function ChangesWorkspace({
 
   if (ticketOnly) {
     return (
-      <p className="m-auto max-w-xs p-4 text-center text-[13px] text-muted-foreground">
+      <p className="m-auto max-w-xs p-4 text-center text-ui text-muted-foreground">
         Start the ticket to see changes in its workspace.
       </p>
     )

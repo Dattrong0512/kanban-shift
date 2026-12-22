@@ -207,7 +207,7 @@ function SessionLog({
   return (
     <div className="flex flex-col gap-1.5">
       <Disclosure title={title} summary={summary} open={open} onOpenChange={setOpen}>
-        <div className="flex flex-col gap-2 text-[12.5px]">
+        <div className="flex flex-col gap-2 text-meta">
           {pendingApproval && (
             <ApprovalCard
               sessionId={session.id}
@@ -224,7 +224,7 @@ function SessionLog({
                 disabled={opening || resumeBlocked}
                 title={resumeBlocked && resumeInfo?.reason ? resumeInfo.reason : undefined}
                 onClick={() => void handleOpenInTerminal()}
-                className="h-7 px-2.5 text-[12px]"
+                className="h-7 px-2.5 text-meta"
               >
                 {opening ? (
                   <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -234,19 +234,19 @@ function SessionLog({
                 {opening ? 'Opening…' : 'Open in terminal'}
               </Button>
               {review && (
-                <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
                   <Eye aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
                   <span>Read-only · does not change the verdict</span>
                 </span>
               )}
               {resumeBlocked && resumeInfo?.reason && (
-                <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
                   <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
                   <span>{resumeInfo.reason}</span>
                 </span>
               )}
               {openError && (
-                <span role="alert" className="inline-flex items-center gap-1.5 text-[12px] text-danger">
+                <span role="alert" className="inline-flex items-center gap-1.5 text-meta text-danger">
                   <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
                   <span>{openError}</span>
                 </span>
@@ -264,21 +264,21 @@ function SessionLog({
               <div aria-label="Session output" className="flex max-h-48 flex-col gap-1.5 overflow-y-auto rounded-card border border-border bg-surface p-2.5">
                 {readable.summary && (
                   <div className="flex flex-col gap-1">
-                    <p className="text-[12px] font-semibold text-muted-foreground">Summary</p>
-                    <Markdown text={readable.summary} className="text-[12.5px] [overflow-wrap:anywhere]" />
+                    <p className="text-meta font-semibold text-muted-foreground">Summary</p>
+                    <Markdown text={readable.summary} className="text-meta [overflow-wrap:anywhere]" />
                   </div>
                 )}
                 {readable.questions.length > 0 && (
                   <div className="flex flex-col gap-1">
-                    <p className="text-[12px] font-semibold text-muted-foreground">Open questions</p>
-                    <ul className="list-disc space-y-0.5 pl-4 text-[12.5px] text-foreground [overflow-wrap:anywhere]">
+                    <p className="text-meta font-semibold text-muted-foreground">Open questions</p>
+                    <ul className="list-disc space-y-0.5 pl-4 text-meta text-foreground [overflow-wrap:anywhere]">
                       {readable.questions.map((q) => (
                         <li key={q}>{q}</li>
                       ))}
                     </ul>
                   </div>
                 )}
-                {readable.rawFallback && <Markdown text={readable.rawFallback} className="text-[12.5px] [overflow-wrap:anywhere]" />}
+                {readable.rawFallback && <Markdown text={readable.rawFallback} className="text-meta [overflow-wrap:anywhere]" />}
               </div>
             )
           })()}
@@ -291,7 +291,7 @@ function SessionLog({
           {!events && !error && <p className="text-muted-foreground">Loading…</p>}
           {events && events.length === 0 && <p className="text-muted-foreground">No events.</p>}
           {events && events.length > 0 && (
-            <ol aria-label={`Session ${session.id} events`} className="flex flex-col gap-0.5 font-mono text-[12px]">
+            <ol aria-label={`Session ${session.id} events`} className="flex flex-col gap-0.5 font-mono text-code">
               {events.map((e) => (
                 <li key={e.seq} className={`flex gap-2 ${e.type === 'error' || e.data?.isError === true ? 'text-danger' : ''}`}>
                   <span className="shrink-0 text-muted-foreground">{time(e.at)}</span>
@@ -542,11 +542,11 @@ export function TicketLogs({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 text-[13px] font-semibold text-muted-foreground">
+        <h3 className="flex items-center gap-2 text-ui font-semibold text-muted-foreground">
           <span>Logs</span>
-          {ticketKey && <span className="font-mono text-[12px] font-normal text-foreground">{ticketKey}</span>}
+          {ticketKey && <span className="font-mono text-code font-normal text-foreground">{ticketKey}</span>}
         </h3>
-        <Button variant="secondary" onClick={refresh} disabled={loading} className="h-8 px-3 text-[13px]">
+        <Button variant="secondary" onClick={refresh} disabled={loading} className="h-8 px-3 text-ui">
           {loading ? (
             <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
           ) : (
@@ -557,7 +557,7 @@ export function TicketLogs({
       </div>
 
       {error && (
-        <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+        <p role="alert" className="flex items-center gap-1.5 text-ui text-danger">
           <XCircle aria-hidden="true" className="size-4 shrink-0" />
           <span>{error}</span>
         </p>
@@ -565,10 +565,10 @@ export function TicketLogs({
 
       {!suppressLiveStream && workflow && workflow.substate === 'running' && (
         workflow.column === 'testing' ? (
-          <div className="flex items-center gap-2 rounded-card border border-running/35 bg-surface px-3 py-2 text-[13px] text-foreground">
+          <div className="flex items-center gap-2 rounded-card border border-running/35 bg-surface px-3 py-2 text-ui text-foreground">
             <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
             <span className="font-semibold">Testing running</span>
-            {workflow.waitingDetail && <span className="text-[12px] text-muted-foreground">{workflow.waitingDetail}</span>}
+            {workflow.waitingDetail && <span className="text-meta text-muted-foreground">{workflow.waitingDetail}</span>}
           </div>
         ) : (
           <LiveStepStream ticketId={ticketId} workflow={workflow} realtime={realtime} />
@@ -577,7 +577,7 @@ export function TicketLogs({
 
       {workflow && workflow.steps.length > 0 && (
         <section aria-label="Step log" className="flex flex-col gap-2">
-          <h4 className="text-[13px] font-semibold text-muted-foreground">Steps</h4>
+          <h4 className="text-ui font-semibold text-muted-foreground">Steps</h4>
           <StepHistoryList
             steps={workflow.steps}
             openingStepId={openingStepId}
@@ -589,7 +589,7 @@ export function TicketLogs({
 
       {terminalHistory.length > 0 && (
         <section aria-label="Resumable terminal sessions" className="flex flex-col gap-1.5">
-          <h4 className="text-[13px] font-semibold text-muted-foreground">Terminal sessions</h4>
+          <h4 className="text-ui font-semibold text-muted-foreground">Terminal sessions</h4>
           {terminalHistory.map((item) => {
             const key = `term:${item.id}`
             const blocked = isResumeBlocked(item.resume)
@@ -600,7 +600,7 @@ export function TicketLogs({
             return (
               <div
                 key={item.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px]"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 text-meta"
               >
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="font-medium text-foreground">
@@ -608,15 +608,15 @@ export function TicketLogs({
                     {item.model ? ` · ${item.model}` : ''}
                     {isReview ? ' · Review' : ''}
                   </span>
-                  {item.lastLine && <span className="truncate font-mono text-[12px] text-muted-foreground">{item.lastLine}</span>}
+                  {item.lastLine && <span className="truncate font-mono text-code text-muted-foreground">{item.lastLine}</span>}
                   {blocked && item.resume.reason && (
-                    <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
                       <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
                       <span>{item.resume.reason}</span>
                     </span>
                   )}
                   {itemError && (
-                    <span role="alert" className="inline-flex items-center gap-1 text-[12px] text-danger">
+                    <span role="alert" className="inline-flex items-center gap-1 text-meta text-danger">
                       <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>{itemError}</span>
                     </span>
@@ -641,7 +641,7 @@ export function TicketLogs({
                         item.resume,
                       )
                     }
-                    className="h-7 px-2.5 text-[12px]"
+                    className="h-7 px-2.5 text-meta"
                   >
                     {opening ? (
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -658,9 +658,9 @@ export function TicketLogs({
       )}
 
       <section aria-label="Agent session logs" className="flex flex-col gap-2">
-        <h4 className="text-[13px] font-semibold text-muted-foreground">Agent sessions</h4>
-        {sessions === null && !error && <p className="text-[13px] text-muted-foreground">Loading…</p>}
-        {sessions && sessions.length === 0 && <p className="text-[13px] text-muted-foreground">No agent sessions yet.</p>}
+        <h4 className="text-ui font-semibold text-muted-foreground">Agent sessions</h4>
+        {sessions === null && !error && <p className="text-ui text-muted-foreground">Loading…</p>}
+        {sessions && sessions.length === 0 && <p className="text-ui text-muted-foreground">No agent sessions yet.</p>}
         {sessions?.map((s) => (
           <SessionLog
             key={s.id}

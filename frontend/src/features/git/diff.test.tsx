@@ -43,10 +43,10 @@ describe('DiffView', () => {
     expect(diff.querySelectorAll('.grid-cols-2')).toHaveLength(3)
   })
 
-  it('renders 12.5px monospace diff lines with soft 10% status tints and ink foreground', () => {
+  it('renders code-size monospace diff lines with soft 10% status tints and ink foreground', () => {
     render(<DiffView diff={{ path: 'a.txt', oldPath: null, binary: false, tooLarge: false, untracked: false, patch, lines: 9 }} />)
     const diff = screen.getByLabelText('Diff of a.txt')
-    expect(diff).toHaveClass('font-mono', 'text-[12.5px]')
+    expect(diff).toHaveClass('font-mono', 'text-code')
 
     const addedRow = screen.getByText('TWO').closest('div')
     expect(addedRow).toHaveClass('bg-success/10', 'text-foreground')

@@ -135,11 +135,11 @@ export function UsageQuotaTab({
     <div className="flex flex-col gap-5">
       {/* Subscription plan card */}
       <section aria-label="Subscription" className="flex flex-col gap-2.5">
-        <h2 className="m-0 text-[15px] font-semibold text-foreground">Subscription</h2>
+        <h2 className="m-0 text-body font-semibold text-foreground">Subscription</h2>
         <Card className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <div className="flex flex-col gap-0.5">
-            <span className="text-[14px] font-medium text-foreground">Plan</span>
-            <span className="text-[12.5px] text-muted-foreground">
+            <span className="text-ui font-medium text-foreground">Plan</span>
+            <span className="text-meta text-muted-foreground">
               Detected local CLI subscription plans and rate-limit windows
             </span>
           </div>
@@ -149,14 +149,14 @@ export function UsageQuotaTab({
               detectedPlans.map((item) => (
                 <span
                   key={item.key}
-                  className="inline-flex items-center gap-1.5 rounded-pill border border-primary/35 bg-primary/10 px-3 py-1 text-[13px] font-medium text-foreground"
+                  className="inline-flex items-center gap-1.5 rounded-pill border border-primary/35 bg-primary/10 px-3 py-1 text-ui font-medium text-foreground"
                 >
                   <BadgeCheck aria-hidden="true" className="size-4 text-primary" />
                   <span>{item.label}</span>
                 </span>
               ))
             ) : (
-              <span className="rounded-pill border border-border bg-surface px-3 py-1 text-[12.5px] text-muted-foreground">
+              <span className="rounded-pill border border-border bg-surface px-3 py-1 text-meta text-muted-foreground">
                 No subscription plan reported yet
               </span>
             )}
@@ -165,7 +165,7 @@ export function UsageQuotaTab({
               variant="secondary"
               onClick={onRefreshQuota}
               disabled={refreshingQuota}
-              className="h-8 px-3 text-[12.5px]"
+              className="h-8 px-3 text-meta"
             >
               <RefreshCw
                 aria-hidden="true"
@@ -181,7 +181,7 @@ export function UsageQuotaTab({
       <section aria-label="Provider quota limits" className="flex flex-col gap-3.5">
         {quotas.length === 0 ? (
           <Card className="p-4">
-            <p className="m-0 text-[13px] text-muted-foreground">
+            <p className="m-0 text-ui text-muted-foreground">
               No providers configured. Add or sign into Claude Code, Codex, or Gemini CLI in Settings.
             </p>
           </Card>
@@ -204,9 +204,9 @@ export function UsageQuotaTab({
               <Card key={entry.provider} className="flex flex-col gap-4 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <h3 className="m-0 text-[15px] font-semibold text-foreground">{entry.displayName}</h3>
+                    <h3 className="m-0 text-body font-semibold text-foreground">{entry.displayName}</h3>
                     {quota?.plan && (
-                      <span className="rounded-pill border border-border bg-surface px-2.5 py-0.5 text-[12px] font-medium text-muted-foreground">
+                      <span className="rounded-pill border border-border bg-surface px-2.5 py-0.5 text-meta font-medium text-muted-foreground">
                         {formatPlanLabel(quota.plan)}
                       </span>
                     )}
@@ -214,17 +214,17 @@ export function UsageQuotaTab({
 
                   <div className="flex flex-wrap items-center gap-2">
                     {quota?.limited && (
-                      <Chip tone="danger" icon={AlertTriangle} className="text-[12px]">
+                      <Chip tone="danger" icon={AlertTriangle} className="text-meta">
                         Usage limit reached
                       </Chip>
                     )}
                     {quota?.usingOverage && (
-                      <Chip tone="warning" icon={AlertTriangle} className="text-[12px]">
+                      <Chip tone="warning" icon={AlertTriangle} className="text-meta">
                         Using overage
                       </Chip>
                     )}
                     {quota && (
-                      <span className="text-[12px] text-muted-foreground">
+                      <span className="text-meta text-muted-foreground">
                         Observed {formatRelativeAgo(quota.updatedAt, generatedAt)}
                       </span>
                     )}
@@ -232,7 +232,7 @@ export function UsageQuotaTab({
                 </div>
 
                 {!quota || orderedWindows.length === 0 ? (
-                  <p className="m-0 text-[13px] text-muted-foreground">
+                  <p className="m-0 text-ui text-muted-foreground">
                     Subscription limits appear here once {entry.displayName} reports quota during a session or refresh.
                   </p>
                 ) : (
@@ -258,7 +258,7 @@ export function UsageQuotaTab({
 
                       return (
                         <div key={win.name} className="flex flex-col gap-2">
-                          <div className="flex items-center justify-between gap-2 text-[13px]">
+                          <div className="flex items-center justify-between gap-2 text-ui">
                             <span className="font-medium text-foreground">{label}</span>
                             <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums text-foreground">
                               <span>{pct.toFixed(1)}%</span>
@@ -277,7 +277,7 @@ export function UsageQuotaTab({
                             ariaLabel={`${entry.displayName} ${label} ${pct.toFixed(1)}% used`}
                           />
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted-foreground">
                             <span className="inline-flex items-center gap-3 font-mono tabular-nums">
                               <span className="inline-flex items-center gap-1" title="Tokens observed">
                                 <Layers aria-hidden="true" className="size-3" />
@@ -308,15 +308,15 @@ export function UsageQuotaTab({
       {/* Local offline quota snapshots */}
       <section aria-label="Local offline quota snapshots" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="m-0 text-[15px] font-semibold text-foreground">Local offline quota snapshots</h2>
-          <span className="text-[12.5px] text-muted-foreground">
+          <h2 className="m-0 text-body font-semibold text-foreground">Local offline quota snapshots</h2>
+          <span className="text-meta text-muted-foreground">
             Passive local observations only; zero extra requests
           </span>
         </div>
 
         {quotaSnapshots.length === 0 ? (
           <Card className="p-4">
-            <p className="m-0 text-[13px] text-muted-foreground">
+            <p className="m-0 text-ui text-muted-foreground">
               No local quota snapshots observed yet. Snapshots are captured automatically when sessions report limits.
             </p>
           </Card>
@@ -334,13 +334,13 @@ export function UsageQuotaTab({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[14px] font-semibold text-foreground">{snapshot.accountLabel}</span>
-                      <span className="text-[12.5px] text-muted-foreground">
+                      <span className="text-ui font-semibold text-foreground">{snapshot.accountLabel}</span>
+                      <span className="text-meta text-muted-foreground">
                         {formatProviderName(snapshot.provider)}
                         {snapshot.plan ? ` · ${formatPlanLabel(snapshot.plan)}` : ''}
                       </span>
                     </div>
-                    <span className="text-[12.5px] text-muted-foreground">
+                    <span className="text-meta text-muted-foreground">
                       Observed {formatRelativeAgo(snapshot.observedAtMs, generatedAt)}
                     </span>
                   </div>
@@ -359,7 +359,7 @@ export function UsageQuotaTab({
                             key={win.name}
                             className="flex flex-col gap-2 rounded-input border border-border bg-surface p-3.5"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-meta">
                               <span className="font-medium text-foreground">{label}</span>
                               <div className="flex items-center gap-2">
                                 <span
@@ -370,7 +370,7 @@ export function UsageQuotaTab({
                                   {pct.toFixed(1)}%
                                 </span>
                                 {isLikelyReset && (
-                                  <span className="inline-flex items-center gap-1 rounded-pill border border-border bg-muted px-2 py-0.5 text-[12px] font-medium text-muted-foreground">
+                                  <span className="inline-flex items-center gap-1 rounded-pill border border-border bg-muted px-2 py-0.5 text-meta font-medium text-muted-foreground">
                                     <RotateCcw aria-hidden="true" className="size-3" />
                                     <span>Likely reset</span>
                                   </span>
@@ -386,7 +386,7 @@ export function UsageQuotaTab({
                             />
 
                             {countdown && !isLikelyReset && (
-                              <span className="text-[12px] text-muted-foreground">{countdown.text}</span>
+                              <span className="text-meta text-muted-foreground">{countdown.text}</span>
                             )}
                           </div>
                         )

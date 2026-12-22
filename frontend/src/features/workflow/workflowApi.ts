@@ -44,6 +44,8 @@ export interface StepRun {
   /** Plan/Implement: findings to answer. Reviews: findings re-checked, with the producer's response. */
   openFindings: FindingThread[]
   findingResponses: FindingResponse[]
+  /** Set when note is the user's own text: the action it came with. */
+  requestedAs?: 'changeCode' | 'changeScope' | 'drag' | null
 }
 
 /** D11 review dialogue: the producer's answer to one finding. */
@@ -105,6 +107,17 @@ export interface Plan {
   createdBy: 'agent' | 'user'
   createdAt: number
   approvedAt: number | null
+  /** When the user approved this version; null while only the AI review passed. */
+  userApprovedAt?: number | null
+}
+
+/** The AI review and the user's approval are separate steps, so the label never mixes them. */
+export function planStatusLabel(plan: Plan): string {
+  if (plan.status !== 'approved') {
+    return 'Draft'
+  }
+
+  return plan.userApprovedAt ? 'Approved by you' : 'Reviewed by AI'
 }
 
 export interface ReviewFinding {
@@ -309,7 +322,9 @@ export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBod
 
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 
-export const dragTicket = (ticketId: string, column: Column) => api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: { column } })
+/** text: the user's answers to the Explain questions, sent along with Move to Plan. */
+export const dragTicket = (ticketId: string, column: Column, text?: string) =>
+  api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: text === undefined ? { column } : { column, text } })
 
 /** UI guidelines: the workflow part of a board card. */
 export interface WorkflowCard {
@@ -320,6 +335,7 @@ export interface WorkflowCard {
   signInRestored?: boolean
   revision: number
   branch: string | null
+  workspaceMode?: WorkspaceMode | null
   codeProvider: ProviderKind | null
   codeModel?: string | null
   codeEffort?: string | null
@@ -381,6 +397,17 @@ export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, prev
     method: 'POST',
     body: previewToken !== undefined ? { acknowledgeSecrets, previewToken } : { acknowledgeSecrets },
   })
+
+export interface ProjectWorkflowSettings {
+  /** Stop after Plan Review until the user approves the plan. */
+  requirePlanApproval: boolean
+}
+
+export const getProjectWorkflowSettings = (projectId: string) =>
+  api<ProjectWorkflowSettings>(`/api/projects/${encodeURIComponent(projectId)}/workflow-settings`)
+
+export const saveProjectWorkflowSettings = (projectId: string, settings: ProjectWorkflowSettings) =>
+  api<ProjectWorkflowSettings>(`/api/projects/${encodeURIComponent(projectId)}/workflow-settings`, { method: 'PUT', body: settings })
 
 export interface ProjectWorkflowDefaults {
   codeProvider: ProviderKind

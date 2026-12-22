@@ -487,6 +487,20 @@ internal sealed partial class SessionManager
 
     private async Task OnTurnCompletedAsync(Live live, AgentEvent e)
     {
+        if (e.Code == AgentErrorCodes.ResumeNotFound)
+        {
+            if (await RestartWithoutResumeAsync(live).ConfigureAwait(false))
+            {
+                _ = Task.Run(() => DisposeAgentAsync(live), CancellationToken.None);
+                return;
+            }
+
+            e = e with
+            {
+                Code = AgentErrorCodes.AgentError,
+            };
+        }
+
         await FlushReasoningTailAsync(live, default).ConfigureAwait(false);
         await FlushStreamingTailAsync(live, default).ConfigureAwait(false);
         await FlushPartialAsync(live, complete: true, default).ConfigureAwait(false);
@@ -801,6 +815,7 @@ internal sealed partial class SessionManager
 
         live.IdleTimer?.Dispose();
         live.TurnActive = true;
+        live.LastDispatchedMessageId = next.Id;
         live.ResetTurnTelemetry(Now());
         _lastAssistantText.Remove(live);
         await SetLiveStatusAsync(live, SessionStatus.Running, null, null, ct).ConfigureAwait(false);

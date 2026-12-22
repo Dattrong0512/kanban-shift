@@ -132,6 +132,24 @@ internal static class FakeClaude
 
         public async Task<int> RunAsync()
         {
+            // As recorded from Claude Code 2.1.346: a missing --resume target is reported at once, before any input is read.
+            if (FakeIo.ArgValue(args, "--resume") is { } lost && FakeIo.Setting("conversations") == "lost")
+            {
+                var message = "No conversation found with session ID: " + lost;
+                FakeIo.Send(new JsonObject
+                {
+                    ["type"] = "result",
+                    ["subtype"] = "error_during_execution",
+                    ["is_error"] = true,
+                    ["num_turns"] = 0,
+                    ["session_id"] = lost,
+                    ["errors"] = new JsonArray(message),
+                    ["startup_failure_reason"] = "resume_target_not_found",
+                });
+                await Console.Error.WriteLineAsync(message).ConfigureAwait(false);
+                return 1;
+            }
+
             while (true)
             {
                 var msg = _pending.Count > 0 ? _pending.Dequeue() : await ReadAsync().ConfigureAwait(false);

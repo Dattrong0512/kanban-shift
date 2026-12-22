@@ -255,7 +255,7 @@ export const DockContainer = memo(function DockContainer({
             data-testid="running-terminals-pill"
             onClick={handleJumpToRunning}
             aria-label={`${activeTerminals.length} ${activeTerminals.length === 1 ? 'terminal' : 'terminals'} running — jump back into workspace`}
-            className="pointer-events-auto inline-flex h-9 cursor-pointer items-center gap-2 rounded-pill border border-border bg-card px-3.5 text-[12.5px] font-medium text-foreground shadow-card-drag transition-colors duration-150 hover:bg-muted"
+            className="pointer-events-auto inline-flex h-9 cursor-pointer items-center gap-2 rounded-pill border border-border bg-card px-3.5 text-meta font-medium text-foreground shadow-card-drag transition-colors duration-150 hover:bg-muted"
           >
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-success" />
             <Terminal aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />

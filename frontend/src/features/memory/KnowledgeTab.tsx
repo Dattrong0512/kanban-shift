@@ -211,11 +211,11 @@ export function KnowledgeTab({ projectId, query, refreshKey, onOpenTicket, onCou
     return (
       <article
         key={entry.id}
-        className="flex flex-col gap-2.5 rounded-card border border-border bg-card p-3.5 text-[13px] transition-colors"
+        className="flex flex-col gap-2.5 rounded-card border border-border bg-card p-3.5 text-ui transition-colors"
       >
-        <p className="whitespace-pre-wrap break-words text-[14px] text-foreground">{entry.body}</p>
+        <p className="whitespace-pre-wrap break-words text-ui text-foreground">{entry.body}</p>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted-foreground">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {entry.ticketKey && (
               <span>
@@ -276,7 +276,7 @@ export function KnowledgeTab({ projectId, query, refreshKey, onOpenTicket, onCou
         </div>
 
         {sources.length > 0 && (
-          <details className="text-[12px] text-muted-foreground">
+          <details className="text-meta text-muted-foreground">
             <summary className="cursor-pointer text-link">Evidence ({sources.length})</summary>
             <div className="mt-1 flex flex-col gap-1">
               {sources.map((src) => (
@@ -335,13 +335,13 @@ export function KnowledgeTab({ projectId, query, refreshKey, onOpenTicket, onCou
 
       {addOpen && (
         <div className="flex flex-col gap-2.5 rounded-card border border-border bg-surface p-3.5">
-          <label htmlFor="new-memory-body" className="text-[13px] font-semibold text-muted-foreground">
+          <label htmlFor="new-memory-body" className="text-ui font-semibold text-muted-foreground">
             New memory
           </label>
           <textarea
             id="new-memory-body"
             aria-label="New memory text"
-            className="min-h-[84px] w-full rounded-input border border-input bg-card p-2.5 text-[14px] text-foreground placeholder:text-muted-foreground"
+            className="min-h-[84px] w-full rounded-input border border-input bg-card p-2.5 text-ui text-foreground placeholder:text-muted-foreground"
             rows={3}
             maxLength={2000}
             placeholder="Record a reusable project fact or convention…"
@@ -368,20 +368,20 @@ export function KnowledgeTab({ projectId, query, refreshKey, onOpenTicket, onCou
       {error && <CalmError message={error} actionLabel="Retry" onAction={() => setReloadNonce((n) => n + 1)} />}
 
       {statusMessage && (
-        <p role="status" className="flex items-center gap-1.5 text-[13px] text-success">
+        <p role="status" className="flex items-center gap-1.5 text-ui text-success">
           <CheckCircle2 aria-hidden="true" className="size-4 shrink-0" />
           <span>{statusMessage}</span>
         </p>
       )}
 
       {loading && !page ? (
-        <p className="text-[14px] text-muted-foreground">Loading project memory…</p>
+        <p className="text-ui text-muted-foreground">Loading project memory…</p>
       ) : items.length === 0 ? (
         <div className="flex flex-col items-start gap-3 rounded-card border border-border bg-surface p-6">
-          <h3 className="font-serif text-[18px] font-medium text-foreground">
+          <h3 className="font-serif text-title font-medium text-foreground">
             {totalActiveEntries === 0 && !hasFilters ? 'No memories yet' : 'No matching memories'}
           </h3>
-          <p className="text-[14px] text-muted-foreground">
+          <p className="text-ui text-muted-foreground">
             {totalActiveEntries === 0 && !hasFilters
               ? 'Memories are saved automatically after each assistant reply, or you can add one manually.'
               : 'No memories match your current search or filters.'}
@@ -409,7 +409,7 @@ export function KnowledgeTab({ projectId, query, refreshKey, onOpenTicket, onCou
 
           <nav
             aria-label="Memory pagination"
-            className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[13px] text-muted-foreground"
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-ui text-muted-foreground"
           >
             <span>
               Showing {rangeStart}–{rangeEnd} of {totalCount}

@@ -254,34 +254,34 @@ function ActiveStepStreamCard({
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
-          <h3 className="text-[13px] font-semibold text-foreground">{columnLabel(step)} running</h3>
+          <h3 className="text-ui font-semibold text-foreground">{columnLabel(step)} running</h3>
           {streamState.activeTool && (
-            <span className="truncate font-mono text-[12px] text-muted-foreground" title={streamState.activeTool}>
+            <span className="truncate font-mono text-code text-muted-foreground" title={streamState.activeTool}>
               {streamState.activeTool}
             </span>
           )}
           {waitingDetail && hasOutput && (
-            <span className="ml-auto text-[12px] text-muted-foreground">{waitingDetail}</span>
+            <span className="ml-auto text-meta text-muted-foreground">{waitingDetail}</span>
           )}
         </div>
 
         {hasOutput ? (
-          <div className="flex max-h-60 flex-col gap-2 overflow-y-auto text-[13px] text-foreground">
-            {parsed.summary && <Markdown text={parsed.summary} className="text-[13px]" />}
+          <div className="flex max-h-60 flex-col gap-2 overflow-y-auto text-ui text-foreground">
+            {parsed.summary && <Markdown text={parsed.summary} className="text-ui" />}
             {parsed.questions.length > 0 && (
               <div className="flex flex-col gap-1">
-                <p className="text-[12px] font-semibold text-muted-foreground">Open questions</p>
-                <ul className="list-disc space-y-0.5 pl-4 text-[13px]">
+                <p className="text-meta font-semibold text-muted-foreground">Open questions</p>
+                <ul className="list-disc space-y-0.5 pl-4 text-ui">
                   {parsed.questions.map((q) => (
                     <li key={q}>{q}</li>
                   ))}
                 </ul>
               </div>
             )}
-            {parsed.rawFallback && <Markdown text={parsed.rawFallback} className="text-[13px]" />}
+            {parsed.rawFallback && <Markdown text={parsed.rawFallback} className="text-ui" />}
           </div>
         ) : (
-          <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+          <p className="flex items-center gap-1.5 text-ui text-muted-foreground">
             <MessageSquareText aria-hidden="true" className="size-3.5 shrink-0" />
             <span>{waitingDetail ?? 'Waiting for output…'}</span>
           </p>

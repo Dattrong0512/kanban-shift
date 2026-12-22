@@ -338,7 +338,7 @@ export function SessionsMenu({
         aria-label={ticketKey ? `Sessions for ${ticketKey}` : 'Sessions'}
         title={ticketKey ? `Previous sessions for ${ticketKey}` : 'Select a ticket to view previous sessions'}
         onClick={handleToggle}
-        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-pill px-2 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-pill px-2 text-meta font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
         <History aria-hidden="true" className="size-3.5 shrink-0" />
         <span>Sessions</span>
@@ -354,7 +354,7 @@ export function SessionsMenu({
           }`}
         >
           <div className="flex items-center justify-between gap-2 border-b border-border bg-surface px-3 py-2">
-            <span className="truncate text-[12.5px] font-semibold text-foreground">
+            <span className="truncate text-meta font-semibold text-foreground">
               Sessions{ticketKey ? ` · ${ticketKey}` : ''}
             </span>
             <button
@@ -362,7 +362,7 @@ export function SessionsMenu({
               onClick={fetchSessions}
               disabled={loading}
               aria-label="Refresh sessions"
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-pill px-2 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-pill px-2 text-meta text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
               {loading ? (
                 <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
@@ -374,14 +374,14 @@ export function SessionsMenu({
           </div>
 
           {signInNotice && (
-            <div role="status" className="border-b border-border bg-surface/80 px-3 py-1.5 text-[12px] text-muted-foreground">
+            <div role="status" className="border-b border-border bg-surface/80 px-3 py-1.5 text-meta text-muted-foreground">
               {signInNotice}
             </div>
           )}
 
           <div className="flex min-h-0 flex-1 flex-col divide-y divide-border overflow-y-auto">
             {background.length > 0 && (
-              <section aria-label="Running in background" className="px-3 py-2 text-[12.5px]">
+              <section aria-label="Running in background" className="px-3 py-2 text-meta">
                 <h3 className="font-semibold">Running in background</h3>
                 {background.map((t) => (
                   <div key={t.terminalId} className="flex items-center justify-between gap-2">
@@ -392,26 +392,26 @@ export function SessionsMenu({
               </section>
             )}
             {loading && sortedSessions.length === 0 && (
-              <p className="flex items-center gap-2 px-3 py-3 text-[12.5px] text-muted-foreground">
+              <p className="flex items-center gap-2 px-3 py-3 text-meta text-muted-foreground">
                 <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
                 <span>Loading sessions…</span>
               </p>
             )}
 
             {error && (
-              <div role="alert" className="flex items-center justify-between gap-2 px-3 py-3 text-[12.5px] text-danger">
+              <div role="alert" className="flex items-center justify-between gap-2 px-3 py-3 text-meta text-danger">
                 <span className="flex items-center gap-1.5">
                   <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
                   <span>{error}</span>
                 </span>
-                <Button variant="secondary" onClick={fetchSessions} className="h-7 px-2.5 text-[12px]">
+                <Button variant="secondary" onClick={fetchSessions} className="h-7 px-2.5 text-meta">
                   Retry
                 </Button>
               </div>
             )}
 
             {!loading && !error && sortedSessions.length === 0 && (
-              <p className="px-3 py-3 text-[12.5px] text-muted-foreground">
+              <p className="px-3 py-3 text-meta text-muted-foreground">
                 No previous sessions for {ticketKey ?? 'this ticket'} yet.
               </p>
             )}
@@ -428,7 +428,7 @@ export function SessionsMenu({
               const itemError = rowError?.id === item.id ? rowError.message : null
 
               return (
-                <div key={`${item.source}:${item.id}`} className="flex flex-col gap-1.5 px-3 py-2.5 text-[12px]">
+                <div key={`${item.source}:${item.id}`} className="flex flex-col gap-1.5 px-3 py-2.5 text-meta">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <div className="flex flex-wrap items-center gap-1 text-foreground">
@@ -438,7 +438,7 @@ export function SessionsMenu({
                         {shortModel && (
                           <>
                             <span className="text-muted-foreground">·</span>
-                            <span className="font-mono text-[12px] text-muted-foreground">{shortModel}</span>
+                            <span className="font-mono text-code text-muted-foreground">{shortModel}</span>
                           </>
                         )}
                         {relTime && (
@@ -450,7 +450,7 @@ export function SessionsMenu({
                       </div>
 
                       {item.lastLine && (
-                        <p className="line-clamp-2 font-mono text-[12px] text-muted-foreground" title={item.lastLine}>
+                        <p className="line-clamp-2 font-mono text-code text-muted-foreground" title={item.lastLine}>
                           {item.lastLine}
                         </p>
                       )}
@@ -464,7 +464,7 @@ export function SessionsMenu({
                           variant="secondary"
                           disabled={isBusy}
                           onClick={() => void handleSignInClick(item)}
-                          className="h-7 px-2.5 text-[12px]"
+                          className="h-7 px-2.5 text-meta"
                         >
                           {isBusy ? (
                             <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
@@ -479,7 +479,7 @@ export function SessionsMenu({
                           disabled={isBusy || isBlocked}
                           title={isBlocked && item.resume.reason ? item.resume.reason : undefined}
                           onClick={() => void handleResumeClick(item)}
-                          className="h-7 px-2.5 text-[12px]"
+                          className="h-7 px-2.5 text-meta"
                         >
                           {isBusy ? (
                             <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
@@ -493,7 +493,7 @@ export function SessionsMenu({
                   </div>
 
                   {!active && isBlocked && item.resume.reason && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
                         <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
                         <span>{item.resume.reason}</span>
@@ -505,7 +505,7 @@ export function SessionsMenu({
                             setOpen(false)
                             onNewSession(ticketId)
                           }}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-pill px-2 py-0.5 text-[12px] font-medium text-link hover:bg-muted"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-pill px-2 py-0.5 text-meta font-medium text-link hover:bg-muted"
                         >
                           <Plus aria-hidden="true" className="size-3" />
                           <span>New session</span>
@@ -515,14 +515,14 @@ export function SessionsMenu({
                   )}
 
                   {state === 'signed_out' && item.resume.reason && (
-                    <p className="inline-flex items-center gap-1 text-[12px] text-warning">
+                    <p className="inline-flex items-center gap-1 text-meta text-warning">
                       <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>{item.resume.reason}</span>
                     </p>
                   )}
 
                   {itemError && (
-                    <p role="alert" className="inline-flex items-center gap-1 text-[12px] text-danger">
+                    <p role="alert" className="inline-flex items-center gap-1 text-meta text-danger">
                       <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>{itemError}</span>
                     </p>

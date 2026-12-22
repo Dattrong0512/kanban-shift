@@ -16,8 +16,8 @@ export function StepProgressBar({ column, substate, waiting = false }: Props) {
   const isDone = column === 'done' && substate === 'idle'
 
   return (
-    <nav aria-label="Workflow progress" className="overflow-x-auto">
-      <ol className="grid min-w-[420px] grid-cols-7 gap-1">
+    <nav aria-label="Workflow progress" className="@container">
+      <ol className="grid grid-cols-7">
         {WORKFLOW_STEPS.map((step, index) => {
           const completed = isDone || (currentIndex >= 0 && index < currentIndex)
           const active = !isDone && index === currentIndex
@@ -77,7 +77,7 @@ export function StepProgressBar({ column, substate, waiting = false }: Props) {
                 />
               </div>
               <span
-                className={`text-[12px] leading-tight ${
+                className={`text-meta leading-tight ${currentStep ? '' : 'hidden @min-[480px]:block'} ${
                   currentStep
                     ? 'font-semibold text-foreground'
                     : completed

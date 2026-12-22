@@ -34,7 +34,7 @@ const STEP_STATUS: Record<string, { icon: LucideIcon; tone: string }> = {
 
 export function TestRunList({ tests }: { tests: TestResult[] }) {
   if (tests.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">No tests have run yet.</p>
+    return <p className="text-ui text-muted-foreground">No tests have run yet.</p>
   }
 
   return (
@@ -49,13 +49,13 @@ export function TestRunList({ tests }: { tests: TestResult[] }) {
 function TestRunItem({ test }: { test: TestResult }) {
   const s = TEST_STATUS[test.status]
   return (
-    <li className="rounded-card border border-border bg-surface p-2.5 text-[12px]">
+    <li className="rounded-card border border-border bg-surface p-2.5 text-meta">
       <p className="flex items-center gap-2">
         <span className={`inline-flex items-center gap-1 font-semibold ${s.tone}`}>
           <s.icon aria-hidden="true" className="size-3.5" /> {s.label}
         </span>
         {test.detail && <span className="min-w-0 truncate text-muted-foreground">{test.detail}</span>}
-        <span className="ml-auto shrink-0 font-mono text-[12.5px] text-muted-foreground">rev {test.revision}</span>
+        <span className="ml-auto shrink-0 font-mono text-code text-muted-foreground">rev {test.revision}</span>
       </p>
       {test.commands.length > 0 && (
         <ul className="mt-1.5 flex flex-col gap-1">
@@ -76,10 +76,10 @@ function TestRunItem({ test }: { test: TestResult }) {
                       {result}
                       {c.required ? '' : ' · optional'}
                     </span>
-                    <span className="ml-auto shrink-0 font-mono text-[12.5px] text-muted-foreground">{(c.durationMs / 1000).toFixed(1)} s</span>
+                    <span className="ml-auto shrink-0 font-mono text-code text-muted-foreground">{(c.durationMs / 1000).toFixed(1)} s</span>
                   </summary>
-                  <p className="mt-1 truncate font-mono text-[12.5px] text-muted-foreground">{c.command}</p>
-                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-card bg-muted p-2 font-mono text-[12.5px]">
+                  <p className="mt-1 truncate font-mono text-code text-muted-foreground">{c.command}</p>
+                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-card bg-muted p-2 font-mono text-code">
                     {c.output ? <AnsiText text={c.output} /> : '(no output)'}
                   </pre>
                 </details>
@@ -112,7 +112,7 @@ export function ReviewRunList({
   emptyText = 'No review has run yet.',
 }: ReviewListProps) {
   if (reviews.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">{emptyText}</p>
+    return <p className="text-ui text-muted-foreground">{emptyText}</p>
   }
 
   return (
@@ -121,15 +121,15 @@ export function ReviewRunList({
         const e = r.questions.length > 0 && !r.answers ? REVIEW_NEEDS_ANSWER : REVIEW_EFFECTIVE[r.effective]
         const step = steps.find((s) => s.id === r.stepRunId)
         return (
-          <li key={r.id} className="rounded-card border border-border bg-surface p-2.5 text-[12px]">
+          <li key={r.id} className="rounded-card border border-border bg-surface p-2.5 text-meta">
             <p className="flex items-center gap-2">
               <span className="font-semibold text-foreground">{r.kind === 'plan' ? 'Plan review' : 'Code review'}</span>
               <span className={`inline-flex items-center gap-1 font-medium ${e.tone}`}>
                 <e.icon aria-hidden="true" className="size-3.5" /> {e.label}
               </span>
-              <span className="ml-auto font-mono text-[12.5px] text-muted-foreground">rev {r.revision}</span>
+              <span className="ml-auto font-mono text-code text-muted-foreground">rev {r.revision}</span>
             </p>
-            {r.summary && <Markdown text={r.summary} className="mt-1.5 text-[13px]" />}
+            {r.summary && <Markdown text={r.summary} className="mt-1.5 text-ui" />}
             {r.gateProblems.length > 0 && (
               <ul className="mt-1.5 list-disc pl-4 text-danger">
                 {r.gateProblems.map((p) => (
@@ -149,12 +149,12 @@ export function ReviewRunList({
                   variant="secondary"
                   disabled={busy}
                   onClick={() => onOpenReviewInTerminal(r, step)}
-                  className="h-7 px-2.5 text-[12px]"
+                  className="h-7 px-2.5 text-meta"
                 >
                   <Terminal aria-hidden="true" className="size-3.5" />
                   Open in terminal
                 </Button>
-                <span className="text-[12px] text-muted-foreground">Read-only · does not change the verdict</span>
+                <span className="text-meta text-muted-foreground">Read-only · does not change the verdict</span>
               </div>
             )}
           </li>
@@ -176,11 +176,11 @@ export function StepHistoryList({
   stepError?: { stepId: string; message: string } | null
 }) {
   if (steps.length === 0) {
-    return <p className="text-[12px] text-muted-foreground">No step runs yet.</p>
+    return <p className="text-meta text-muted-foreground">No step runs yet.</p>
   }
 
   return (
-    <ol className="flex flex-col gap-1.5 text-[12px]">
+    <ol className="flex flex-col gap-1.5 text-meta">
       {steps.map((step) => {
         const s = STEP_STATUS[step.status] ?? { icon: MinusCircle, tone: 'text-muted-foreground' }
         const duration = step.endedAt && step.startedAt ? `${Math.max(0, (step.endedAt - step.startedAt) / 1000).toFixed(1)} s` : null
@@ -199,15 +199,15 @@ export function StepHistoryList({
               <span className="min-w-0 flex-1 break-words text-muted-foreground" title={step.outcomeDetail ?? undefined}>
                 {step.outcomeDetail}
               </span>
-              {duration && <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">{duration}</span>}
-              <span className="shrink-0 font-mono text-[12.5px] text-muted-foreground">rev {step.revision}</span>
+              {duration && <span className="shrink-0 font-mono text-code text-muted-foreground">{duration}</span>}
+              <span className="shrink-0 font-mono text-code text-muted-foreground">rev {step.revision}</span>
               {onOpenStepInTerminal && step.sessionId && (
                 <Button
                   variant="ghost"
                   disabled={isOpening}
                   onClick={() => void onOpenStepInTerminal(step)}
                   title={isReviewStep ? 'Open reviewer session in terminal (read-only · does not change the verdict)' : 'Resume this step session in terminal'}
-                  className="h-7 px-2 text-[12px]"
+                  className="h-7 px-2 text-meta"
                 >
                   {isOpening ? (
                     <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -219,7 +219,7 @@ export function StepHistoryList({
               )}
             </div>
             {errorForStep && (
-              <p role="alert" className="flex items-center gap-1.5 pl-5 text-[12px] text-danger">
+              <p role="alert" className="flex items-center gap-1.5 pl-5 text-meta text-danger">
                 <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
                 <span>{errorForStep}</span>
               </p>

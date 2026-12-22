@@ -24,10 +24,10 @@ export function FindingFollowups({ followups, threads, answers }: Props) {
   const ids = [...new Set([...threads.map((t) => t.finding.id), ...followups.map((f) => f.id)])]
 
   return (
-    <div className="mt-2 flex flex-col gap-2 text-[13px]">
+    <div className="mt-2 flex flex-col gap-2 text-ui">
       {ids.length > 0 && (
         <div>
-          <p className="text-[12px] font-semibold text-muted-foreground">Earlier findings re-checked</p>
+          <p className="text-meta font-semibold text-muted-foreground">Earlier findings re-checked</p>
           <ul className="mt-1.5 flex flex-col gap-1.5">
             {ids.map((id) => {
               const thread = threads.find((t) => t.finding.id === id)
@@ -35,13 +35,13 @@ export function FindingFollowups({ followups, threads, answers }: Props) {
               const s = followup ? STATUS[followup.status] : { icon: XCircle, label: 'Not re-checked', tone: 'text-danger' }
               const title = thread?.finding.title ?? followup?.title ?? id
               return (
-                <li key={id} className="rounded-card border border-border bg-surface p-2 text-[12px]">
+                <li key={id} className="rounded-card border border-border bg-surface p-2 text-meta">
                   <p className="flex flex-wrap items-center gap-x-2">
                     <span className={`inline-flex items-center gap-1 font-semibold ${s.tone}`}>
                       <s.icon aria-hidden="true" className="size-3.5" /> {s.label}
                     </span>
                     <span className="font-medium text-foreground">{title}</span>
-                    <span className="font-mono text-[12.5px] text-muted-foreground">{id}</span>
+                    <span className="font-mono text-code text-muted-foreground">{id}</span>
                   </p>
                   {thread?.response && (
                     <p className="mt-1 flex items-start gap-1 text-muted-foreground">
@@ -51,7 +51,7 @@ export function FindingFollowups({ followups, threads, answers }: Props) {
                       </span>
                     </p>
                   )}
-                  {followup?.note && <Markdown text={`Reviewer: ${followup.note}`} className="mt-1 text-[12px] text-muted-foreground" />}
+                  {followup?.note && <Markdown text={`Reviewer: ${followup.note}`} className="mt-1 text-meta text-muted-foreground" />}
                 </li>
               )
             })}
@@ -60,11 +60,11 @@ export function FindingFollowups({ followups, threads, answers }: Props) {
       )}
       {answers && answers.length > 0 && (
         <div>
-          <p className="text-[12px] font-semibold text-muted-foreground">Your answers</p>
-          <ul className="mt-1 flex flex-col gap-1 text-[12px]">
+          <p className="text-meta font-semibold text-muted-foreground">Your answers</p>
+          <ul className="mt-1 flex flex-col gap-1 text-meta">
             {answers.map((a) => (
               <li key={a.findingId} className="flex gap-2">
-                <span className="font-mono text-[12.5px] text-muted-foreground">{a.findingId}</span>
+                <span className="font-mono text-code text-muted-foreground">{a.findingId}</span>
                 <span>{a.answer}</span>
               </li>
             ))}

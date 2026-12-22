@@ -211,11 +211,9 @@ describe('buildChatTimeline', () => {
 })
 
 describe('ChatStream', () => {
-  it('renders borderless assistant prose with action icons, expandable 1-line tool & reasoning rows, Explain ready CTA, and ApprovalCard', () => {
-    const onMoveToPlan = vi.fn()
+  it('renders borderless assistant prose with action icons, expandable 1-line tool & reasoning rows', () => {
     const onRetryPrompt = vi.fn()
     const onOpenInTerminal = vi.fn()
-    const onResolveApproval = vi.fn()
     const writeText = vi.fn(async () => undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
 
@@ -236,59 +234,15 @@ describe('ChatStream', () => {
       <ChatStream
         ticketId="t1"
         ticket={null}
-        workflow={makeWorkflow({
-          column: 'explain',
-          substate: 'idle',
-          explain: {
-            id: 'exp-1',
-            stepRunId: 'step-exp-1',
-            ticketVersion: 1,
-            revision: 1,
-            summary: 'Adds audit logging to write routes.',
-            questions: [],
-            notes: [],
-            createdAt: 1000,
-          },
-          allowedActions: ['startPlan'],
-        })}
+        workflow={null}
         realtime={null}
         session={makeSession()}
         timeline={timeline}
-        pendingApprovals={[
-          {
-            sessionId: 'sess-1',
-            approval: {
-              requestId: 'req-1',
-              toolName: 'Bash',
-              description: 'Run integration suite',
-              input: { command: 'npm run test:e2e' },
-              reason: 'Manual permission mode requires approval.',
-              canRemember: true,
-              createdAt: 1006,
-            },
-          },
-        ]}
-        approvalBusyId={null}
-        approvalError={null}
         workflowBusy={false}
-        streamError={null}
-        onMoveToPlan={onMoveToPlan}
         onRetryPrompt={onRetryPrompt}
         onOpenInTerminal={onOpenInTerminal}
-        onResolveApproval={onResolveApproval}
       />,
     )
-
-    // D16 Explain ready banner with explicit Move to Plan CTA.
-    const explainBanner = screen.getByRole('region', { name: 'Explain ready' })
-    expect(within(explainBanner).getByText('Adds audit logging to write routes.')).toBeInTheDocument()
-    fireEvent.click(within(explainBanner).getByRole('button', { name: 'Move to Plan' }))
-    expect(onMoveToPlan).toHaveBeenCalledTimes(1)
-
-    // Inline ApprovalCard resolves cleanly.
-    expect(screen.getByText(/The agent asks to use Bash/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
-    expect(onResolveApproval).toHaveBeenCalledWith('sess-1', 'req-1', 'once')
 
     // 1-line tool row expands input & output on click.
     const toolBtn = screen.getByRole('button', { name: /npm test/ })
@@ -346,20 +300,14 @@ describe('ChatStream', () => {
         realtime={null}
         session={null}
         timeline={[]}
-        pendingApprovals={[]}
-        approvalBusyId={null}
-        approvalError={null}
         workflowBusy={false}
-        streamError={null}
       />,
     )
 
     expect(screen.getAllByRole('region', { name: 'Live Implement output' })).toHaveLength(1)
   })
 
-  it('renders calm authExpired card with Sign in as primary CTA, Retry as secondary, and keeps ticket brief header visible with 0 turns', () => {
-    const onRunWorkflowAction = vi.fn()
-
+  it('keeps the ticket brief visible while the chat has no messages', () => {
     render(
       <ChatStream
         ticketId="t1"
@@ -396,12 +344,7 @@ describe('ChatStream', () => {
         realtime={null}
         session={null}
         timeline={[]}
-        pendingApprovals={[]}
-        approvalBusyId={null}
-        approvalError={null}
         workflowBusy={false}
-        streamError={null}
-        onRunWorkflowAction={onRunWorkflowAction}
       />,
     )
 
@@ -409,16 +352,6 @@ describe('ChatStream', () => {
     const brief = screen.getByTestId('chat-ticket-brief-header')
     expect(brief).toHaveTextContent('SHOP-1052')
     expect(brief).toHaveTextContent('[Storefront] Show the delivery date in the cart')
-
-    // Sign in is PRIMARY CTA (bg-primary) and Retry is SECONDARY (bg-card), styled calmly inline.
-    const authCard = screen.getByTestId('auth-expired-card')
-    const signInBtn = within(authCard).getByRole('button', { name: 'Sign in' })
-    const retryBtn = within(authCard).getByRole('button', { name: 'Retry' })
-    expect(signInBtn.className).toContain('bg-primary')
-    expect(retryBtn.className).not.toContain('bg-primary')
-
-    fireEvent.click(retryBtn)
-    expect(onRunWorkflowAction).toHaveBeenCalledWith('retry')
   })
 })
 
@@ -1660,12 +1593,32 @@ describe('TicketChatPane integration', () => {
     fireEvent.click(screen.getByRole('button', { name: /More models/ }))
     fireEvent.click(screen.getByRole('button', { name: /GPT-6\.2 Sol/ }))
 
+    // Changing agent ends the conversation, so it asks first. Cancel keeps Claude.
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
+    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
+    fireEvent.click(screen.getByRole('button', { name: /GPT-6\.2 Sol/ }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })
+    expect(within(dialog).getByRole('checkbox', { name: /Include a summary/ })).toBeChecked()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to Codex' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(startedBodies).toHaveLength(0)
+
     fireEvent.change(textarea, { target: { value: 'Add unit tests' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
     expect(await screen.findByText('Added unit tests with Codex.')).toBeInTheDocument()
     expect(startedBodies).toHaveLength(1)
-    expect(startedBodies[0]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Add unit tests' })
+    expect(startedBodies[0]).toMatchObject({
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      text: 'Add unit tests',
+      continueConversation: true,
+      includeSummary: true,
+    })
+    expect(screen.getByText('Switched from Claude Code to Codex')).toBeInTheDocument()
     expect(screen.getByText('Explain token refresh')).toBeInTheDocument()
     expect(screen.getByText('Implemented rotateToken().')).toBeInTheDocument()
 
@@ -1827,7 +1780,7 @@ describe('TicketChatPane integration', () => {
     await waitFor(() => expect(backlogInput).toBeEnabled())
   })
 
-  it('auto-switches fallback model on sync model_unavailable error and switches providers on rate_limited error with strict 2-switch loop cap', async () => {
+  it('replaces a broken model with one from the same provider, and never changes provider or resends on its own', async () => {
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
     const codexProvider = makeProvider({
       kind: 'codex',
@@ -1857,7 +1810,7 @@ describe('TicketChatPane integration', () => {
     })
 
     const startBodies: Array<{ provider: string; model?: string | null; text: string }> = []
-    let scenario: 'same-provider-model' | 'cross-provider' | 'loop-cap' = 'same-provider-model'
+    let scenario: 'same-provider-model' | 'provider-error' | 'busy' = 'same-provider-model'
 
     vi.stubGlobal(
       'fetch',
@@ -1903,23 +1856,18 @@ describe('TicketChatPane integration', () => {
             return Promise.resolve(Response.json(okSession))
           }
 
-          if (scenario === 'cross-provider') {
-            if (body.provider === 'claudeCode') {
-              return Promise.resolve(
-                new Response(JSON.stringify({ code: 'rate_limited', error: 'Rate limit reached' }), {
-                  status: 429,
-                  headers: { 'Content-Type': 'application/json' },
-                }),
-              )
-            }
-
-            const codexOk = makeSession({ id: 'sess-codex-fb', provider: 'codex', model: 'gpt-6.2-sol', status: 'completed' })
-            return Promise.resolve(Response.json(codexOk))
+          if (scenario === 'provider-error') {
+            return Promise.resolve(
+              new Response(JSON.stringify({ code: 'rate_limited', error: 'Rate limit reached' }), {
+                status: 429,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
           }
 
           return Promise.resolve(
-            new Response(JSON.stringify({ code: 'provider_unavailable', error: `${body.provider} unavailable` }), {
-              status: 503,
+            new Response(JSON.stringify({ code: 'ticket_busy', error: 'Plan Review is running. Wait for it to finish or stop it first.' }), {
+              status: 409,
               headers: { 'Content-Type': 'application/json' },
             }),
           )
@@ -1930,16 +1878,6 @@ describe('TicketChatPane integration', () => {
             Response.json({
               session: makeSession({ id: 'sess-sonnet', provider: 'claudeCode', model: 'claude-sonnet-5-5', status: 'completed' }),
               messages: [{ id: 'a-s', role: 'assistant', content: 'Handled by Sonnet 5.5', seq: 1, seqLast: 1, status: 'complete', createdAt: 1000, completedAt: 1000 }],
-              events: [],
-            }),
-          )
-        }
-
-        if (url.endsWith('/sessions/sess-codex-fb')) {
-          return Promise.resolve(
-            Response.json({
-              session: makeSession({ id: 'sess-codex-fb', provider: 'codex', model: 'gpt-6.2-sol', status: 'completed' }),
-              messages: [{ id: 'a-c', role: 'assistant', content: 'Handled by Codex fallback', seq: 1, seqLast: 1, status: 'complete', createdAt: 2000, completedAt: 2000 }],
               events: [],
             }),
           )
@@ -1977,32 +1915,28 @@ describe('TicketChatPane integration', () => {
       'claudeCode:claude-sonnet-5-5',
     ])
 
-    // 2. Provider-level rate_limited error switches cross-provider (Claude Code -> Codex) and keeps prior history!
+    // 2. A provider error is reported. The message is not sent anywhere else and stays in the composer.
     startBodies.length = 0
-    scenario = 'cross-provider'
+    scenario = 'provider-error'
     fireEvent.change(textarea, { target: { value: 'Write tests' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
-    expect(await screen.findByText('Handled by Codex fallback')).toBeInTheDocument()
-    const notice2 = screen.getByTestId('chat-auto-switch-notice')
-    expect(notice2).toHaveTextContent('Switched to Codex (gpt-6.2-sol) because Claude Code failed: Rate limit reached')
-    expect(screen.getByText('Handled by Sonnet 5.5')).toBeInTheDocument()
-    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual([
-      'claudeCode:claude-sonnet-5-5',
-      'codex:gpt-6.2-sol',
-    ])
+    expect(await screen.findByRole('alert')).toHaveTextContent('Rate limit reached')
+    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual(['claudeCode:claude-sonnet-5-5'])
+    expect(textarea).toHaveValue('Write tests')
+    expect(screen.queryByTestId('chat-auto-switch-notice')).not.toBeInTheDocument()
 
-    // 3. Strict loop cap (<= 2 switches per user prompt): 3 failing providers stop after 1 initial + 2 fallbacks = 3 calls!
+    // 3. A busy ticket is reported as is: no fallback model is tried.
     startBodies.length = 0
-    scenario = 'loop-cap'
-    fireEvent.change(textarea, { target: { value: 'Trigger cap' } })
+    scenario = 'busy'
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
 
-    await waitFor(() => expect(startBodies).toHaveLength(3))
-    expect(await screen.findByRole('alert')).toHaveTextContent('unavailable')
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Plan Review is running.'))
+    expect(startBodies).toHaveLength(1)
+    expect(textarea).toHaveValue('Write tests')
   })
 
-  it('auto-switches on asynchronous SignalR session error event and ignores historical failed sessions loaded on open', async () => {
+  it('explains a failed answer and lets the user decide who gets the message next, without sending it twice in the chat', async () => {
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
     const codexProvider = makeProvider({
       kind: 'codex',
@@ -2040,7 +1974,7 @@ describe('TicketChatPane integration', () => {
       statusDetail: 'Old rate limit',
       createdAt: 500,
     })
-    const liveClaudeSession = makeSession({
+    let liveClaudeSession = makeSession({
       id: 'sess-async-claude',
       provider: 'claudeCode',
       status: 'running',
@@ -2121,7 +2055,9 @@ describe('TicketChatPane integration', () => {
           return Promise.resolve(
             Response.json({
               session: fallbackCodexSession,
-              messages: [{ id: 'a-live-fb', role: 'assistant', content: 'Recovered via Codex async fallback', seq: 1, seqLast: 1, status: 'complete', createdAt: 2001, completedAt: 2001 }],
+              messages: [
+                { id: 'u-live-fb', role: 'user', content: 'Fix async bug', seq: 1, seqLast: 1, status: 'complete', createdAt: 2001, completedAt: 2001 },
+                { id: 'a-live-fb', role: 'assistant', content: 'Recovered via Codex async fallback', seq: 2, seqLast: 2, status: 'complete', createdAt: 2001, completedAt: 2001 }],
               events: [],
             }),
           )
@@ -2148,7 +2084,7 @@ describe('TicketChatPane integration', () => {
     expect(await screen.findByText('Old failed prompt')).toBeInTheDocument()
     expect(startBodies).toHaveLength(0)
 
-    // Send fresh prompt -> Claude starts running -> SignalR emits async error event -> auto-switches to Codex!
+    // The answer fails while it runs.
     const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
     fireEvent.change(textarea, { target: { value: 'Fix async bug' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
@@ -2156,6 +2092,12 @@ describe('TicketChatPane integration', () => {
     await waitFor(() => expect(startBodies).toHaveLength(1))
     expect(startBodies[0]?.provider).toBe('claudeCode')
 
+    liveClaudeSession = {
+      ...liveClaudeSession,
+      status: 'failed',
+      statusCode: 'rate_limited',
+      statusDetail: 'Claude quota exceeded',
+    }
     act(() => {
       for (const sub of subscribers) {
         sub([
@@ -2178,18 +2120,30 @@ describe('TicketChatPane integration', () => {
       }
     })
 
+    const stopped = await screen.findByRole('region', { name: 'Agent stopped' })
+    expect(stopped).toHaveTextContent('Claude Code reached its usage limit')
+    expect(stopped).toHaveTextContent('Your message was not answered.')
+    expect(within(stopped).getByRole('button', { name: 'Try again' })).toBeEnabled()
+    expect(startBodies).toHaveLength(1)
+
+    fireEvent.click(within(stopped).getByRole('button', { name: 'Switch to Codex' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Switch to Codex?' })
+    expect(dialog).toHaveTextContent('Your last message is sent again.')
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Include a summary/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to Codex' }))
+
     expect(await screen.findByText('Recovered via Codex async fallback')).toBeInTheDocument()
     expect(startBodies).toHaveLength(2)
-    expect(startBodies[1]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Fix async bug' })
-    expect(screen.getByTestId('chat-auto-switch-notice')).toHaveTextContent(
-      'Switched to Codex (gpt-6.2-sol) because Claude Code failed: Claude quota exceeded',
-    )
+    expect(startBodies[1]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Fix async bug', includeSummary: false })
+    expect(screen.queryByRole('region', { name: 'Agent stopped' })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Fix async bug')).toHaveLength(1)
+    expect(screen.getByText('Switched from Claude Code to Codex')).toBeInTheDocument()
     expect(screen.getByText('Old failed prompt')).toBeInTheDocument()
   })
 })
 
-describe('StartTicketModal compact worktree/branch quick-start', () => {
-  it('renders max-w-md quick-start with project defaults pre-loaded, Worktree/Local branch toggle, Base/Existing branch controls, collapsed Agent & options, and submits Start Explain', async () => {
+describe('StartTicketModal', () => {
+  it('renders the start dialog with project defaults pre-loaded, Worktree/Local branch toggle, Base/Existing branch controls, collapsed Agent & options, and submits Start Explain', async () => {
     const startRequests: unknown[] = []
     const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
     const codexProvider = makeProvider({
@@ -2265,7 +2219,6 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     render(
       <StartTicketModal
         open
-        compact
         projectId="p1"
         ticketId="t-quick"
         ticketKey="PROJ-42"
@@ -2277,7 +2230,7 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     )
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.className).toContain('max-w-md')
+    expect(dialog.className).toContain('max-w-lg')
 
     // Pre-loaded project defaults appear in collapsed 1-line "Agent & options" disclosure!
     const agentDisclosure = await within(dialog).findByRole('button', { name: /Agent & options/ })
@@ -2376,7 +2329,6 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     render(
       <StartTicketModal
         open
-        compact
         projectId="p-first"
         ticketId="t-first"
         ticketKey="PROJ-99"
@@ -2389,5 +2341,23 @@ describe('StartTicketModal compact worktree/branch quick-start', () => {
     const agentDisclosure = within(dialog).getByRole('button', { name: /Agent & options/ })
     await waitFor(() => expect(agentDisclosure).toHaveAttribute('aria-expanded', 'true'))
     expect(within(dialog).getByLabelText('Code agent')).toBeInTheDocument()
+  })
+
+  it('names the ticket and says why its workspace must be set up again', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json([]))))
+
+    render(
+      <StartTicketModal
+        open
+        projectId="p-lost"
+        ticketId="t-lost"
+        ticketKey="PROJ-7"
+        reason="The ticket workspace folder is missing. Set up the ticket again to recover it."
+        onClose={vi.fn()}
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: /Start PROJ-7/ })
+    expect(within(dialog).getByText(/workspace folder is missing/)).toBeInTheDocument()
   })
 })

@@ -11,7 +11,7 @@ export interface InlineCodeTextProps {
  */
 export function InlineCodeText({
   text,
-  codeClassName = 'rounded-md bg-muted px-1 py-0.5 font-mono text-[12.5px] text-foreground',
+  codeClassName = 'rounded-md bg-muted px-1 py-0.5 font-mono text-code text-foreground',
 }: InlineCodeTextProps) {
   if (!text.includes('`')) {
     return <>{text}</>

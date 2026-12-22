@@ -85,7 +85,7 @@ export function AgentTabs({ label, items, value, onChange, idPrefix = 'agent-set
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(item.id)}
             onKeyDown={(event) => onKeyDown(event, index)}
-            className={`-mb-px inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-1 text-[14px] transition-colors duration-150 ease-out ${
+            className={`-mb-px inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-1 text-ui transition-colors duration-150 ease-out ${
               selected ? 'border-primary font-semibold text-foreground' : 'border-transparent font-medium text-muted-foreground hover:text-foreground'
             }`}
           >

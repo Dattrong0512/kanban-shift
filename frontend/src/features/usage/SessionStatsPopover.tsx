@@ -185,11 +185,11 @@ export function SessionStatsPopoverContent({
     stats.requestCount > 0
 
   return (
-    <div className="flex flex-col gap-3 text-[13px] text-foreground">
+    <div className="flex flex-col gap-3 text-ui text-foreground">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="m-0 text-[12.5px] font-medium text-muted-foreground">Session statistics</h2>
+        <h2 className="m-0 text-meta font-medium text-muted-foreground">Session statistics</h2>
         {loading && (
-          <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
             <Loader2 aria-hidden="true" className="size-3 animate-spin" />
             <span>Updating</span>
           </span>
@@ -199,7 +199,7 @@ export function SessionStatsPopoverContent({
       <dl className="m-0 flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">Turns / steps</dt>
-          <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
             {hasTurnsOrSteps ? `${stats.turns} / ${stats.steps}` : '—'}
           </dd>
         </div>
@@ -208,7 +208,7 @@ export function SessionStatsPopoverContent({
           <dt className="text-muted-foreground">Actual model</dt>
           <dd
             title={stats.actualModel ?? undefined}
-            className={`m-0 max-w-[180px] truncate font-mono text-[13px] font-medium ${
+            className={`m-0 max-w-[180px] truncate font-mono text-code font-medium ${
               stats.actualModel ? 'text-warning' : 'text-muted-foreground'
             }`}
           >
@@ -220,7 +220,7 @@ export function SessionStatsPopoverContent({
           <dt className="text-muted-foreground">Total tokens</dt>
           <dd
             title={tokenBreakdownTitle(stats)}
-            className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground"
+            className="m-0 font-mono text-code font-semibold tabular-nums text-foreground"
           >
             {stats.totalTokens > 0 ? formatCompactTokens(stats.totalTokens) : '—'}
           </dd>
@@ -230,30 +230,30 @@ export function SessionStatsPopoverContent({
           <dt className="text-muted-foreground">API equivalent</dt>
           <dd
             title={costSourceTooltip(stats.costSource)}
-            className="m-0 inline-flex items-baseline gap-1.5 font-mono text-[13px] font-semibold tabular-nums text-foreground"
+            className="m-0 inline-flex items-baseline gap-1.5 font-mono text-code font-semibold tabular-nums text-foreground"
           >
-            {costHint && <span className="font-sans text-[12px] font-normal text-muted-foreground">{costHint}</span>}
+            {costHint && <span className="font-sans text-meta font-normal text-muted-foreground">{costHint}</span>}
             <span>{formatUsd(stats.apiEquivalentUsd)}</span>
           </dd>
         </div>
 
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">Average speed</dt>
-          <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
             {formatSpeed(stats.avgSpeedTokPerSec)}
           </dd>
         </div>
 
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">Peak request speed</dt>
-          <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
             {formatSpeed(stats.peakSpeedTokPerSec)}
           </dd>
         </div>
 
         <div className="flex items-center justify-between gap-3">
           <dt className="text-muted-foreground">Latest speed</dt>
-          <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+          <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
             {formatSpeed(stats.latestSpeedTokPerSec)}
           </dd>
         </div>
@@ -261,7 +261,7 @@ export function SessionStatsPopoverContent({
 
       {/* Embedded mini dual-series sparkline card */}
       <div className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[12px]">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-meta">
           <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">Throughput &amp; cache</span>
           <span className="whitespace-nowrap font-sans tabular-nums text-muted-foreground">
             {recentCount > 0 && recentAvgSpeed !== null
@@ -274,7 +274,7 @@ export function SessionStatsPopoverContent({
 
         <ThroughputCacheSparkline turns={recentTurns} />
 
-        <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="inline-block h-[2px] w-2.5 rounded-full bg-primary" />
             <span>Speed (tok/s)</span>
@@ -285,12 +285,12 @@ export function SessionStatsPopoverContent({
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[12px] text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-meta text-muted-foreground">
           <span className="truncate font-mono tabular-nums">
             Output {stats.latestOutputTokens !== null ? formatCompactTokens(stats.latestOutputTokens) : '—'} · TTFT{' '}
             {formatDurationMs(stats.latestTtftMs)}
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-border bg-muted px-2 py-0.5 font-sans text-[12px] font-medium text-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-border bg-muted px-2 py-0.5 font-sans text-meta font-medium text-foreground">
             <ModeIcon aria-hidden="true" className="size-3 text-muted-foreground" />
             <span>{modeLabel}</span>
           </span>
@@ -299,7 +299,7 @@ export function SessionStatsPopoverContent({
 
       <div className="flex items-center justify-between gap-3">
         <span className="text-muted-foreground">Cache hit</span>
-        <span className="font-mono text-[13px] font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-code font-semibold tabular-nums text-foreground">
           {formatPercent(stats.cacheHitPercent)}
         </span>
       </div>
@@ -309,7 +309,7 @@ export function SessionStatsPopoverContent({
           type="button"
           aria-expanded={showMore}
           onClick={() => setShowMore((prev) => !prev)}
-          className="inline-flex w-full cursor-pointer items-center gap-1 rounded-[6px] py-0.5 text-left text-[13px] font-semibold text-foreground transition-colors duration-150 hover:text-primary"
+          className="inline-flex w-full cursor-pointer items-center gap-1 rounded-[6px] py-0.5 text-left text-ui font-semibold text-foreground transition-colors duration-150 hover:text-primary"
         >
           <span>More statistics</span>
           {showMore ? (
@@ -323,19 +323,19 @@ export function SessionStatsPopoverContent({
           <dl className="m-0 mt-2.5 flex flex-col gap-2 border-t border-border pt-2.5">
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Model time</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {formatDurationMs(stats.modelTimeMs)}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Tool time</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {formatDurationMs(stats.toolTimeMs)}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">First token latency</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {formatDurationMs(stats.firstTokenLatencyMs)}
               </dd>
             </div>
@@ -345,11 +345,11 @@ export function SessionStatsPopoverContent({
 
       {hasSubagentsOrSteps && (
         <div className="flex flex-col gap-2 border-t border-border pt-3">
-          <div className="flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
+          <div className="flex items-center gap-1.5 text-ui font-medium text-muted-foreground">
             <Bot aria-hidden="true" className="size-3.5 shrink-0" />
             <span>Subagents / Workflow steps</span>
             {stats.subagentCount > 0 && (
-              <span className="rounded-pill bg-muted px-2 py-0.5 font-mono text-[12px] tabular-nums text-foreground">
+              <span className="rounded-pill bg-muted px-2 py-0.5 font-mono text-code tabular-nums text-foreground">
                 {stats.subagentCount}
               </span>
             )}
@@ -358,37 +358,37 @@ export function SessionStatsPopoverContent({
           <dl className="m-0 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Subagent / step tokens</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {stats.subagentTokens > 0 ? formatCompactTokens(stats.subagentTokens) : '—'}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Combined total</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {stats.combinedTotalTokens > 0 ? formatCompactTokens(stats.combinedTotalTokens) : '—'}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Requests / tools</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {`${stats.requestCount} / ${stats.toolCallCount}`}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Subagent cache</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {formatPercent(stats.subagentCacheHitPercent)}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Subagent est. cost</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {formatUsd(stats.subagentEstCostUsd)}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Combined est. cost</dt>
-              <dd className="m-0 font-mono text-[13px] font-semibold tabular-nums text-foreground">
+              <dd className="m-0 font-mono text-code font-semibold tabular-nums text-foreground">
                 {formatUsd(stats.combinedEstCostUsd)}
               </dd>
             </div>
@@ -581,7 +581,7 @@ export function SessionStatsTrigger({
         aria-label={triggerAriaLabel}
         title="Inspect session statistics"
         onClick={toggleOpen}
-        className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-surface font-mono text-[12px] tabular-nums text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground ${
+        className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-surface font-mono text-code tabular-nums text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground ${
           compact ? 'h-[22px] px-2' : 'h-7 px-2.5'
         }`}
       >

@@ -64,7 +64,7 @@ export function GeneralSettings({
         <CardHeader>
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Appearance</CardTitle>
-            <p className="text-[13px] text-muted-foreground">Choose how KanbanShift adapts to your workspace lighting.</p>
+            <p className="text-ui text-muted-foreground">Choose how KanbanShift adapts to your workspace lighting.</p>
           </div>
         </CardHeader>
         <div className="@container p-4">
@@ -86,11 +86,11 @@ export function GeneralSettings({
                       : 'border-border bg-surface hover:bg-muted/60'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-foreground">
+                  <span className="inline-flex items-center gap-2 text-ui font-semibold text-foreground">
                     <Icon aria-hidden="true" className={`size-4 ${selected ? 'text-primary' : 'text-muted-foreground'}`} />
                     {option.label}
                   </span>
-                  <span className="text-[13px] text-muted-foreground">{option.description}</span>
+                  <span className="text-ui text-muted-foreground">{option.description}</span>
                 </button>
               )
             })}
@@ -108,7 +108,7 @@ export function GeneralSettings({
         <CardHeader>
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Projects</CardTitle>
-            <p className="text-[13px] text-muted-foreground">Manage local Git repositories. Removing a project never deletes files on disk.</p>
+            <p className="text-ui text-muted-foreground">Manage local Git repositories. Removing a project never deletes files on disk.</p>
           </div>
           {onAddProject && projects.length > 0 && (
             <Button variant="secondary" onClick={onAddProject}>
@@ -121,8 +121,8 @@ export function GeneralSettings({
         <div className="p-4">
           {projects.length === 0 ? (
             <div className="flex flex-col items-start gap-3 py-2">
-              <h3 className="font-serif text-[24px] font-medium leading-tight text-foreground">No projects yet</h3>
-              <p className="text-[14px] text-muted-foreground">Add a local Git repository to start turning Jira tickets into verified code.</p>
+              <h3 className="font-serif text-heading font-medium leading-tight text-foreground">No projects yet</h3>
+              <p className="text-ui text-muted-foreground">Add a local Git repository to start turning Jira tickets into verified code.</p>
               {onAddProject && (
                 <Button variant="primary" onClick={onAddProject}>
                   <Plus aria-hidden="true" className="size-4" />
@@ -151,7 +151,7 @@ export function GeneralSettings({
                         </Chip>
                       )}
                       {p.currentBranch && (
-                        <span className="inline-flex items-center gap-1 font-mono text-[12.5px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1 font-mono text-code text-muted-foreground">
                           <GitBranch aria-hidden="true" className="size-3.5" />
                           {p.currentBranch}
                         </span>
@@ -164,12 +164,12 @@ export function GeneralSettings({
                         )}
                         {onRemoveProject && confirming === p.id ? (
                           <span className="inline-flex flex-wrap items-center gap-2">
-                            <span className="text-[12px] text-muted-foreground">Remove from KanbanShift? Files stay on disk.</span>
+                            <span className="text-meta text-muted-foreground">Remove from KanbanShift? Files stay on disk.</span>
                             <button
                               type="button"
                               disabled={removing}
                               onClick={() => void confirmRemove(p.id)}
-                              className="inline-flex h-9 cursor-pointer items-center rounded-pill border border-danger bg-card px-4 text-[14px] font-medium text-danger shadow-card transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex h-9 cursor-pointer items-center rounded-pill border border-danger bg-card px-4 text-ui font-medium text-danger shadow-card transition-colors duration-150 ease-out hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               Remove
                             </button>
@@ -192,10 +192,10 @@ export function GeneralSettings({
                         )}
                       </span>
                     </div>
-                    <code className="mt-1.5 block truncate font-mono text-[12.5px] text-muted-foreground">{p.repoPath}</code>
+                    <code className="mt-1.5 block truncate font-mono text-code text-muted-foreground">{p.repoPath}</code>
                     <ProjectDefaultBaseRow key={`${p.id}:${p.defaultBaseBranch ?? ''}`} project={p} />
                     {p.inSyncedFolder && (
-                      <p className="mt-1.5 inline-flex items-center gap-1.5 text-[12px] text-warning">
+                      <p className="mt-1.5 inline-flex items-center gap-1.5 text-meta text-warning">
                         <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
                         <span>Inside a synced folder (OneDrive/Dropbox): consider moving the repository to e.g. C:\src for reliable Git and worktrees.</span>
                       </p>
@@ -247,7 +247,7 @@ function ProjectDefaultBaseRow({ project }: { project: Project }) {
   return (
     <form onSubmit={(event) => void handleSave(event)} className="mt-2.5 flex flex-col gap-1 border-t border-border/60 pt-2.5">
       <div className="flex flex-wrap items-end gap-2">
-        <label htmlFor={`project-base-${project.id}`} className="flex min-w-0 flex-1 flex-col gap-1 text-[12px] text-muted-foreground">
+        <label htmlFor={`project-base-${project.id}`} className="flex min-w-0 flex-1 flex-col gap-1 text-meta text-muted-foreground">
           <span>Default base branch</span>
           <input
             id={`project-base-${project.id}`}
@@ -261,21 +261,21 @@ function ProjectDefaultBaseRow({ project }: { project: Project }) {
               setNotice(null)
               setError(null)
             }}
-            className={`${FIELD_INPUT_CLASS} h-8 font-mono text-[12px]`}
+            className={`${FIELD_INPUT_CLASS} h-8 font-mono text-code`}
           />
         </label>
-        <Button variant="secondary" type="submit" disabled={saving || !dirty} className="h-8 px-3 text-[12px]">
+        <Button variant="secondary" type="submit" disabled={saving || !dirty} className="h-8 px-3 text-meta">
           {saving ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : null}
           <span>Save</span>
         </Button>
       </div>
       {notice && (
-        <p role="status" className="text-[12px] text-success">
+        <p role="status" className="text-meta text-success">
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-meta text-danger">
           {error}
         </p>
       )}

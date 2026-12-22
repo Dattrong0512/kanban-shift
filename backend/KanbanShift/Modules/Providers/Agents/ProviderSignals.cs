@@ -18,7 +18,9 @@ internal static partial class ProviderSignals
     public const string AuthExpired = "auth_expired";
     public const string RateLimited = "rate_limited";
     public const string ProviderPolicy = "provider_policy";
-    public const string AgentError = "agent_error";
+    public const string AgentError = AgentErrorCodes.AgentError;
+
+    public const string ResumeNotFound = AgentErrorCodes.ResumeNotFound;
 
     /// <summary>Claude <c>rate_limit_event.rate_limit_info</c>.</summary>
     public static ProviderQuotaDto? FromClaude(JsonNode? info, long nowMs)
@@ -102,6 +104,11 @@ internal static partial class ProviderSignals
     public static string ClassifyClaude(JsonObject? result, string? assistantError = null, string? apiErrorType = null, int? apiErrorStatus = null,
         bool rateLimitRejected = false)
     {
+        if (Str(result?["startup_failure_reason"]) == "resume_target_not_found")
+        {
+            return ResumeNotFound;
+        }
+
         var err = Str(result?["error"]) ?? assistantError;
         if (ClassifyClaudeAssistantError(err) is { } byAssistantError)
         {

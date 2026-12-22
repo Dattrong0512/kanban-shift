@@ -80,6 +80,14 @@ public sealed class WorkflowTests
         });
     }
 
+    internal static bool NeedsPlanApproval(JsonElement w) =>
+        State(w) == "planReview/awaitingUser" && w.GetProperty("reason").GetString() == "approveImplementation";
+
+    /// <summary>The user's Approve click in the Plan tab.</summary>
+    internal static Task<JsonElement> ApprovePlanAsync(SessionsTests.Env env, int ticket = 0) =>
+        env.Ctx.JsonAsync(HttpMethod.Post, $"/api/tickets/{env.Tickets[ticket]}/workflow/approveImplementation");
+
+    /// <summary>Waits for a state, approving a reviewed plan on the way like a user would.</summary>
     internal static async Task<JsonElement> WaitAsync(SessionsTests.Env env, string state, int ticket = 0)
     {
         var deadline = DateTime.UtcNow + WaitLimit;
@@ -90,6 +98,12 @@ public sealed class WorkflowTests
             if (State(w) == state)
             {
                 return w;
+            }
+
+            if (NeedsPlanApproval(w))
+            {
+                await ApprovePlanAsync(env, ticket);
+                continue;
             }
 
             await Task.Delay(150);

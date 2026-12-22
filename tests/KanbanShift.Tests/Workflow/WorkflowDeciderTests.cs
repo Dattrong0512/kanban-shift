@@ -163,6 +163,45 @@ public sealed class WorkflowDeciderTests
     }
 
     [Fact]
+    public void Reviewed_plan_waits_for_the_user_and_cannot_be_bypassed()
+    {
+        var gated = WithAc with { RequirePlanApproval = true };
+        var waiting = Done(At(Column.PlanReview), OutcomeKind.Passed, gated);
+        Assert.Equal((Column.PlanReview, Substate.AwaitingUser, WorkflowReasons.ApproveImplementation),
+            (waiting.State.Column, waiting.State.Substate, waiting.State.Reason));
+        Assert.Null(Started(waiting));
+
+        var actions = WorkflowDecider.AllowedActions(waiting.State, true, true, requirePlanApproval: true);
+        Assert.Contains("approveImplementation", actions);
+        Assert.Contains("changeScope", actions);
+        Assert.DoesNotContain("changeCode", actions);
+
+        Assert.Equal("approval_required", WorkflowDecider.Decide(waiting.State, new ReworkCommand(false, "Just do it"), gated).Error);
+        Assert.Equal("forward_drag", WorkflowDecider.Decide(waiting.State, new DragCommand(Column.Implement), gated).Error);
+
+        // Going back to Plan and stopping there must not open a way around the approval.
+        var stopped = At(Column.Plan, Substate.Interrupted);
+        Assert.Equal("approval_required", WorkflowDecider.Decide(stopped, new ReworkCommand(false, "Skip"), gated).Error);
+        Assert.DoesNotContain("changeCode", WorkflowDecider.AllowedActions(stopped, true, true, requirePlanApproval: true));
+        Assert.Contains("changeCode", WorkflowDecider.AllowedActions(stopped, true, true, requirePlanApproval: true, planApprovedByUser: true));
+
+        var approved = WorkflowDecider.Decide(waiting.State, new ApproveImplementationCommand(), gated);
+        Assert.Equal((Column.Implement, Substate.Running, 1), (approved.State.Column, approved.State.Substate, approved.State.Revision));
+        Assert.Equal("not_awaiting_approval", WorkflowDecider.Decide(approved.State, new ApproveImplementationCommand(), gated).Error);
+
+        // Tickets that are already past the gate keep working.
+        Assert.Null(WorkflowDecider.Decide(At(Column.Done, Substate.Idle), new ReworkCommand(false, "Rename"), gated).Error);
+    }
+
+    [Fact]
+    public void Plan_approval_can_still_be_given_after_the_setting_is_turned_off()
+    {
+        var waiting = Done(At(Column.PlanReview), OutcomeKind.Passed, WithAc with { RequirePlanApproval = true }).State;
+        Assert.Equal(Column.Implement, Started(WorkflowDecider.Decide(waiting, new ApproveImplementationCommand(), WithAc)));
+        Assert.Contains("approveImplementation", WorkflowDecider.AllowedActions(waiting, true, true));
+    }
+
+    [Fact]
     public void Test_and_code_review_failures_share_the_implementation_budget()
     {
         var s = At(Column.Testing);

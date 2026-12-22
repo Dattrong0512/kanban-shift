@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -16,9 +17,10 @@ import type { Realtime } from '../lib/realtime'
 import type { Theme } from '../lib/theme'
 import { Button } from '../shared/ui/Button'
 import { ResizeHandle } from '../shared/ui/ResizeHandle'
+import { TabPanel, Tabs } from '../shared/ui/Tabs'
+import { isTerminalActive, type StartTerminalRequest } from '../features/agents/terminalApi'
 import {
   openWorkspaceShellTerminal,
-  useProjectTerminalsLoading,
   useTicketTerminals,
 } from '../features/agents/useProjectTerminals'
 import { useWorkflowCard } from '../features/board/useWorkflowCards'
@@ -39,9 +41,6 @@ import type { MultiFileDiffFeedHandle } from '../features/git/MultiFileDiffFeed'
 import type { TicketDiffStats } from '../features/git/gitApi'
 import { useTicketDiffStats } from '../features/git/useGitStatus'
 import {
-  demoteTerminal,
-  getTicketLayout,
-  getWorkspaceLayoutState,
   LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
   MAX_CHAT_SPLIT_PERCENT,
   MIN_CHAT_SPLIT_PERCENT,
@@ -49,14 +48,15 @@ import {
   setChatSplitPercent,
   setDiffViewMode as setLayoutDiffViewMode,
   setLeftSidebarOpen,
+  setRequestingChanges,
   setRightMainMode,
-  setRightSectionExpanded,
-  setRightSidebarOpen,
+  setRightSidebarWidth,
   syncResponsiveWorkspaceLayout,
+  syncTicketStep,
   toggleAllDiffsCollapsed,
   toggleChatVisible,
   toggleLeftSidebar,
-  toggleRightMainChanges,
+  toggleRightMain,
   toggleRightSection,
   toggleRightSidebar,
   useChatSplitPercent,
@@ -64,6 +64,7 @@ import {
   useLeftSidebarOpen,
   useRightSectionsExpanded,
   useRightSidebarOpen,
+  useRightSidebarWidth,
   useTicketWorkspaceLayout,
   useWorkspaceShortcuts,
   WorkspaceLeftSidebar,
@@ -71,9 +72,11 @@ import {
   WorkspaceRightSidebar,
   WorkspaceTerminalPanel,
   type DiffViewMode,
-  type RightSectionKey,
   type RightSidebarFileTreeContext,
+  type WorkspaceTab,
 } from '../features/workspace'
+import { ChangesSummary } from '../features/workflow/ChangesSummary'
+import { PlanWorkspace } from '../features/workflow/PlanWorkspace'
 
 const LazyMultiFileDiffFeed = lazy(() =>
   import('../features/git/MultiFileDiffFeed').then((m) => ({ default: m.MultiFileDiffFeed })),
@@ -107,8 +110,8 @@ export interface TicketWorkspaceOverlayProps {
   onOpenAgentCli?: (ticketId: string) => void
   /** Optional custom launch callback wired strictly into the ⋯ overflow menu (never normal clicks). */
   onOpenCustomTerminalDialog?: (ticketId: string) => void
-  /** Called when user clicks Move to Plan in the top navbar. */
-  onMoveToPlan?: (ticketId: string) => void
+  /** Opens a workflow step's own session in the Terminal tab. */
+  onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => void | Promise<void>
   /** Optional callback to remove ticket from board via navbar ⋯ menu. */
   onRemoveTicket?: (ticketId: string) => void
   /** Optional callback to refresh Jira ticket via navbar ⋯ menu. */
@@ -124,6 +127,7 @@ export interface TicketWorkspaceOverlayProps {
     onFocusChanges: () => void
     onFocusTerminal: () => void
     onPromoteTerminal: () => void
+    onOpenTab: (tab: WorkspaceTab, requestChanges?: boolean) => void
   }) => ReactNode
   /** Fallback static left pane for simple test harnesses. */
   chatPane?: ReactNode
@@ -131,9 +135,9 @@ export interface TicketWorkspaceOverlayProps {
   renderChangesFeed?: (ctx: WorkspaceChangesFeedContext) => ReactNode
   /** Backward-compatible static changes pane slot for tests or pre-merge fallbacks. */
   changesPanel?: ReactNode
-  /** Zone 4 `Changes` accordion slot for `fe-diff-engine`'s folder-first `FileTree`. */
+  /** Zone 4 `Files` accordion slot. */
   renderFileTree?: (ctx: RightSidebarFileTreeContext) => ReactNode
-  /** Zone 4 `Ticket` accordion body (`TicketPanelContainer` with `embedded` and `suppressLiveStream`). */
+  /** Ticket tab body (`TicketPanelContainer` with `embedded` and `suppressLiveStream`). */
   infoPanel?: ReactNode
 }
 
@@ -148,11 +152,11 @@ function findCardTrigger(ticketId: string): HTMLElement | null {
 
 /**
  * Full-viewport (`fixed inset-0 z-40`) 4-zone `vibe-kanban` Ticket Workspace:
- * - Zone 0: Slim 36px `WorkspaceNavbar` (← Board, key, status, Move to Plan, centered branch, diff controls, 4 pane toggles, Theme toggle, `⋯`)
+ * - Zone 0: `WorkspaceNavbar` (← Board, key, status, branch, diff controls, 4 pane toggles, theme, `⋯`)
  * - Zone 1: Collapsible `WorkspaceLeftSidebar` (260px Workspaces list)
  * - Zone 2: Center-Left Claude Chat (`TicketChatPane` on pure `#FFFFFF`)
- * - Zone 3: Center-Right Code Changes PRIMARY DEFAULT (`changes`, even when 0 changes; promotes Terminal ONLY via `⤢`)
- * - Zone 4: Collapsible `WorkspaceRightSidebar` (300px accordions: Changes, Git, strictly ticket-scoped Terminal, Ticket)
+ * - Zone 3: Main pane with the Plan, Changes, Terminal and Ticket tabs. The tab follows the workflow step.
+ * - Zone 4: Collapsible, resizable `WorkspaceRightSidebar` (Files, Git)
  */
 export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   open,
@@ -167,7 +171,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   onSelectTicket,
   onOpenAgentCli,
   onOpenCustomTerminalDialog,
-  onMoveToPlan,
+  onResumeSessionInTerminal,
   onRemoveTicket,
   onRefreshTicket,
   onRemoveWorktree,
@@ -181,6 +185,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   infoPanel,
 }: TicketWorkspaceOverlayProps) {
   const titleId = useId()
+  const tabsId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const centerSplitRef = useRef<HTMLDivElement>(null)
   const chatPaneRef = useRef<HTMLDivElement>(null)
@@ -206,10 +211,11 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   const liveDiffStats = useTicketDiffStats(projectId, ticketId, realtime, isOpen && hasWorkspace)
   const diffStats: TicketDiffStats = workspaceChanges.changes ? workspaceDiffStats : liveDiffStats
   const ticketTerminals = useTicketTerminals(isOpen ? projectId : null, isOpen ? ticketId : null)
-  const terminalsLoading = useProjectTerminalsLoading(isOpen ? projectId : null)
+  const activeTerminalCount = ticketTerminals.filter((t) => isTerminalActive(t.status)).length
 
   const leftSidebarOpen = useLeftSidebarOpen()
   const rightSidebarOpen = useRightSidebarOpen()
+  const rightSidebarWidth = useRightSidebarWidth()
   const chatSplitPercent = useChatSplitPercent()
   const rightSectionsExpanded = useRightSectionsExpanded()
   const { diffViewMode, allDiffsCollapsed: layoutAllDiffsCollapsed } = useDiffViewControls()
@@ -256,7 +262,15 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
     }
   }, [])
 
-  // Preload diffStore for the RightSidebar FileTree even when workspace opens in promoted terminal mode.
+  // Match the open tab to the workflow step before the first paint.
+  const step = isOpen ? workflow?.column ?? null : null
+  useLayoutEffect(() => {
+    if (ticketId && step) {
+      syncTicketStep(ticketId, step)
+    }
+  }, [ticketId, step])
+
+  // Preload diffStore for the RightSidebar FileTree while another tab is open.
   useEffect(() => {
     if (!activeDiffTicketId || ticketLayout.rightMainMode === 'changes') {
       return
@@ -443,83 +457,73 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
   const canLaunchShell = hasWorkspace
 
-  const launchShell = useCallback(
-    (suppressSidebarExpand = false) => {
-      if (!projectId || !ticketId || !canLaunchShell || shellInFlightTicketsRef.current.has(ticketId)) {
+  const handleLaunchShell = useCallback(() => {
+    if (!projectId || !ticketId || !canLaunchShell || shellInFlightTicketsRef.current.has(ticketId)) {
+      return
+    }
+
+    const targetTicketId = ticketId
+    promoteTerminal(targetTicketId)
+    shellInFlightTicketsRef.current.add(targetTicketId)
+    setLaunchingShellTicketId(targetTicketId)
+    setShellErrorState({ ticketId: targetTicketId, message: null })
+
+    void openWorkspaceShellTerminal(projectId, targetTicketId)
+      .catch((error: unknown) => {
+        setShellErrorState({
+          ticketId: targetTicketId,
+          message: apiErrorMessage(error, 'Could not launch a workspace shell right now.'),
+        })
+      })
+      .finally(() => {
+        shellInFlightTicketsRef.current.delete(targetTicketId)
+        setLaunchingShellTicketId((prev) => (prev === targetTicketId ? null : prev))
+      })
+  }, [projectId, ticketId, canLaunchShell])
+
+  const handleOpenTab = useCallback(
+    (tab: WorkspaceTab, requestChanges = false) => {
+      if (!ticketId) {
         return
       }
 
-      const targetTicketId = ticketId
-      const isPromotedNow =
-        suppressSidebarExpand || getTicketLayout(getWorkspaceLayoutState(), targetTicketId).terminalPromoted
+      setRightMainMode(ticketId, tab)
 
-      if (!isPromotedNow) {
-        setRightSidebarOpen(true)
-        setRightSectionExpanded('terminal', true)
-      }
-
-      shellInFlightTicketsRef.current.add(targetTicketId)
-      setLaunchingShellTicketId(targetTicketId)
-      setShellErrorState({ ticketId: targetTicketId, message: null })
-
-      void openWorkspaceShellTerminal(projectId, targetTicketId)
-        .catch((error: unknown) => {
-          setShellErrorState({
-            ticketId: targetTicketId,
-            message: apiErrorMessage(error, 'Could not launch a workspace shell right now.'),
-          })
-        })
-        .finally(() => {
-          shellInFlightTicketsRef.current.delete(targetTicketId)
-          setLaunchingShellTicketId((prev) => (prev === targetTicketId ? null : prev))
-        })
-    },
-    [projectId, ticketId, canLaunchShell],
-  )
-
-  const handleLaunchShell = useCallback(() => {
-    launchShell(false)
-  }, [launchShell])
-
-  const handleToggleRightSection = useCallback(
-    (section: RightSectionKey) => {
-      const willExpand = !rightSectionsExpanded[section]
-      toggleRightSection(section)
-
-      if (section === 'terminal' && willExpand && !terminalsLoading && ticketTerminals.length === 0 && canLaunchShell) {
-        launchShell(false)
+      if (requestChanges) {
+        setRequestingChanges(ticketId, tab)
       }
     },
-    [rightSectionsExpanded, terminalsLoading, ticketTerminals.length, canLaunchShell, launchShell],
+    [ticketId],
   )
 
-  const handlePromoteTerminal = useCallback(() => {
-    if (!ticketId) {
-      return
-    }
+  const handleOpenTerminalTab = useCallback(() => handleOpenTab('terminal'), [handleOpenTab])
 
-    promoteTerminal(ticketId)
+  const handleRequestPlanChanges = useCallback(
+    (open: boolean) => {
+      if (ticketId) {
+        setRequestingChanges(ticketId, open ? 'plan' : null)
+      }
+    },
+    [ticketId],
+  )
 
-    if (!terminalsLoading && ticketTerminals.length === 0 && canLaunchShell) {
-      launchShell(true)
-    }
-  }, [ticketId, terminalsLoading, ticketTerminals.length, canLaunchShell, launchShell])
+  const handleRequestCodeChanges = useCallback(
+    (open: boolean) => {
+      if (ticketId) {
+        setRequestingChanges(ticketId, open ? 'changes' : null)
+      }
+    },
+    [ticketId],
+  )
 
-  const handleFocusPromotedTerminal = useCallback(() => {
-    if (!ticketId) {
-      return
-    }
-
-    promoteTerminal(ticketId)
-  }, [ticketId])
-
-  const handleDemoteTerminal = useCallback(() => {
-    if (!ticketId) {
-      return
-    }
-
-    demoteTerminal(ticketId)
-  }, [ticketId])
+  const handleResumeSession = useCallback(
+    (request: StartTerminalRequest) => {
+      if (ticketId) {
+        void onResumeSessionInTerminal?.(ticketId, request)
+      }
+    },
+    [ticketId, onResumeSessionInTerminal],
+  )
 
   const handleOpenAgentCli = useCallback(() => {
     if (!ticketId) {
@@ -631,6 +635,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
   }
 
   const showChat = ticketLayout.isChatVisible
+  const mode = ticketLayout.rightMainMode ?? 'ticket'
   const showRightMain = ticketLayout.rightMainMode !== null
   const showSplitHandle = showChat && showRightMain
   const currentRightWidthPx = Math.round(((100 - chatSplitPercent) / 100) * centerWidth)
@@ -640,7 +645,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         diffStats,
         onFocusChanges: handleFocusChanges,
         onFocusTerminal: handleOpenAgentCli,
-        onPromoteTerminal: handleFocusPromotedTerminal,
+        onPromoteTerminal: handleOpenTerminalTab,
+        onOpenTab: handleOpenTab,
       })
     : chatPane
 
@@ -658,7 +664,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       (hasWorkspace ? (
         <Suspense
           fallback={
-            <div className="flex min-h-0 flex-1 items-center justify-center bg-surface p-6 text-[13px] text-muted-foreground">
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-surface p-6 text-ui text-muted-foreground">
               Loading changes…
             </div>
           }
@@ -681,8 +687,8 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
         >
           <GitCompare aria-hidden="true" className="size-6 opacity-50" />
-          <p className="text-[13.5px] font-medium text-foreground">No changes yet</p>
-          <p className="max-w-xs text-[12.5px]">Workspace diffs will appear here as files change.</p>
+          <p className="text-ui font-medium text-foreground">No changes yet</p>
+          <p className="max-w-xs text-meta">Workspace diffs will appear here as files change.</p>
         </div>
       ))
 
@@ -712,15 +718,13 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         diffViewMode={diffViewMode}
         wrapDiffLines={diffViewPrefs.wrapText}
         allDiffsCollapsed={allDiffsCollapsed}
-        diffStats={diffStats}
         onToggleLeftSidebar={toggleLeftSidebar}
         onToggleChat={() => toggleChatVisible(ticketId)}
-        onToggleChanges={() => toggleRightMainChanges(ticketId)}
+        onToggleMainPane={() => toggleRightMain(ticketId)}
         onToggleRightSidebar={toggleRightSidebar}
         onDiffViewModeChange={handleDiffViewModeChange}
         onToggleWrapDiffLines={handleToggleWrapDiffLines}
         onToggleCollapseAllDiffs={handleToggleCollapseAllDiffs}
-        onMoveToPlan={onMoveToPlan}
         onOpenAgentCli={onOpenAgentCli}
         onOpenCustomTerminalDialog={onOpenCustomTerminalDialog}
         onRefreshTicket={onRefreshTicket}
@@ -732,7 +736,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
       {autoLaunchNotice && (
         <div
           role="status"
-          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-[12.5px] text-foreground"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/60 px-3 py-1.5 text-meta text-foreground"
         >
           <Info aria-hidden="true" className="size-3.5 shrink-0 text-running" />
           <span className="min-w-0 flex-1">{autoLaunchNotice}</span>
@@ -749,7 +753,7 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
         </div>
       )}
 
-      {/* 4-Zone Workspace Body: Left Sidebar | Chat | Right Main (Changes / Promoted Terminal) | Right Sidebar */}
+      {/* 4-Zone Workspace Body: Left Sidebar | Chat | Main pane (Plan / Changes / Terminal / Ticket) | Right Sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Zone 1: Collapsible Workspaces Left Sidebar */}
         {leftSidebarOpen && (
@@ -794,37 +798,79 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
 
           {showRightMain && (
             <div
-              className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface ${
-                showChat ? 'border-l border-border' : ''
-              }`}
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
             >
-              {ticketLayout.rightMainMode === 'terminal' && ticketLayout.terminalPromoted ? (
+              <Tabs
+                label="Ticket workspace"
+                idPrefix={tabsId}
+                className="shrink-0 bg-background px-4"
+                value={mode}
+                onChange={(next) => handleOpenTab(next)}
+                items={[
+                  { id: 'plan', label: 'Plan' },
+                  { id: 'changes', label: 'Changes', badge: diffStats.filesChanged > 0 ? diffStats.filesChanged : undefined },
+                  { id: 'terminal', label: 'Terminal', badge: activeTerminalCount > 0 ? activeTerminalCount : undefined },
+                  { id: 'ticket', label: 'Ticket' },
+                ]}
+              />
+
+              {/* Stays mounted, so a half-written request or plan edit survives a look at another tab. */}
+              <div
+                role="tabpanel"
+                id={`${tabsId}-panel-plan`}
+                aria-labelledby={`${tabsId}-tab-plan`}
+                className={mode === 'plan' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
+              >
+                <PlanWorkspace
+                  key={ticketId}
+                  projectId={projectId}
+                  ticketId={ticketId}
+                  realtime={realtime}
+                  requestingChanges={ticketLayout.requestingChanges === 'plan'}
+                  onRequestingChangesChange={handleRequestPlanChanges}
+                  onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
+                />
+              </div>
+
+              <TabPanel idPrefix={tabsId} tabId="changes" active={mode === 'changes'} className="flex min-h-0 flex-1 flex-col">
+                {hasWorkspace && (
+                  <ChangesSummary
+                    key={ticketId}
+                    projectId={projectId}
+                    ticketId={ticketId}
+                    realtime={realtime}
+                    requestingChanges={ticketLayout.requestingChanges === 'changes'}
+                    onRequestingChangesChange={handleRequestCodeChanges}
+                    onResumeSessionInTerminal={onResumeSessionInTerminal ? handleResumeSession : undefined}
+                  />
+                )}
+                <section aria-label="Workspace changes" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
+                  {resolvedChangesPane}
+                </section>
+              </TabPanel>
+
+              <TabPanel idPrefix={tabsId} tabId="terminal" active={mode === 'terminal'} className="flex min-h-0 flex-1 flex-col">
                 <WorkspaceTerminalPanel
                   key={ticketId}
                   projectId={projectId}
                   ticketId={ticketId}
                   realtime={realtime}
-                  promoted
                   canLaunchShell={canLaunchShell}
                   launchingShell={launchingShell}
                   launchError={shellError}
                   onLaunchShell={handleLaunchShell}
                   onOpenAgentCli={handleOpenAgentCli}
-                  onDemote={handleDemoteTerminal}
                 />
-              ) : (
-                <section
-                  aria-label="Workspace changes"
-                  className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface"
-                >
-                  {resolvedChangesPane}
-                </section>
-              )}
+              </TabPanel>
+
+              <TabPanel idPrefix={tabsId} tabId="ticket" active={mode === 'ticket'} className="flex min-h-0 flex-1 flex-col">
+                {infoPanel}
+              </TabPanel>
             </div>
           )}
         </div>
 
-        {/* Zone 4: Collapsible Right Sidebar (Changes | Git | Terminal | Ticket) */}
+        {/* Zone 4: Collapsible Right Sidebar (Files | Git) */}
         {rightSidebarOpen && (
           <WorkspaceRightSidebar
             projectId={projectId}
@@ -834,17 +880,11 @@ export const TicketWorkspaceOverlay = memo(function TicketWorkspaceOverlay({
             diffStats={diffStats}
             selectedFilePath={selectedFilePath}
             expandedSections={rightSectionsExpanded}
-            terminalPromoted={ticketLayout.terminalPromoted}
-            launchingShell={launchingShell}
-            shellError={shellError}
-            onToggleSection={handleToggleRightSection}
+            width={rightSidebarWidth}
+            onWidthChange={setRightSidebarWidth}
+            onToggleSection={toggleRightSection}
             onSelectFile={handleSelectFileFromTree}
-            onLaunchShell={handleLaunchShell}
-            onOpenAgentCli={handleOpenAgentCli}
-            onPromoteTerminal={handlePromoteTerminal}
-            onDemoteTerminal={handleDemoteTerminal}
             renderFileTree={renderFileTree}
-            ticketInfoPanel={infoPanel}
           />
         )}
       </div>

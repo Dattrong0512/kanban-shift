@@ -72,7 +72,7 @@ export function SessionEndedBar({
       role="status"
       aria-label={`Session ended for ${terminal.ticketKey}`}
       onClick={(e) => e.stopPropagation()}
-      className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-1.5 text-[12px]"
+      className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-1.5 text-meta"
     >
       <span className={`inline-flex items-center gap-1.5 font-medium ${statusTone}`}>
         <StatusIcon aria-hidden="true" className="size-3.5 shrink-0" />
@@ -88,7 +88,7 @@ export function SessionEndedBar({
         <Button
           variant="secondary"
           onClick={() => void onSignIn(terminal.provider)}
-          className="h-7 px-2.5 text-[12px]"
+          className="h-7 px-2.5 text-meta"
         >
           <LogIn aria-hidden="true" className="size-3.5" />
           <span>Sign in</span>
@@ -97,7 +97,7 @@ export function SessionEndedBar({
         <Button
           variant="secondary"
           onClick={() => onGoToOpenTerminal(activeConflictId)}
-          className="h-7 px-2.5 text-[12px]"
+          className="h-7 px-2.5 text-meta"
         >
           <RotateCcw aria-hidden="true" className="size-3.5" />
           <span>Go to open terminal</span>
@@ -108,7 +108,7 @@ export function SessionEndedBar({
           disabled={isBlocked || (!canResume && !isBusy)}
           title={isBlocked && resumeReason ? resumeReason : undefined}
           onClick={() => onResume(terminal)}
-          className="h-7 px-2.5 text-[12px]"
+          className="h-7 px-2.5 text-meta"
         >
           <RotateCcw aria-hidden="true" className="size-3.5" />
           <span>Resume session</span>
@@ -116,7 +116,7 @@ export function SessionEndedBar({
       )}
 
       {isBlocked && resumeReason && (
-        <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1 text-meta text-muted-foreground">
           <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
           <span>{resumeReason}</span>
         </span>
@@ -125,7 +125,7 @@ export function SessionEndedBar({
       <Button
         variant="secondary"
         onClick={() => onNewSession(terminal)}
-        className="h-7 px-2.5 text-[12px]"
+        className="h-7 px-2.5 text-meta"
       >
         <Plus aria-hidden="true" className="size-3.5" />
         <span>New session</span>
@@ -134,7 +134,7 @@ export function SessionEndedBar({
       <Button
         variant="ghost"
         onClick={() => onClose(terminal.terminalId)}
-        className="ml-auto h-7 px-2.5 text-[12px]"
+        className="ml-auto h-7 px-2.5 text-meta"
       >
         <X aria-hidden="true" className="size-3.5" />
         <span>Close</span>

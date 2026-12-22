@@ -489,7 +489,7 @@
                     <text x="310" y="288" text-anchor="middle">Plan Review</text>
                     <text class="sub" x="310" y="304" text-anchor="middle">Gate · read-only review of the plan</text>
                   </g>
-                  <g class="wf-decision" id="d-plan"><path d="M 222 354 L 236 338 H 384 L 398 354 L 384 370 H 236 Z"/><text x="310" y="358.5" text-anchor="middle">Plan approved?</text></g>
+                  <g class="wf-decision" id="d-plan"><path d="M 222 354 L 236 338 H 384 L 398 354 L 384 370 H 236 Z"/><text x="310" y="358.5" text-anchor="middle">You approve?</text></g>
                   <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Implement" data-stage="implement" data-kind="edit">
                     <rect x="202" y="394" width="216" height="46" rx="12"/>
                     <text x="310" y="414" text-anchor="middle">Implement</text>
@@ -534,12 +534,13 @@
               <article class="step" id="plan">
                 <h3>Plan</h3>
                 <p>The agent proposes changes and checks for CSV headings, escaping, and an empty report. Plans are stored in SQLite so they never pollute your Git diff.</p>
-                <p class="step-note wait"><strong>Jira change (new revision):</strong> A requirement update stops at Plan in <code>AwaitingUser</code> with a fresh retry budget. Auto-update plans also stop after Plan Review for your approval.</p>
+                <p class="step-note wait"><strong>Jira change (new revision):</strong> A requirement update stops at Plan in <code>AwaitingUser</code> with a fresh retry budget.</p>
               </article>
               <article class="step" id="plan-review">
                 <h3>Plan Review</h3>
                 <p class="gate">Gate · Read-only review</p>
                 <p>The reviewer checks every acceptance criterion. A question pauses for your answer. Blocking findings send the plan back for rework.</p>
+                <p class="step-note wait"><strong>Your approval:</strong> When the review passes, the ticket waits. Read the plan in the <strong>Plan</strong> tab, then <strong>Approve</strong> or <strong>Request changes</strong>. No code changes before that.</p>
                 <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Plan</strong> (spending Plan Review retry budget); questions pause without spending budget.</p>
               </article>
               <article class="step" id="implement">
@@ -572,7 +573,7 @@
                 </div>
                 <div class="state-box wait">
                   <strong>Waiting / Blocked (paused, no budget spent)</strong>
-                  Missing AC, reviewer question, manual edit after verification, Jira requirement update (new revision at Plan), missing test command, timeout, or expired sign-in.
+                  Plan approval, missing AC, reviewer question, manual edit after verification, Jira requirement update (new revision at Plan), missing test command, timeout, or expired sign-in.
                 </div>
               </div>
             </div>
@@ -926,7 +927,7 @@
       { edges: ['e-backlog-explain'], stage: 'explain', text: 'Explain maps the code to the acceptance criteria.' },
       { edges: ['e-explain-plan'], stage: 'plan', text: 'Plan drafts the change. The plan stays out of Git.' },
       { edges: ['e-plan-plan-review'], stage: 'plan-review', text: 'Plan Review checks the plan against every criterion.' },
-      { edges: ['e-plan-review-d-plan', 'e-d-plan-implement'], stage: 'implement', text: 'Plan approved, so the agent starts editing.' },
+      { edges: ['e-plan-review-d-plan', 'e-d-plan-implement'], stage: 'implement', text: 'You approve the plan, so the agent starts editing.' },
       { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the approved checks.' },
       { edges: ['e-testing-d-tests', 'e-d-tests-implement'], stage: 'implement', text: 'A check failed: back to Implement (retry 1 of 3).' },
       { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the checks again.' },

@@ -212,7 +212,7 @@ export function GlobalAgentSettings() {
         <CardHeader>
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Global defaults</CardTitle>
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-ui text-muted-foreground">
               Manage default skills and lifecycle hooks inherited by all projects. Project rules with the same name override global defaults.
             </p>
           </div>
@@ -238,7 +238,7 @@ export function GlobalAgentSettings() {
           )}
 
           {data && data.projects.length === 0 && (
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-ui text-muted-foreground">
               No projects configured yet. Trusted global defaults will apply automatically once you add a project.
             </p>
           )}
@@ -251,7 +251,7 @@ export function GlobalAgentSettings() {
         <CardHeader>
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Global skills</CardTitle>
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-ui text-muted-foreground">
               Shared SKILL.md instructions exposed to agents across every project unless overridden locally.
             </p>
           </div>
@@ -311,13 +311,13 @@ export function GlobalAgentSettings() {
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
-              <label className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+              <label className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-ui text-muted-foreground">
                 <span>Import SKILL.md</span>
                 <input
                   type="file"
                   accept=".md"
                   disabled={busy}
-                  className="max-w-full text-[13px]"
+                  className="max-w-full text-ui"
                   onChange={async (e) => {
                     const file = e.target.files?.[0]
 
@@ -336,7 +336,7 @@ export function GlobalAgentSettings() {
                 placeholder="# Skill instructions"
                 value={skillDraft.body}
                 onChange={(e) => updateSkillDraft({ body: e.target.value })}
-                className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
               />
             </Field>
 
@@ -356,7 +356,7 @@ export function GlobalAgentSettings() {
 
           <FormFeedback error={skillListError} status={skillListStatus} />
 
-          {data && data.skills.length === 0 && <p className="text-[14px] text-muted-foreground">No global skills configured yet.</p>}
+          {data && data.skills.length === 0 && <p className="text-ui text-muted-foreground">No global skills configured yet.</p>}
 
           {data && data.skills.length > 0 && (
             <div aria-label="Configured global skills" className="flex flex-col gap-2.5">
@@ -389,13 +389,13 @@ export function GlobalAgentSettings() {
         <CardHeader>
           <div className="flex flex-col gap-0.5">
             <CardTitle serif>Global hooks</CardTitle>
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-ui text-muted-foreground">
               Provider-agnostic lifecycle commands inherited by all projects. Every global hook requires review and trust before running.
             </p>
           </div>
         </CardHeader>
 
-        <div className="@container flex flex-col gap-4 p-4 text-[13px]">
+        <div className="@container flex flex-col gap-4 p-4 text-ui">
           <form
             onSubmit={(e) => void submitHook(e)}
             aria-label="Global hook form"
@@ -473,7 +473,7 @@ export function GlobalAgentSettings() {
               </div>
 
               <div className="flex flex-wrap items-center gap-4">
-                <label className={`inline-flex items-center gap-2 text-[13px] ${canBlock ? 'text-foreground' : 'text-muted-foreground'}`}>
+                <label className={`inline-flex items-center gap-2 text-ui ${canBlock ? 'text-foreground' : 'text-muted-foreground'}`}>
                   <input
                     type="checkbox"
                     checked={canBlock ? hookDraft.blocking : false}
@@ -483,7 +483,7 @@ export function GlobalAgentSettings() {
                   <span>Blocking</span>
                 </label>
 
-                <label className="inline-flex items-center gap-2 text-[13px] text-foreground">
+                <label className="inline-flex items-center gap-2 text-ui text-foreground">
                   <input type="checkbox" checked={hookDraft.repoRoot} onChange={(e) => updateHookDraft({ repoRoot: e.target.checked })} />
                   <span>Run from repository root</span>
                 </label>
@@ -499,7 +499,7 @@ export function GlobalAgentSettings() {
                   placeholder="git status --short"
                   value={hookDraft.body}
                   onChange={(e) => updateHookDraft({ body: e.target.value })}
-                  className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </Field>
             </fieldset>
@@ -520,7 +520,7 @@ export function GlobalAgentSettings() {
 
           <FormFeedback error={hookListError} status={hookListStatus} />
 
-          {data && data.hooks.length === 0 && <p className="text-[14px] text-muted-foreground">No global hooks configured yet.</p>}
+          {data && data.hooks.length === 0 && <p className="text-ui text-muted-foreground">No global hooks configured yet.</p>}
 
           {data && data.hooks.length > 0 && (
             <div aria-label="Configured global hooks" className="flex flex-col gap-2.5">

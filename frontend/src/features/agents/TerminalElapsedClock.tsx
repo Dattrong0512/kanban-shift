@@ -79,7 +79,7 @@ export const TerminalElapsedClock = memo(function TerminalElapsedClock({
     <span
       aria-label={`Elapsed ${elapsedText}`}
       title="Session duration"
-      className="inline-flex items-center gap-1 px-1.5 font-mono text-[12px] text-muted-foreground"
+      className="inline-flex items-center gap-1 px-1.5 font-mono text-code text-muted-foreground"
     >
       <Clock aria-hidden="true" className="size-3 shrink-0" />
       <span>{elapsedText}</span>

@@ -245,7 +245,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
           <CardHeader>
             <div className="flex flex-col gap-0.5">
               <CardTitle serif>Hooks</CardTitle>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="text-ui text-muted-foreground">
                 Run provider-agnostic lifecycle commands for this project. Shared hooks across all projects live in Settings → Global defaults.
               </p>
             </div>
@@ -255,7 +255,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
             </Button>
           </CardHeader>
 
-          <div className="@container flex flex-col gap-4 p-4 text-[13px]">
+          <div className="@container flex flex-col gap-4 p-4 text-ui">
             <RepositorySuggestionsSection
               projectId={projectId}
               categories={HOOK_SUGGESTION_CATEGORIES}
@@ -336,7 +336,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4">
-                  <label className={`inline-flex items-center gap-2 text-[13px] ${canBlock ? 'text-foreground' : 'text-muted-foreground'}`}>
+                  <label className={`inline-flex items-center gap-2 text-ui ${canBlock ? 'text-foreground' : 'text-muted-foreground'}`}>
                     <input
                       type="checkbox"
                       checked={canBlock ? draft.blocking : false}
@@ -346,7 +346,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                     <span>Blocking</span>
                   </label>
 
-                  <label className="inline-flex items-center gap-2 text-[13px] text-foreground">
+                  <label className="inline-flex items-center gap-2 text-ui text-foreground">
                     <input type="checkbox" checked={draft.repoRoot} onChange={(e) => updateDraft({ repoRoot: e.target.checked })} />
                     <span>Run from repository root</span>
                   </label>
@@ -362,7 +362,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
                     placeholder="git status --short"
                     value={draft.body}
                     onChange={(e) => updateDraft({ body: e.target.value })}
-                    className="w-full rounded-input border border-input bg-card p-3 font-mono text-[12.5px] text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    className="w-full rounded-input border border-input bg-card p-3 font-mono text-code text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
                   />
                 </Field>
               </fieldset>
@@ -383,7 +383,7 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
 
             <FormFeedback error={listError} status={listStatus} />
 
-            {data && hooks.length === 0 && <p className="text-[14px] text-muted-foreground">No hooks configured yet.</p>}
+            {data && hooks.length === 0 && <p className="text-ui text-muted-foreground">No hooks configured yet.</p>}
 
             {hooks.length > 0 && (
               <div aria-label="Configured hooks" className="flex flex-col gap-2.5">
@@ -419,14 +419,14 @@ export function HooksTab({ projectId, externalRefreshKey = 0 }: { projectId: str
             )}
 
             <section aria-label="Hook runs" className="flex flex-col gap-2 border-t border-border pt-4">
-              <h3 className="text-[13px] font-semibold text-muted-foreground">Recent hook runs</h3>
-              {(!data || data.runs.length === 0) && <p className="text-[13px] text-muted-foreground">No hook runs recorded yet.</p>}
+              <h3 className="text-ui font-semibold text-muted-foreground">Recent hook runs</h3>
+              {(!data || data.runs.length === 0) && <p className="text-ui text-muted-foreground">No hook runs recorded yet.</p>}
               {data?.runs.map((run, index) => (
                 <details key={`${run.name}-${run.at}-${index}`} className="rounded-card border border-border bg-surface p-3">
-                  <summary className="cursor-pointer text-[13px]">
+                  <summary className="cursor-pointer text-ui">
                     {run.name} · {run.event} · {run.status} · {new Date(run.at).toLocaleString()}
                   </summary>
-                  <pre className="mt-2 whitespace-pre-wrap rounded-input bg-muted p-2 font-mono text-[12.5px]">{run.output}</pre>
+                  <pre className="mt-2 whitespace-pre-wrap rounded-input bg-muted p-2 font-mono text-code">{run.output}</pre>
                 </details>
               ))}
             </section>

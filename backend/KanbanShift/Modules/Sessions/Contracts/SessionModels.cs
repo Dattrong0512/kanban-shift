@@ -189,6 +189,12 @@ public sealed record StartSessionRequest(
     /// <summary>Optional active or ended interactive terminal ID to atomically stop and hand off into structured Chat.</summary>
     public string? ResumeTerminalId { get; init; }
 
+    /// <summary>Chat only: reopen the ticket's latest chat with this provider when its CLI still has it.</summary>
+    public bool ContinueConversation { get; init; }
+
+    /// <summary>Chat only: give the agent a summary of the ticket's chat messages it has not seen.</summary>
+    public bool IncludeSummary { get; init; }
+
     /// <summary>Internal flag set by the REST endpoint when Provider was omitted so it is inferred from ResumeTerminalId.</summary>
     public bool InferProviderFromTerminal { get; init; }
 }

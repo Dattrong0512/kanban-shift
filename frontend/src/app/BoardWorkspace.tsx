@@ -135,12 +135,12 @@ const BoardToolbar = memo(function BoardToolbar({
           aria-haspopup="menu"
           aria-expanded={filterMenuOpen}
           onClick={() => setFilterMenuOpen((o) => !o)}
-          className="h-8 px-3 text-[13px]"
+          className="h-8 px-3 text-ui"
         >
           <Filter aria-hidden="true" className="size-3.5" />
           <span>Filter</span>
           {activeFilterCount > 0 && (
-            <span className="rounded-pill bg-primary px-1.5 font-mono text-[12px] text-primary-foreground">
+            <span className="rounded-pill bg-primary px-1.5 font-mono text-code text-primary-foreground">
               {activeFilterCount}
             </span>
           )}
@@ -169,7 +169,7 @@ const BoardToolbar = memo(function BoardToolbar({
                   setFilterMenuOpen(false)
                   onMainTabChange('board')
                 }}
-                className={`flex w-full cursor-pointer items-center justify-between rounded-input px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 hover:bg-muted ${
+                className={`flex w-full cursor-pointer items-center justify-between rounded-input px-2.5 py-1.5 text-left text-ui transition-colors duration-150 hover:bg-muted ${
                   boardFilter === opt.id ? 'bg-muted font-semibold text-foreground' : 'text-foreground'
                 }`}
               >
@@ -185,7 +185,7 @@ const BoardToolbar = memo(function BoardToolbar({
                     onResetFilters()
                     setFilterMenuOpen(false)
                   }}
-                  className="flex w-full cursor-pointer items-center rounded-input px-2.5 py-1.5 text-left text-[12.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="flex w-full cursor-pointer items-center rounded-input px-2.5 py-1.5 text-left text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
                   Reset filters
                 </button>
@@ -196,7 +196,7 @@ const BoardToolbar = memo(function BoardToolbar({
       </div>
 
       {selectedTicket && mainTab === 'changes' && (
-        <span className="ml-auto min-w-0 truncate font-mono text-[12.5px] text-muted-foreground" title={selectedTicket.title}>
+        <span className="ml-auto min-w-0 truncate font-mono text-code text-muted-foreground" title={selectedTicket.title}>
           {selectedTicket.issueKey}
         </span>
       )}
@@ -271,7 +271,7 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         {mainTab === 'board' && (
           <div className="flex min-h-0 flex-1 flex-col">
             {boardError && (
-              <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-[13px] text-danger">
+              <p role="alert" className="flex items-center gap-2 border-b border-border px-4 py-2 text-ui text-danger">
                 <span>
                   <InlineCodeText text={boardError} />
                 </span>
@@ -306,7 +306,7 @@ export const BoardWorkspace = memo(function BoardWorkspace({
         className={mainTab === 'changes' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
         {mainTab === 'changes' && !overlayOpen && (
           <div className="flex min-h-0 flex-1 flex-col">
-            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">Loading changes…</div>}>
+            <Suspense fallback={<div className="flex flex-1 items-center justify-center text-ui text-muted-foreground">Loading changes…</div>}>
               <LazyChangesWorkspace currentProject={currentProject} selectedTicketId={selectedTicketId} onAddProject={onAddProject} />
             </Suspense>
           </div>

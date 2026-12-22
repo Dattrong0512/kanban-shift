@@ -113,6 +113,11 @@ public sealed class WorkflowRunStepTests
                 break;
             }
 
+            if (NeedsPlanApproval(wf))
+            {
+                await ApprovePlanAsync(env);
+            }
+
             await Task.Delay(100);
         }
 

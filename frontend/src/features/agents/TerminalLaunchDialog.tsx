@@ -265,16 +265,16 @@ export function TerminalLaunchDialog({
         <div className="flex items-start gap-2.5">
           <Terminal aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
           <div className="flex flex-col gap-1">
-            <h2 id="launch-terminal-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
-              Open terminal for <span className="font-mono text-[16px]">{ticketKey}</span>
+            <h2 id="launch-terminal-title" className="font-serif text-title font-medium leading-snug text-foreground">
+              Open terminal for <span className="font-mono text-body">{ticketKey}</span>
             </h2>
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-ui text-muted-foreground">
               Starts the official interactive CLI in the ticket workspace. The CLI&apos;s own prompts apply here, and automated workflow steps wait until you close it or hand back.
             </p>
           </div>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} aria-label="Launch terminal" className="flex flex-col gap-3 text-[13px]">
+        <form onSubmit={(e) => void handleSubmit(e)} aria-label="Launch terminal" className="flex flex-col gap-3 text-ui">
           <label htmlFor="terminal-launch-provider" className="flex items-center justify-between gap-3">
             <span className="font-medium text-foreground">Provider</span>
             <select
@@ -282,7 +282,7 @@ export function TerminalLaunchDialog({
               value={provider}
               disabled={busy}
               onChange={(e) => handleProviderChange(e.target.value as TerminalProvider)}
-              className="h-9 min-w-44 rounded-input border border-input bg-surface px-3 text-[13px] text-foreground"
+              className="h-9 min-w-44 rounded-input border border-input bg-surface px-3 text-ui text-foreground"
             >
               {providerOptions.map((p) => (
                 <option key={p.kind} value={p.kind}>
@@ -306,7 +306,7 @@ export function TerminalLaunchDialog({
           </div>
 
           <fieldset className="flex flex-col gap-1.5">
-            <legend className="mb-1 text-[13px] font-semibold text-muted-foreground">CLI permission mode</legend>
+            <legend className="mb-1 text-ui font-semibold text-muted-foreground">CLI permission mode</legend>
             {permissionOptions.map((opt) => (
               <label
                 key={opt.value}
@@ -323,20 +323,20 @@ export function TerminalLaunchDialog({
                 />
                 <span className="flex flex-col">
                   <span className="font-medium text-foreground">{opt.label}</span>
-                  <span className="text-[12px] text-muted-foreground">{opt.hint}</span>
+                  <span className="text-meta text-muted-foreground">{opt.hint}</span>
                 </span>
               </label>
             ))}
           </fieldset>
 
           {loaded && providers.length > 0 && !providers.some(isProviderReady) && (
-            <p className="text-[12px] text-warning">
+            <p className="text-meta text-warning">
               No ready provider detected yet. Check Settings → Providers if launch fails.
             </p>
           )}
 
           {error && (
-            <p role="alert" className="flex items-center gap-1.5 text-[12px] text-danger">
+            <p role="alert" className="flex items-center gap-1.5 text-meta text-danger">
               <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
               <span>{error}</span>
             </p>

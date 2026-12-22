@@ -57,23 +57,25 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
       })
   }
 
-  const resolvedCount = review.findings.filter((f) => review.resolved.includes(f.id)).length
+  // An open question has its own answer form; listing it here too would show it twice.
+  const findings = review.answers ? review.findings : review.findings.filter((f) => f.severity !== 'question')
+  const resolvedCount = findings.filter((f) => review.resolved.includes(f.id)).length
 
-  if (review.findings.length === 0) {
+  if (findings.length === 0) {
     return null
   }
 
   return (
     <div className="mt-2">
-      <p className="text-[12px] text-muted-foreground">
-        {review.findings.length} {review.findings.length === 1 ? 'finding' : 'findings'} · {resolvedCount} marked resolved (tracking only)
+      <p className="text-meta text-muted-foreground">
+        {findings.length} {findings.length === 1 ? 'finding' : 'findings'} · {resolvedCount} marked resolved (tracking only)
       </p>
       <ul className="mt-1.5 flex flex-col gap-2">
-        {review.findings.map((f) => {
+        {findings.map((f) => {
           const s = SEVERITY[f.severity] ?? SEVERITY.nit
           const resolved = review.resolved.includes(f.id)
           return (
-            <li key={f.id} className={`rounded-card border border-border bg-surface p-2.5 text-[13px] ${resolved ? 'opacity-70' : ''}`}>
+            <li key={f.id} className={`rounded-card border border-border bg-surface p-2.5 text-ui ${resolved ? 'opacity-70' : ''}`}>
               <div className="flex items-start gap-2">
                 <input
                   type="checkbox"
@@ -85,31 +87,31 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
                 />
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className={`inline-flex items-center gap-1 text-[12px] font-semibold ${s.tone}`}>
+                    <span className={`inline-flex items-center gap-1 text-meta font-semibold ${s.tone}`}>
                       <s.icon aria-hidden="true" className="size-3.5" /> {f.severity}
                     </span>
                     <span className={`font-medium text-foreground ${resolved ? 'line-through' : ''}`}>{f.title}</span>
-                    <span className="font-mono text-[12.5px] text-muted-foreground">{f.id}</span>
+                    <span className="font-mono text-code text-muted-foreground">{f.id}</span>
                   </p>
                   {f.file && (
                     <button
                       type="button"
                       aria-expanded={open === f.id}
                       onClick={() => toggleFile(f)}
-                      className="mt-1 inline-flex cursor-pointer items-center gap-1 font-mono text-[12.5px] text-link underline"
+                      className="mt-1 inline-flex cursor-pointer items-center gap-1 font-mono text-code text-link underline"
                     >
                       <FileCode2 aria-hidden="true" className="size-3.5" />
                       {f.file}
                       {f.line ? `:${f.line}` : ''}
                     </button>
                   )}
-                  {f.detail && <Markdown text={f.detail} className="mt-1 text-[13px] text-muted-foreground" />}
+                  {f.detail && <Markdown text={f.detail} className="mt-1 text-ui text-muted-foreground" />}
                 </div>
               </div>
               {open === f.id && (
                 <div className="mt-2 flex max-h-80 flex-col overflow-hidden rounded-card border border-border bg-card">
                   {error ? (
-                    <p role="alert" className="p-2.5 text-[12px] text-danger">
+                    <p role="alert" className="p-2.5 text-meta text-danger">
                       {error}
                     </p>
                   ) : diff ? (
@@ -120,7 +122,7 @@ export function FindingsList({ ticketId, review, busy, onMark }: Props) {
                       loadingAnyway={loadingAnyway}
                     />
                   ) : (
-                    <p className="flex items-center gap-1.5 p-2.5 text-[12px] text-muted-foreground">
+                    <p className="flex items-center gap-1.5 p-2.5 text-meta text-muted-foreground">
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> Loading diff…
                     </p>
                   )}

@@ -70,7 +70,7 @@ function ConnectionStatus({ connection, onOpenSettings }: { connection: JiraConn
   return (
     <section
       aria-label="Atlassian connection"
-      className={`flex flex-wrap items-center gap-2 rounded-card border px-3 py-2 text-[13px] ${
+      className={`flex flex-wrap items-center gap-2 rounded-card border px-3 py-2 text-ui ${
         needsReconnect ? 'border-warning/40 bg-warning/10' : 'border-border bg-surface'
       }`}
     >
@@ -123,7 +123,7 @@ export function JiraView({ project, realtime, importedKeys, onOpenTicket, focusB
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-[960px] flex-col gap-4 p-4">
-        <h1 className="font-serif text-[24px] font-medium leading-tight">Jira tickets</h1>
+        <h1 className="font-serif text-heading font-medium leading-tight">Jira tickets</h1>
         {error && (
           <p role="alert" className="text-danger">
             {error}
@@ -249,7 +249,7 @@ function SearchCard({
         <label htmlFor="jql" className="sr-only">
           JQL
         </label>
-        <input id="jql" className={`${input} min-w-0 flex-1 font-mono text-[12px]`} value={jql} onChange={(e) => setJql(e.target.value)} />
+        <input id="jql" className={`${input} min-w-0 flex-1 font-mono text-code`} value={jql} onChange={(e) => setJql(e.target.value)} />
         <button type="submit" className={primaryButton} disabled={busy !== null || jql.trim().length === 0}>
           {busy === 'search' ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Search aria-hidden="true" className="size-4" />}
           Search
@@ -281,7 +281,7 @@ function SearchCard({
                       onChange={() => toggle(i.key)}
                     />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-muted-foreground">
+                      <span className="flex flex-wrap items-center gap-x-2 text-meta text-muted-foreground">
                         <span className="font-mono text-foreground">{i.key}</span>
                         {i.issueType && <span>{i.issueType}</span>}
                         {i.status && <span className="rounded-badge border border-border px-1">{i.status}</span>}
@@ -305,7 +305,7 @@ function SearchCard({
                 Load more
               </button>
             )}
-            <span className="ml-auto text-[12px] text-muted-foreground">{issues.length} shown</span>
+            <span className="ml-auto text-meta text-muted-foreground">{issues.length} shown</span>
           </div>
         </>
       )}

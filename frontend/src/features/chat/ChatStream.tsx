@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,43 +9,33 @@ import {
 } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
-  AlertTriangle,
   ArrowDown,
-  ArrowRight,
   ArrowRightLeft,
   Brain,
   Check,
-  CheckCircle2,
   ChevronRight,
   Code2,
   Copy,
   FileEdit,
   FileText,
-  Hand,
   Loader2,
-  LogIn,
   Play,
   RotateCcw,
   Search,
   Sparkles,
   Terminal,
   Wrench,
-  X,
   XCircle,
 } from 'lucide-react'
+import { plainMarkdown } from '../../lib/plainMarkdown'
 import type { Realtime } from '../../lib/realtime'
-import { useTabReturnRefresh } from '../../lib/useTabReturnRefresh'
 import { Button } from '../../shared/ui/Button'
 import { Card } from '../../shared/ui/Card'
 import { Markdown } from '../../shared/ui/Markdown'
-import type { ApprovalChoice, PendingApproval, Session } from '../agents/sessionApi'
+import type { Session } from '../agents/sessionApi'
 import type { TicketDetail } from '../jira/jiraApi'
-import { openProviderLogin, refreshProvider, type ProviderKind } from '../providers/providerApi'
-import { AcEditor } from '../workflow/AcEditor'
-import { ApprovalCard } from '../workflow/ApprovalCard'
 import { LiveStepStream } from '../workflow/LiveExplainPanel'
-import { ReviewQuestions } from '../workflow/ReviewQuestions'
-import { columnLabel, type ReviewAnswer, type Workflow } from '../workflow/workflowApi'
+import type { Workflow } from '../workflow/workflowApi'
 import {
   buildDisplayTimeline,
   type AggregatableActionKind,
@@ -56,6 +45,7 @@ import {
   type ChatToolEntry,
   type ChatToolGroupEntry,
 } from './chatStreamModel'
+import { StepRow } from './StepRow'
 
 const IDLE_TAIL_ROWS = 8
 const STREAMING_TAIL_ROWS = 24
@@ -70,21 +60,11 @@ export interface ChatStreamProps {
   realtime: Realtime | null
   session: Session | null
   timeline: readonly ChatTimelineEntry[]
-  pendingApprovals: ReadonlyArray<{ sessionId: string; approval: PendingApproval }>
-  approvalBusyId: string | null
-  approvalError: string | null
   workflowBusy: boolean
-  streamError: string | null
-  autoSwitchNotice?: string | null
   isBacklogUnconfigured?: boolean
   composerRef?: RefObject<HTMLDivElement | null>
-  onMoveToPlan?: () => void
   onStartTicket?: () => void
-  onDismissAutoSwitchNotice?: () => void
-  onRunWorkflowAction?: (action: 'approveImplementation' | 'continue' | 'runStep' | 'runTests' | 'retry') => void
-  onConfirmAc?: (items: string[]) => Promise<boolean>
-  onAnswerReview?: (answers: ReviewAnswer[]) => Promise<boolean>
-  onResolveApproval?: (sessionId: string, requestId: string, choice: ApprovalChoice) => void | Promise<void>
+  onOpenTab?: (tab: 'plan' | 'changes') => void
   onRetryPrompt?: (prompt: string) => void
   onOpenInTerminal?: () => void
   onPromoteAskToCode?: (assistantText: string) => void
@@ -181,11 +161,11 @@ function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onTog
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
+        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
       >
         <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />
         <ToolIcon name={entry.name} actionKind={entry.actionType.kind} className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]" title={entry.summary}>
+        <span className="min-w-0 flex-1 truncate font-mono text-code" title={entry.summary}>
           {entry.summary}
         </span>
         <span className="sr-only">{statusLabel}</span>
@@ -200,11 +180,11 @@ function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onTog
       </button>
 
       {expanded && hasDetails && (
-        <div className="mt-1 ml-5 flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-[12px]">
+        <div className="mt-1 ml-5 flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-meta">
           {inputText && (
             <div className="flex flex-col gap-1">
               <span className="font-semibold text-muted-foreground">Input</span>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-foreground">
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-code text-foreground">
                 {inputText}
               </pre>
             </div>
@@ -212,7 +192,7 @@ function ToolCallRow({ entry, onToggleAccordion }: { entry: ChatToolEntry; onTog
           {outputText && (
             <div className="flex flex-col gap-1">
               <span className="font-semibold text-muted-foreground">Output</span>
-              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-foreground">
+              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-code text-foreground">
                 {outputText}
               </pre>
             </div>
@@ -249,7 +229,7 @@ function ToolGroupRow({
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
+        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
       >
         <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />
         <GroupActionIcon actionKind={entry.actionKind} className="size-3.5 shrink-0 text-muted-foreground" />
@@ -294,7 +274,7 @@ function ReasoningRow({
           onToggleAccordion?.()
           setExpanded((prev) => !prev)
         }}
-        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
+        className="group flex w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
       >
         <span
           aria-hidden="true"
@@ -304,7 +284,7 @@ function ReasoningRow({
         />
         <Brain aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium">{entry.streaming ? 'Thinking…' : 'Thought'}</span>
-        {preview && <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{preview}</span>}
+        {preview && <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground">{preview}</span>}
         <ChevronRight
           aria-hidden="true"
           className={`size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover:opacity-100 ${
@@ -314,111 +294,11 @@ function ReasoningRow({
       </button>
 
       {expanded && (
-        <div className="mt-1 ml-5 rounded-md border border-border bg-surface p-2.5 text-[12.5px] text-muted-foreground">
-          <Markdown text={entry.text} className="text-[12.5px]" />
+        <div className="mt-1 ml-5 rounded-md border border-border bg-surface p-2.5 text-meta text-muted-foreground">
+          <Markdown text={entry.text} className="text-meta" />
         </div>
       )}
     </div>
-  )
-}
-
-function AuthExpiredInlineCard({
-  columnName,
-  detail,
-  provider,
-  showRetry,
-  workflowBusy,
-  onRetry,
-}: {
-  columnName: string
-  detail: string | null
-  provider: ProviderKind
-  showRetry: boolean
-  workflowBusy: boolean
-  onRetry?: () => void
-}) {
-  const [signingIn, setSigningIn] = useState(false)
-  const [waiting, setWaiting] = useState(false)
-  const [error, setError] = useState(false)
-
-  const handleSignIn = async () => {
-    setSigningIn(true)
-    setError(false)
-
-    try {
-      await openProviderLogin(provider)
-      setWaiting(true)
-    } catch {
-      setError(true)
-    } finally {
-      setSigningIn(false)
-    }
-  }
-
-  useTabReturnRefresh(() => {
-    void refreshProvider(provider)
-      .then((status) => {
-        if (status.auth.state === 'loggedIn') {
-          setWaiting(false)
-        }
-      })
-      .catch(() => setError(true))
-  }, waiting)
-
-  return (
-    <section
-      aria-label="Sign-in required"
-      data-testid="auth-expired-card"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4"
-    >
-      <div className="flex items-start gap-2.5">
-        <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 className="text-[13.5px] font-semibold text-foreground">{columnName} · Sign-in required</h3>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {detail ?? 'Your provider sign-in session expired. Sign in again, then retry to continue this step.'}
-          </p>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 pl-6">
-        {provider === 'geminiCli' ? (
-          <p className="text-[13px] text-muted-foreground">Sign in through Gemini CLI, then retry.</p>
-        ) : (
-          <Button
-            variant="primary"
-            disabled={signingIn}
-            onClick={() => void handleSignIn()}
-            className="h-8 rounded-md px-3.5 text-[13px]"
-          >
-            <LogIn aria-hidden="true" className="size-3.5" />
-            <span>Sign in</span>
-          </Button>
-        )}
-
-        {showRetry && onRetry && (
-          <Button
-            variant="secondary"
-            disabled={workflowBusy}
-            onClick={onRetry}
-            className="h-8 rounded-md px-3 text-[13px]"
-          >
-            <RotateCcw aria-hidden="true" className="size-3.5" />
-            <span>Retry</span>
-          </Button>
-        )}
-
-        {error ? (
-          <span role="alert" className="text-[12.5px] text-danger">
-            Could not check sign-in. Check Settings → Providers.
-          </span>
-        ) : waiting ? (
-          <span role="status" className="text-[12.5px] text-muted-foreground">
-            Complete sign-in in the CLI window, then retry.
-          </span>
-        ) : null}
-      </div>
-    </section>
   )
 }
 
@@ -470,8 +350,8 @@ function AssistantMessageBlock({
   return (
     <article className="flex flex-col gap-2">
       {/* Pure clean borderless Claude-style prose directly on --background */}
-      <div className="text-[14.5px] leading-[1.65] text-foreground">
-        <Markdown text={text} className="text-[14.5px] leading-[1.65]" />
+      <div className="text-body text-foreground">
+        <Markdown text={text} className="text-body" />
         {streaming && (
           <span
             aria-label="Streaming response"
@@ -514,7 +394,7 @@ function AssistantMessageBlock({
               onClick={onOpenInTerminal}
               aria-label="Open in terminal"
               title="Open in terminal"
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] transition-colors duration-150 hover:bg-muted hover:text-foreground"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-meta transition-colors duration-150 hover:bg-muted hover:text-foreground"
             >
               <Terminal aria-hidden="true" className="size-3.5" />
               <span>Open in terminal</span>
@@ -525,7 +405,7 @@ function AssistantMessageBlock({
             <button
               type="button"
               onClick={() => onPromoteAskToCode(text)}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-primary transition-colors duration-150 hover:bg-primary/10"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-meta font-medium text-primary transition-colors duration-150 hover:bg-primary/10"
             >
               <Code2 aria-hidden="true" className="size-3.5" />
               <span>Apply as code change</span>
@@ -550,6 +430,10 @@ function estimateRowHeight(entry: ChatDisplayEntry): number {
     return Math.min(480, Math.max(64, 40 + Math.ceil(entry.text.length / 72) * 24))
   }
 
+  if (entry.kind === 'step') {
+    return 72
+  }
+
   return 56
 }
 
@@ -566,29 +450,21 @@ export function ChatStream({
   realtime,
   session,
   timeline,
-  pendingApprovals,
-  approvalBusyId,
-  approvalError,
   workflowBusy,
-  streamError,
-  autoSwitchNotice = null,
   isBacklogUnconfigured: isBacklogUnconfiguredProp,
   composerRef,
-  onMoveToPlan,
   onStartTicket,
-  onDismissAutoSwitchNotice,
-  onRunWorkflowAction,
-  onConfirmAc,
-  onAnswerReview,
-  onResolveApproval,
+  onOpenTab,
   onRetryPrompt,
   onOpenInTerminal,
   onPromoteAskToCode,
   onQuickPrompt,
 }: ChatStreamProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const stuckToBottomRef = useRef(true)
   const lastScrollTopRef = useRef(0)
+  const lastSizeRef = useRef({ scrollHeight: 0, clientHeight: 0 })
   const accordionAnchorUntilRef = useRef(0)
   const prevComposerHeightRef = useRef<number | null>(null)
   const [jumpState, setJumpState] = useState<{ ticketId: string; visible: boolean }>({
@@ -596,13 +472,6 @@ export function ChatStream({
     visible: false,
   })
   const showJumpToBottom = jumpState.ticketId === ticketId && jumpState.visible
-  const acFormId = useId()
-  const answerFormId = useId()
-
-  useEffect(() => {
-    stuckToBottomRef.current = true
-    lastScrollTopRef.current = 0
-  }, [ticketId])
 
   const displayTimeline = useMemo(() => buildDisplayTimeline(timeline), [timeline])
   const hasStreamingEntry = useMemo(
@@ -652,6 +521,24 @@ export function ChatStream({
     overscan: 6,
     initialRect: { width: 720, height: 600 },
   })
+  const virtualizerRef = useRef(virtualizer)
+
+  // At the bottom the lock owns the position, so the virtualizer must not correct it when older rows are measured.
+  const setStuckToBottom = useCallback((stuck: boolean) => {
+    stuckToBottomRef.current = stuck
+    virtualizerRef.current.shouldAdjustScrollPositionOnItemSizeChange = stuck ? () => false : undefined
+  }, [])
+
+  useLayoutEffect(() => {
+    setStuckToBottom(true)
+    lastScrollTopRef.current = 0
+  }, [ticketId, setStuckToBottom])
+
+  const pinToBottom = useCallback((el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
+    lastSizeRef.current = { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
+  }, [])
 
   const handleToggleAccordion = useCallback(() => {
     accordionAnchorUntilRef.current = Date.now() + ACCORDION_ANCHOR_FREEZE_MS
@@ -668,31 +555,44 @@ export function ChatStream({
     const deltaUp = lastScrollTopRef.current - currentScrollTop
     lastScrollTopRef.current = currentScrollTop
     const distanceFromBottom = el.scrollHeight - currentScrollTop - el.clientHeight
+    const lastSize = lastSizeRef.current
+    lastSizeRef.current = { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
+
+    // Shorter content or a taller pane moves the scroll position up on its own; only the user releases the lock.
+    if (distanceFromBottom <= UPWARD_SCROLL_RELEASE_PX) {
+      setStuckToBottom(true)
+      setJumpState({ ticketId, visible: false })
+      return
+    }
+
+    if (stuckToBottomRef.current && (el.scrollHeight < lastSize.scrollHeight || el.clientHeight > lastSize.clientHeight)) {
+      pinToBottom(el)
+      return
+    }
 
     if (deltaUp > UPWARD_SCROLL_RELEASE_PX || (deltaUp > 0 && distanceFromBottom > BOTTOM_LOCK_THRESHOLD_PX)) {
-      stuckToBottomRef.current = false
+      setStuckToBottom(false)
       setJumpState({ ticketId, visible: true })
       return
     }
 
     if (distanceFromBottom <= BOTTOM_LOCK_THRESHOLD_PX) {
-      stuckToBottomRef.current = true
+      setStuckToBottom(true)
       setJumpState({ ticketId, visible: false })
     } else if (!stuckToBottomRef.current) {
       setJumpState({ ticketId, visible: true })
     }
-  }, [ticketId])
+  }, [ticketId, pinToBottom, setStuckToBottom])
 
   const handleJumpToBottom = useCallback(() => {
     const el = scrollRef.current
-    stuckToBottomRef.current = true
+    setStuckToBottom(true)
     setJumpState({ ticketId, visible: false })
 
     if (el) {
-      el.scrollTop = el.scrollHeight
-      lastScrollTopRef.current = el.scrollTop
+      pinToBottom(el)
     }
-  }, [ticketId])
+  }, [ticketId, pinToBottom, setStuckToBottom])
 
   // useLayoutEffect bottom-lock: stays pinned during live streaming unless user scrolled up > 5px or toggled an accordion within 250ms.
   useLayoutEffect(() => {
@@ -702,9 +602,27 @@ export function ChatStream({
       return
     }
 
-    el.scrollTop = el.scrollHeight
-    lastScrollTopRef.current = el.scrollTop
-  }, [displayTimeline, pendingApprovals.length, workflow?.column, workflow?.substate, autoSwitchNotice, streamError])
+    pinToBottom(el)
+  }, [displayTimeline, pinToBottom, workflow?.column, workflow?.substate])
+
+  // Live step output and the action area above the composer also change the height; keep the newest line in view.
+  useEffect(() => {
+    const el = scrollRef.current
+    const content = contentRef.current
+
+    if (!el || !content || typeof ResizeObserver === 'undefined') {
+      return undefined
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (stuckToBottomRef.current && Date.now() >= accordionAnchorUntilRef.current) {
+        pinToBottom(el)
+      }
+    })
+    observer.observe(el)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [pinToBottom])
 
   // Compensate scrollTop when composer grows/shrinks so chat content stays visually anchored.
   useEffect(() => {
@@ -747,74 +665,33 @@ export function ChatStream({
       }
 
       if (stuckToBottomRef.current) {
-        scrollEl.scrollTop = scrollEl.scrollHeight
-      } else {
-        scrollEl.scrollTop += delta
+        pinToBottom(scrollEl)
+        return
       }
 
+      scrollEl.scrollTop += delta
       lastScrollTopRef.current = scrollEl.scrollTop
     })
 
     observer.observe(composerEl)
     return () => observer.disconnect()
-  }, [composerRef])
+  }, [composerRef, pinToBottom])
 
   const isBacklogUnconfigured =
     isBacklogUnconfiguredProp !== undefined
       ? isBacklogUnconfiguredProp
       : (!workflow || workflow.column === 'backlog') && !workflow?.branch
-  const explainReady = Boolean(
-    workflow &&
-      workflow.column === 'explain' &&
-      workflow.substate === 'idle' &&
-      workflow.explain,
-  )
-  const allowedActions = Array.isArray(workflow?.allowedActions) ? workflow.allowedActions : []
-  const reviews = Array.isArray(workflow?.reviews) ? workflow.reviews : []
-  const canStartPlan = allowedActions.includes('startPlan')
-  const pendingQuestions = reviews.find((r) => r.questions.length > 0 && !r.answers) ?? null
-  const showConfirmAc = Boolean(allowedActions.includes('confirmAc') && workflow?.acceptanceCriteria && onConfirmAc)
-  const showReviewQuestions = Boolean(allowedActions.includes('answer') && pendingQuestions && onAnswerReview)
-  const showApproveImpl = Boolean(allowedActions.includes('approveImplementation') && onRunWorkflowAction)
-  const showContinue = Boolean(allowedActions.includes('continue') && onRunWorkflowAction)
-  const showRunTests = Boolean(
-    workflow?.substate === 'awaitingUser' && allowedActions.includes('runTests') && onRunWorkflowAction,
-  )
-  const showRetry = Boolean(
-    (workflow?.substate === 'blocked' || workflow?.substate === 'interrupted') &&
-      allowedActions.includes('retry') &&
-      onRunWorkflowAction,
-  )
-  const authProvider =
-    workflow?.column === 'planReview' || workflow?.column === 'codeReview'
-      ? (workflow.reviewProvider ?? workflow.codeProvider)
-      : workflow?.codeProvider
-  const isAuthExpiredBlocked = Boolean(
-    workflow &&
-      workflow.substate === 'blocked' &&
-      workflow.reason === 'authExpired' &&
-      !workflow.signInRestored &&
-      authProvider,
-  )
-
   const hasWorkflowRunning = Boolean(workflow && workflow.substate === 'running')
-  const hasWorkflowAttention =
-    !isAuthExpiredBlocked &&
-    (showConfirmAc || showReviewQuestions || showApproveImpl || showContinue || showRunTests || showRetry)
   const isEmpty =
     displayTimeline.length === 0 &&
-    !hasWorkflowRunning &&
-    !explainReady &&
-    pendingApprovals.length === 0 &&
-    !isAuthExpiredBlocked &&
-    !hasWorkflowAttention &&
-    !autoSwitchNotice
+    !hasWorkflowRunning
 
   const renderEntry = (entry: ChatDisplayEntry, absoluteIndex: number) => {
     if (entry.kind === 'user') {
       return (
-        <div key={entry.id} className="flex justify-end">
-          <div className="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-foreground">
+        <div key={entry.id} className="flex flex-col items-end gap-1">
+          {entry.caption && <p className="text-ui text-muted-foreground">{entry.caption}</p>}
+          <div className="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-ui leading-relaxed whitespace-pre-wrap text-foreground">
             {entry.text}
           </div>
         </div>
@@ -849,11 +726,26 @@ export function ChatStream({
       return <ReasoningRow key={entry.id} entry={entry} onToggleAccordion={handleToggleAccordion} />
     }
 
+    if (entry.kind === 'step') {
+      return <StepRow key={entry.id} entry={entry} onOpenTab={onOpenTab} onToggleAccordion={handleToggleAccordion} />
+    }
+
+    if (entry.kind === 'notice') {
+      return (
+        <div key={entry.id} role="note" className="flex items-center gap-3 text-ui text-muted-foreground">
+          <span aria-hidden="true" className="h-px flex-1 bg-border" />
+          <ArrowRightLeft aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>{entry.text}</span>
+          <span aria-hidden="true" className="h-px flex-1 bg-border" />
+        </div>
+      )
+    }
+
     return (
       <div
         key={entry.id}
         role="alert"
-        className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/5 px-3.5 py-2.5 text-[13px] text-danger"
+        className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/5 px-3.5 py-2.5 text-ui text-danger"
       >
         <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
         <span>{entry.message}</span>
@@ -869,21 +761,21 @@ export function ChatStream({
         data-testid="chat-stream-scroll"
         className="min-h-0 flex-1 overflow-y-auto bg-background"
       >
-        <div className="mx-auto flex w-full max-w-[768px] flex-col gap-4 px-5 py-5">
+        <div ref={contentRef} className="mx-auto flex w-full max-w-[768px] flex-col gap-4 px-5 py-5">
           {/* Keep ticket brief header visible whenever there are no chat turns yet so there is never a dead void */}
           {displayTimeline.length === 0 && ticket && !isBacklogUnconfigured && (
             <header
               data-testid="chat-ticket-brief-header"
               className="flex flex-col gap-1.5 border-b border-border/70 pb-3.5"
             >
-              <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-meta text-muted-foreground">
                 <span className="font-mono font-medium text-foreground">{ticket.issueKey}</span>
                 {ticket.jiraStatus && <span>· {ticket.jiraStatus}</span>}
               </div>
-              <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">{ticket.title}</h3>
+              <h3 className="text-title font-semibold tracking-[-0.015em] text-foreground">{ticket.title}</h3>
               {ticket.description?.trim() && (
-                <p className="line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
-                  {ticket.description.trim()}
+                <p className="line-clamp-3 text-body text-muted-foreground">
+                  {plainMarkdown(ticket.description)}
                 </p>
               )}
             </header>
@@ -894,10 +786,10 @@ export function ChatStream({
             <Card as="section" padding="md" aria-label="Start ticket" className="flex flex-col gap-2.5 bg-surface">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex flex-col gap-1">
-                  <h3 className="text-[14px] font-semibold text-foreground">
+                  <h3 className="text-ui font-semibold text-foreground">
                     {ticket ? `${ticket.issueKey} — ${ticket.title}` : 'Unconfigured ticket'}
                   </h3>
-                  <p className="text-[13px] text-muted-foreground">
+                  <p className="text-ui text-muted-foreground">
                     Start this ticket to create its workspace worktree, branch, and run Explain.
                   </p>
                 </div>
@@ -911,191 +803,10 @@ export function ChatStream({
             </Card>
           )}
 
-          {/* Single authoritative LiveStepStream for running structured workflow steps */}
-          {workflow &&
-            workflow.substate === 'running' &&
-            (workflow.column === 'testing' ? (
-              <div
-                role="status"
-                className="flex items-center gap-2 rounded-lg border border-running/35 bg-surface px-3.5 py-2.5 text-[13px] text-foreground"
-              >
-                <Loader2
-                  aria-hidden="true"
-                  className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none"
-                />
-                <span className="font-medium">Testing running</span>
-                {workflow.waitingDetail && (
-                  <span className="text-[12.5px] text-muted-foreground">· {workflow.waitingDetail}</span>
-                )}
-              </div>
-            ) : (
-              <LiveStepStream ticketId={ticketId} workflow={workflow} realtime={realtime} />
-            ))}
-
-          {/* D16 Explain Ready Banner with explicit Move to Plan CTA */}
-          {explainReady && workflow?.explain && (
-            <section
-              aria-label="Explain ready"
-              className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-                  <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
-                  <span>Explain ready</span>
-                </span>
-                {canStartPlan && onMoveToPlan && (
-                  <Button
-                    variant="primary"
-                    disabled={workflowBusy}
-                    onClick={onMoveToPlan}
-                    className="h-8 gap-1.5 rounded-md px-3 text-[13px]"
-                  >
-                    <span>Move to Plan</span>
-                    <ArrowRight aria-hidden="true" className="size-3.5" />
-                  </Button>
-                )}
-              </div>
-
-              <div className="text-[14px] leading-[1.6] text-foreground">
-                <Markdown text={workflow.explain.summary} className="text-[14px]" />
-              </div>
-
-              {workflow.explain.questions.length > 0 && (
-                <div className="flex flex-col gap-1 border-t border-border pt-2.5">
-                  <p className="text-[12.5px] font-semibold text-muted-foreground">Open questions</p>
-                  <ul className="list-disc space-y-1 pl-4 text-[13px] text-foreground">
-                    {workflow.explain.questions.map((question) => (
-                      <li key={question}>{question}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* Inline Needs-Your-Input approval cards */}
-          {pendingApprovals.map(({ sessionId: approvalSessionId, approval }) =>
-            onResolveApproval ? (
-              <ApprovalCard
-                key={`${approvalSessionId}:${approval.requestId}`}
-                sessionId={approvalSessionId}
-                approval={approval}
-                busy={workflowBusy || approvalBusyId === approval.requestId}
-                error={approvalError}
-                onDecide={onResolveApproval}
-              />
-            ) : null,
-          )}
-
-          {/* Calm AuthExpired card: Sign in is PRIMARY CTA, Retry is SECONDARY */}
-          {isAuthExpiredBlocked && workflow && authProvider && (
-            <AuthExpiredInlineCard
-              columnName={columnLabel(workflow.column)}
-              detail={workflow.detail}
-              provider={authProvider}
-              showRetry={showRetry}
-              workflowBusy={workflowBusy}
-              onRetry={onRunWorkflowAction ? () => onRunWorkflowAction('retry') : undefined}
-            />
-          )}
-
-          {/* Other non-authExpired workflow attention cards */}
-          {hasWorkflowAttention && workflow && (
-            <Card
-              as="section"
-              padding="md"
-              aria-label="Workflow attention"
-              className="border-border bg-surface"
-            >
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-                    {workflow.substate === 'blocked' ? (
-                      <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-danger" />
-                    ) : (
-                      <Hand aria-hidden="true" className="size-4 shrink-0 text-warning" />
-                    )}
-                    <span>
-                      {columnLabel(workflow.column)} · {workflow.substate === 'blocked' ? 'Blocked' : 'Needs your input'}
-                    </span>
-                  </span>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {showApproveImpl && (
-                      <Button
-                        variant="primary"
-                        disabled={workflowBusy}
-                        onClick={() => onRunWorkflowAction?.('approveImplementation')}
-                        className="h-8 rounded-md px-3 text-[12.5px]"
-                      >
-                        Approve &amp; Implement
-                      </Button>
-                    )}
-                    {showContinue && (
-                      <Button
-                        variant="primary"
-                        disabled={workflowBusy}
-                        onClick={() => onRunWorkflowAction?.('continue')}
-                        className="h-8 rounded-md px-3 text-[12.5px]"
-                      >
-                        Continue
-                      </Button>
-                    )}
-                    {showRunTests && (
-                      <Button
-                        variant="primary"
-                        disabled={workflowBusy}
-                        onClick={() => onRunWorkflowAction?.('runTests')}
-                        className="h-8 rounded-md px-3 text-[12.5px]"
-                      >
-                        Run tests
-                      </Button>
-                    )}
-                    {showRetry && (
-                      <Button
-                        variant="primary"
-                        disabled={workflowBusy}
-                        onClick={() => onRunWorkflowAction?.('retry')}
-                        className="h-8 rounded-md px-3 text-[12.5px]"
-                      >
-                        <RotateCcw aria-hidden="true" className="size-3.5" />
-                        <span>Retry</span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {workflow.detail && <p className="text-[13px] text-muted-foreground">{workflow.detail}</p>}
-
-                {showConfirmAc && workflow.acceptanceCriteria && onConfirmAc && (
-                  <AcEditor
-                    key={workflow.acceptanceCriteria.ticketVersion}
-                    formId={acFormId}
-                    primarySubmit
-                    initial={workflow.acceptanceCriteria.items.map((a) => a.text)}
-                    busy={workflowBusy}
-                    onConfirm={onConfirmAc}
-                  />
-                )}
-
-                {showReviewQuestions && pendingQuestions && onAnswerReview && (
-                  <ReviewQuestions
-                    key={pendingQuestions.id}
-                    formId={answerFormId}
-                    primarySubmit
-                    review={pendingQuestions}
-                    busy={workflowBusy}
-                    onAnswer={onAnswerReview}
-                  />
-                )}
-              </div>
-            </Card>
-          )}
-
           {/* Virtualized older timeline rows */}
           {virtualizedEntries.length > 0 && (
             <div
-              className="relative w-full"
+              className="relative -mb-4 w-full"
               style={{ height: `${virtualizer.getTotalSize()}px` }}
             >
               {virtualizer.getVirtualItems().map((virtualRow) => {
@@ -1123,45 +834,35 @@ export function ChatStream({
           {/* Unvirtualized tail rows (8 idle / 24 streaming) so streaming prose never jitters */}
           {tailEntries.map((entry, idx) => renderEntry(entry, splitIndex + idx))}
 
-          {autoSwitchNotice && (
-            <div
-              role="status"
-              data-testid="chat-auto-switch-notice"
-              className="flex items-start gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-[13px] text-foreground"
-            >
-              <ArrowRightLeft aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span className="min-w-0 flex-1">{autoSwitchNotice}</span>
-              {onDismissAutoSwitchNotice && (
-                <button
-                  type="button"
-                  aria-label="Dismiss model switch notice"
-                  onClick={onDismissAutoSwitchNotice}
-                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-                >
-                  <X aria-hidden="true" className="size-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {streamError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-danger/35 bg-danger/5 px-3.5 py-2.5 text-[13px] text-danger"
-            >
-              <XCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-              <span>{streamError}</span>
-            </div>
-          )}
+          {/* The running step comes after the history, where the newest line is */}
+          {workflow &&
+            workflow.substate === 'running' &&
+            (workflow.column === 'testing' ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-running/35 bg-surface px-3.5 py-2.5 text-ui text-foreground"
+              >
+                <Loader2
+                  aria-hidden="true"
+                  className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none"
+                />
+                <span className="font-medium">Testing running</span>
+                {workflow.waitingDetail && (
+                  <span className="text-meta text-muted-foreground">· {workflow.waitingDetail}</span>
+                )}
+              </div>
+            ) : (
+              <LiveStepStream ticketId={ticketId} workflow={workflow} realtime={realtime} />
+            ))}
 
           {/* Calm empty-stream conversation starters */}
           {isEmpty && !isBacklogUnconfigured && (
             <div className="flex flex-col items-start gap-3 py-4">
-              <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-ui text-muted-foreground">
                 <Sparkles aria-hidden="true" className="size-4 text-primary" />
                 <span>Ready to work on {ticket?.issueKey ?? 'this ticket'}</span>
               </div>
-              <p className="max-w-lg text-[13.5px] leading-relaxed text-muted-foreground">
+              <p className="max-w-lg text-ui leading-relaxed text-muted-foreground">
                 Send a message below to steer the agent in structured chat, or inspect workspace changes on the right.
               </p>
               {onQuickPrompt && (
@@ -1175,7 +876,7 @@ export function ChatStream({
                       key={suggestion}
                       type="button"
                       onClick={() => onQuickPrompt(suggestion)}
-                      className="inline-flex cursor-pointer items-center rounded-md border border-border bg-surface px-3 py-1.5 text-[12.5px] text-foreground transition-colors duration-150 hover:bg-muted"
+                      className="inline-flex cursor-pointer items-center rounded-md border border-border bg-surface px-3 py-1.5 text-meta text-foreground transition-colors duration-150 hover:bg-muted"
                     >
                       {suggestion}
                     </button>
@@ -1193,7 +894,7 @@ export function ChatStream({
             type="button"
             onClick={handleJumpToBottom}
             aria-label="Jump to bottom"
-            className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-[12.5px] font-medium text-foreground shadow-card-drag transition-colors duration-150 hover:bg-muted"
+            className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-pill border border-border bg-card px-3 text-meta font-medium text-foreground shadow-card-drag transition-colors duration-150 hover:bg-muted"
           >
             <ArrowDown aria-hidden="true" className="size-3.5" />
             <span>Jump to bottom</span>

@@ -256,18 +256,18 @@ export function BaseBranchCombobox({
     }
   }
 
-  const heightClass = compact ? 'h-8 text-[12px]' : 'h-9 text-[12.5px]'
+  const heightClass = compact ? 'h-8 text-meta' : 'h-9 text-meta'
 
   return (
     <div ref={containerRef} className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label htmlFor={inputId} className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+        <label htmlFor={inputId} className="inline-flex items-center gap-1.5 text-meta font-medium text-muted-foreground">
           <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
           <span>{label}</span>
         </label>
-        <div className="flex items-center gap-2 text-[12px]">
+        <div className="flex items-center gap-2 text-meta">
           {isRecommended && (
-            <span className="rounded-pill border border-border bg-muted px-2 py-0.5 text-[11.5px] font-medium text-foreground">
+            <span className="rounded-pill border border-border bg-muted px-2 py-0.5 text-meta font-medium text-foreground">
               Recommended
             </span>
           )}
@@ -276,7 +276,7 @@ export function BaseBranchCombobox({
               type="button"
               disabled={disabled || fetching}
               onClick={() => selectOption(resolvedRecommended)}
-              className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-link hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1 text-meta text-link hover:underline disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RotateCcw aria-hidden="true" className="size-3" />
               <span>Use recommended</span>
@@ -341,11 +341,11 @@ export function BaseBranchCombobox({
               className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 max-h-60 overflow-y-auto rounded-card border border-border bg-card p-1 shadow-card-drag"
             >
               {groups.length === 0 ? (
-                <p className="px-2.5 py-2 text-[12px] text-muted-foreground">No matching branches. Press Enter or type any valid Git ref.</p>
+                <p className="px-2.5 py-2 text-meta text-muted-foreground">No matching branches. Press Enter or type any valid Git ref.</p>
               ) : (
                 groups.map((group) => (
                   <div key={group.id} role="group" aria-label={group.heading} className="mb-1 last:mb-0">
-                    <div className="px-2.5 py-1 text-[12px] font-semibold text-muted-foreground">{group.heading}</div>
+                    <div className="px-2.5 py-1 text-meta font-semibold text-muted-foreground">{group.heading}</div>
                     {group.items.map((option) => {
                       const flatIdx = flatOptions.indexOf(option)
                       const isSelected = option.value === normalizedValue
@@ -361,7 +361,7 @@ export function BaseBranchCombobox({
                             selectOption(option.value)
                           }}
                           onMouseEnter={() => setActiveIndex(flatIdx)}
-                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors duration-150 ${
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-meta transition-colors duration-150 ${
                             isActive ? 'bg-muted text-foreground' : 'text-foreground hover:bg-muted/60'
                           }`}
                         >
@@ -370,11 +370,11 @@ export function BaseBranchCombobox({
                             <span className="truncate">{option.value}</span>
                           </span>
                           {option.group === 'recommended' ? (
-                            <span className="shrink-0 rounded-pill border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            <span className="shrink-0 rounded-pill border border-border bg-surface px-1.5 py-0.5 text-meta font-medium text-muted-foreground">
                               Recommended
                             </span>
                           ) : option.detail ? (
-                            <span className="shrink-0 text-[11.5px] text-muted-foreground">{option.detail}</span>
+                            <span className="shrink-0 text-meta text-muted-foreground">{option.detail}</span>
                           ) : null}
                         </button>
                       )
@@ -391,7 +391,7 @@ export function BaseBranchCombobox({
             variant="secondary"
             disabled={fetching || disabled}
             onClick={() => void onFetch()}
-            className={compact ? 'h-8 shrink-0 px-2.5 text-[12px]' : 'h-9 shrink-0 px-3 text-[12.5px]'}
+            className={compact ? 'h-8 shrink-0 px-2.5 text-meta' : 'h-9 shrink-0 px-3 text-meta'}
           >
             {fetching ? (
               <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -404,7 +404,7 @@ export function BaseBranchCombobox({
       </div>
 
       {error && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-meta text-danger">
           {error}
         </p>
       )}

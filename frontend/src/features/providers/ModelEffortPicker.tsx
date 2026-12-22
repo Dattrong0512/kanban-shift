@@ -107,19 +107,19 @@ export function ModelEffortPicker({
   onRefresh?: () => void
 }) {
   const visible = filterVisibleModels(models)
-  const modelSelectClass = 'h-8 max-w-[260px] rounded-pill border border-input bg-surface px-2.5 text-[12px] text-foreground disabled:opacity-50'
-  const effortSelectClass = 'h-8 max-w-[210px] rounded-pill border border-input bg-surface px-2.5 text-[12px] text-foreground disabled:opacity-60'
+  const modelSelectClass = 'h-8 min-w-0 max-w-full rounded-pill border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-50'
+  const effortSelectClass = 'h-8 min-w-0 max-w-full rounded-pill border border-input bg-surface px-2.5 text-meta text-foreground disabled:opacity-60'
 
   if (visible.length === 0) {
     return (
-      <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground" title={unavailableReason ?? undefined}>
+      <div className="flex flex-wrap items-center gap-2 text-meta text-muted-foreground" title={unavailableReason ?? undefined}>
         <span>Models unavailable</span>
         {unavailableReason && <span>{unavailableReason}</span>}
         <button
           type="button"
           disabled={disabled || refreshing || !onRefresh}
           onClick={() => onRefresh?.()}
-          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-pill border border-border bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-pill border border-border bg-surface px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
           {refreshing ? (
             <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
@@ -146,7 +146,7 @@ export function ModelEffortPicker({
 
   return (
     <>
-      <label htmlFor={`${idPrefix}-model`} className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+      <label htmlFor={`${idPrefix}-model`} className="flex min-w-0 max-w-full items-center gap-1.5 text-meta text-muted-foreground">
         <span>Model</span>
         <select
           id={`${idPrefix}-model`}
@@ -170,7 +170,7 @@ export function ModelEffortPicker({
           ))}
         </select>
       </label>
-      <label htmlFor={`${idPrefix}-effort`} className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+      <label htmlFor={`${idPrefix}-effort`} className="flex min-w-0 max-w-full items-center gap-1.5 text-meta text-muted-foreground">
         <span>Reasoning</span>
         {efforts.length > 0 ? (
           <select

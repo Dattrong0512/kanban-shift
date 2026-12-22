@@ -285,11 +285,11 @@ export const BoardColumn = memo(function BoardColumn({
     >
       <header className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-2.5">
         <AccentIcon aria-hidden="true" className={`size-4 shrink-0 ${accent.iconClass}`} />
-        <h2 id={`col-${id}`} className="truncate text-[13.5px] font-semibold text-foreground">
+        <h2 id={`col-${id}`} className="truncate text-ui font-semibold text-foreground">
           {label}
         </h2>
         <span
-          className="ml-auto rounded-pill bg-muted px-2 py-0.5 font-mono text-[12px] leading-none text-muted-foreground"
+          className="ml-auto rounded-pill bg-muted px-2 py-0.5 font-mono text-code leading-none text-muted-foreground"
           aria-label={countLabel}
         >
           {tickets.length}
@@ -298,23 +298,23 @@ export const BoardColumn = memo(function BoardColumn({
       {tickets.length === 0 ? (
         showLoadFromJira ? (
           <div className="flex flex-col items-start gap-2.5 px-3 py-2.5">
-            <p className="text-[13px] text-muted-foreground">No tickets</p>
-            <Button variant="secondary" onClick={onLoadFromJira} className="px-3 text-[13px]">
+            <p className="text-ui text-muted-foreground">No tickets</p>
+            <Button variant="secondary" onClick={onLoadFromJira} className="px-3 text-ui">
               <Download aria-hidden="true" className="size-3.5 shrink-0" />
               <span>Load tickets from a Jira board</span>
             </Button>
           </div>
         ) : showConnectJira ? (
           <div className="flex flex-col items-start gap-2.5 px-3 py-2.5">
-            <p className="text-[13px] text-muted-foreground">No tickets</p>
-            <p className="text-[12px] text-muted-foreground">Connect Jira to import tickets into your Backlog.</p>
-            <Button variant="secondary" onClick={onConnectJira} className="px-3 text-[13px]">
+            <p className="text-ui text-muted-foreground">No tickets</p>
+            <p className="text-meta text-muted-foreground">Connect Jira to import tickets into your Backlog.</p>
+            <Button variant="secondary" onClick={onConnectJira} className="px-3 text-ui">
               <Plug aria-hidden="true" className="size-3.5 shrink-0" />
               <span>Connect Jira</span>
             </Button>
           </div>
         ) : (
-          <p className="px-3 pb-3 pt-1 text-[13px] text-muted-foreground">No tickets</p>
+          <p className="px-3 pb-3 pt-1 text-ui text-muted-foreground">No tickets</p>
         )
       ) : (
         <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5 pt-0.5">

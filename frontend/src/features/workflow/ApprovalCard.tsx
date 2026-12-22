@@ -65,7 +65,7 @@ export function ApprovalCard({ sessionId, approval, busy = false, error = null, 
     <div
       role="region"
       aria-label={`Approval request for ${toolLabel}`}
-      className="flex flex-col gap-2 rounded-card border border-warning/45 bg-card p-3 text-[13px] shadow-card"
+      className="flex flex-col gap-2 rounded-card border border-warning/45 bg-card p-3 text-ui shadow-card"
     >
       <p className="flex items-center gap-2 font-semibold text-foreground">
         <Hand aria-hidden="true" className="size-4 shrink-0 text-warning" />
@@ -75,13 +75,13 @@ export function ApprovalCard({ sessionId, approval, busy = false, error = null, 
       {approval.description && <p className="whitespace-pre-wrap break-words text-foreground">{approval.description}</p>}
 
       {target && (
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-input bg-muted px-2.5 py-1.5 font-mono text-[12.5px] text-foreground">
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-input bg-muted px-2.5 py-1.5 font-mono text-code text-foreground">
           {target}
         </pre>
       )}
 
       {approval.reason && (
-        <p className="text-[12.5px] text-muted-foreground">
+        <p className="text-meta text-muted-foreground">
           <InlineCodeText text={approval.reason} />
         </p>
       )}
@@ -91,7 +91,7 @@ export function ApprovalCard({ sessionId, approval, busy = false, error = null, 
           variant="primary"
           disabled={busy}
           onClick={() => void onDecide(sessionId, approval.requestId, 'once')}
-          className="h-8 px-3 text-[12.5px]"
+          className="h-8 px-3 text-meta"
         >
           {busy ? (
             <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -107,7 +107,7 @@ export function ApprovalCard({ sessionId, approval, busy = false, error = null, 
               variant="secondary"
               disabled={busy}
               onClick={() => void onDecide(sessionId, approval.requestId, 'ticket')}
-              className="h-8 px-3 text-[12.5px]"
+              className="h-8 px-3 text-meta"
             >
               <span>Allow for this ticket</span>
             </Button>
@@ -115,7 +115,7 @@ export function ApprovalCard({ sessionId, approval, busy = false, error = null, 
               variant="secondary"
               disabled={busy}
               onClick={() => void onDecide(sessionId, approval.requestId, 'project')}
-              className="h-8 px-3 text-[12.5px]"
+              className="h-8 px-3 text-meta"
             >
               <span>Allow for project</span>
             </Button>
@@ -126,7 +126,7 @@ export function ApprovalCard({ sessionId, approval, busy = false, error = null, 
           variant="secondary"
           disabled={busy}
           onClick={() => void onDecide(sessionId, approval.requestId, 'deny')}
-          className="h-8 px-3 text-[12.5px]"
+          className="h-8 px-3 text-meta"
         >
           <ShieldX aria-hidden="true" className="size-3.5 text-danger" />
           <span>Deny</span>
@@ -134,7 +134,7 @@ export function ApprovalCard({ sessionId, approval, busy = false, error = null, 
       </div>
 
       {error && (
-        <p role="alert" className="flex items-center gap-1.5 text-[12.5px] text-danger">
+        <p role="alert" className="flex items-center gap-1.5 text-meta text-danger">
           <XCircle aria-hidden="true" className="size-3.5 shrink-0" />
           <span>{error}</span>
         </p>

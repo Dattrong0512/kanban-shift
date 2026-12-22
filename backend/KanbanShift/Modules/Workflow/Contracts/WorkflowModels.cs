@@ -53,6 +53,8 @@ public static class WorkflowReasons
     public const string ReviewInvalid = "reviewInvalid";
     public const string TicketChanged = "ticketChanged";
     public const string ReviewQuestion = "reviewQuestion";
+    /// <summary>D11: the AI review passed; the user approves the plan before any code changes.</summary>
+    public const string ApproveImplementation = "approveImplementation";
     public const string BranchChanged = "branch_changed";
     public const string Cancelled = "cancelled";
     public const string AppRestarted = "appRestarted";
@@ -83,6 +85,9 @@ public sealed record StepRunDto(
 
     /// <summary>Plan/Implement: the producer's answer per finding id (fixed / wont_fix).</summary>
     public IReadOnlyList<FindingResponseDto> FindingResponses { get; init; } = [];
+
+    /// <summary>Set when Note is the user's own text: the action it came with (changeCode, changeScope or drag).</summary>
+    public string? RequestedAs { get; init; }
 }
 
 /// <summary>Producer → reviewer: what happened to one finding. Status: fixed | wont_fix.</summary>
@@ -116,7 +121,11 @@ public sealed record ExplainResultDto(
     long CreatedAt);
 
 public sealed record PlanDto(string Id, int Version, int TicketVersion, string Markdown, IReadOnlyList<PlanAcMappingDto> AcMapping, string Hash,
-    string Status, string CreatedBy, long CreatedAt, long? ApprovedAt);
+    string Status, string CreatedBy, long CreatedAt, long? ApprovedAt)
+{
+    /// <summary>When the user approved this version; null when only the AI review passed (or approval is turned off).</summary>
+    public long? UserApprovedAt { get; init; }
+}
 
 public sealed record PlanAcMappingDto(string CriterionId, string Approach);
 
@@ -274,6 +283,9 @@ public sealed record WorkflowCardDto(
 {
     public bool SignInRestored { get; init; }
 
+    /// <summary>worktree, localBranch, or null before the ticket starts.</summary>
+    public string? WorkspaceMode { get; init; }
+
     /// <summary>D26 Git delivery status: uncommitted, committed, pushed, or null (not checked / nothing to deliver).</summary>
     public string? Delivery { get; init; }
 
@@ -345,6 +357,9 @@ public sealed record ProjectWorkflowDefaultsDto(
     string? CodeProfileId,
     ProviderKind? ReviewProvider,
     string? ReviewProfileId);
+
+/// <summary>Per-project workflow options the user controls in Settings.</summary>
+public sealed record ProjectWorkflowSettingsDto(bool RequirePlanApproval = true);
 
 public interface IWorkflow
 {

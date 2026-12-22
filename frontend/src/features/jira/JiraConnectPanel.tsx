@@ -156,21 +156,21 @@ export function JiraConnectPanel({
   const body = (
     <>
       {!connection && !error && (
-        <p className="flex items-center gap-2 text-[14px] text-muted-foreground">
+        <p className="flex items-center gap-2 text-ui text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
           <span>Checking the connection…</span>
         </p>
       )}
 
       {error && (
-        <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+        <p role="alert" className="flex items-center gap-1.5 text-ui text-danger">
           <XCircle aria-hidden="true" className="size-4 shrink-0" />
           <span>{error}</span>
         </p>
       )}
 
       {failure && (
-        <p role="alert" className="flex items-center gap-1.5 text-[13px] text-danger">
+        <p role="alert" className="flex items-center gap-1.5 text-ui text-danger">
           <XCircle aria-hidden="true" className="size-4 shrink-0" />
           <span>{failure}</span>
         </p>
@@ -178,7 +178,7 @@ export function JiraConnectPanel({
 
       {connection?.status === 'connecting' && (
         <div className="flex flex-col gap-3">
-          <p role="status" className="flex items-center gap-2 text-[14px] text-foreground">
+          <p role="status" className="flex items-center gap-2 text-ui text-foreground">
             <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
             <span>Waiting for you to sign in to Atlassian in the browser…</span>
           </p>
@@ -188,7 +188,7 @@ export function JiraConnectPanel({
                 href={connection.authorizeUrl}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="inline-flex h-9 items-center gap-2 rounded-pill border border-border bg-card px-4 text-[14px] font-medium text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
+                className="inline-flex h-9 items-center gap-2 rounded-pill border border-border bg-card px-4 text-ui font-medium text-foreground shadow-card transition-colors duration-150 ease-out hover:bg-muted"
               >
                 <ExternalLink aria-hidden="true" className="size-4" />
                 Open sign-in page
@@ -204,7 +204,7 @@ export function JiraConnectPanel({
       {showConnectOptions && connection && (
         <div className="flex flex-col gap-3">
           {needsReconnect && (
-            <div role="alert" className="flex flex-col gap-1 rounded-card border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-[13px]">
+            <div role="alert" className="flex flex-col gap-1 rounded-card border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-ui">
               <p className="flex flex-wrap items-center gap-1.5 font-semibold text-warning">
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
                 <span>Reconnect required</span>
@@ -217,13 +217,13 @@ export function JiraConnectPanel({
           )}
 
           {connection.status === 'error' && connection.error && (
-            <p role="alert" className="flex items-center gap-1.5 text-[13px] text-warning">
+            <p role="alert" className="flex items-center gap-1.5 text-ui text-warning">
               <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
               <span>{connection.error}</span>
             </p>
           )}
 
-          <p className="text-[13px] text-muted-foreground">Tokens stay in Windows Credential Manager; passwords never reach KanbanShift.</p>
+          <p className="text-ui text-muted-foreground">Tokens stay in Windows Credential Manager; passwords never reach KanbanShift.</p>
 
           <div className="flex flex-wrap gap-2">
             {preferApiToken ? (
@@ -303,7 +303,7 @@ export function JiraConnectPanel({
 
       {connection?.status === 'connected' && (
         <div className="flex flex-col gap-3">
-          <p role="status" className="flex flex-wrap items-center gap-1.5 text-[14px] text-foreground">
+          <p role="status" className="flex flex-wrap items-center gap-1.5 text-ui text-foreground">
             <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
             <span>Connected</span>
             <span className="text-muted-foreground">
@@ -321,7 +321,7 @@ export function JiraConnectPanel({
             </select>
           </Field>
           {!connection.cloudId && (
-            <p className="flex items-center gap-1.5 text-[13px] text-warning">
+            <p className="flex items-center gap-1.5 text-ui text-warning">
               <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
               <span>Choose which Atlassian site this install reads from.</span>
             </p>
@@ -349,7 +349,7 @@ export function JiraConnectPanel({
     return (
       <section aria-label="Atlassian connection" className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[13px] text-muted-foreground">Read Jira issues through the official Atlassian Remote MCP server with read-only scopes.</p>
+          <p className="text-ui text-muted-foreground">Read Jira issues through the official Atlassian Remote MCP server with read-only scopes.</p>
           {statusChip}
         </div>
         <JiraPermissions />
@@ -363,7 +363,7 @@ export function JiraConnectPanel({
       <CardHeader>
         <div className="flex flex-col gap-0.5">
           <CardTitle serif>Atlassian connection</CardTitle>
-          <p className="text-[13px] text-muted-foreground">Read Jira issues through the official Atlassian Remote MCP server with read-only scopes.</p>
+          <p className="text-ui text-muted-foreground">Read Jira issues through the official Atlassian Remote MCP server with read-only scopes.</p>
         </div>
         {statusChip}
       </CardHeader>

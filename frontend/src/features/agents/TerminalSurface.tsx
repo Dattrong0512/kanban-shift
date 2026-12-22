@@ -422,7 +422,7 @@ export function TerminalSurface({
       {showNotice && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border bg-surface/70 px-3 py-1 text-[12px]"
+          className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border bg-surface/70 px-3 py-1 text-meta"
         >
           {showReadOnlyNotice && (
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -459,7 +459,7 @@ export function TerminalSurface({
           role="search"
           aria-label="Search terminal"
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-2 right-3 z-20 flex items-center gap-1 rounded-card border border-border bg-surface px-2 py-1 text-[12px] shadow-card-drag"
+          className="absolute top-2 right-3 z-20 flex items-center gap-1 rounded-card border border-border bg-surface px-2 py-1 text-meta shadow-card-drag"
         >
           <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <input
@@ -470,10 +470,10 @@ export function TerminalSurface({
             onKeyDown={handleSearchKeyDown}
             aria-label="Find in terminal"
             placeholder="Find in terminal…"
-            className="h-6 w-[190px] rounded-input border border-input bg-card px-2 text-[12px] text-foreground placeholder:text-muted-foreground"
+            className="h-6 w-[190px] rounded-input border border-input bg-card px-2 text-meta text-foreground placeholder:text-muted-foreground"
           />
           {searchQuery.length > 0 && searchMatched === false && (
-            <span role="status" className="px-1 text-[12px] text-warning">
+            <span role="status" className="px-1 text-meta text-warning">
               No matches
             </span>
           )}
@@ -483,7 +483,7 @@ export function TerminalSurface({
             aria-pressed={caseSensitive}
             title="Match case"
             onClick={handleToggleCaseSensitive}
-            className={`inline-flex h-6 cursor-pointer items-center justify-center rounded-pill px-1.5 font-mono text-[12px] transition-colors duration-150 ${
+            className={`inline-flex h-6 cursor-pointer items-center justify-center rounded-pill px-1.5 font-mono text-code transition-colors duration-150 ${
               caseSensitive
                 ? 'bg-primary/15 font-semibold text-primary'
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -527,7 +527,7 @@ export function TerminalSurface({
         <section
           aria-label="Read-only transcript"
           tabIndex={0}
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5 text-[13px]"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5 text-ui"
         >
           <h3 className="font-semibold text-muted-foreground">Recent conversation · Read only</h3>
           {sessionState.transcript.length === 0 && <p>No transcript is available for this session.</p>}
@@ -553,7 +553,7 @@ export function TerminalSurface({
           <Button
             variant="secondary"
             onClick={handleJumpToBottom}
-            className="pointer-events-auto h-7 px-2.5 text-[12px] shadow-card"
+            className="pointer-events-auto h-7 px-2.5 text-meta shadow-card"
           >
             <ArrowDownToLine aria-hidden="true" className="size-3.5" />
             <span>Jump to bottom</span>

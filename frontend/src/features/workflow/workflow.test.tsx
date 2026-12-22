@@ -88,7 +88,7 @@ const delivery = (over: Partial<Delivery> = {}): Delivery => ({
 })
 
 const startForm = () => screen.getByRole('form', { name: 'Start ticket' })
-const startButton = () => within(startForm()).getByRole('button', { name: 'Start' })
+const startButton = () => within(startForm()).getByRole('button', { name: 'Start Explain' })
 
 describe('resolvePrimaryAction', () => {
   const base = { workflow: null, delivery: null, startFormVisible: false }
@@ -101,7 +101,7 @@ describe('resolvePrimaryAction', () => {
       resolvePrimaryAction({ ...base, column: 'planReview', substate: 'awaitingUser', workflow: workflow({ allowedActions: actions }) })?.label
     expect(awaiting(['confirmAc'])).toBe('Confirm AC')
     expect(awaiting(['approveImplementation', 'changeScope'])).toBe('Approve')
-    expect(awaiting(['answer', 'runTests'])).toBe('Answer')
+    expect(awaiting(['answer', 'runTests'])).toBe('Go to questions')
     expect(awaiting(['continue'])).toBe('Continue')
     expect(awaiting(['runTests', 'changeCode'])).toBe('Run tests')
 
@@ -246,6 +246,7 @@ describe('Board', () => {
     )
 
     const form = await screen.findByRole('form', { name: 'Start ticket' })
+    fireEvent.click(within(form).getByRole('button', { name: /Agent & options/ }))
     const codeSelect = within(form).getByLabelText('Code agent')
     const reviewSelect = within(form).getByLabelText('Review agent')
     await waitFor(() => expect(within(codeSelect).getByRole('option', { name: 'Gemini CLI' })).toBeInTheDocument())
@@ -253,7 +254,6 @@ describe('Board', () => {
 
     fireEvent.change(codeSelect, { target: { value: 'geminiCli' } })
     fireEvent.change(reviewSelect, { target: { value: 'geminiCli' } })
-    fireEvent.click(within(form).getByRole('button', { name: /Model & reasoning/ }))
     expect(within(form).getAllByRole('option', { name: 'Set by Gemini CLI' }).length).toBeGreaterThan(0)
     await waitFor(() => expect(startButton()).not.toBeDisabled())
     fireEvent.click(startButton())
@@ -304,6 +304,7 @@ describe('Board', () => {
     )
 
     const form = await screen.findByRole('form', { name: 'Start ticket' })
+    fireEvent.click(within(form).getByRole('button', { name: /Agent & options/ }))
     const codeSelect = within(form).getByLabelText('Code agent') as HTMLSelectElement
     const reviewSelect = within(form).getByLabelText('Review agent') as HTMLSelectElement
     const permissionSelect = (await within(form).findByLabelText('CLI permission mode')) as HTMLSelectElement
@@ -320,7 +321,6 @@ describe('Board', () => {
     expect(permissionSelect.value).toBe('acceptEdits')
     fireEvent.change(permissionSelect, { target: { value: 'bypassPermissions' } })
 
-    fireEvent.click(within(form).getByRole('button', { name: /Model & reasoning/ }))
     const modelSelects = within(form).getAllByLabelText('Model') as HTMLSelectElement[]
     const effortSelects = within(form).getAllByLabelText('Reasoning') as HTMLSelectElement[]
     expect(modelSelects).toHaveLength(2)

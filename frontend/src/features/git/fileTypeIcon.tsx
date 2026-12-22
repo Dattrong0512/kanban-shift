@@ -83,7 +83,7 @@ export function FileTypeIcon({ path, className }: FileTypeIconProps) {
     <span
       aria-hidden="true"
       data-file-badge={badge.label}
-      className={`inline-flex h-[18px] min-w-[26px] shrink-0 items-center justify-center rounded-[4px] border px-1 font-mono text-[12px] font-semibold leading-none tracking-tight ${badge.toneClass} ${className ?? ''}`}
+      className={`inline-flex h-[18px] min-w-[26px] shrink-0 items-center justify-center rounded-[4px] border px-1 font-mono text-code font-semibold leading-none tracking-tight ${badge.toneClass} ${className ?? ''}`}
     >
       {badge.label}
     </span>

@@ -303,7 +303,7 @@ export class TerminalSession {
       allowProposedApi: true,
       theme: readTerminalTheme(),
       fontFamily: readTerminalFontFamily(),
-      fontSize: 13,
+      fontSize: 13.5,
       lineHeight: 1.35,
       cursorBlink: true,
       scrollback: 10000,

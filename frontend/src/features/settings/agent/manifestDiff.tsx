@@ -165,18 +165,18 @@ export function ManifestDiffView({ currentText, proposedText, label }: ManifestD
   const lines = computeLineDiff(currentText, proposedText)
 
   if (lines.length === 0) {
-    return <p className="text-[13px] text-muted-foreground">Empty file.</p>
+    return <p className="text-ui text-muted-foreground">Empty file.</p>
   }
 
   return (
     <pre
       aria-label={label}
-      className="max-h-64 overflow-auto rounded-input border border-border bg-card py-1.5 font-mono text-[12.5px] leading-[1.55] text-foreground"
+      className="max-h-64 overflow-auto rounded-input border border-border bg-card py-1.5 font-mono text-code text-foreground"
     >
       {lines.map((line, index) => (
         <div key={index} data-diff-kind={line.kind} className={`flex whitespace-pre px-2 ${LINE_TONE[line.kind]}`}>
-          <span className="w-8 shrink-0 select-none pr-2 text-right text-[12px] text-muted-foreground">{line.oldNo ?? ''}</span>
-          <span className="w-8 shrink-0 select-none pr-2 text-right text-[12px] text-muted-foreground">{line.newNo ?? ''}</span>
+          <span className="w-8 shrink-0 select-none pr-2 text-right text-meta text-muted-foreground">{line.oldNo ?? ''}</span>
+          <span className="w-8 shrink-0 select-none pr-2 text-right text-meta text-muted-foreground">{line.newNo ?? ''}</span>
           <span aria-hidden="true" className={`w-4 shrink-0 select-none ${MARK_TONE[line.kind]}`}>
             {MARK[line.kind]}
           </span>

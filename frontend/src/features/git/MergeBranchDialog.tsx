@@ -225,10 +225,10 @@ function MergeBranchDialogBody({
         <div className="flex items-start gap-2.5">
           <GitMerge aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <h2 id="merge-dialog-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+            <h2 id="merge-dialog-title" className="font-serif text-title font-medium leading-snug text-foreground">
               Merge into {targetBranch ?? 'current branch'}?
             </h2>
-            <div id="merge-dialog-body" className="flex flex-col gap-2.5 text-[13px] text-muted-foreground">
+            <div id="merge-dialog-body" className="flex flex-col gap-2.5 text-ui text-muted-foreground">
               {loading && (
                 <p className="flex items-center gap-2">
                   <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
@@ -238,8 +238,8 @@ function MergeBranchDialogBody({
 
               {!loading && ticketId && (
                 <p>
-                  Merge ticket branch <code className="font-mono text-[12.5px] text-foreground">{sourceBranch || '—'}</code> into{' '}
-                  <code className="font-mono text-[12.5px] text-foreground">{targetBranch ?? 'current checkout'}</code>.
+                  Merge ticket branch <code className="font-mono text-code text-foreground">{sourceBranch || '—'}</code> into{' '}
+                  <code className="font-mono text-code text-foreground">{targetBranch ?? 'current checkout'}</code>.
                 </p>
               )}
 
@@ -252,7 +252,7 @@ function MergeBranchDialogBody({
                       value={selectedSource}
                       disabled={merging}
                       onChange={(e) => setSelectedSource(e.target.value)}
-                      className={`${FIELD_INPUT_CLASS} font-mono text-[12.5px]`}
+                      className={`${FIELD_INPUT_CLASS} font-mono text-code`}
                     >
                       {mergeableBranches.map((branch) => (
                         <option key={branch.name} value={branch.name}>
@@ -275,7 +275,7 @@ function MergeBranchDialogBody({
                 <div
                   role="status"
                   data-testid="merge-preview-checking"
-                  className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px] text-muted-foreground"
+                  className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-meta text-muted-foreground"
                 >
                   <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
                   <span>Checking for merge conflicts…</span>
@@ -286,18 +286,18 @@ function MergeBranchDialogBody({
                 <div
                   role="alert"
                   data-testid="merge-preview-conflicts"
-                  className="flex flex-col gap-1.5 rounded-card border border-danger/40 bg-danger/10 px-3 py-2.5 text-[12.5px] text-foreground"
+                  className="flex flex-col gap-1.5 rounded-card border border-danger/40 bg-danger/10 px-3 py-2.5 text-meta text-foreground"
                 >
                   <p className="flex items-center gap-1.5 font-semibold text-danger">
                     <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
                     <span>Conflicts detected</span>
                   </p>
-                  <p className="text-[12px] text-muted-foreground">
+                  <p className="text-meta text-muted-foreground">
                     Resolve these conflicts before merging into{' '}
                     <code className="font-mono text-foreground">{preview.targetBranch}</code>:
                   </p>
                   {preview.conflictingFiles.length > 0 && (
-                    <ul className="max-h-32 list-disc space-y-0.5 overflow-y-auto pl-5 font-mono text-[12px] break-all text-foreground">
+                    <ul className="max-h-32 list-disc space-y-0.5 overflow-y-auto pl-5 font-mono text-code break-all text-foreground">
                       {preview.conflictingFiles.map((file) => (
                         <li key={file}>{file}</li>
                       ))}
@@ -310,11 +310,11 @@ function MergeBranchDialogBody({
                 <div
                   role="alert"
                   data-testid="merge-preview-dirty"
-                  className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-foreground"
+                  className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning/10 px-3 py-2 text-meta text-foreground"
                 >
                   <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
                   <span>
-                    Target checkout <code className="font-mono text-[12px] text-foreground">{preview.targetBranch}</code> has uncommitted tracked changes. Commit or discard them before merging.
+                    Target checkout <code className="font-mono text-code text-foreground">{preview.targetBranch}</code> has uncommitted tracked changes. Commit or discard them before merging.
                   </span>
                 </div>
               )}
@@ -323,11 +323,11 @@ function MergeBranchDialogBody({
                 <div
                   role="status"
                   data-testid="merge-preview-uptodate"
-                  className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px] text-foreground"
+                  className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-meta text-foreground"
                 >
                   <Info aria-hidden="true" className="size-4 shrink-0 text-running" />
                   <span>
-                    Already up to date with <code className="font-mono text-[12px]">{preview.targetBranch}</code>
+                    Already up to date with <code className="font-mono text-code">{preview.targetBranch}</code>
                   </span>
                 </div>
               )}
@@ -336,7 +336,7 @@ function MergeBranchDialogBody({
                 <div
                   role="status"
                   data-testid="merge-preview-ready"
-                  className="flex items-center gap-2 rounded-card border border-success/35 bg-success/10 px-3 py-2 text-[12.5px] text-foreground"
+                  className="flex items-center gap-2 rounded-card border border-success/35 bg-success/10 px-3 py-2 text-meta text-foreground"
                 >
                   <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
                   <span>
@@ -357,7 +357,7 @@ function MergeBranchDialogBody({
               )}
 
               {!loading && ticketId && (
-                <label className="flex cursor-pointer items-start gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px] text-foreground">
+                <label className="flex cursor-pointer items-start gap-2 rounded-card border border-border bg-surface px-3 py-2 text-meta text-foreground">
                   <input
                     type="checkbox"
                     checked={cleanupAfterMerge}

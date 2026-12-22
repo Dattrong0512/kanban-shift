@@ -455,7 +455,7 @@ export function TerminalInfoStrip({
     Boolean(onResumeTerminal)
 
   const renderPermission = () => (
-    <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-muted-foreground">
+    <span className="inline-flex shrink-0 items-center gap-1 text-meta text-muted-foreground">
       {terminal.isReadOnly ? (
         <Eye aria-hidden="true" className="size-3 shrink-0 text-primary" />
       ) : (
@@ -472,7 +472,7 @@ export function TerminalInfoStrip({
         onClick={handleCopyWorkspace}
         title={terminal.workspacePath ? `Copy workspace path: ${terminal.workspacePath}` : `Copy ${workspaceBadgeLabel}`}
         aria-label={copiedWorkspace ? 'Workspace path copied' : `Copy workspace path ${workspaceBadgeLabel}`}
-        className="inline-flex h-5 max-w-[168px] shrink-0 cursor-pointer items-center gap-1 rounded-pill px-1.5 font-mono text-[12px] text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+        className="inline-flex h-5 max-w-[168px] shrink-0 cursor-pointer items-center gap-1 rounded-pill px-1.5 font-mono text-code text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
       >
         {branch ? (
           <GitBranch aria-hidden="true" className="size-3 shrink-0" />
@@ -494,7 +494,7 @@ export function TerminalInfoStrip({
         data-testid="terminal-context-meter"
         aria-label={`Context ${roundedContext}%`}
         title={`Context window usage: ${roundedContext}%`}
-        className={`inline-flex shrink-0 items-center gap-1.5 text-[12px] ${
+        className={`inline-flex shrink-0 items-center gap-1.5 text-meta ${
           contextIsHot ? 'font-semibold text-warning' : 'text-muted-foreground'
         }`}
       >
@@ -542,7 +542,7 @@ export function TerminalInfoStrip({
           role="status"
           title={tooltip}
           aria-label={tooltip}
-          className="inline-flex shrink-0 items-center gap-1 text-[12px] font-semibold text-danger"
+          className="inline-flex shrink-0 items-center gap-1 text-meta font-semibold text-danger"
         >
           <AlertTriangle aria-hidden="true" className="size-3 shrink-0" />
           <span>Limit reached</span>
@@ -559,7 +559,7 @@ export function TerminalInfoStrip({
         data-testid="terminal-quota-meter"
         title={tooltip}
         aria-label={`Subscription quota: ${accessibleSummary}`}
-        className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums"
+        className="inline-flex shrink-0 items-center gap-1 font-mono text-code tabular-nums"
       >
         {quota.windows.map((w, idx) => {
           const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)))
@@ -597,7 +597,7 @@ export function TerminalInfoStrip({
       role="toolbar"
       aria-label={`Terminal status and actions for ${terminal.ticketKey}`}
       onClick={(e) => e.stopPropagation()}
-      className="dock-info-strip relative flex h-[28px] shrink-0 items-center gap-1.5 whitespace-nowrap border-t border-border bg-surface px-2.5 text-[12px] text-muted-foreground"
+      className="dock-info-strip relative flex h-[28px] shrink-0 items-center gap-1.5 whitespace-nowrap border-t border-border bg-surface px-2.5 text-meta text-muted-foreground"
     >
       {/* Provider · Model ▾ · Effort ▾ */}
       <div className="flex shrink-0 items-center gap-1">
@@ -617,7 +617,7 @@ export function TerminalInfoStrip({
             aria-label={`Model: ${modelLabel}`}
             title={canSwitchModel ? `${providerLabel} · Switch model (resumes same session)` : `${providerLabel} · ${modelLabel}`}
             onClick={() => setOpenMenu((prev) => (prev === 'model' ? null : 'model'))}
-            className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-pill px-1.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
+            className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-pill px-1.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
           >
             <span className={`${isCompact ? 'max-w-[104px]' : 'max-w-[140px]'} truncate`}>{modelLabel}</span>
             {canSwitchModel && <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
@@ -644,7 +644,7 @@ export function TerminalInfoStrip({
                     aria-checked={isSelected}
                     title={m.description ?? undefined}
                     onClick={() => requestSwitch('model', m.id, nextEffort, formatModelOptionLabel(m))}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] text-foreground transition-colors duration-150 hover:bg-muted"
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-input px-2.5 py-1.5 text-left text-meta text-foreground transition-colors duration-150 hover:bg-muted"
                   >
                     <span className="truncate">{formatModelOptionLabel(m)}</span>
                     {isSelected && <Check aria-hidden="true" className="size-3.5 shrink-0 text-primary" />}
@@ -667,7 +667,7 @@ export function TerminalInfoStrip({
                 aria-label={`Reasoning effort: ${effortText ?? 'Default'}`}
                 title={canSwitchEffort ? 'Switch reasoning effort (resumes same session)' : (effortText ?? 'Default')}
                 onClick={() => setOpenMenu((prev) => (prev === 'effort' ? null : 'effort'))}
-                className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-pill px-1.5 text-[12px] text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
+                className="inline-flex h-5 cursor-pointer items-center gap-0.5 rounded-pill px-1.5 text-meta text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
               >
                 <span>{effortText ?? 'Default'}</span>
                 {canSwitchEffort && <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />}
@@ -690,7 +690,7 @@ export function TerminalInfoStrip({
                         role="menuitemradio"
                         aria-checked={isSelected}
                         onClick={() => requestSwitch('effort', targetModel, effort, effortLabel(effort))}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] text-foreground transition-colors duration-150 hover:bg-muted"
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-input px-2.5 py-1.5 text-left text-meta text-foreground transition-colors duration-150 hover:bg-muted"
                       >
                         <span>{effortLabel(effort)}</span>
                         {isSelected && <Check aria-hidden="true" className="size-3.5 shrink-0 text-primary" />}
@@ -759,7 +759,7 @@ export function TerminalInfoStrip({
             onClick={() => {
               setOpenMenu((prev) => (prev === 'details' ? null : 'details'))
             }}
-            className="inline-flex h-5 cursor-pointer items-center rounded-pill border border-border bg-card px-2 font-mono text-[12px] text-foreground transition-colors duration-150 hover:bg-muted"
+            className="inline-flex h-5 cursor-pointer items-center rounded-pill border border-border bg-card px-2 font-mono text-code text-foreground transition-colors duration-150 hover:bg-muted"
           >
             +{secondaryItemCount}
           </button>
@@ -768,7 +768,7 @@ export function TerminalInfoStrip({
             <div
               role="dialog"
               aria-label="Session details"
-              className="absolute bottom-full left-0 z-40 mb-1.5 flex min-w-[240px] flex-col gap-2 rounded-card border border-border bg-card p-3 text-[12px] shadow-card-drag"
+              className="absolute bottom-full left-0 z-40 mb-1.5 flex min-w-[240px] flex-col gap-2 rounded-card border border-border bg-card p-3 text-meta shadow-card-drag"
             >
               {isCompact && (
                 <div className="flex items-center justify-between gap-2">
@@ -833,7 +833,7 @@ export function TerminalInfoStrip({
             aria-label="Hand back to workflow"
             title="Hand back to workflow"
             onClick={() => onHandBack(terminal.terminalId)}
-            className="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-pill border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+            className="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-pill border border-border bg-card px-2.5 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-muted"
           >
             <RotateCcw aria-hidden="true" className="size-3 shrink-0" />
             <span>{isCompact ? 'Hand back' : 'Hand back to workflow'}</span>
@@ -844,7 +844,7 @@ export function TerminalInfoStrip({
           <button
             type="button"
             onClick={() => void onSignIn(terminal.provider)}
-            className="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-pill border border-warning/50 bg-card px-2.5 text-[12px] font-medium text-warning transition-colors duration-150 hover:bg-muted"
+            className="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-pill border border-warning/50 bg-card px-2.5 text-meta font-medium text-warning transition-colors duration-150 hover:bg-muted"
           >
             <LogIn aria-hidden="true" className="size-3 shrink-0" />
             <span>Sign in</span>
@@ -855,7 +855,7 @@ export function TerminalInfoStrip({
           <button
             type="button"
             onClick={() => onResumeTerminal(terminal)}
-            className="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-pill bg-primary px-2.5 text-[12px] font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90"
+            className="inline-flex h-[22px] cursor-pointer items-center gap-1 rounded-pill bg-primary px-2.5 text-meta font-medium text-primary-foreground transition-opacity duration-150 hover:opacity-90"
           >
             <RotateCcw aria-hidden="true" className="size-3 shrink-0" />
             <span>Resume session</span>
@@ -889,13 +889,13 @@ export function TerminalInfoStrip({
                     setOpenMenu(null)
                     onOpenSearch()
                   }}
-                  className="flex cursor-pointer items-center justify-between gap-3 rounded-input px-2.5 py-1.5 text-left text-[12px] text-foreground hover:bg-muted"
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-input px-2.5 py-1.5 text-left text-meta text-foreground hover:bg-muted"
                 >
                   <span className="inline-flex items-center gap-2">
                     <Search aria-hidden="true" className="size-3.5 text-muted-foreground" />
                     <span>Search</span>
                   </span>
-                  <kbd className="font-mono text-[12px] text-muted-foreground">Ctrl+Shift+F</kbd>
+                  <kbd className="font-mono text-code text-muted-foreground">Ctrl+Shift+F</kbd>
                 </button>
               )}
 
@@ -907,7 +907,7 @@ export function TerminalInfoStrip({
                     setOpenMenu(null)
                     onClear()
                   }}
-                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] text-foreground hover:bg-muted"
+                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-meta text-foreground hover:bg-muted"
                 >
                   <Eraser aria-hidden="true" className="size-3.5 text-muted-foreground" />
                   <span>Clear</span>
@@ -922,7 +922,7 @@ export function TerminalInfoStrip({
                     handleCopyWorkspace()
                     setOpenMenu(null)
                   }}
-                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] text-foreground hover:bg-muted"
+                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-meta text-foreground hover:bg-muted"
                 >
                   <Copy aria-hidden="true" className="size-3.5 text-muted-foreground" />
                   <span>Copy workspace path</span>
@@ -937,7 +937,7 @@ export function TerminalInfoStrip({
                     setOpenMenu(null)
                     onNewSession(terminal)
                   }}
-                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] text-foreground hover:bg-muted"
+                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-meta text-foreground hover:bg-muted"
                 >
                   <Plus aria-hidden="true" className="size-3.5 text-muted-foreground" />
                   <span>New session</span>
@@ -952,7 +952,7 @@ export function TerminalInfoStrip({
                     setOpenMenu(null)
                     onStop(terminal.terminalId)
                   }}
-                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-[12px] text-danger hover:bg-muted"
+                  className="flex cursor-pointer items-center gap-2 rounded-input px-2.5 py-1.5 text-left text-meta text-danger hover:bg-muted"
                 >
                   <Square aria-hidden="true" className="size-3.5" />
                   <span>Stop agent</span>
@@ -963,7 +963,7 @@ export function TerminalInfoStrip({
                 <div
                   data-testid="terminal-colors-limited"
                   title={diagnosticNote ?? 'WebGL renderer unavailable; using DOM fallback'}
-                  className="mt-1 flex items-center gap-2 border-t border-border px-2.5 pt-2 pb-1 text-[12px] text-warning"
+                  className="mt-1 flex items-center gap-2 border-t border-border px-2.5 pt-2 pb-1 text-meta text-warning"
                 >
                   <Palette aria-hidden="true" className="size-3.5 shrink-0" />
                   <span>Colors are limited</span>
@@ -1033,10 +1033,10 @@ function SwitchConfirmDialog({
         <div className="flex items-start gap-2.5">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning" />
           <div className="flex flex-col gap-1">
-            <h2 id="switch-model-title" className="font-serif text-[18px] font-medium leading-snug text-foreground">
+            <h2 id="switch-model-title" className="font-serif text-title font-medium leading-snug text-foreground">
               {pending.kind === 'model' ? 'Switch model and resume session?' : 'Switch reasoning effort and resume session?'}
             </h2>
-            <p id="switch-model-body" className="text-[13px] leading-relaxed text-muted-foreground">
+            <p id="switch-model-body" className="text-ui leading-relaxed text-muted-foreground">
               The agent is currently working. Switching to <strong className="font-semibold text-foreground">{pending.label}</strong>{' '}
               will stop the active process and resume the same conversation.
             </p>
@@ -1044,10 +1044,10 @@ function SwitchConfirmDialog({
         </div>
 
         <div className="flex flex-wrap justify-end gap-2 pt-1">
-          <Button ref={cancelRef} variant="ghost" disabled={busy} onClick={onCancel} className="h-8 px-3 text-[12.5px]">
+          <Button ref={cancelRef} variant="ghost" disabled={busy} onClick={onCancel} className="h-8 px-3 text-meta">
             Cancel
           </Button>
-          <Button variant="primary" disabled={busy} onClick={onConfirm} className="h-8 px-3 text-[12.5px]">
+          <Button variant="primary" disabled={busy} onClick={onConfirm} className="h-8 px-3 text-meta">
             {busy && <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />}
             <span>Switch and resume</span>
           </Button>

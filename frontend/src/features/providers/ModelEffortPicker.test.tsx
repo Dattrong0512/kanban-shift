@@ -37,7 +37,7 @@ describe('ModelEffortPicker', () => {
     const effortSelect = screen.getByLabelText('Reasoning') as HTMLSelectElement
     expect(modelSelect.value).toBe('')
     expect(effortSelect.value).toBe('')
-    expect(modelSelect.className).toContain('max-w-[260px]')
+    expect(modelSelect.className).toContain('max-w-full')
     expect(modelSelect.title).toContain('Balanced coding model')
     expect(screen.getByRole('option', { name: 'Default · Sonnet' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Default · Medium' })).toBeInTheDocument()

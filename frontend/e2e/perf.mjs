@@ -1368,26 +1368,27 @@ async function main() {
       renderedComponents: window.__PERF_METRICS__.renderedComponents,
     }))
 
-    // 3. Open 4-zone workspace via running-terminals pill: Center-Right defaults to Code Changes (MultiFileDiffFeed + highlight.js),
-    // then promote ticket terminal term-1 via ⤢ so 1 of 4 running terminals is visible & active.
+    // 3. Open 4-zone workspace via running-terminals pill: load Changes (MultiFileDiffFeed + highlight.js),
+    // then show ticket terminal term-1 so 1 of 4 running terminals is visible & active.
     const pill = page.getByTestId('running-terminals-pill')
     await pill.waitFor()
     await pill.click()
     const workspace = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Back to board' }) })
     await workspace.waitFor()
+    const workspaceTabs = workspace.getByRole('tablist', { name: 'Ticket workspace' })
+    await workspaceTabs.getByRole('tab', { name: /^Changes/ }).click()
     await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
     await workspace.getByTestId('multi-file-diff-feed').waitFor()
 
-    const rightSidebar = workspace.getByTestId('workspace-right-sidebar')
-    await rightSidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click()
-    const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')
-    await promotedTerminal.waitFor()
-    const termTab1 = promotedTerminal.locator('[data-terminal-tab="term-1"]')
+    await workspaceTabs.getByRole('tab', { name: /^Terminal/ }).click()
+    const ticketTerminal = workspace.getByTestId('workspace-terminal')
+    await ticketTerminal.waitFor()
+    const termTab1 = ticketTerminal.locator('[data-terminal-tab="term-1"]')
 
     if ((await termTab1.count()) > 0) {
       await termTab1.first().click()
     } else {
-      await promotedTerminal.getByRole('tab', { name: /PERF-2/ }).first().click()
+      await ticketTerminal.getByRole('tab', { name: /PERF-2/ }).first().click()
     }
 
     await sleep(600)

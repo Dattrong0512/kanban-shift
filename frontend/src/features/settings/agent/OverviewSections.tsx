@@ -91,7 +91,7 @@ export function SkillCatalogSection({
         <div className="flex flex-wrap items-center gap-2">
           <BookMarked aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <CardTitle as="h3">Skill catalog</CardTitle>
-          <span className="text-[13px] text-muted-foreground">
+          <span className="text-ui text-muted-foreground">
             {skills.entries.length} of {skills.totalMatchingCount} matching
           </span>
         </div>
@@ -104,9 +104,9 @@ export function SkillCatalogSection({
       <div className="flex flex-col gap-3.5 p-4">
         <div className={`flex flex-col gap-2 rounded-card border bg-surface p-3.5 ${meterBorderClass}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-semibold text-muted-foreground">Step brief character budget</span>
+            <span className="text-ui font-semibold text-muted-foreground">Step brief character budget</span>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[12.5px] tabular-nums text-foreground">
+              <span className="font-mono text-code tabular-nums text-foreground">
                 {usedChars} / {budgetChars} chars
               </span>
               {isOverBudget && (
@@ -139,7 +139,7 @@ export function SkillCatalogSection({
           </div>
 
           {hasOmitted && (
-            <p className="text-[13px] text-warning">
+            <p className="text-ui text-warning">
               {skills.omittedCount} matching {skills.omittedCount === 1 ? 'skill was' : 'skills were'} omitted from the step brief to stay within the{' '}
               {budgetChars}-character catalog budget. Shorten skill descriptions or narrow step/provider filters in Skills.
             </p>
@@ -147,7 +147,7 @@ export function SkillCatalogSection({
         </div>
 
         {skills.entries.length === 0 ? (
-          <p className="text-[14px] text-muted-foreground">No active skills match this step and provider.</p>
+          <p className="text-ui text-muted-foreground">No active skills match this step and provider.</p>
         ) : (
           <ul aria-label="Active skills in catalog" className="flex flex-col gap-2">
             {skills.entries.map((entry) => {
@@ -156,8 +156,8 @@ export function SkillCatalogSection({
               return (
                 <li key={`${entry.id}-${entry.version}`} className="flex flex-col gap-1 rounded-card border border-border bg-surface p-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-semibold text-foreground">{entry.name}</span>
-                    <span className="font-mono text-[12.5px] text-muted-foreground">v{entry.version}</span>
+                    <span className="text-ui font-semibold text-foreground">{entry.name}</span>
+                    <span className="font-mono text-code text-muted-foreground">v{entry.version}</span>
                     <Chip tone={scope.tone} icon={scope.icon}>
                       {scope.label}
                     </Chip>
@@ -167,7 +167,7 @@ export function SkillCatalogSection({
                       </Chip>
                     )}
                   </div>
-                  <p className="truncate text-[13px] text-muted-foreground" title={entry.description}>
+                  <p className="truncate text-ui text-muted-foreground" title={entry.description}>
                     {entry.description}
                   </p>
                 </li>
@@ -197,7 +197,7 @@ export function HooksSection({
         <div className="flex flex-wrap items-center gap-2">
           <Webhook aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <CardTitle as="h3">Hooks</CardTitle>
-          <span className="text-[13px] text-muted-foreground">
+          <span className="text-ui text-muted-foreground">
             {activeCount} active of {hooks.length} matching
           </span>
         </div>
@@ -209,7 +209,7 @@ export function HooksSection({
 
       <div className="flex flex-col gap-2.5 p-4">
         {hooks.length === 0 ? (
-          <p className="text-[14px] text-muted-foreground">No hooks apply to this step.</p>
+          <p className="text-ui text-muted-foreground">No hooks apply to this step.</p>
         ) : (
           <ul aria-label="Hooks for this step" className="flex flex-col gap-2">
             {hooks.map((hook) => {
@@ -219,7 +219,7 @@ export function HooksSection({
               return (
                 <li key={hook.id} className="flex flex-col gap-1.5 rounded-card border border-border bg-surface p-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[14px] font-semibold text-foreground">{hook.name}</span>
+                    <span className="text-ui font-semibold text-foreground">{hook.name}</span>
                     <Chip tone={scope.tone} icon={scope.icon}>
                       {scope.label}
                     </Chip>
@@ -237,8 +237,8 @@ export function HooksSection({
                       </Chip>
                     )}
                   </div>
-                  <p className="text-[13px] text-muted-foreground">
-                    Event: <span className="font-mono text-[12.5px] text-foreground">{hook.event}</span> · Step:{' '}
+                  <p className="text-ui text-muted-foreground">
+                    Event: <span className="font-mono text-code text-foreground">{hook.event}</span> · Step:{' '}
                     <span>{formatWorkflowStepLabel(hook.step, hook.steps)}</span>
                   </p>
                 </li>
@@ -280,7 +280,7 @@ export function PermissionsSection({
       <div className="@container flex flex-col gap-3.5 p-4">
         <div className="flex flex-col gap-2 rounded-card border border-border bg-surface p-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13px] font-semibold text-muted-foreground">Effective approval mode</span>
+            <span className="text-ui font-semibold text-muted-foreground">Effective approval mode</span>
             <Chip tone={effectiveMeta.tone} icon={effectiveMeta.icon}>
               {effectiveMeta.label}
             </Chip>
@@ -290,7 +290,7 @@ export function PermissionsSection({
               </Chip>
             )}
           </div>
-          <p className="text-[13px] text-muted-foreground">
+          <p className="text-ui text-muted-foreground">
             Project default for {providerLabel}: <span className="font-medium text-foreground">{defaultMeta.label}</span>.{' '}
             {permissions.readOnlyStep
               ? 'This step always enforces Read only regardless of the project default.'
@@ -301,14 +301,14 @@ export function PermissionsSection({
         <div className="grid gap-3 @[480px]:grid-cols-2">
           <section aria-label="Built-in always denied" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-danger">
+              <h4 className="flex items-center gap-1.5 text-ui font-semibold text-danger">
                 <ShieldX aria-hidden="true" className="size-4 shrink-0" />
                 <span>Always denied</span>
               </h4>
-              <span className="font-mono text-[12.5px] text-muted-foreground">{permissions.builtIn.alwaysDenied.length} built-in</span>
+              <span className="font-mono text-code text-muted-foreground">{permissions.builtIn.alwaysDenied.length} built-in</span>
             </div>
             {permissions.builtIn.alwaysDenied.length > 0 && (
-              <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+              <ul className="mt-1.5 ml-5 list-disc text-ui text-muted-foreground">
                 {permissions.builtIn.alwaysDenied.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
@@ -318,14 +318,14 @@ export function PermissionsSection({
 
           <section aria-label="Built-in allowed without asking" className="min-w-0 break-words rounded-card border border-border bg-surface p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="flex items-center gap-1.5 text-[13px] font-semibold text-success">
+              <h4 className="flex items-center gap-1.5 text-ui font-semibold text-success">
                 <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />
                 <span>Allowed without asking</span>
               </h4>
-              <span className="font-mono text-[12.5px] text-muted-foreground">{permissions.builtIn.alwaysAllowed.length} built-in</span>
+              <span className="font-mono text-code text-muted-foreground">{permissions.builtIn.alwaysAllowed.length} built-in</span>
             </div>
             {permissions.builtIn.alwaysAllowed.length > 0 && (
-              <ul className="mt-1.5 ml-5 list-disc text-[13px] text-muted-foreground">
+              <ul className="mt-1.5 ml-5 list-disc text-ui text-muted-foreground">
                 {permissions.builtIn.alwaysAllowed.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
@@ -336,18 +336,18 @@ export function PermissionsSection({
 
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h4 className="text-[13px] font-semibold text-muted-foreground">
+            <h4 className="text-ui font-semibold text-muted-foreground">
               Project custom rules ({permissions.projectRules.length})
             </h4>
-            <span className="text-[13px] text-muted-foreground">Ticket-only rules are excluded from this preview.</span>
+            <span className="text-ui text-muted-foreground">Ticket-only rules are excluded from this preview.</span>
           </div>
 
           {permissions.projectRules.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">No project custom rules configured.</p>
+            <p className="text-ui text-muted-foreground">No project custom rules configured.</p>
           ) : (
             <ul aria-label="Project custom permission rules" className="flex flex-col gap-1.5">
               {permissions.projectRules.map((rule) => (
-                <li key={rule.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[13px]">
+                <li key={rule.id} className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-ui">
                   {rule.decision === 'allow' ? (
                     <Chip tone="success" icon={ShieldCheck}>
                       Allow
@@ -358,7 +358,7 @@ export function PermissionsSection({
                     </Chip>
                   )}
                   <span className="text-muted-foreground">{rule.kind === 'command' ? 'command' : 'tool'}</span>
-                  <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground" title={rule.pattern}>
+                  <code className="min-w-0 flex-1 truncate font-mono text-code text-foreground" title={rule.pattern}>
                     {rule.pattern}
                   </code>
                 </li>
@@ -387,7 +387,7 @@ export function McpToolsSection({
         <div className="flex flex-wrap items-center gap-2">
           <Wrench aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <CardTitle as="h3">MCP tools</CardTitle>
-          <span className="text-[13px] text-muted-foreground">
+          <span className="text-ui text-muted-foreground">
             {totalCount} {totalCount === 1 ? 'read-only tool' : 'read-only tools'}
           </span>
         </div>
@@ -398,7 +398,7 @@ export function McpToolsSection({
       </CardHeader>
 
       <div className="flex flex-col gap-3 p-4">
-        <p className="text-[13px] text-muted-foreground">Click any tool to inspect what it reads, its parameters, and when agents use it.</p>
+        <p className="text-ui text-muted-foreground">Click any tool to inspect what it reads, its parameters, and when agents use it.</p>
         <McpToolCatalogGroups mcpTools={mcpTools} />
       </div>
     </Card>
@@ -429,7 +429,7 @@ export function MemorySection({
 
       <div className="flex flex-col gap-2 p-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-[14px] font-semibold text-foreground">
+          <span className="text-ui font-semibold text-foreground">
             {memory.verifiedCount} {noteLabel}
           </span>
           {memory.wouldInject ? (
@@ -446,7 +446,7 @@ export function MemorySection({
             </Chip>
           )}
         </div>
-        <p className="text-[13px] text-muted-foreground">
+        <p className="text-ui text-muted-foreground">
           {memory.wouldInject
             ? 'Verified project notes are eligible for injection into this step brief. Note contents are only shown in Memory.'
             : memory.verifiedCount === 0
@@ -484,7 +484,7 @@ export function VerificationSection({
       </CardHeader>
 
       <div className="p-4">
-        <p className="text-[13px] text-muted-foreground">
+        <p className="text-ui text-muted-foreground">
           {step === 'testing'
             ? 'The Testing step executes approved project verification commands directly in the ticket workspace before Final Code Review.'
             : 'Approved project verification commands run during Testing and are auto-allowed without prompting in write steps.'}

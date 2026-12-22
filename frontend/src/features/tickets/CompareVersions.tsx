@@ -59,14 +59,14 @@ export function CompareVersions({ ticket }: { ticket: TicketDetail }) {
   }
 
   return (
-    <div className="mb-3 flex flex-col gap-2 text-[12px]">
+    <div className="mb-3 flex flex-col gap-2 text-meta">
       <div className="flex flex-wrap items-center gap-2">
         {(['From', 'To'] as const).map((label) => (
           <select
             key={label}
             aria-label={label + ' version'}
             disabled={busy}
-            className="h-8 rounded-input border border-input bg-card px-2 font-mono text-[12.5px] text-foreground"
+            className="h-8 rounded-input border border-input bg-card px-2 font-mono text-code text-foreground"
             value={label === 'From' ? from : to}
             onChange={(e) => {
               const select = label === 'From' ? setFrom : setTo
@@ -81,7 +81,7 @@ export function CompareVersions({ ticket }: { ticket: TicketDetail }) {
             ))}
           </select>
         ))}
-        <Button variant="secondary" className="h-8 px-3 text-[12px]" disabled={busy || from === to} onClick={() => void compare()}>
+        <Button variant="secondary" className="h-8 px-3 text-meta" disabled={busy || from === to} onClick={() => void compare()}>
           Compare
         </Button>
       </div>
@@ -92,12 +92,12 @@ export function CompareVersions({ ticket }: { ticket: TicketDetail }) {
       )}
       {result && (
         <div className="flex flex-col gap-2">
-          <h4 className="text-[12px] font-semibold text-muted-foreground">Requirements, criteria and plan</h4>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-[12.5px]">
+          <h4 className="text-meta font-semibold text-muted-foreground">Requirements, criteria and plan</h4>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-code">
             {changes(result) || 'Unchanged'}
           </pre>
-          <h4 className="text-[12px] font-semibold text-muted-foreground">Code and documentation</h4>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-[12.5px]">
+          <h4 className="text-meta font-semibold text-muted-foreground">Code and documentation</h4>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-card bg-muted p-2.5 font-mono text-code">
             {result.warning || result.patch || 'Unchanged'}
           </pre>
         </div>

@@ -98,7 +98,7 @@ export function MemoryCard({ projectId, externalRefreshKey = 0 }: { projectId: s
       <CardHeader>
         <div className="flex flex-col gap-0.5">
           <CardTitle serif>Memory</CardTitle>
-          <p className="text-[13px] text-muted-foreground">
+          <p className="text-ui text-muted-foreground">
             Configure search embeddings and local conversation indexing. Browse and review knowledge in the Memory tab.
           </p>
         </div>
@@ -114,12 +114,12 @@ export function MemoryCard({ projectId, externalRefreshKey = 0 }: { projectId: s
         <section aria-label="Conversation indexing" className="flex flex-col gap-3 rounded-card border border-border bg-surface p-3.5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex flex-col gap-1">
-              <h3 className="text-[13px] font-semibold text-foreground">Conversation indexing</h3>
-              <p className="text-[13px] text-muted-foreground">
+              <h3 className="text-ui font-semibold text-foreground">Conversation indexing</h3>
+              <p className="text-ui text-muted-foreground">
                 Index redacted user prompts, assistant replies, and tool summaries locally for full-text search. Secrets are redacted before writing to SQLite.
               </p>
               {indexing && (
-                <p className="font-mono text-[12px] text-muted-foreground">
+                <p className="font-mono text-code text-muted-foreground">
                   {indexing.conversationCount === 1 ? '1 conversation' : `${indexing.conversationCount} conversations`} ·{' '}
                   {indexing.turnCount === 1 ? '1 turn' : `${indexing.turnCount} turns`} indexed
                 </p>
@@ -147,7 +147,7 @@ export function MemoryCard({ projectId, externalRefreshKey = 0 }: { projectId: s
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
             {confirmClear ? (
               <>
-                <span className="text-[13px] text-foreground">Remove all indexed conversations for this project?</span>
+                <span className="text-ui text-foreground">Remove all indexed conversations for this project?</span>
                 <Button variant="primary" disabled={busy} onClick={() => void handleClearIndex()}>
                   Confirm clear
                 </Button>

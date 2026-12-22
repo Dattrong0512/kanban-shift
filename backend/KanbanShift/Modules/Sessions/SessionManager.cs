@@ -103,6 +103,10 @@ internal sealed partial class SessionManager(
         public bool WaitingForLease { get; set; }
         public bool NeedsRestartForSettings { get; set; }
         public bool RequeueOnFinish { get; set; }
+
+        /// <summary>This run asked the CLI to reopen an earlier conversation.</summary>
+        public bool ReopenedConversation { get; init; }
+        public string? LastDispatchedMessageId { get; set; }
         public bool PendingUpdateModel { get; set; }
         public bool PendingUpdateEffort { get; set; }
         public int RingCapacity { get; } = ringCapacity;
@@ -394,32 +398,6 @@ internal sealed partial class SessionManager(
             throw new SessionException("provider_blocked", "The CLI cannot enforce read-only mode.");
         }
 
-        if (handoff is not null)
-        {
-            // Close any stale idle standalone chat session on the ticket so Terminal -> Chat handoff is seamless.
-            List<string> staleIdleIds;
-            await using (var readConn = await db.OpenReadAsync(ct).ConfigureAwait(false))
-            {
-                staleIdleIds = [.. await readConn.QueryAsync<string>(new CommandDefinition(
-                    "SELECT id FROM agent_sessions WHERE ticket_id = @ticket AND workflow_step IS NULL AND status = 'idle'", new
-                    {
-                        ticket = ticket.Id,
-                    }, cancellationToken: ct)).ConfigureAwait(false)];
-            }
-
-            foreach (var staleId in staleIdleIds)
-            {
-                try
-                {
-                    await EndAsync(staleId, SessionStatus.Completed, "replaced_by_terminal_handoff", ct).ConfigureAwait(false);
-                }
-                catch (SessionException ex)
-                {
-                    log.LogDebug("Ending idle chat session {Session} before terminal handoff: {Code}", staleId, ex.Code);
-                }
-            }
-        }
-
         var workspace = request.WorkspacePath ?? handoff?.WorkspacePath;
         if (workspace is null)
         {
@@ -451,21 +429,32 @@ internal sealed partial class SessionManager(
         var cliSessionId = ValidateCliSessionId(handoff?.CliSessionId) ?? requestedCliSessionId;
         var prompt = request.SystemPrompt ?? DefaultBrief(ticket);
         var approvalMode = await ResolveStartApprovalModeAsync(ticket.ProjectId, effectiveRequest, caps, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(request.WorkflowStep))
+        {
+            // The request is valid: an idle chat (waiting for the user, nothing running) makes room for the new one.
+            await EndIdleChatsAsync(ticket.Id, handoff is null ? "replaced_by_new_chat" : "replaced_by_terminal_handoff", ct).ConfigureAwait(false);
+            if (request.SystemPrompt is null)
+            {
+                (cliSessionId, prompt) = await ContinueConversationAsync(ticket.Id, provider, profileId, workspace, cliSessionId, prompt,
+                    request.ContinueConversation && caps.Resume, request.IncludeSummary, ct).ConfigureAwait(false);
+            }
+        }
+
         var id = string.IsNullOrWhiteSpace(request.SessionId) ? Ulid.NewUlid(time.GetUtcNow()) : request.SessionId;
         var now = Now();
         try
         {
             await db.WriteAsync(async (c, tx) =>
             {
-                var busy = await c.ExecuteScalarAsync<string?>(new CommandDefinition(
-                    "SELECT id FROM agent_sessions WHERE ticket_id = @ticket AND status IN @active LIMIT 1", new
+                var busy = await c.QueryFirstOrDefaultAsync<BusySession>(new CommandDefinition(
+                    "SELECT id, workflow_step FROM agent_sessions WHERE ticket_id = @ticket AND status IN @active LIMIT 1", new
                     {
                         ticket = ticket.Id,
                         active = ActiveStatuses,
                     }, tx, cancellationToken: ct)).ConfigureAwait(false);
                 if (busy is not null)
                 {
-                    throw new SessionException("ticket_busy", "This ticket already has an active agent session. Continue it or stop it first.");
+                    throw new SessionException("ticket_busy", BusyMessage(busy.Workflow_Step));
                 }
 
                 await c.ExecuteAsync(new CommandDefinition(
@@ -508,6 +497,129 @@ internal sealed partial class SessionManager(
             string.IsNullOrWhiteSpace(request.WorkflowStep) ? null : request.WorkflowStep.Trim(), SessionStatus.Queued, null, null);
         await PumpQueueAsync().ConfigureAwait(false);
         return (await GetAsync(id, ct).ConfigureAwait(false))!;
+    }
+
+    internal const string SwitchedAgentCode = "switched_agent";
+
+    private sealed record BusySession(string Id, string? Workflow_Step);
+
+    private static string BusyMessage(string? workflowStep)
+    {
+        var step = workflowStep switch
+        {
+            null => null,
+            "planReview" => "Plan Review",
+            "codeReview" => "Code Review",
+            _ => char.ToUpperInvariant(workflowStep[0]) + workflowStep[1..],
+        };
+        return step is null
+            ? "The agent is still working on this ticket. Wait for it to finish or stop it first."
+            : $"{step} is running. Wait for it to finish or stop it first.";
+    }
+
+    private async Task EndIdleChatsAsync(string ticketId, string code, CancellationToken ct)
+    {
+        List<string> idleIds;
+        await using (var c = await db.OpenReadAsync(ct).ConfigureAwait(false))
+        {
+            idleIds = [.. await c.QueryAsync<string>(new CommandDefinition(
+                "SELECT id FROM agent_sessions WHERE ticket_id = @ticketId AND workflow_step IS NULL AND status = 'idle'", new
+                {
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false)];
+        }
+
+        foreach (var idleId in idleIds)
+        {
+            try
+            {
+                await EndAsync(idleId, SessionStatus.Completed, code, ct).ConfigureAwait(false);
+            }
+            catch (SessionException ex)
+            {
+                log.LogDebug("Ending idle chat session {Session} before a new chat: {Code}", idleId, ex.Code);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Picks the CLI conversation to reopen and adds a summary of what that conversation has not seen. A fresh conversation gets a summary
+    /// of the whole chat.
+    /// </summary>
+    private async Task<(string? CliSessionId, string Prompt)> ContinueConversationAsync(string ticketId, ProviderKind provider, string? profileId,
+        string workspace, string? cliSessionId, string prompt, bool reopen, bool includeSummary, CancellationToken ct)
+    {
+        if (!reopen && !includeSummary)
+        {
+            return (cliSessionId, prompt);
+        }
+
+        await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        var previous = reopen && cliSessionId is null
+            ? await ConversationHandoff.FindPreviousAsync(c, ticketId, KindDb(provider), profileId, workspace, ct).ConfigureAwait(false)
+            : null;
+        var summary = includeSummary
+            ? await ConversationHandoff.BuildSummaryAsync(c, ticketId, previous?.Last_Message ?? 0, await ChangedFilesAsync(workspace, ct).ConfigureAwait(false), ct)
+                .ConfigureAwait(false)
+            : null;
+        return (cliSessionId ?? previous?.Cli_Session_Id, summary is null ? prompt : ConversationHandoff.AppendTo(prompt, summary));
+    }
+
+    private async Task<IReadOnlyList<FileChange>> ChangedFilesAsync(string workspace, CancellationToken ct)
+    {
+        try
+        {
+            return (await workspaces.StatusAsync(workspace, ct).ConfigureAwait(false)).Files;
+        }
+        catch (WorkspaceException ex)
+        {
+            log.LogDebug("No changed-file list for the chat summary: {Message}", ex.Message);
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The CLI lost the conversation a chat wanted to reopen: start a new one with a summary of the whole chat instead, and say so.
+    /// Returns false when this session did not reopen anything or is being stopped. The caller holds the session gate.
+    /// </summary>
+    private async Task<bool> RestartWithoutResumeAsync(Live live)
+    {
+        if (!live.ReopenedConversation || live.WorkflowStep is not null || live.TicketId is not { } ticketId
+            || live.StopStatus is SessionStatus.Cancelled or SessionStatus.Interrupted)
+        {
+            return false;
+        }
+
+        var ticket = await tickets.GetAsync(ticketId).ConfigureAwait(false);
+        if (ticket is null)
+        {
+            return false;
+        }
+
+        // The message never reached a conversation: queue it again so the new one answers it.
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE session_messages SET status = 'queued', completed_at = NULL WHERE id = @id", new
+            {
+                id = live.LastDispatchedMessageId,
+            }, tx))).ConfigureAwait(false);
+        var (_, prompt) = await ContinueConversationAsync(ticketId, live.Kind, null, live.Workspace, null, DefaultBrief(ticket),
+            reopen: false, includeSummary: true, CancellationToken.None).ConfigureAwait(false);
+        await db.WriteAsync((c, tx) => c.ExecuteAsync(new CommandDefinition(
+            "UPDATE agent_sessions SET cli_session_id = NULL, system_prompt = @prompt WHERE id = @id", new
+            {
+                id = live.Id,
+                prompt,
+            }, tx))).ConfigureAwait(false);
+        await EmitAsync(live, "notice", new
+        {
+            code = "conversation_restarted",
+            message = $"{ConversationHandoff.ProviderName(live.Kind)} could not reopen the earlier conversation. Started a new one with a summary.",
+        }, persist: true, default).ConfigureAwait(false);
+        live.TurnActive = false;
+        live.StopStatus = SessionStatus.Completed;
+        live.StopCode = "conversation_restarted";
+        live.RequeueOnFinish = true;
+        return true;
     }
 
     public async Task<SessionDto?> GetAsync(string sessionId, CancellationToken ct = default)
