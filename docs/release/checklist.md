@@ -57,6 +57,6 @@ Remove-Item Env:KANBANSHIFT_E2E_EXE
 
 ## Publish
 
-A maintainer publishes by pushing the intended `v<version>` tag after the checks pass. The release workflow builds, packages, and uploads the Windows artifacts. Configure the npm publish credential before tagging if the launcher should also be published. Configure the signing certificate secrets before tagging if the release should be signed.
+A maintainer publishes by pushing the intended `v<version>` tag after the checks pass. The tagged commit must be on `main` and have a green `ci` run; the release workflow waits for that run and stops if it fails. When the run covered the full suite, the release skips re-running the tests. The release workflow builds, packages, and uploads the Windows artifacts. Configure the npm publish credential before tagging if the launcher should also be published. Configure the signing certificate secrets before tagging if the release should be signed.
 
 Check the GitHub Release assets and their hashes. Verify `npx kanban-shift@<version> --version` and `npx kanban-shift@<version> doctor` after the npm package is live. Confirm that the package appears under the intended npm distribution tag.

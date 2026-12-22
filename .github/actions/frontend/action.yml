@@ -1,0 +1,38 @@
+name: frontend
+description: >
+  Sets up Node, restores frontend/node_modules (cached as a folder, so a hit skips npm ci) and,
+  when asked, the web bundle in backend/KanbanShift/wwwroot (cached by a hash of its build inputs,
+  so a hit skips vite build). The .NET build needs node_modules for the pinned sqlite-vec DLL.
+inputs:
+  bundle:
+    description: Also restore or build the web bundle.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+    - uses: actions/cache@v6
+      id: node-modules
+      with:
+        path: frontend/node_modules
+        key: frontend-node-modules-${{ runner.os }}-node22-${{ hashFiles('frontend/package-lock.json') }}
+    - name: Install web dependencies
+      if: steps.node-modules.outputs.cache-hit != 'true'
+      shell: pwsh
+      working-directory: frontend
+      run: npm ci --no-audit --no-fund
+    # Type checking and lint run in the web job; the bundle only needs vite.
+    - uses: actions/cache@v6
+      id: bundle
+      if: inputs.bundle == 'true'
+      with:
+        path: backend/KanbanShift/wwwroot
+        key: web-bundle-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json', 'frontend/index.html', 'frontend/vite.config.ts', 'frontend/tsconfig*.json', 'frontend/src/**', 'frontend/public/**') }}
+    - name: Web bundle for the exe
+      if: inputs.bundle == 'true' && steps.bundle.outputs.cache-hit != 'true'
+      shell: pwsh
+      working-directory: frontend
+      run: npx --no-install vite build
