@@ -3,7 +3,7 @@ import { Check, ChevronRight } from 'lucide-react'
 import { formatShortModel } from '../agents/agentApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
 import { effortLabel, filterVisibleModels } from '../providers/ModelEffortPicker'
-import type { ProviderKind, ProviderModel, ProviderStatus } from '../providers/providerApi'
+import { isProviderReady, type ProviderKind, type ProviderModel, type ProviderStatus } from '../providers/providerApi'
 
 export interface ModelEffortPopoverProps {
   provider: ProviderKind
@@ -326,16 +326,44 @@ export function ModelEffortPopover({
                 {selectableProviders.length > 0 ? (
                   selectableProviders.map((prov) => {
                     const provModels = filterVisibleModels(prov.models)
+                    const ready = isProviderReady(prov)
+                    const provDisabled = !ready && prov.kind !== provider
 
                     if (provModels.length === 0) {
-                      return null
+                      if (prov.kind === provider || !ready) {
+                        return null
+                      }
+
+                      return (
+                        <div key={prov.kind} className="flex flex-col gap-0.5">
+                          {selectableProviders.length > 1 && (
+                            <p className="px-2 pt-1.5 pb-0.5 text-[12px] font-semibold text-muted-foreground">
+                              {prov.displayName}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handlePickModel(prov.kind, {
+                                id: '',
+                                displayName: `${prov.displayName} Default`,
+                                isDefault: true,
+                              })
+                            }
+                            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-foreground transition-colors duration-150 hover:bg-muted"
+                          >
+                            <span className="truncate text-[13px] font-medium">Default model</span>
+                          </button>
+                        </div>
+                      )
                     }
 
                     return (
                       <div key={prov.kind} className="flex flex-col gap-0.5">
                         {selectableProviders.length > 1 && (
-                          <p className="px-2 pt-1.5 pb-0.5 text-[12px] font-semibold text-muted-foreground">
-                            {prov.displayName}
+                          <p className="flex items-center justify-between gap-2 px-2 pt-1.5 pb-0.5 text-[12px] font-semibold text-muted-foreground">
+                            <span>{prov.displayName}</span>
+                            {provDisabled && <span className="font-normal">Not signed in</span>}
                           </p>
                         )}
                         {provModels.map((item) => {
@@ -345,8 +373,9 @@ export function ModelEffortPopover({
                             <button
                               key={`${prov.kind}:${item.id}`}
                               type="button"
+                              disabled={provDisabled}
                               onClick={() => handlePickModel(prov.kind, item)}
-                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-muted ${
+                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${
                                 isCurrent ? 'bg-muted text-foreground' : 'text-foreground'
                               }`}
                             >
