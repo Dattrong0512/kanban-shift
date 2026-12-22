@@ -2152,30 +2152,38 @@ public sealed partial class TerminalsTests
 
         var launcher = env.Ctx.F.App.Services.GetRequiredService<ConPtyLauncher>();
         var ring = new ScrollbackRingBuffer(64 * 1024);
+        await File.WriteAllTextAsync(
+            Path.Combine(env.Repo.Path, "v.txt"),
+            VietnameseSamples.TerminalVietnameseFull,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Combine(env.Repo.Path, "c.txt"),
+            "Write-Output ('PS51_OK:' + [IO.File]::ReadAllText('v.txt', [Text.UTF8Encoding]::new($false)))\n"
+            + "Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)\n",
+            Encoding.ASCII,
+            TestContext.Current.CancellationToken);
         await using var proc = await launcher.StartAsync(
             new ConPtySpec(
                 winPsPlan.ExecutablePath,
                 winPsPlan.Arguments,
                 env.Repo.Path,
                 "shell-test",
-                Cols: 120,
+                Cols: 200,
                 Rows: 30,
                 InjectEnvironment: winPsPlan.Environment),
             bytes => ring.Append(bytes.Span),
             ct: TestContext.Current.CancellationToken);
 
         // Wait until Windows PowerShell 5.1 has finished executing its UTF-8 startup command and printed its prompt,
-        // so stdin bytes are never consumed under the pre-UTF-8 OEM input codepage on busy CI runners.
+        // then invoke the tiny ASCII command so older Windows Server PSReadLine 2.0 never wraps or mangles input bytes.
         await WaitConditionAsync(() =>
         {
             var banner = ring.ReadSince(0).Text;
             return banner.Contains("PS ", StringComparison.Ordinal) && banner.Contains('>', StringComparison.Ordinal);
         }, "Windows PowerShell 5.1 prompt ready in ConPTY");
 
-        // Run two short single-line commands (fitting inside 120 cols after the prompt) so PSReadLine 2.0 on Windows
-        // Server CI never wraps mid-paste or drops the trailing CR; also keep the exact BuildShell -Command startup intact.
-        var vietCmd = $"echo ('PS51_OK:'+'{VietnameseSamples.TerminalVietnamesePart1}'+'{VietnameseSamples.TerminalVietnamesePart2}')";
-        await proc.WriteInputAsync(vietCmd, TestContext.Current.CancellationToken);
+        await proc.WriteInputAsync("iex (gc -Raw c.txt)", TestContext.Current.CancellationToken);
         await Task.Delay(150, TestContext.Current.CancellationToken);
         await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
 
@@ -2184,29 +2192,8 @@ public sealed partial class TerminalsTests
         while (DateTime.UtcNow < ps51Deadline)
         {
             var output = ring.ReadSince(0).Text;
-            if (output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal))
-            {
-                break;
-            }
-
-            if (DateTime.UtcNow >= nextSubmitAt)
-            {
-                await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
-                nextSubmitAt = DateTime.UtcNow + TimeSpan.FromSeconds(2);
-            }
-
-            await Task.Delay(100, TestContext.Current.CancellationToken);
-        }
-
-        await proc.WriteInputAsync("echo ('PS51_CP='+[Console]::OutputEncoding.CodePage)", TestContext.Current.CancellationToken);
-        await Task.Delay(150, TestContext.Current.CancellationToken);
-        await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
-
-        nextSubmitAt = DateTime.UtcNow + TimeSpan.FromSeconds(2);
-        while (DateTime.UtcNow < ps51Deadline)
-        {
-            var output = ring.ReadSince(0).Text;
-            if (output.Contains("PS51_CP=65001", StringComparison.Ordinal))
+            if (output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal)
+                && output.Contains("PS51_CP=65001|PYUTF8=1", StringComparison.Ordinal))
             {
                 break;
             }
@@ -2222,7 +2209,7 @@ public sealed partial class TerminalsTests
 
         var ps51Output = ring.ReadSince(0).Text;
         Assert.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", ps51Output, StringComparison.Ordinal);
-        Assert.Contains("PS51_CP=65001", ps51Output, StringComparison.Ordinal);
+        Assert.Contains("PS51_CP=65001|PYUTF8=1", ps51Output, StringComparison.Ordinal);
         Assert.DoesNotContain('\uFFFD', ps51Output);
         await proc.KillAsync();
     }
