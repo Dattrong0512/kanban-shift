@@ -411,7 +411,7 @@ export function TerminalSurface({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col bg-surface"
+      className="relative flex h-full w-full min-h-0 min-w-0 flex-1 flex-col bg-surface"
       data-terminal-view={terminal.terminalId}
       onClick={() => {
         if (!searchOpen && !sessionState.transcript) {
@@ -545,7 +545,7 @@ export function TerminalSurface({
         role="region"
         aria-label={`Terminal for ${terminal.ticketKey}`}
         onContextMenu={handleContextMenu}
-        className="min-h-0 flex-1 overflow-hidden bg-surface px-3 py-1.5"
+        className="min-h-0 min-w-0 w-full flex-1 overflow-hidden bg-surface px-3 py-1.5"
       />
 
       {sessionState.isScrolledUp && (

@@ -52,7 +52,7 @@ export interface MemoryListParams {
 }
 
 export interface MemoryMutationRequest {
-  action: 'add' | 'edit' | 'verify' | 'archive' | 'merge'
+  action: 'add' | 'edit' | 'verify' | 'archive' | 'merge' | 'delete'
   id?: string
   revision: number
   body?: string
@@ -63,6 +63,8 @@ export interface MemoryMutationRequest {
   evidence?: string | null
   kind?: string | null
 }
+
+export type MemoryChangeRequest = MemoryMutationRequest
 
 export interface ConversationIndexingStatus {
   enabled: boolean

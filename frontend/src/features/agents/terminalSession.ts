@@ -27,6 +27,12 @@ export const TERMINAL_TAIL_BYTES = DEFAULT_TERMINAL_TAIL_BYTES
 export const TERMINAL_QUEUE_HIGH_WATER_BYTES = 512 * 1024
 export const TERMINAL_INPUT_CHUNK_BYTES = 16 * 1024
 export const TERMINAL_RESIZE_DEBOUNCE_MS = 100
+export const MIN_TERMINAL_FIT_WIDTH = 120
+export const MIN_TERMINAL_FIT_HEIGHT = 60
+
+const MAX_TRANSIENT_FIT_RETRIES = 6
+// ASCII-escaped Vietnamese glyph probe so JetBrains Mono loads both latin and vietnamese unicode-range subsets.
+const TERMINAL_FONT_PROBE_TEXT = 'ABC 0123 Ti\u1EBFng Vi\u1EC7t \u0111\u01A1\u01B0\u0103\u00E2'
 
 const MAX_DIAGNOSTIC_NOTES = 50
 const diagnosticNotes: string[] = []
@@ -255,11 +261,14 @@ export class TerminalSession {
   private outputFlushHandle: { id: number; usedTimeout: boolean } | null = null
 
   private fitHandle: { id: number; usedTimeout: boolean } | null = null
+  private transientFitRetries = 0
+  private fontsWatched = false
   private resizeTimer: ReturnType<typeof setTimeout> | null = null
   private pendingResize: { cols: number; rows: number } | null = null
   private lastSize: { cols: number; rows: number }
   private resizeObserver: ResizeObserver | null = null
   private readonly onWindowResize: () => void
+  private readonly onFontsLoaded: () => void
 
   private pendingInput = ''
   private inputFlushScheduled = false
@@ -288,7 +297,7 @@ export class TerminalSession {
     const documentOverride = createCspDocumentOverride()
 
     this.hostElement = document.createElement('div')
-    this.hostElement.className = 'h-full w-full'
+    this.hostElement.className = 'h-full w-full min-h-0 min-w-0'
 
     this.term = new Terminal({
       allowProposedApi: true,
@@ -341,7 +350,12 @@ export class TerminalSession {
     })
 
     this.onWindowResize = () => {
+      this.transientFitRetries = 0
       this.scheduleFit()
+    }
+
+    this.onFontsLoaded = () => {
+      this.refreshTerminalFonts()
     }
   }
 
@@ -411,10 +425,12 @@ export class TerminalSession {
       this.opened = true
       this.term.open(this.hostElement)
       this.initWebglRenderer()
+      this.watchFonts()
     }
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
+        this.transientFitRetries = 0
         this.scheduleFit()
       })
       this.resizeObserver.observe(container)
@@ -426,6 +442,7 @@ export class TerminalSession {
       window.addEventListener('kanbanshift:dock-resize-end', this.onWindowResize)
     }
 
+    this.transientFitRetries = 0
     this.scheduleFit()
   }
 
@@ -441,6 +458,7 @@ export class TerminalSession {
 
     cancelScheduledAnimationFrame(this.fitHandle)
     this.fitHandle = null
+    this.transientFitRetries = 0
 
     if (this.resizeTimer !== null) {
       clearTimeout(this.resizeTimer)
@@ -586,6 +604,7 @@ export class TerminalSession {
     this.pendingInput = ''
 
     this.stopThemeObserver()
+    this.unwatchFonts()
     this.scrollDisposable?.dispose()
     this.dataDisposable.dispose()
 
@@ -717,6 +736,77 @@ export class TerminalSession {
 
       this.webglAddon = null
     }
+  }
+
+  private watchFonts(): void {
+    if (this.fontsWatched || this.disposed || typeof document === 'undefined' || !document.fonts) {
+      return
+    }
+
+    this.fontsWatched = true
+    const fontSet = document.fonts
+
+    if (typeof fontSet.addEventListener === 'function') {
+      fontSet.addEventListener('loadingdone', this.onFontsLoaded)
+    }
+
+    if (typeof fontSet.load === 'function') {
+      void Promise.allSettled([
+        fontSet.load('400 13px "JetBrains Mono"', TERMINAL_FONT_PROBE_TEXT),
+        fontSet.load('700 13px "JetBrains Mono"', TERMINAL_FONT_PROBE_TEXT),
+      ]).then(() => {
+        this.refreshTerminalFonts()
+      })
+    }
+
+    if (fontSet.ready && typeof fontSet.ready.then === 'function') {
+      void fontSet.ready.then(() => {
+        this.refreshTerminalFonts()
+      })
+    }
+  }
+
+  private unwatchFonts(): void {
+    if (!this.fontsWatched) {
+      return
+    }
+
+    this.fontsWatched = false
+
+    if (typeof document !== 'undefined' && document.fonts && typeof document.fonts.removeEventListener === 'function') {
+      document.fonts.removeEventListener('loadingdone', this.onFontsLoaded)
+    }
+  }
+
+  private refreshTerminalFonts(): void {
+    if (this.disposed || !this.opened) {
+      return
+    }
+
+    this.term.options.fontFamily = readTerminalFontFamily()
+
+    const termWithAtlas = this.term as Terminal & { clearTextureAtlas?: () => void }
+
+    if (typeof termWithAtlas.clearTextureAtlas === 'function') {
+      try {
+        termWithAtlas.clearTextureAtlas()
+      } catch {
+        // Ignore if active renderer does not support clearing the texture atlas.
+      }
+    } else if (this.webglAddon) {
+      const addonWithAtlas = this.webglAddon as WebglAddon & { clearTextureAtlas?: () => void }
+
+      if (typeof addonWithAtlas.clearTextureAtlas === 'function') {
+        try {
+          addonWithAtlas.clearTextureAtlas()
+        } catch {
+          // Ignore if WebGL context is not active.
+        }
+      }
+    }
+
+    this.transientFitRetries = 0
+    this.scheduleFit()
   }
 
   private fallbackToDomRenderer(reason: string): void {
@@ -942,9 +1032,20 @@ export class TerminalSession {
   private runFit(): void {
     const container = this.attachedContainer
 
-    if (this.disposed || !container || container.clientWidth <= 0 || container.clientHeight <= 0) {
+    if (this.disposed || !container) {
       return
     }
+
+    if (container.clientWidth < MIN_TERMINAL_FIT_WIDTH || container.clientHeight < MIN_TERMINAL_FIT_HEIGHT) {
+      if (this.transientFitRetries < MAX_TRANSIENT_FIT_RETRIES) {
+        this.transientFitRetries += 1
+        this.scheduleFit()
+      }
+
+      return
+    }
+
+    this.transientFitRetries = 0
 
     try {
       this.fitAddon.fit()

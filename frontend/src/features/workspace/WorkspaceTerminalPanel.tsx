@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react'
-import { Bot, Minimize2, Plus, Terminal, X } from 'lucide-react'
+import { Bot, Maximize2, Minimize2, Plus, Terminal, X } from 'lucide-react'
 import type { Realtime } from '../../lib/realtime'
 import { openProviderLogin, type ProviderKind } from '../providers/providerApi'
 import {
@@ -35,6 +35,7 @@ export interface WorkspaceTerminalPanelProps {
   launchError?: string | null
   onLaunchShell: () => void
   onOpenAgentCli: () => void
+  onPromote?: () => void
   onDemote?: () => void
 }
 
@@ -61,6 +62,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
   launchError = null,
   onLaunchShell,
   onOpenAgentCli,
+  onPromote,
   onDemote,
 }: WorkspaceTerminalPanelProps) {
   const terminals = useTicketTerminals(projectId, ticketId)
@@ -180,8 +182,8 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
       data-testid={promoted ? 'promoted-workspace-terminal' : 'sidebar-workspace-terminal'}
       className={
         promoted
-          ? 'flex min-h-0 flex-1 flex-col bg-surface'
-          : 'flex h-[240px] min-h-[180px] flex-col bg-surface'
+          ? 'flex h-full w-full min-h-0 min-w-0 flex-1 flex-col bg-surface'
+          : 'flex h-[360px] min-h-[280px] w-full min-w-0 flex-col bg-surface'
       }
     >
       {/* Slim header/tab bar strictly scoped to THIS ticket's terminals */}
@@ -237,7 +239,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
             )}
           </div>
 
-          {promoted && (
+          {promoted ? (
             <div className="flex shrink-0 items-center gap-0.5">
               <button
                 type="button"
@@ -273,6 +275,19 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
                 </button>
               )}
             </div>
+          ) : (
+            onPromote && (
+              <button
+                type="button"
+                onClick={onPromote}
+                aria-label="Open full terminal"
+                title="Open full terminal"
+                className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+              >
+                <Maximize2 aria-hidden="true" className="size-3" />
+                <span>Full size</span>
+              </button>
+            )
           )}
         </div>
       )}
@@ -284,7 +299,7 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
       )}
 
       {activeTerminal ? (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
           <Suspense
             fallback={
               <p role="status" className="m-auto text-[12.5px] text-muted-foreground">
@@ -338,6 +353,16 @@ export const WorkspaceTerminalPanel = memo(function WorkspaceTerminalPanel({
                 <Bot aria-hidden="true" className="size-3" />
                 <span>Open in CLI</span>
               </button>
+              {!promoted && onPromote && (
+                <button
+                  type="button"
+                  onClick={onPromote}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted"
+                >
+                  <Maximize2 aria-hidden="true" className="size-3" />
+                  <span>Open full terminal</span>
+                </button>
+              )}
             </div>
           )}
         </div>

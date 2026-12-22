@@ -280,7 +280,7 @@ export function toggleAllDiffsCollapsed(): void {
 export function setRightMainMode(ticketId: string, mode: RightMainMode): void {
   updateLayout((prev) => {
     const current = getTicketLayout(prev, ticketId)
-    const nextTerminalPromoted = mode === 'terminal' ? current.terminalPromoted : false
+    const nextTerminalPromoted = mode === 'terminal'
     const nextChatVisible = mode === null ? true : current.isChatVisible
     const shouldAutoCollapseLeft = mode !== null && viewportWidth() <= LEFT_SIDEBAR_AUTO_COLLAPSE_WIDTH
 
