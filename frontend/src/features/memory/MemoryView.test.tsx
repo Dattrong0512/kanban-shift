@@ -21,13 +21,13 @@ afterEach(() => {
 })
 
 describe('MemoryView — Knowledge tab', () => {
-  it('pins pending queue at top, shows ticket link and recall counts, and supports V/E/A keyboard shortcuts', async () => {
+  it('renders active memories directly without Verify/To review friction, supports Add memory and Delete, and links source tickets', async () => {
     let items: MemoryEntry[] = [
       {
-        id: 'm-cand',
+        id: 'm-1',
         body: 'cartItem.kind decides gift card vs normal product',
-        kind: 'decision',
-        state: 'candidate',
+        kind: 'reply',
+        state: 'verified',
         revision: 1,
         updatedAt: 1_765_700_000_000,
         sources: JSON.stringify([{ ticketId: 't-1020', version: 1, runId: 'r1', revision: 1, step: 'implement', evidence: 'Checked parser', files: ['a.cs', 'b.cs'] }]),
@@ -39,10 +39,10 @@ describe('MemoryView — Knowledge tab', () => {
         recallCount: 0,
       },
       {
-        id: 'm-ver',
+        id: 'm-2',
         body: 'errorCode 42 means the coupon has expired',
         kind: 'guide',
-        state: 'verified',
+        state: 'candidate',
         revision: 2,
         updatedAt: 1_765_600_000_000,
         sources: '[]',
@@ -59,7 +59,6 @@ describe('MemoryView — Knowledge tab', () => {
 
     const mutations: Array<{ action: string; id?: string; revision?: number; body?: string }> = []
     const onOpenTicket = vi.fn()
-    const onPendingCountChange = vi.fn()
 
     vi.stubGlobal(
       'fetch',
@@ -87,12 +86,21 @@ describe('MemoryView — Knowledge tab', () => {
         if (method === 'POST' && url.endsWith('/api/projects/p1/memory')) {
           mutations.push(body)
 
-          if (body.action === 'verify') {
-            items = items.map((item) => (item.id === body.id ? { ...item, state: 'verified', revision: item.revision + 1 } : item))
-          } else if (body.action === 'edit') {
-            items = items.map((item) => (item.id === body.id ? { ...item, body: body.body, state: 'candidate', revision: item.revision + 1 } : item))
-          } else if (body.action === 'archive') {
-            items = items.map((item) => (item.id === body.id ? { ...item, state: 'archived', revision: item.revision + 1 } : item))
+          if (body.action === 'add') {
+            items = [
+              {
+                id: 'm-new',
+                body: body.body,
+                kind: 'manual',
+                state: 'verified',
+                revision: 1,
+                updatedAt: 1_765_800_000_000,
+                sources: '[]',
+              },
+              ...items,
+            ]
+          } else if (body.action === 'delete') {
+            items = items.filter((item) => item.id !== body.id)
           }
 
           return Promise.resolve(new Response(null, { status: 204 }))
@@ -106,7 +114,6 @@ describe('MemoryView — Knowledge tab', () => {
       <MemoryView
         project={sampleProject}
         onOpenTicket={onOpenTicket}
-        onPendingCountChange={onPendingCountChange}
       />,
     )
 
@@ -114,59 +121,54 @@ describe('MemoryView — Knowledge tab', () => {
     expect(screen.getByPlaceholderText('Search memory and conversations…')).toBeInTheDocument()
     expect(screen.getByText('shop-api')).toBeInTheDocument()
 
-    const reviewQueue = await screen.findByRole('region', { name: 'To review queue' })
-    expect(within(reviewQueue).getByText('cartItem.kind decides gift card vs normal product')).toBeInTheDocument()
-    expect(within(reviewQueue).getByText('2 files')).toBeInTheDocument()
+    const listRegion = await screen.findByRole('region', { name: 'Project memories' })
+    expect(within(listRegion).getByText('cartItem.kind decides gift card vs normal product')).toBeInTheDocument()
+    expect(within(listRegion).getByText('errorCode 42 means the coupon has expired')).toBeInTheDocument()
+    expect(within(listRegion).getByText('2 files')).toBeInTheDocument()
     expect(screen.getByText('Used by agents 4 times, last in SHOP-1051')).toBeInTheDocument()
-    expect(onPendingCountChange).toHaveBeenCalledWith(1)
+
+    // No Verify / To review / Archive / Merge friction exists.
+    expect(screen.queryByRole('region', { name: 'To review queue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Verify/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Archive/i })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/To review/i)).not.toBeInTheDocument()
 
     // Clicking source ticket key triggers onOpenTicket.
-    fireEvent.click(within(reviewQueue).getByRole('button', { name: 'SHOP-1020' }))
+    const ticketButtons = within(listRegion).getAllByRole('button', { name: 'SHOP-1020' })
+    fireEvent.click(ticketButtons[0]!)
     expect(onOpenTicket).toHaveBeenCalledWith('t-1020')
 
-    // Pressing E opens inline edit on the focused pending item.
-    const pendingBody = within(reviewQueue).getByText('cartItem.kind decides gift card vs normal product')
-    fireEvent.click(pendingBody)
-    fireEvent.keyDown(pendingBody, { key: 'e' })
-    const editor = await screen.findByRole('textbox', { name: 'Edit memory text' })
-    fireEvent.change(editor, { target: { value: 'cartItem.kind distinguishes gift card vs normal product' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save as candidate' }))
+    // Adding a new memory submits { action: 'add' } and displays immediately.
+    fireEvent.click(screen.getByRole('button', { name: 'Add memory' }))
+    const textarea = screen.getByRole('textbox', { name: 'New memory text' })
+    fireEvent.change(textarea, { target: { value: 'Always run dotnet format before committing' } })
+    expect(screen.queryByRole('button', { name: /Save to review queue/i })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save memory' }))
+
     await waitFor(() =>
       expect(mutations).toContainEqual(
         expect.objectContaining({
-          action: 'edit',
-          id: 'm-cand',
-          revision: 1,
-          body: 'cartItem.kind distinguishes gift card vs normal product',
+          action: 'add',
+          revision: 0,
+          body: 'Always run dotnet format before committing',
         }),
       ),
     )
+    expect(await screen.findByText('Always run dotnet format before committing')).toBeInTheDocument()
 
-    // Pressing V verifies the focused pending item.
-    const editedBody = await screen.findByText('cartItem.kind distinguishes gift card vs normal product')
-    fireEvent.click(editedBody)
-    fireEvent.keyDown(editedBody, { key: 'v' })
+    // Clicking Delete calls { action: 'delete', id, revision } and removes the card.
+    const targetCard = screen.getByText('errorCode 42 means the coupon has expired').closest('article')!
+    fireEvent.click(within(targetCard).getByRole('button', { name: 'Delete' }))
+
     await waitFor(() =>
-      expect(mutations).toContainEqual(
-        expect.objectContaining({
-          action: 'verify',
-          id: 'm-cand',
-          revision: 2,
-        }),
-      ),
+      expect(mutations).toContainEqual({
+        action: 'delete',
+        id: 'm-2',
+        revision: 2,
+      }),
     )
-
-    // Pressing A archives the focused item.
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'To review queue' })).not.toBeInTheDocument())
-    fireEvent.keyDown(window, { key: 'a' })
     await waitFor(() =>
-      expect(mutations).toContainEqual(
-        expect.objectContaining({
-          action: 'archive',
-          id: 'm-cand',
-          revision: 3,
-        }),
-      ),
+      expect(screen.queryByText('errorCode 42 means the coupon has expired')).not.toBeInTheDocument(),
     )
   }, 15_000)
 
@@ -190,7 +192,9 @@ describe('MemoryView — Knowledge tab', () => {
 
     render(<MemoryView project={sampleProject} />)
 
-    expect(await screen.findByText('Memories appear here after an agent finishes a step.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Memories are saved automatically after each assistant reply, or you can add one manually.'),
+    ).toBeInTheDocument()
   })
 })
 
