@@ -2159,17 +2159,19 @@ public sealed partial class TerminalsTests
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             TestContext.Current.CancellationToken);
 
-        // Execute the exact BuildShell UTF-8 init command followed by UTF-8 output checks directly under ConPTY
-        // so Windows Server CI never flakes on PSReadLine 2.0 interactive stdin handling.
+        // Execute the exact BuildShell UTF-8 init command followed by UTF-8 output checks directly under ConPTY.
+        // Pass -NoProfile -InputFormat None because non-interactive Windows PowerShell 5.1 hangs waiting for stdin
+        // when STARTF_USESTDHANDLES uses null handles under ConPTY on Windows Server CI.
         var ps51CheckCommand =
             winPsPlan.Arguments[^1]
             + "; Write-Output ('PS51_OK:' + [IO.File]::ReadAllText((Join-Path $PWD 'v.txt'), [Text.UTF8Encoding]::new($false)))"
-            + "; Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)";
+            + "; Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)"
+            + "; exit 0";
 
         await using var proc = await launcher.StartAsync(
             new ConPtySpec(
                 winPsPlan.ExecutablePath,
-                ["-NoLogo", "-Command", ps51CheckCommand],
+                ["-NoLogo", "-NoProfile", "-InputFormat", "None", "-Command", ps51CheckCommand],
                 env.Repo.Path,
                 "shell-test",
                 Cols: 200,
@@ -2178,7 +2180,19 @@ public sealed partial class TerminalsTests
             bytes => ring.Append(bytes.Span),
             ct: TestContext.Current.CancellationToken);
 
-        var exitCode = await proc.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(WaitLimit);
+        int? exitCode;
+        try
+        {
+            exitCode = await proc.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(WaitLimit);
+        }
+        catch (TimeoutException)
+        {
+            var partial = StripAnsiSequences(ring.ReadSince(0).Text);
+            await proc.KillAsync();
+            Assert.Fail($"Windows PowerShell 5.1 ConPTY check timed out after {WaitLimit}. Output so far: {partial}");
+            return;
+        }
+
         Assert.Equal(0, exitCode);
 
         var ps51Raw = ring.ReadSince(0).Text;
