@@ -211,11 +211,9 @@ describe('buildChatTimeline', () => {
 })
 
 describe('ChatStream', () => {
-  it('renders borderless assistant prose with action icons, expandable 1-line tool & reasoning rows, Explain ready CTA, and ApprovalCard', () => {
-    const onMoveToPlan = vi.fn()
+  it('renders borderless assistant prose with action icons, expandable 1-line tool & reasoning rows', () => {
     const onRetryPrompt = vi.fn()
     const onOpenInTerminal = vi.fn()
-    const onResolveApproval = vi.fn()
     const writeText = vi.fn(async () => undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
 
@@ -236,59 +234,15 @@ describe('ChatStream', () => {
       <ChatStream
         ticketId="t1"
         ticket={null}
-        workflow={makeWorkflow({
-          column: 'explain',
-          substate: 'idle',
-          explain: {
-            id: 'exp-1',
-            stepRunId: 'step-exp-1',
-            ticketVersion: 1,
-            revision: 1,
-            summary: 'Adds audit logging to write routes.',
-            questions: [],
-            notes: [],
-            createdAt: 1000,
-          },
-          allowedActions: ['startPlan'],
-        })}
+        workflow={null}
         realtime={null}
         session={makeSession()}
         timeline={timeline}
-        pendingApprovals={[
-          {
-            sessionId: 'sess-1',
-            approval: {
-              requestId: 'req-1',
-              toolName: 'Bash',
-              description: 'Run integration suite',
-              input: { command: 'npm run test:e2e' },
-              reason: 'Manual permission mode requires approval.',
-              canRemember: true,
-              createdAt: 1006,
-            },
-          },
-        ]}
-        approvalBusyId={null}
-        approvalError={null}
         workflowBusy={false}
-        streamError={null}
-        onMoveToPlan={onMoveToPlan}
         onRetryPrompt={onRetryPrompt}
         onOpenInTerminal={onOpenInTerminal}
-        onResolveApproval={onResolveApproval}
       />,
     )
-
-    // D16 Explain ready banner with explicit Move to Plan CTA.
-    const explainBanner = screen.getByRole('region', { name: 'Explain ready' })
-    expect(within(explainBanner).getByText('Adds audit logging to write routes.')).toBeInTheDocument()
-    fireEvent.click(within(explainBanner).getByRole('button', { name: 'Move to Plan' }))
-    expect(onMoveToPlan).toHaveBeenCalledTimes(1)
-
-    // Inline ApprovalCard resolves cleanly.
-    expect(screen.getByText(/The agent asks to use Bash/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
-    expect(onResolveApproval).toHaveBeenCalledWith('sess-1', 'req-1', 'once')
 
     // 1-line tool row expands input & output on click.
     const toolBtn = screen.getByRole('button', { name: /npm test/ })
@@ -346,20 +300,14 @@ describe('ChatStream', () => {
         realtime={null}
         session={null}
         timeline={[]}
-        pendingApprovals={[]}
-        approvalBusyId={null}
-        approvalError={null}
         workflowBusy={false}
-        streamError={null}
       />,
     )
 
     expect(screen.getAllByRole('region', { name: 'Live Implement output' })).toHaveLength(1)
   })
 
-  it('renders calm authExpired card with Sign in as primary CTA, Retry as secondary, and keeps ticket brief header visible with 0 turns', () => {
-    const onRunWorkflowAction = vi.fn()
-
+  it('keeps the ticket brief visible while the chat has no messages', () => {
     render(
       <ChatStream
         ticketId="t1"
@@ -396,12 +344,7 @@ describe('ChatStream', () => {
         realtime={null}
         session={null}
         timeline={[]}
-        pendingApprovals={[]}
-        approvalBusyId={null}
-        approvalError={null}
         workflowBusy={false}
-        streamError={null}
-        onRunWorkflowAction={onRunWorkflowAction}
       />,
     )
 
@@ -409,16 +352,6 @@ describe('ChatStream', () => {
     const brief = screen.getByTestId('chat-ticket-brief-header')
     expect(brief).toHaveTextContent('DSDR-2469')
     expect(brief).toHaveTextContent('[Equifax Kount Canada] Update FirstName matching logic')
-
-    // Sign in is PRIMARY CTA (bg-primary) and Retry is SECONDARY (bg-card), styled calmly inline.
-    const authCard = screen.getByTestId('auth-expired-card')
-    const signInBtn = within(authCard).getByRole('button', { name: 'Sign in' })
-    const retryBtn = within(authCard).getByRole('button', { name: 'Retry' })
-    expect(signInBtn.className).toContain('bg-primary')
-    expect(retryBtn.className).not.toContain('bg-primary')
-
-    fireEvent.click(retryBtn)
-    expect(onRunWorkflowAction).toHaveBeenCalledWith('retry')
   })
 })
 

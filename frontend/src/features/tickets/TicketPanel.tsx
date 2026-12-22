@@ -34,9 +34,10 @@ import {
   type Workflow,
   type WorkflowAction,
 } from '../workflow/workflowApi'
-import { InlineRework, NeedsInputSection } from '../workflow/NeedsInputSection'
+import { InlineRework } from '../workflow/InlineRework'
+import { NeedsInputSection } from '../workflow/NeedsInputSection'
 import { LiveStepStream } from '../workflow/LiveExplainPanel'
-import { resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from '../workflow/primaryAction'
+import { focusFirstQuestion, resolvePrimaryAction, submitOverviewForm, type PrimaryActionId } from '../workflow/primaryAction'
 import { StartTicketModal } from '../workflow/StartTicketModal'
 import { StepProgressBar } from '../workflow/StepProgressBar'
 import { SummaryRows } from '../workflow/SummaryRows'
@@ -551,13 +552,15 @@ export function TicketPanel({
   const colIndex = COLUMNS.findIndex((c) => c.id === column)
   const moveBackTargets = column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []
 
-  const primaryAction = resolvePrimaryAction({
+  const nextAction = resolvePrimaryAction({
     column,
     substate,
     workflow,
     delivery: null,
     startFormVisible: false,
   })
+  // In the workspace, the chat and the Plan and Changes panes own every other action.
+  const primaryAction = embedded && nextAction?.id !== 'start' && nextAction?.id !== 'confirmAc' ? null : nextAction
 
   const hasEditingLease =
     !!activeTerminal &&
@@ -617,7 +620,7 @@ export function TicketPanel({
         })
         break
       case 'answer':
-        submitOverviewForm(answerFormId)
+        focusFirstQuestion(answerFormId)
         break
       case 'approve':
         void runWorkflow(() => workflowAction(ticketId, 'approveImplementation')).then((ok) => {
@@ -689,7 +692,7 @@ export function TicketPanel({
       )}
 
       {/* Sticky Ticket Panel Header (Overview only) */}
-      <header className="sticky top-0 z-10 flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-4 py-3">
+      <header className={`sticky top-0 z-10 flex shrink-0 flex-col gap-2 px-4 ${embedded ? 'bg-background pt-2' : 'border-b border-border bg-surface py-3'}`}>
         <div className="flex flex-wrap items-center gap-2">
           {!embedded && (
             <>
@@ -750,7 +753,7 @@ export function TicketPanel({
               canRefresh
               canCancel={can('cancel')}
               canRunTests={canRunTestsInOverflow}
-              canExportPlan={!!workflow?.plan}
+              canExportPlan={!!workflow?.plan && !embedded}
               canRemoveWorktree={canRemoveWorktree}
               moveBackTargets={moveBackTargets}
               onRefresh={() => void handleRefresh()}
@@ -841,6 +844,7 @@ export function TicketPanel({
           onRework={(scope, text) => runWorkflow(() => workflowAction(ticketId, scope ? 'changeScope' : 'changeCode', text))}
           onResolveApproval={handleResolveApproval}
           onOpenTerminal={onOpenTerminal}
+          criteriaOnly={embedded}
         />
 
         {/* Live structured-step output (rendered only when not already shown in ChatStream) */}
@@ -857,6 +861,7 @@ export function TicketPanel({
           onSavePlan={(markdown) => runWorkflow(() => editPlan(ticketId, markdown))}
           onMarkFinding={(reviewId, findingId, resolved) => void runWorkflow(() => markFinding(ticketId, reviewId, findingId, resolved))}
           onOpenReviewInTerminal={onResumeSessionInTerminal ? handleOpenReviewInTerminal : undefined}
+          explainOnly={embedded}
         />
 
         {/* 4. Jira requirements & AC (collapsed to 4 lines by default) */}

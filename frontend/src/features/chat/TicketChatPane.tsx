@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { apiErrorMessage } from '../../lib/api'
 import type { Realtime } from '../../lib/realtime'
 import { FullAccessConfirmDialog } from '../../shared/ui/FullAccessConfirmDialog'
@@ -10,6 +10,7 @@ import type { Column } from '../workflow/workflowApi'
 import { ChatComposer, type SessionStatsSlotProps } from './ChatComposer'
 import { ChatDock } from './ChatDock'
 import { ChatStream } from './ChatStream'
+import { withWorkflowMilestones } from './chatStreamModel'
 import { SwitchAgentDialog } from './SwitchAgentDialog'
 import { useTicketChat } from './useTicketChat'
 
@@ -49,6 +50,8 @@ export interface TicketChatPaneProps {
   onFocusTerminal: () => void
   /** Purely promotes/focuses the terminal pane without launching a new terminal (used after session resume succeeds). */
   onPromoteTerminal?: () => void
+  /** Opens a tab of the workspace's main pane, optionally with its change request box. */
+  onOpenTab?: (tab: 'plan' | 'changes' | 'ticket', requestChanges?: boolean) => void
   onRequestStart?: (ticketId: string) => void
   onStepStarted?: (ticketId: string, column: Column) => void
   onResumeSessionInTerminal?: (ticketId: string, request: StartTerminalRequest) => Promise<boolean | void>
@@ -69,6 +72,7 @@ export const TicketChatPane = memo(function TicketChatPane({
   onFocusChanges,
   onFocusTerminal,
   onPromoteTerminal,
+  onOpenTab,
   onRequestStart,
   onStepStarted,
   onResumeSessionInTerminal,
@@ -132,6 +136,8 @@ export const TicketChatPane = memo(function TicketChatPane({
   )
 
   const chat = useTicketChat(projectId, ticketId, realtime, handleStepStarted)
+
+  const timeline = useMemo(() => withWorkflowMilestones(chat.timeline, chat.workflow), [chat.timeline, chat.workflow])
 
   const hasActiveTerminal = Boolean(
     activeTerminal &&
@@ -246,22 +252,12 @@ export const TicketChatPane = memo(function TicketChatPane({
         workflow={chat.workflow}
         realtime={realtime}
         session={chat.session}
-        timeline={chat.timeline}
-        pendingApprovals={chat.pendingApprovals}
-        approvalBusyId={chat.approvalBusyId}
-        approvalError={chat.approvalError}
+        timeline={timeline}
         workflowBusy={chat.workflowBusy}
-        streamError={chat.streamError ?? resumeError}
-        autoSwitchNotice={chat.autoSwitchNotice}
         isBacklogUnconfigured={isUnconfiguredBacklog}
         composerRef={composerRef}
-        onMoveToPlan={() => void chat.moveToPlan()}
         onStartTicket={onRequestStart ? () => onRequestStart(ticketId) : undefined}
-        onDismissAutoSwitchNotice={chat.dismissAutoSwitchNotice}
-        onRunWorkflowAction={(action) => void chat.runAction(action)}
-        onConfirmAc={chat.confirmWorkflowAc}
-        onAnswerReview={chat.answerWorkflowReview}
-        onResolveApproval={chat.resolvePendingApproval}
+        onOpenTab={onOpenTab}
         onRetryPrompt={(prompt) => void chat.sendMessage(prompt)}
         onOpenInTerminal={handleOpenChatInTerminal}
         onPromoteAskToCode={handlePromoteAskToCode}
@@ -272,8 +268,21 @@ export const TicketChatPane = memo(function TicketChatPane({
       />
 
       <ChatDock
+        workflow={isUnconfiguredBacklog ? null : chat.workflow}
+        workflowBusy={chat.workflowBusy}
+        pendingApprovals={chat.pendingApprovals}
+        approvalBusyId={chat.approvalBusyId}
+        approvalError={chat.approvalError}
         failure={chat.failure}
         busy={chat.busy}
+        error={chat.streamError ?? resumeError}
+        notice={chat.autoSwitchNotice}
+        onResolveApproval={chat.resolvePendingApproval}
+        onStopStep={() => void chat.stopStep()}
+        onRunAction={(action) => void chat.runAction(action)}
+        onMoveToPlan={(answers) => void chat.moveToPlan(answers)}
+        onOpenTab={(tab, requestChanges) => onOpenTab?.(tab, requestChanges)}
+        onDismissNotice={chat.dismissAutoSwitchNotice}
         onRetryFailed={() => void chat.retryFailed()}
         onSwitchAfterFailure={chat.switchAfterFailure}
       />

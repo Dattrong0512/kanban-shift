@@ -1,0 +1,177 @@
+import { CheckCircle2, FileText, Loader2, XCircle } from 'lucide-react'
+import type { Realtime } from '../../lib/realtime'
+import { Button } from '../../shared/ui/Button'
+import { Chip, type ChipTone } from '../../shared/ui/Chip'
+import { terminalProviderLabel, type StartTerminalRequest } from '../agents/terminalApi'
+import { InlineRework } from './InlineRework'
+import { PlanSection } from './PlanSection'
+import { ReviewQuestions } from './ReviewQuestions'
+import { planRowStatus } from './SummaryRows'
+import { useTicketWorkflow } from './useTicketWorkflow'
+import { answerReview, columnLabel, editPlan, markFinding, workflowAction, type ReviewResult, type StepRun } from './workflowApi'
+import { ReviewRunList } from './WorkflowResults'
+
+const CHIP_TONE: Record<string, ChipTone> = {
+  'text-running': 'running',
+  'text-success': 'success',
+  'text-warning': 'warning',
+  'text-danger': 'danger',
+}
+
+interface Props {
+  projectId: string
+  ticketId: string
+  realtime: Realtime | null
+  requestingChanges: boolean
+  onRequestingChangesChange: (open: boolean) => void
+  onResumeSessionInTerminal?: (request: StartTerminalRequest) => void
+}
+
+/** D16: the plan as a document to read, with the decision always visible below it. */
+export function PlanWorkspace({ projectId, ticketId, realtime, requestingChanges, onRequestingChangesChange, onResumeSessionInTerminal }: Props) {
+  const { workflow, loadError, busy, error, run } = useTicketWorkflow(projectId, ticketId, realtime)
+  const plan = workflow?.plan ?? null
+  const reviews = workflow?.reviews.filter((r) => r.kind === 'plan') ?? []
+  const can = (action: string) => !!workflow?.allowedActions.includes(action as never)
+  const questions = can('answer') ? reviews.find((r) => r.questions.length > 0 && !r.answers) ?? null : null
+  const working = workflow?.substate === 'running' && (workflow.column === 'plan' || workflow.column === 'planReview')
+  const canApprove = can('approveImplementation')
+  const canRequest = can('changeScope') && plan !== null
+  const status = planRowStatus(workflow)
+
+  const openReview = (_review: ReviewResult, step: StepRun) => {
+    if (step.sessionId) {
+      onResumeSessionInTerminal?.({
+        provider: workflow?.reviewProvider ?? workflow?.codeProvider ?? undefined,
+        role: 'review',
+        permissionMode: 'readOnly',
+        resumeSessionId: step.sessionId,
+      })
+    }
+  }
+
+  if (!plan) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-background p-6 text-center text-muted-foreground">
+        {working ? (
+          <Loader2 aria-hidden="true" className="size-6 animate-spin text-running motion-reduce:animate-none" />
+        ) : (
+          <FileText aria-hidden="true" className="size-6 opacity-60" />
+        )}
+        <p className="text-[16px] font-medium text-foreground">
+          {loadError ?? (working ? 'Writing the plan…' : 'No plan yet')}
+        </p>
+        {!loadError && !working && <p className="max-w-sm text-[14px]">The plan appears here after Explain. You approve it before any code changes.</p>}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-background">
+      <div data-testid="plan-scroll" className="min-h-0 flex-1 overflow-y-auto">
+        <article aria-label="Implementation plan" className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-6 py-6">
+          {questions && (
+            <ReviewQuestions
+              key={questions.id}
+              review={questions}
+              busy={busy}
+              onAnswer={(answers) => run(() => answerReview(ticketId, answers))}
+            />
+          )}
+
+          <PlanSection
+            key={plan.id}
+            ticketId={ticketId}
+            plan={plan}
+            title={
+                <header className="flex min-w-0 flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h3 className="text-[22px] font-semibold leading-snug text-foreground">Implementation plan</h3>
+                    <Chip icon={status.icon} spin={status.spin} tone={CHIP_TONE[status.tone] ?? 'neutral'}>
+                      {status.label}
+                    </Chip>
+                  </div>
+                  <p className="text-[14px] text-muted-foreground">
+                    Version {plan.version} ·{' '}
+                    {plan.createdBy === 'user' ? 'Edited by you' : workflow?.codeProvider ? terminalProviderLabel(workflow.codeProvider) : 'Agent'}
+                  </p>
+                </header>
+            }
+            canEdit={workflow?.substate !== 'running'}
+            busy={busy}
+            onSave={(markdown) => run(() => editPlan(ticketId, markdown))}
+          />
+
+          {reviews.length > 0 && (
+            <section aria-label="Plan reviews" className="flex flex-col gap-3 border-t border-border pt-5">
+              <h4 className="text-[18px] font-semibold text-foreground">Plan reviews</h4>
+              <ReviewRunList
+                ticketId={ticketId}
+                reviews={reviews}
+                steps={workflow?.steps ?? []}
+                busy={busy}
+                onMark={(reviewId, findingId, resolved) => void run(() => markFinding(ticketId, reviewId, findingId, resolved))}
+                onOpenReviewInTerminal={onResumeSessionInTerminal ? openReview : undefined}
+              />
+            </section>
+          )}
+        </article>
+      </div>
+
+      {(canApprove || canRequest || working || error) && (
+        <footer aria-label="Plan decision" role="group" className="shrink-0 border-t border-border bg-surface">
+          <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3 px-6 py-3">
+            {error && (
+              <p role="alert" className="flex items-center gap-2 text-[14px] text-danger">
+                <XCircle aria-hidden="true" className="size-4 shrink-0" />
+                <span>{error}</span>
+              </p>
+            )}
+
+            {working && workflow ? (
+              <p role="status" className="flex items-center gap-2 text-[14px] text-muted-foreground">
+                <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-running motion-reduce:animate-none" />
+                {columnLabel(workflow.column)} is running.
+              </p>
+            ) : requestingChanges && canRequest ? (
+              <InlineRework
+                scopeOnly
+                autoFocus
+                busy={busy}
+                onCancel={() => onRequestingChangesChange(false)}
+                onSend={async (_scope, text) => {
+                  const sent = await run(() => workflowAction(ticketId, 'changeScope', text))
+
+                  if (sent) {
+                    onRequestingChangesChange(false)
+                  }
+
+                  return sent
+                }}
+              />
+            ) : (
+              <div className="flex items-center justify-end gap-2">
+                {canApprove && <p className="min-w-0 flex-1 text-[14px] text-muted-foreground">Code changes start after you approve.</p>}
+                {canRequest && (
+                  <Button variant="secondary" disabled={busy} onClick={() => onRequestingChangesChange(true)} className="shrink-0">
+                    Request changes
+                  </Button>
+                )}
+                {canApprove && (
+                  <Button
+                    variant="primary"
+                    disabled={busy}
+                    onClick={() => void run(() => workflowAction(ticketId, 'approveImplementation'))}
+                    className="shrink-0"
+                  >
+                    <CheckCircle2 aria-hidden="true" className="size-4" /> Approve
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </footer>
+      )}
+    </div>
+  )
+}

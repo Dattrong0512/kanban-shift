@@ -85,6 +85,9 @@ public sealed record StepRunDto(
 
     /// <summary>Plan/Implement: the producer's answer per finding id (fixed / wont_fix).</summary>
     public IReadOnlyList<FindingResponseDto> FindingResponses { get; init; } = [];
+
+    /// <summary>Set when Note is the user's own text: the action it came with (changeCode, changeScope or drag).</summary>
+    public string? RequestedAs { get; init; }
 }
 
 /// <summary>Producer → reviewer: what happened to one finding. Status: fixed | wont_fix.</summary>

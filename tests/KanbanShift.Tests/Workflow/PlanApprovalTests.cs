@@ -39,6 +39,8 @@ public sealed class PlanApprovalTests
         env.Ctx.F.Time.Advance(TimeSpan.FromSeconds(1));
         await env.Ctx.JsonAsync(HttpMethod.Post, path + "/changeScope", new { text = "Also cover lockout" });
         ready = await WaitForPlanVersionAsync(env, 2);
+        Assert.Contains(ready.GetProperty("steps").EnumerateArray(), s =>
+            s.GetProperty("requestedAs").GetString() == "changeScope" && s.GetProperty("note").GetString() == "Also cover lockout");
         Assert.Contains("approveImplementation", Actions(ready));
 
         env.Ctx.F.Time.Advance(TimeSpan.FromSeconds(1));
@@ -47,6 +49,48 @@ public sealed class PlanApprovalTests
         Assert.Equal(JsonValueKind.Number, approved.GetProperty("plan").GetProperty("userApprovedAt").ValueKind);
         await WaitAsync(env, "testing/blocked");
         await env.Ctx.JsonAsync(HttpMethod.Post, path + "/approveImplementation", expected: HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task Explain_answers_reach_the_plan_and_survive_a_retry()
+    {
+        await using var env = await SessionsTests.SetupAsync(description: WithAc);
+        Script(env.Claude,
+            new { match = "Current step: Explain.", structured = new { summary = "Login", acceptanceCriteria = Array.Empty<string>(), questions = new[] { "Per IP or per user?" } } },
+            new { match = "Current step: Plan.", structured = Plan, delayMs = 30_000 });
+        var path = $"/api/tickets/{env.Tickets[0]}/workflow";
+        await StartAsync(env);
+        await WaitAsync(env, "explain/idle");
+        env.Ctx.F.Time.Advance(TimeSpan.FromSeconds(1));
+        await env.Ctx.JsonAsync(HttpMethod.Post, path + "/drag", new { column = "plan", text = "Per user." });
+
+        var first = await WaitForPlanRunAsync(env, 1);
+        Assert.Equal("Per user.", first.GetProperty("note").GetString());
+        Assert.Equal("drag", first.GetProperty("requestedAs").GetString());
+
+        await env.Ctx.JsonAsync(HttpMethod.Post, path + "/cancel");
+        await env.Ctx.JsonAsync(HttpMethod.Post, path + "/retry");
+        var second = await WaitForPlanRunAsync(env, 2);
+        Assert.Equal("Per user.", second.GetProperty("note").GetString());
+        Assert.Equal(JsonValueKind.Null, second.GetProperty("requestedAs").ValueKind);
+    }
+
+    private static async Task<JsonElement> WaitForPlanRunAsync(SessionsTests.Env env, int attempt)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        while (DateTime.UtcNow < deadline)
+        {
+            var runs = (await GetAsync(env)).GetProperty("steps").EnumerateArray().Where(s =>
+                s.GetProperty("step").GetString() == "plan" && s.GetProperty("attempt").GetInt32() == attempt).ToList();
+            if (runs.Count > 0)
+            {
+                return runs[0];
+            }
+
+            await Task.Delay(150);
+        }
+
+        throw new TimeoutException($"Plan run {attempt} never started.");
     }
 
     [Fact]

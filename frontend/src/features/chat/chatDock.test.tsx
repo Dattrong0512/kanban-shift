@@ -1,0 +1,176 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type { ReviewResult, StepRun, Workflow } from '../workflow/workflowApi'
+import { ChatDock, type ChatDockProps } from './ChatDock'
+import { withWorkflowMilestones, type ChatTimelineEntry } from './chatStreamModel'
+
+const step = (over: Partial<StepRun> = {}): StepRun => ({
+  id: 's1',
+  step: 'plan',
+  attempt: 1,
+  revision: 1,
+  ticketVersion: 1,
+  planVersion: null,
+  status: 'succeeded',
+  sessionId: null,
+  note: null,
+  outcomeCode: null,
+  outcomeDetail: null,
+  startedAt: 100,
+  endedAt: 200,
+  openFindings: [],
+  findingResponses: [],
+  ...over,
+})
+
+const workflow = (over: Partial<Workflow> = {}): Workflow => ({
+  ticketId: 't1',
+  projectId: 'p1',
+  column: 'plan',
+  substate: 'idle',
+  reason: null,
+  detail: null,
+  revision: 1,
+  budget: { planReviewUsed: 0, testingUsed: 0, codeReviewUsed: 0, implementationUsed: 0, limits: { planReview: 3, testing: 3, codeReview: 3, implementation: 5 } },
+  workspacePath: 'C:/wt/PROJ-1',
+  workspaceMode: 'worktree',
+  branch: 'PROJ-1',
+  codeProvider: 'claudeCode',
+  reviewProvider: null,
+  steps: [],
+  acceptanceCriteria: null,
+  plan: null,
+  reviews: [],
+  tests: [],
+  allowedActions: [],
+  ...over,
+})
+
+function renderDock(over: Partial<ChatDockProps> = {}) {
+  const props: ChatDockProps = {
+    workflow: null,
+    workflowBusy: false,
+    pendingApprovals: [],
+    approvalBusyId: null,
+    approvalError: null,
+    failure: null,
+    busy: false,
+    error: null,
+    notice: null,
+    onResolveApproval: vi.fn(),
+    onStopStep: vi.fn(),
+    onRunAction: vi.fn(),
+    onMoveToPlan: vi.fn(),
+    onOpenTab: vi.fn(),
+    onRetryFailed: vi.fn(),
+    onSwitchAfterFailure: vi.fn(),
+    onDismissNotice: vi.fn(),
+    ...over,
+  }
+  render(<ChatDock {...props} />)
+  return props
+}
+
+describe('ChatDock', () => {
+  it('sends the user to the plan instead of approving it from the chat', () => {
+    const props = renderDock({
+      workflow: workflow({ column: 'planReview', substate: 'awaitingUser', reason: 'approveImplementation', allowedActions: ['approveImplementation', 'changeScope'] }),
+    })
+    const row = screen.getByRole('region', { name: 'Plan ready' })
+    expect(row).toHaveTextContent('Plan is ready for review')
+    expect(screen.queryByRole('button', { name: /Approve/ })).not.toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: 'Open Plan' }))
+    expect(props.onOpenTab).toHaveBeenCalledWith('plan')
+  })
+
+  it('names the running step and can stop it', () => {
+    const props = renderDock({ workflow: workflow({ column: 'implement', substate: 'running', allowedActions: ['cancel'] }) })
+    const row = screen.getByRole('region', { name: 'Running step' })
+    expect(row).toHaveTextContent('Implement is running')
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop' }))
+    expect(props.onStopStep).toHaveBeenCalledTimes(1)
+  })
+
+  it('always gives a reason and a way out when the retry limit is reached', () => {
+    const props = renderDock({
+      workflow: workflow({ column: 'codeReview', substate: 'blocked', reason: 'retryBudgetExhausted', detail: 'Limit reached.', allowedActions: ['changeCode', 'changeScope'] }),
+    })
+    const row = screen.getByRole('region', { name: 'Step stopped' })
+    expect(row).toHaveTextContent('The retry limit for this revision was reached')
+    fireEvent.click(within(row).getByRole('button', { name: 'Open findings' }))
+    expect(props.onOpenTab).toHaveBeenCalledWith('changes')
+    fireEvent.click(within(row).getByRole('button', { name: 'Request changes' }))
+    expect(props.onOpenTab).toHaveBeenLastCalledWith('changes', true)
+  })
+
+  it('offers sign-in first and retry second when the sign-in expired', () => {
+    const props = renderDock({
+      workflow: workflow({ column: 'explain', substate: 'blocked', reason: 'authExpired', detail: 'OAuth session expired', allowedActions: ['retry'] }),
+    })
+    const row = screen.getByRole('region', { name: 'Step stopped' })
+    expect(within(row).getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    const retry = within(row).getByRole('button', { name: 'Retry' })
+    expect(retry.className).not.toContain('bg-primary')
+    fireEvent.click(retry)
+    expect(props.onRunAction).toHaveBeenCalledWith('retry')
+  })
+
+  it('shows a permission request and passes the decision on', () => {
+    const props = renderDock({
+      pendingApprovals: [{ sessionId: 'c1', approval: { requestId: 'r1', toolName: 'Bash', description: null, input: { command: 'npm test' }, reason: null, canRemember: true, createdAt: 1 } }],
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    expect(props.onResolveApproval).toHaveBeenCalledWith('c1', 'r1', 'once')
+  })
+
+  it('sends only the answered Explain questions along with Move to Plan', () => {
+    const props = renderDock({
+      workflow: workflow({
+        column: 'explain',
+        allowedActions: ['startPlan', 'runStep'],
+        explain: { id: 'e1', stepRunId: 's0', ticketVersion: 1, revision: 1, summary: 'Login', questions: ['Per IP or per user?', 'Which status code?'], notes: [], createdAt: 1 },
+      }),
+    })
+    fireEvent.change(screen.getByLabelText('Per IP or per user?'), { target: { value: ' Per user ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Plan' }))
+    expect(props.onMoveToPlan).toHaveBeenCalledWith('Per IP or per user?\nPer user')
+  })
+})
+
+describe('withWorkflowMilestones', () => {
+  const chat: ChatTimelineEntry[] = [
+    { kind: 'user', id: 'u1', seq: 1, text: 'Hello', status: 'complete', at: 50 },
+    { kind: 'assistant', id: 'a1', seq: 2, text: 'Hi', streaming: false, at: 60 },
+    { kind: 'user', id: 'u2', seq: 1, text: 'Later', status: 'complete', at: 900 },
+  ]
+
+  it('keeps the change request and each step result in the chat, in order of time', () => {
+    const review = { id: 'rv', stepRunId: 's2', effective: 'rejected', summary: 'Missing lockout.' } as ReviewResult
+    const merged = withWorkflowMilestones(
+      chat,
+      workflow({
+        reviews: [review],
+        steps: [
+          step({ id: 's3', step: 'implement', status: 'running', startedAt: 500, endedAt: null }),
+          step({ id: 's2', step: 'planReview', status: 'rejected', startedAt: 210, endedAt: 300 }),
+          step({ id: 's1', note: 'Also cover lockout', requestedAs: 'changeScope', outcomeDetail: 'Plan v2' }),
+        ],
+      }),
+    )
+    expect(merged.map((entry) => entry.id)).toEqual(['u1', 'a1', 'request-s1', 'step-s1', 'step-s2', 'u2'])
+    expect(merged[2]).toMatchObject({ kind: 'user', text: 'Also cover lockout', caption: 'Change scope' })
+    expect(merged[4]).toMatchObject({ title: 'Plan Review', label: 'Changes requested', summary: 'Missing lockout.', tab: 'plan' })
+  })
+
+  it('reads oldest first even when runs share a timestamp', () => {
+    const merged = withWorkflowMilestones(
+      [],
+      workflow({ steps: [step({ id: 'new', step: 'planReview', startedAt: 100, endedAt: 100 }), step({ id: 'old', startedAt: 100, endedAt: 100 })] }),
+    )
+    expect(merged.map((entry) => entry.id)).toEqual(['step-old', 'step-new'])
+  })
+
+  it('leaves the chat alone without a workflow', () => {
+    expect(withWorkflowMilestones(chat, null)).toEqual(chat)
+  })
+})

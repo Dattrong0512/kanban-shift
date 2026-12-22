@@ -294,7 +294,8 @@ describe('v0.2.0 Web UI review findings regressions (B1-B10)', () => {
     fireEvent.click(cardBtn)
     const workspace = await screen.findByRole('dialog', { name: 'Validate input' })
     expect(workspace).toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('complementary', { name: 'Ticket panel' })).toHaveLength(1)
+    expect(within(workspace).getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
 
     fireEvent.click(within(workspace).getByRole('button', { name: 'Back to board' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Validate input' })).not.toBeInTheDocument())

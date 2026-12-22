@@ -836,7 +836,7 @@ internal sealed partial class WorkflowEngine(
             "runTests" => new RunTestsCommand(),
             "changeCode" => new ReworkCommand(false, RequireText(text)),
             "changeScope" => new ReworkCommand(true, RequireText(text)),
-            "drag" => new DragCommand(target ?? throw new WorkflowException("invalid", "Choose a column.")),
+            "drag" => new DragCommand(target ?? throw new WorkflowException("invalid", "Choose a column."), string.IsNullOrWhiteSpace(text) ? null : RequireText(text)),
             "continue" => new ContinueCommand(),
             "approveImplementation" => new ApproveImplementationCommand(),
             _ => throw new WorkflowException("unknown_action", "Unknown workflow action."),

@@ -422,13 +422,14 @@ describe('AppShell', () => {
     fireEvent.click(cardBtn)
 
     const overlay = await screen.findByRole('dialog')
-    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    expect(within(overlay).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
     expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
 
     // Board toolbar still has no duplicate Model control, and Board right sidebar stays closed.
     expect(screen.queryByRole('button', { name: /^Model ·/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('complementary', { name: 'Ticket panel' })).toHaveLength(1)
+    expect(within(overlay).getByRole('complementary', { name: 'Ticket panel' })).toBeInTheDocument()
   })
 
   it('opens Projects management when selecting Manage projects from the top bar', async () => {
@@ -938,7 +939,7 @@ describe('AppShell', () => {
     expect((bodies['POST /api/tickets/t1/workflow/start'] as { openTerminal?: boolean }).openTerminal).not.toBe(true)
     expect(calls.some((c) => c.endsWith('/tickets/t1/terminals'))).toBe(false)
     const workspace = await screen.findByRole('dialog')
-    expect(within(workspace).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    expect(within(workspace).getByRole('tablist', { name: 'Ticket workspace' })).toBeInTheDocument()
     expect(within(workspace).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
   })
 
@@ -1067,17 +1068,17 @@ describe('AppShell', () => {
 
     fireEvent.click(runningPill)
     const overlay = await screen.findByRole('dialog')
-    // Default right-main pane is ALWAYS Changes; expanding Terminal accordion shows strictly this ticket's terminal!
-    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
-    fireEvent.click(within(overlay).getByRole('button', { name: /^Terminal/ }))
+    // The four tabs replace the sidebar accordions; Terminal shows strictly this ticket's terminal.
+    expect(within(within(overlay).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')).toHaveLength(4)
+    fireEvent.click(within(overlay).getByRole('tab', { name: /^Terminal/ }))
     const termTab = await within(overlay).findByRole('tab', { name: /PROJ-42 · Claude Code/ })
     expect(termTab).toHaveAttribute('aria-selected', 'true')
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
     expect(within(overlay).queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument()
 
-    // Ticket accordion in right sidebar is collapsed by default; opening it shows Overview-only TicketPanel without tabs.
+    // The Ticket tab shows the ticket without tabs of its own.
     expect(within(overlay).queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
-    fireEvent.click(within(overlay).getByRole('button', { name: /^Ticket/ }))
+    fireEvent.click(within(overlay).getByRole('tab', { name: 'Ticket' }))
     const ticketAside = within(overlay).getByRole('complementary', { name: 'Ticket panel' })
     expect(within(ticketAside).queryAllByRole('tab')).toHaveLength(0)
 
@@ -1445,7 +1446,7 @@ describe('AppShell', () => {
     const overlay = await screen.findByRole('dialog')
     expect(overlay).toHaveAttribute('aria-modal', 'true')
     expect(within(overlay).getByRole('button', { name: 'Back to board' })).toBeInTheDocument()
-    // Right sidebar Ticket accordion is collapsed by default; Workspace changes is primary right-main pane with zero Activity/Logs tabs.
+    // The Changes tab fits a ticket in Implement; no Activity or Logs tabs.
     expect(within(overlay).queryByRole('complementary', { name: 'Ticket panel' })).not.toBeInTheDocument()
     expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
     expect(within(overlay).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
@@ -1710,7 +1711,8 @@ describe('AppShell', () => {
     fireEvent.click(within(overlay).getByRole('button', { name: 'Switch to light theme' }))
     expect(document.documentElement).not.toHaveClass('dark')
 
-    // Clicking '+' on Right Sidebar Terminal accordion launches a per-ticket Workspace Shell PTY (kind: 'shell').
+    // The Terminal tab launches a per-ticket workspace shell (kind: 'shell').
+    fireEvent.click(within(overlay).getByRole('tab', { name: 'Terminal' }))
     fireEvent.click(within(overlay).getByRole('button', { name: 'New workspace shell' }))
     await waitFor(() => expect(startBodies).toEqual([{ kind: 'shell' }]))
     expect(await within(overlay).findByRole('tab', { name: 'PROJ-42 · Shell' })).toBeInTheDocument()
@@ -1834,7 +1836,7 @@ describe('AppShell', () => {
     fireEvent.click(planCard)
 
     const overlay = await screen.findByRole('dialog')
-    expect(within(overlay).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    expect(within(overlay).getByRole('tab', { name: 'Plan' })).toHaveAttribute('aria-selected', 'true')
     expect(startBodies).toHaveLength(0)
     expect(screen.queryByRole('dialog', { name: /Open terminal for PROJ-42/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/Workflow paused/i)).not.toBeInTheDocument()

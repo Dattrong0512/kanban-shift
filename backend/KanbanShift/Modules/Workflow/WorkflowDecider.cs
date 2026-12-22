@@ -81,7 +81,8 @@ internal sealed record CancelCommand : WorkflowCommand;
 /// <summary>D8: Change code (→ Implement) or Change scope (→ Plan); always a new human revision.</summary>
 internal sealed record ReworkCommand(bool Scope, string Note) : WorkflowCommand;
 
-internal sealed record DragCommand(Column Target) : WorkflowCommand;
+/// <summary>Note: the user's answers to the Explain questions, sent along with Move to Plan.</summary>
+internal sealed record DragCommand(Column Target, string? Note = null) : WorkflowCommand;
 
 internal sealed record RunTestsCommand : WorkflowCommand;
 
@@ -166,7 +167,7 @@ internal static class WorkflowDecider
         RunStepCommand run => RunStep(s, ctx, run.HandBack),
         CancelCommand => Cancel(s),
         ReworkCommand r => Rework(s, r, ctx),
-        DragCommand d => Drag(s, d.Target, ctx),
+        DragCommand d => Drag(s, d.Target, d.Note, ctx),
         RunTestsCommand => RunTests(s),
         ManualChangesCommand => ManualChanges(s),
         TicketChangedCommand t => TicketChanged(s, t.Version),
@@ -521,7 +522,7 @@ internal static class WorkflowDecider
         return new Decision(next, effects);
     }
 
-    private static Decision Drag(WorkflowState s, Column target, DecideContext ctx)
+    private static Decision Drag(WorkflowState s, Column target, string? note, DecideContext ctx)
     {
         // D7: moving to Testing confirms "I finished my manual changes".
         if (target == Column.Testing && s is { Column: Column.Testing or Column.CodeReview or Column.Done } && s.Substate != Substate.Running)
@@ -562,7 +563,7 @@ internal static class WorkflowDecider
                 return planNoAc;
             }
 
-            return Run(s with { InvalidRetries = 0 }, Column.Plan);
+            return Run(s with { InvalidRetries = 0 }, Column.Plan, note);
         }
 
         if (Index(target) > Index(s.Column))

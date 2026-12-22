@@ -15,7 +15,7 @@ import { planStatusLabel, type ReviewResult, type StepRun, type Workflow } from 
 import { PlanSection } from './PlanSection'
 import { REVIEW_EFFECTIVE, REVIEW_NEEDS_ANSWER, ReviewRunList, TEST_STATUS, TestRunList } from './WorkflowResults'
 
-interface RowStatus {
+export interface RowStatus {
   icon: LucideIcon
   label: string
   tone: string
@@ -68,7 +68,7 @@ function SummaryRow({ title, regionLabel, status, open, onToggle, children }: Su
   )
 }
 
-function planRowStatus(workflow: Workflow | null): RowStatus {
+export function planRowStatus(workflow: Workflow | null): RowStatus {
   const planReviews = workflow?.reviews.filter((r) => r.kind === 'plan') ?? []
   const latestPlanReview = planReviews[0]
 
@@ -104,7 +104,7 @@ function planRowStatus(workflow: Workflow | null): RowStatus {
   return { icon: MinusCircle, label: 'Not started', tone: 'text-muted-foreground' }
 }
 
-function testsRowStatus(workflow: Workflow | null): RowStatus {
+export function testsRowStatus(workflow: Workflow | null): RowStatus {
   if (workflow?.column === 'testing' && workflow.substate === 'running') {
     return { icon: Loader2, label: 'Running', tone: 'text-running', spin: true }
   }
@@ -123,7 +123,7 @@ function testsRowStatus(workflow: Workflow | null): RowStatus {
   return { icon: mapped.icon, label: mapped.label, tone: mapped.tone, spin: latest.status === 'running' }
 }
 
-function codeReviewRowStatus(workflow: Workflow | null): RowStatus {
+export function codeReviewRowStatus(workflow: Workflow | null): RowStatus {
   if (workflow?.column === 'codeReview' && workflow.substate === 'running') {
     return { icon: Loader2, label: 'Running', tone: 'text-running', spin: true }
   }
@@ -150,6 +150,8 @@ interface Props {
   onSavePlan: (markdown: string) => Promise<boolean>
   onMarkFinding: (reviewId: string, findingId: string, resolved: boolean) => void
   onOpenReviewInTerminal?: (review: ReviewResult, step: StepRun) => void
+  /** Inside the ticket workspace the plan, tests and code review have their own panes. */
+  explainOnly?: boolean
 }
 
 /** Overview section 3: the three expandable summary rows (Plan · Tests · Code review). */
@@ -161,6 +163,7 @@ export function SummaryRows({
   onSavePlan,
   onMarkFinding,
   onOpenReviewInTerminal,
+  explainOnly = false,
 }: Props) {
   const [explainToggle, setExplainToggle] = useState<{ id: string; open: boolean } | null>(null)
   const [planOpen, setPlanOpen] = useState(false)
@@ -231,6 +234,8 @@ export function SummaryRows({
         </SummaryRow>
       )}
 
+      {!explainOnly && (
+        <>
       <SummaryRow
         title="Plan"
         regionLabel="Plan details"
@@ -297,6 +302,8 @@ export function SummaryRows({
           emptyText="No code review has run yet."
         />
       </SummaryRow>
+        </>
+      )}
     </section>
   )
 }

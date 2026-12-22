@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   AlignJustify,
   ArrowLeft,
-  ArrowRight,
   Check,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -12,10 +11,10 @@ import {
   Eye,
   FolderMinus,
   GitBranch,
-  GitCompare,
   MessageSquare,
   Moon,
   MoreHorizontal,
+  PanelTop,
   PanelLeft,
   PanelRight,
   RefreshCw,
@@ -27,12 +26,11 @@ import {
 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import { resolveTheme, type Theme } from '../../lib/theme'
-import { Button } from '../../shared/ui/Button'
 import { Chip } from '../../shared/ui/Chip'
 import { isTerminalActive, type TerminalDescriptor } from '../agents/terminalApi'
 import { useTicketTerminal } from '../agents/useProjectTerminals'
+import { useAgentSummary } from '../board/useAgentSummaries'
 import { useWorkflowCard } from '../board/useWorkflowCards'
-import type { TicketDiffStats } from '../git/gitApi'
 import { UpdateButton } from '../system/UpdateButton'
 import { useTicket } from '../tickets/useTickets'
 import { ticketStatusMeta } from '../workflow/WorkflowBadge'
@@ -40,7 +38,6 @@ import {
   COLUMNS,
   columnLabel,
   dragTicket,
-  getWorkflow,
   type Column,
   type Substate,
 } from '../workflow/workflowApi'
@@ -61,15 +58,13 @@ export interface WorkspaceNavbarProps {
   diffViewMode: DiffViewMode
   wrapDiffLines?: boolean
   allDiffsCollapsed: boolean
-  diffStats: TicketDiffStats
   onToggleLeftSidebar: () => void
   onToggleChat: () => void
-  onToggleChanges: () => void
+  onToggleMainPane: () => void
   onToggleRightSidebar: () => void
   onDiffViewModeChange: (mode: DiffViewMode) => void
   onToggleWrapDiffLines?: () => void
   onToggleCollapseAllDiffs: () => void
-  onMoveToPlan?: (ticketId: string) => void
   onOpenAgentCli?: (ticketId: string) => void
   onOpenCustomTerminalDialog?: (ticketId: string) => void
   onRefreshTicket?: (ticketId: string) => void
@@ -304,7 +299,7 @@ function WorkspaceOverflowMenu({
 
 /**
  * Zone 0 — Slim 36px (`h-9`) vibe-kanban workspace navbar.
- * Left: `← Board` + ticket key + accessible title + status badge + Explain-ready `Move to Plan` CTA.
+ * Left: `← Board` + ticket key + accessible title + status badge.
  * Center: centered copyable muted branch label.
  * Right: 3 hairline-divided icon clusters (Contextual Diff controls | 4 Pane toggles | Light/Dark Theme toggle + `⋯` menu).
  */
@@ -322,15 +317,13 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   diffViewMode,
   wrapDiffLines = true,
   allDiffsCollapsed,
-  diffStats,
   onToggleLeftSidebar,
   onToggleChat,
-  onToggleChanges,
+  onToggleMainPane,
   onToggleRightSidebar,
   onDiffViewModeChange,
   onToggleWrapDiffLines,
   onToggleCollapseAllDiffs,
-  onMoveToPlan,
   onOpenAgentCli,
   onOpenCustomTerminalDialog,
   onRefreshTicket,
@@ -341,23 +334,18 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   const ticket = useTicket(projectId, ticketId)
   const workflow = useWorkflowCard(projectId, ticketId)
   const activeTerminal = useTicketTerminal(projectId, ticketId)
+  const summary = useAgentSummary(projectId, ticketId)
   const [copiedState, setCopiedState] = useState<{ ticketId: string; copied: boolean }>({
     ticketId,
     copied: false,
   })
-  const [movingToPlanTicketId, setMovingToPlanTicketId] = useState<string | null>(null)
   const [actionErrorState, setActionErrorState] = useState<{ ticketId: string; message: string | null }>({
     ticketId,
     message: null,
   })
-  const [canStartPlanState, setCanStartPlanState] = useState<{ key: string; allowed: boolean }>({
-    key: '',
-    allowed: false,
-  })
   const copyTimerRef = useRef<number | null>(null)
 
   const copiedBranch = copiedState.ticketId === ticketId && copiedState.copied
-  const movingToPlan = movingToPlanTicketId === ticketId
   const actionError = actionErrorState.ticketId === ticketId ? actionErrorState.message : null
 
   useEffect(() => {
@@ -369,44 +357,15 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
   }, [])
 
   const branch = workflow?.column !== 'backlog' ? workflow?.branch ?? null : null
+  // A question from the agent matters more than the step the ticket is in, even when that step is Done.
+  const waitsForUser = Boolean(summary?.needsUser) && workflow?.substate !== 'blocked'
   const workflowStatus = workflow
-    ? ticketStatusMeta(workflow.column, workflow.substate, Boolean(workflow.waiting))
+    ? ticketStatusMeta(workflow.column, waitsForUser ? 'awaitingUser' : workflow.substate, Boolean(workflow.waiting))
     : ticket
       ? ticketStatusMeta(ticket.column as Column, (ticket.substate ?? 'idle') as Substate, false)
       : null
   const termChip = terminalStatusChip(activeTerminal, workflow?.waitingDetail)
 
-  // D16 explicit manual Explain gate CTA ONLY when Explain is idle & allowedActions permits startPlan.
-  const isExplainIdle = Boolean(workflow && workflow.column === 'explain' && workflow.substate === 'idle')
-  const explainGateKey = isExplainIdle ? `${ticketId}:${workflow?.revision ?? 0}:${workflow?.updatedAt ?? 0}` : ''
-
-  useEffect(() => {
-    if (!explainGateKey) {
-      return undefined
-    }
-
-    let cancelled = false
-    getWorkflow(ticketId)
-      .then((full) => {
-        if (cancelled) {
-          return
-        }
-
-        const allowed = Array.isArray(full?.allowedActions) && full.allowedActions.includes('startPlan')
-        setCanStartPlanState({ key: explainGateKey, allowed })
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCanStartPlanState({ key: explainGateKey, allowed: false })
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [ticketId, explainGateKey])
-
-  const showMoveToPlan = isExplainIdle && canStartPlanState.key === explainGateKey && canStartPlanState.allowed
   const colIndex = workflow ? COLUMNS.findIndex((c) => c.id === workflow.column) : -1
   const moveBackTargets =
     workflow && workflow.column !== 'backlog' && colIndex > 0 ? COLUMNS.slice(0, colIndex).map((c) => c.id) : []
@@ -446,28 +405,6 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
       .catch(() => undefined)
   }
 
-  const handleMoveToPlanClick = () => {
-    setActionErrorState({ ticketId, message: null })
-
-    if (onMoveToPlan) {
-      onMoveToPlan(ticketId)
-      return
-    }
-
-    const targetTicketId = ticketId
-    setMovingToPlanTicketId(targetTicketId)
-    void dragTicket(targetTicketId, 'plan')
-      .catch((error: unknown) => {
-        setActionErrorState({
-          ticketId: targetTicketId,
-          message: apiErrorMessage(error, 'Could not move ticket to Plan.'),
-        })
-      })
-      .finally(() => {
-        setMovingToPlanTicketId((prev) => (prev === targetTicketId ? null : prev))
-      })
-  }
-
   const handleMoveBack = (target: Column) => {
     const targetTicketId = ticketId
     setActionErrorState({ ticketId: targetTicketId, message: null })
@@ -492,7 +429,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
         aria-label="Workspace navigation"
         className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-2"
       >
-      {/* Left: ← Board + compact ticket key + title + status badge + Explain-ready Move to Plan CTA */}
+      {/* Left: ← Board + compact ticket key + title + status badge */}
       <div className="flex min-w-0 items-center gap-1.5">
         <button
           ref={backButtonRef}
@@ -536,17 +473,6 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
           </Chip>
         )}
 
-        {showMoveToPlan && (
-          <Button
-            variant="primary"
-            disabled={movingToPlan}
-            onClick={handleMoveToPlanClick}
-            className="h-6 shrink-0 gap-1 rounded-md px-2.5 text-[12px]"
-          >
-            <span>Move to Plan</span>
-            <ArrowRight aria-hidden="true" className="size-3" />
-          </Button>
-        )}
       </div>
 
       {/* Center: centered muted branch label (copyable on click) */}
@@ -629,7 +555,7 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
           </>
         )}
 
-        {/* Cluster 2: 4 Pane toggles (Left Sidebar | Chat | Changes | Right Sidebar) */}
+        {/* Cluster 2: 4 Pane toggles (Left Sidebar | Chat | Main pane | Right Sidebar) */}
         <div role="group" aria-label="Workspace panes" className="inline-flex items-center gap-0.5">
           <button
             type="button"
@@ -655,20 +581,13 @@ export const WorkspaceNavbar = memo(function WorkspaceNavbar({
 
           <button
             type="button"
-            aria-label="Toggle changes pane"
-            aria-pressed={rightMainMode === 'changes'}
-            title={
-              diffStats.filesChanged > 0
-                ? `${WORKSPACE_SHORTCUTS.toggleChanges.label} (${diffStats.filesChanged} changed · ${WORKSPACE_SHORTCUTS.toggleChanges.shortcut})`
-                : `${WORKSPACE_SHORTCUTS.toggleChanges.label} (${WORKSPACE_SHORTCUTS.toggleChanges.shortcut})`
-            }
-            onClick={onToggleChanges}
-            className={`${paneButtonClass(rightMainMode === 'changes')} relative`}
+            aria-label="Toggle main pane"
+            aria-pressed={rightMainMode !== null}
+            title={`${WORKSPACE_SHORTCUTS.toggleMainPane.label} (${WORKSPACE_SHORTCUTS.toggleMainPane.shortcut})`}
+            onClick={onToggleMainPane}
+            className={paneButtonClass(rightMainMode !== null)}
           >
-            <GitCompare aria-hidden="true" className="size-3.5" />
-            {diffStats.filesChanged > 0 && (
-              <span className="sr-only">{diffStats.filesChanged} changed</span>
-            )}
+            <PanelTop aria-hidden="true" className="size-3.5" />
           </button>
 
           <button

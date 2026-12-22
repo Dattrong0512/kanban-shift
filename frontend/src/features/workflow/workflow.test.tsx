@@ -101,7 +101,7 @@ describe('resolvePrimaryAction', () => {
       resolvePrimaryAction({ ...base, column: 'planReview', substate: 'awaitingUser', workflow: workflow({ allowedActions: actions }) })?.label
     expect(awaiting(['confirmAc'])).toBe('Confirm AC')
     expect(awaiting(['approveImplementation', 'changeScope'])).toBe('Approve')
-    expect(awaiting(['answer', 'runTests'])).toBe('Answer')
+    expect(awaiting(['answer', 'runTests'])).toBe('Go to questions')
     expect(awaiting(['continue'])).toBe('Continue')
     expect(awaiting(['runTests', 'changeCode'])).toBe('Run tests')
 

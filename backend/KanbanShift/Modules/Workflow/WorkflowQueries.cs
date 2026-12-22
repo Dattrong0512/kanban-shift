@@ -54,6 +54,19 @@ internal sealed partial class WorkflowEngine
 
         var state = row.State;
         await using var c = await db.OpenReadAsync(ct).ConfigureAwait(false);
+        // The first run after a user's request carries the user's own text in its note.
+        var requests = (await c.QueryAsync<(string Id, string Cause)>(new CommandDefinition(
+                """
+                SELECT s.id, t.cause FROM step_runs s
+                JOIN workflow_transitions t ON t.ticket_id = s.ticket_id AND t.revision = s.revision AND t.to_col = s.step
+                WHERE s.ticket_id = @ticketId AND s.attempt = 1 AND s.note IS NOT NULL AND t.actor = 'user'
+                    AND t.cause IN ('changeCode', 'changeScope', 'drag')
+                """, new
+                {
+                    ticketId,
+                }, cancellationToken: ct)).ConfigureAwait(false))
+            .DistinctBy(r => r.Id)
+            .ToDictionary(r => r.Id, r => r.Cause);
         var steps = (await c.QueryAsync<StepListRow>(new CommandDefinition(
                 """
                 SELECT id, step, attempt, revision, ticket_version, plan_version, status, session_id, note, outcome_code, outcome_detail, started_at, ended_at,
@@ -68,6 +81,7 @@ internal sealed partial class WorkflowEngine
             {
                 OpenFindings = Threads(s.Open_Findings_Json),
                 FindingResponses = s.Finding_Responses_Json is null ? [] : Parse<List<FindingResponseDto>>(s.Finding_Responses_Json),
+                RequestedAs = requests.GetValueOrDefault(s.Id),
             })
             .ToList();
         var reviews = (await c.QueryAsync<ReviewRow>(new CommandDefinition(

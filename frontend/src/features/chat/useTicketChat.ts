@@ -25,14 +25,11 @@ import { getTicket, type TicketDetail } from '../jira/jiraApi'
 import { filterVisibleModels } from '../providers/ModelEffortPicker'
 import { isProviderReady, listProviders, type ProviderKind, type ProviderStatus } from '../providers/providerApi'
 import {
-  answerReview,
-  confirmAc,
   dragTicket,
   getWorkflow,
   updateTicketModels,
   workflowAction,
   type Column,
-  type ReviewAnswer,
   type Workflow,
 } from '../workflow/workflowApi'
 import {
@@ -431,10 +428,9 @@ export interface UseTicketChatResult {
   cancelFullAccess: () => void
   continueFromTerminal: (terminalId: string) => Promise<void>
   resolvePendingApproval: (sessionId: string, requestId: string, choice: ApprovalChoice) => Promise<void>
-  moveToPlan: () => Promise<boolean>
+  moveToPlan: (answers?: string) => Promise<boolean>
+  stopStep: () => Promise<boolean>
   runAction: (action: 'approveImplementation' | 'continue' | 'runStep' | 'runTests' | 'retry') => Promise<boolean>
-  confirmWorkflowAc: (items: string[]) => Promise<boolean>
-  answerWorkflowReview: (answers: ReviewAnswer[]) => Promise<boolean>
   formatTicketBrief: () => string
 }
 
@@ -1621,6 +1617,11 @@ export function useTicketChat(
       return null
     }
 
+    // The ticket moved on since then.
+    if (workflow?.steps?.some((step) => step.startedAt > session.createdAt)) {
+      return null
+    }
+
     const status = providers.find((p) => p.kind === session.provider)
     const alternative = providers.find(
       (p) => p.kind !== session.provider && isProviderCompatibleWithMode(p, session.mode === 'write' ? 'write' : 'ask', approvalDefaults),
@@ -1633,7 +1634,7 @@ export function useTicketChat(
       prompt: unansweredPrompt(timeline),
       alternative: alternative?.kind ?? null,
     }
-  }, [session, effectiveProvider, providers, approvalDefaults, timeline])
+  }, [session, workflow?.steps, effectiveProvider, providers, approvalDefaults, timeline])
 
   const retryFailed = useCallback(async (): Promise<boolean> => {
     return failure?.prompt ? executeSendMessage(failure.prompt) : false
@@ -1854,24 +1855,16 @@ export function useTicketChat(
   )
 
   const moveToPlan = useCallback(
-    () => runWorkflowMutation(() => dragTicket(ticketId, 'plan'), 'plan'),
+    (answers?: string) => runWorkflowMutation(() => dragTicket(ticketId, 'plan', answers), 'plan'),
     [ticketId, runWorkflowMutation],
   )
+
+  const stopStep = useCallback(() => runWorkflowMutation(() => workflowAction(ticketId, 'cancel')), [ticketId, runWorkflowMutation])
 
   const runAction = useCallback(
     (action: 'approveImplementation' | 'continue' | 'runStep' | 'runTests' | 'retry') =>
       runWorkflowMutation(() => workflowAction(ticketId, action), workflow?.column),
     [ticketId, workflow?.column, runWorkflowMutation],
-  )
-
-  const confirmWorkflowAc = useCallback(
-    (items: string[]) => runWorkflowMutation(() => confirmAc(ticketId, items)),
-    [ticketId, runWorkflowMutation],
-  )
-
-  const answerWorkflowReview = useCallback(
-    (answers: ReviewAnswer[]) => runWorkflowMutation(() => answerReview(ticketId, answers)),
-    [ticketId, runWorkflowMutation],
   )
 
   const formatTicketBrief = useCallback(() => {
@@ -1934,9 +1927,8 @@ export function useTicketChat(
     continueFromTerminal,
     resolvePendingApproval,
     moveToPlan,
+    stopStep,
     runAction,
-    confirmWorkflowAc,
-    answerWorkflowReview,
     formatTicketBrief,
   }
 }

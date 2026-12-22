@@ -34,7 +34,7 @@ import {
   useSyncProjectTerminals,
   useTicketTerminal,
 } from '../features/agents/useProjectTerminals'
-import { promoteTerminal } from '../features/workspace/workspaceLayoutStore'
+import { promoteTerminal, type WorkspaceTab } from '../features/workspace/workspaceLayoutStore'
 import type { TicketDiffStats } from '../features/git/gitApi'
 import { refreshTicket, removeTicket } from '../features/jira/jiraApi'
 import { announcement } from '../features/board/announce'
@@ -380,6 +380,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   onFocusChanges,
   onFocusTerminal,
   onPromoteTerminal,
+  onOpenTab,
   onRequestStart,
   onStepStarted,
   onResumeSessionInTerminal,
@@ -392,6 +393,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
   onFocusChanges: () => void
   onFocusTerminal: () => void
   onPromoteTerminal: () => void
+  onOpenTab: (tab: WorkspaceTab, requestChanges?: boolean) => void
   onRequestStart: (ticketId: string) => void
   onStepStarted: (ticketId: string, column: Column) => void
   onResumeSessionInTerminal: (ticketId: string, request: StartTerminalRequest) => Promise<boolean | void>
@@ -417,6 +419,7 @@ const WorkspaceChatHost = memo(function WorkspaceChatHost({
         onFocusChanges={onFocusChanges}
         onFocusTerminal={onFocusTerminal}
         onPromoteTerminal={onPromoteTerminal}
+        onOpenTab={onOpenTab}
         onRequestStart={onRequestStart}
         onStepStarted={onStepStarted}
         onResumeSessionInTerminal={onResumeSessionInTerminal}
@@ -875,26 +878,6 @@ export function AppShell({
     [projectId, isBacklogTicket, isConfiguredTicket, openSetupModal, openWorkspaceOverlayForTicket, launchInstantTerminal],
   )
 
-  const handleMoveToPlan = useCallback(
-    (ticketId: string) => {
-      if (!projectId) {
-        return
-      }
-
-      setBoardError(null)
-      dragTicket(ticketId, 'plan')
-        .then(() => {
-          setWorkflowRefreshKey((n) => n + 1)
-          refreshWorkflowCards(projectId)
-          refreshTickets(projectId)
-        })
-        .catch((e: unknown) => {
-          setBoardError(apiErrorMessage(e, 'Could not move the ticket to Plan.'))
-        })
-    },
-    [projectId],
-  )
-
   const handleOverlayRefreshTicket = useCallback(
     (ticketId: string) => {
       if (!projectId) {
@@ -1301,13 +1284,13 @@ export function AppShell({
                         onSelectTicket={selectTicket}
                         onOpenAgentCli={openTicketTerminal}
                         onOpenCustomTerminalDialog={openCustomTerminalDialog}
-                        onMoveToPlan={handleMoveToPlan}
+                        onResumeSessionInTerminal={handleResumeSessionInTerminal}
                         onRefreshTicket={handleOverlayRefreshTicket}
                         onRemoveWorktree={handleOverlayRemoveWorktree}
                         onRemoveTicket={handleOverlayRemoveTicket}
                         nestedOverlayOpen={Boolean(startModalRequest || launchDialog || conflict || paletteOpen)}
                         onClose={closeWorkspaceOverlay}
-                        renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal, onPromoteTerminal }) =>
+                        renderChatPane={({ diffStats, onFocusChanges, onFocusTerminal, onPromoteTerminal, onOpenTab }) =>
                           projectId && workspaceTicketId ? (
                             <WorkspaceChatHost
                               projectId={projectId}
@@ -1318,6 +1301,7 @@ export function AppShell({
                               onFocusChanges={onFocusChanges}
                               onFocusTerminal={onFocusTerminal}
                               onPromoteTerminal={onPromoteTerminal}
+                              onOpenTab={onOpenTab}
                               onRequestStart={requestStartFromPanel}
                               onStepStarted={handleStepStarted}
                               onResumeSessionInTerminal={launchTerminal}

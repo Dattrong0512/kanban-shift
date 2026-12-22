@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { refreshWorkflowCards } from '../features/board/useWorkflowCards'
 import { resetDiffStore, resetDiffViewPrefs, setTicketChangesSnapshot } from '../features/git/diffStore'
-import { getWorkspaceLayoutState, resetWorkspaceLayoutForTests } from '../features/workspace'
+import { resetWorkspaceLayoutForTests } from '../features/workspace'
 import { TicketWorkspaceOverlay } from './TicketWorkspaceOverlay'
 
 describe('TicketWorkspaceOverlay', () => {
@@ -39,7 +39,7 @@ describe('TicketWorkspaceOverlay', () => {
     expect(screen.queryByText('Changes body')).not.toBeInTheDocument()
   })
 
-  it('opens full-viewport 4-zone workspace defaulting right pane to Changes (even with 0 changes), zero Activity/Logs leakage, theme toggle, Ticket accordion, terminal promotion, Escape close, and focus restoration', () => {
+  it('opens the full-viewport workspace with Plan, Changes, Terminal and Ticket tabs, theme toggle, Escape close, and focus restoration', () => {
     const onOpenCustomTerminalDialog = vi.fn()
     const onOpenAgentCli = vi.fn()
     const onThemeChange = vi.fn()
@@ -85,10 +85,15 @@ describe('TicketWorkspaceOverlay', () => {
     expect(backBtn).toHaveFocus()
     expect(within(dialog).getByTestId('chat-pane')).toBeInTheDocument()
 
-    // PRIMARY DEFAULT right pane is ALWAYS 'changes' — even with 0 changes!
+    // A ticket without a plan opens on its Ticket tab.
+    const tabs = within(within(dialog).getByRole('tablist', { name: 'Ticket workspace' })).getAllByRole('tab')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Plan', 'Changes', 'Terminal', 'Ticket'])
+    expect(within(dialog).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('info-pane')).toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Changes' }))
     const changesRegion = within(dialog).getByRole('region', { name: 'Workspace changes' })
     expect(within(changesRegion).getByText('No changes yet')).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Toggle changes pane' })).toHaveAttribute('aria-pressed', 'true')
 
     // ZERO Activity tab, ZERO Logs tab, ZERO project-global AgentDock leakage!
     expect(within(dialog).queryByRole('tab', { name: 'Activity' })).not.toBeInTheDocument()
@@ -99,19 +104,21 @@ describe('TicketWorkspaceOverlay', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to dark theme' }))
     expect(onThemeChange).toHaveBeenCalledWith('dark')
 
-    // Right sidebar: Changes & Git expanded, Terminal & Ticket collapsed by default.
-    expect(within(dialog).queryByTestId('info-pane')).not.toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: /^Ticket/ }))
-    expect(within(dialog).getByTestId('info-pane')).toBeInTheDocument()
+    // The right column holds only Files and Git.
+    const sidebar = within(dialog).getByRole('complementary', { name: 'Workspace sidebar' })
+    expect(within(sidebar).getByRole('button', { name: /^Files/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(sidebar).getByRole('button', { name: /^Git/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(sidebar).queryByRole('button', { name: /^(Terminal|Ticket)/ })).not.toBeInTheDocument()
 
-    // Clicking ⤢ promotes Terminal into Center-Right, and ⤡ collapses it back to Changes!
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Expand terminal to main pane' }))
-    expect(within(dialog).getByTestId('promoted-workspace-terminal')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Terminal' }))
+    expect(within(dialog).getByTestId('workspace-terminal')).toBeInTheDocument()
     expect(within(dialog).queryByRole('region', { name: 'Workspace changes' })).not.toBeInTheDocument()
 
-    const promotedPanel = within(dialog).getByTestId('promoted-workspace-terminal')
-    fireEvent.click(within(promotedPanel).getByRole('button', { name: 'Collapse terminal to sidebar' }))
-    expect(within(dialog).getByRole('region', { name: 'Workspace changes' })).toBeInTheDocument()
+    // The main pane can be hidden and comes back on the tab for the step.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Toggle main pane' }))
+    expect(within(dialog).queryByRole('tablist', { name: 'Ticket workspace' })).not.toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Toggle main pane' }))
+    expect(within(dialog).getByRole('tab', { name: 'Ticket' })).toHaveAttribute('aria-selected', 'true')
 
     // Demoted Custom launch… lives inside the ⋯ overflow menu.
     fireEvent.click(within(dialog).getByRole('button', { name: 'More actions' }))
@@ -155,7 +162,7 @@ describe('TicketWorkspaceOverlay', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Jump changes' }))
-    expect(screen.getByRole('button', { name: 'Toggle changes pane' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('custom-changes')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Jump CLI' }))
@@ -324,7 +331,7 @@ describe('TicketWorkspaceOverlay', () => {
     const feed = await screen.findByTestId('multi-file-diff-feed', undefined, { timeout: 5000 })
     expect(feed).toBeInTheDocument()
 
-    // RightSidebar Changes accordion renders folder-first FileTree synced with diffStore.
+    // The Files section renders folder-first FileTree synced with diffStore.
     const tree = screen.getByRole('tree', { name: 'Changed files' })
     expect(within(tree).getByRole('button', { name: /app\.ts/ })).toBeInTheDocument()
     expect(within(tree).getByRole('button', { name: /README\.md/ })).toBeInTheDocument()
@@ -354,7 +361,7 @@ describe('TicketWorkspaceOverlay', () => {
     expect(screen.getByRole('button', { name: 'Collapse README.md' })).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('keeps WorkspaceLeftSidebar open on ticket switch at <= 1600px and does not re-expand collapsed Terminal accordion on promote', async () => {
+  it('keeps WorkspaceLeftSidebar open on ticket switch at <= 1600px', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: string | URL | Request) => {
@@ -439,16 +446,9 @@ describe('TicketWorkspaceOverlay', () => {
 
     expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
 
-    // Clicking ⤢ (Expand terminal to main pane) while Terminal accordion is collapsed keeps it collapsed!
-    expect(getWorkspaceLayoutState().rightSectionsExpanded.terminal).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Expand terminal to main pane' }))
-    expect(screen.getByTestId('promoted-workspace-terminal')).toBeInTheDocument()
-    expect(getWorkspaceLayoutState().rightSectionsExpanded.terminal).toBe(false)
-
     // Crossing from > 1600px down to <= 1600px on window resize DOES auto-collapse left sidebar.
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1700 })
     fireEvent(window, new Event('resize'))
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspaces sidebar' }))
     expect(screen.getByTestId('workspace-left-sidebar')).toBeInTheDocument()
 
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1500 })

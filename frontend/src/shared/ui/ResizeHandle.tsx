@@ -128,15 +128,13 @@ export function ResizeHandle({
       className={
         isHorizontal
           ? 'group flex h-2 w-full shrink-0 cursor-row-resize items-center justify-center bg-transparent transition-colors duration-150 hover:bg-primary/20 focus-visible:bg-primary/40'
-          : 'w-1 shrink-0 cursor-col-resize bg-transparent transition-colors duration-150 hover:bg-primary/40 focus-visible:bg-primary/60'
+          : 'group flex w-2 shrink-0 cursor-col-resize items-center justify-center border-x border-border bg-surface transition-colors duration-150 hover:bg-primary/20 focus-visible:bg-primary/40'
       }
     >
-      {isHorizontal && (
-        <span
-          aria-hidden="true"
-          className="h-1 w-10 rounded-pill bg-border transition-colors duration-150 group-hover:bg-primary/70"
-        />
-      )}
+      <span
+        aria-hidden="true"
+        className={`rounded-pill bg-subtle-foreground/50 transition-colors duration-150 group-hover:bg-primary ${isHorizontal ? 'h-1 w-10' : 'h-8 w-0.5'}`}
+      />
     </div>
   )
 }

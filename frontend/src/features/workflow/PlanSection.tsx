@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { CheckCircle2, FileDown, Pencil, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Markdown } from '../../shared/ui/Markdown'
@@ -13,11 +13,13 @@ interface Props {
   /** Optional controlled export confirmation, so the header "Export plan" menu item can open it. */
   confirmExport?: boolean
   onConfirmExportChange?: (open: boolean) => void
+  /** Shown next to the actions instead of the version and status line. */
+  title?: ReactNode
   onSave: (markdown: string) => Promise<boolean>
 }
 
 /** D16: the plan (sanitized Markdown), editing it as a new version that is reviewed again, and manual export to the repo. */
-export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: controlledConfirm, onConfirmExportChange, onSave }: Props) {
+export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: controlledConfirm, onConfirmExportChange, title, onSave }: Props) {
   const [draft, setDraft] = useState<string | null>(null)
   const [localConfirm, setLocalConfirm] = useState(false)
   const [exported, setExported] = useState<string | null>(null)
@@ -52,11 +54,13 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
 
   return (
     <section aria-label="Plan" className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[12.5px] text-muted-foreground">
-          v{plan.version} · {planStatusLabel(plan)}
-          {plan.createdBy === 'user' ? ' · edited by you' : ''}
-        </span>
+      <div className="flex flex-wrap items-start gap-2">
+        {title ?? (
+          <span className="text-[13px] text-muted-foreground">
+            v{plan.version} · {planStatusLabel(plan)}
+            {plan.createdBy === 'user' ? ' · edited by you' : ''}
+          </span>
+        )}
         {draft === null && (
           <div className="ml-auto flex flex-wrap gap-2">
             <Button

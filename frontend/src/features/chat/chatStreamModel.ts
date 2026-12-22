@@ -1,5 +1,6 @@
 import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
 import { terminalProviderLabel } from '../agents/terminalApi'
+import { columnLabel, type StepRun, type Workflow } from '../workflow/workflowApi'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -30,6 +31,8 @@ export interface ChatUserEntry {
   seq: number
   text: string
   status: 'queued' | 'partial' | 'complete'
+  /** What the message asked the workflow to do. */
+  caption?: string
   at: number
 }
 
@@ -94,6 +97,20 @@ export interface ChatNoticeEntry {
   at: number
 }
 
+/** A finished workflow step, so the chat tells what happened to the ticket. */
+export interface ChatStepEntry {
+  kind: 'step'
+  id: string
+  seq: number
+  title: string
+  outcome: 'success' | 'danger' | 'warning' | 'neutral'
+  label: string
+  summary: string | null
+  /** The workspace tab that holds the full result. */
+  tab: 'plan' | 'changes' | null
+  at: number
+}
+
 export type ChatTimelineEntry =
   | ChatUserEntry
   | ChatAssistantEntry
@@ -101,6 +118,7 @@ export type ChatTimelineEntry =
   | ChatReasoningEntry
   | ChatErrorEntry
   | ChatNoticeEntry
+  | ChatStepEntry
 
 export type ChatDisplayEntry =
   | ChatUserEntry
@@ -110,6 +128,7 @@ export type ChatDisplayEntry =
   | (ChatReasoningEntry & { isPreviousTurn: boolean })
   | ChatErrorEntry
   | ChatNoticeEntry
+  | ChatStepEntry
 
 const KNOWN_ACTION_KINDS = new Set<NormalizedActionKind>([
   'fileRead',
@@ -1138,4 +1157,112 @@ export function unansweredPrompt(entries: readonly ChatTimelineEntry[]): string 
   }
 
   return null
+}
+
+const REQUEST_CAPTION: Record<NonNullable<StepRun['requestedAs']>, string> = {
+  changeCode: 'Change code',
+  changeScope: 'Change scope',
+  drag: 'Answers for the plan',
+}
+
+const STEP_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
+  succeeded: { outcome: 'success', label: 'Done' },
+  rejected: { outcome: 'danger', label: 'Changes requested' },
+  failed: { outcome: 'danger', label: 'Failed' },
+  blocked: { outcome: 'warning', label: 'Stopped' },
+  interrupted: { outcome: 'warning', label: 'Interrupted' },
+  cancelled: { outcome: 'neutral', label: 'Stopped' },
+  superseded: { outcome: 'neutral', label: 'Replaced' },
+}
+
+const REVIEW_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
+  passed: { outcome: 'success', label: 'Passed' },
+  rejected: { outcome: 'danger', label: 'Changes requested' },
+  invalid: { outcome: 'warning', label: 'Invalid' },
+  stale: { outcome: 'neutral', label: 'Stale' },
+}
+
+const TEST_OUTCOME: Record<string, Pick<ChatStepEntry, 'outcome' | 'label'>> = {
+  passed: { outcome: 'success', label: 'Passed' },
+  failed: { outcome: 'danger', label: 'Failed' },
+  blocked: { outcome: 'warning', label: 'Blocked' },
+  aborted: { outcome: 'neutral', label: 'Stopped' },
+  stale: { outcome: 'neutral', label: 'Stale' },
+}
+
+function workflowMilestones(workflow: Workflow): ChatTimelineEntry[] {
+  const entries: ChatTimelineEntry[] = []
+
+  // The API lists the newest run first; the chat reads the other way, also when two entries share a timestamp.
+  for (const step of [...workflow.steps].reverse()) {
+    if (step.requestedAs && step.note) {
+      entries.push({
+        kind: 'user',
+        id: `request-${step.id}`,
+        seq: 0,
+        text: step.note,
+        status: 'complete',
+        caption: REQUEST_CAPTION[step.requestedAs],
+        at: step.startedAt,
+      })
+    }
+
+    // Test runs have their own list below.
+    if (step.endedAt === null || step.step === 'testing') {
+      continue
+    }
+
+    const review = workflow.reviews.find((r) => r.stepRunId === step.id)
+    const outcome = (review && REVIEW_OUTCOME[review.effective]) ?? STEP_OUTCOME[step.status] ?? { outcome: 'neutral', label: step.status }
+    entries.push({
+      kind: 'step',
+      id: `step-${step.id}`,
+      seq: 0,
+      title: columnLabel(step.step),
+      ...outcome,
+      summary: review?.summary ?? step.outcomeDetail,
+      tab: step.step === 'plan' || step.step === 'planReview' ? 'plan' : step.step === 'implement' || step.step === 'codeReview' ? 'changes' : null,
+      at: step.endedAt,
+    })
+  }
+
+  for (const test of [...workflow.tests].reverse()) {
+    if (test.endedAt !== null) {
+      entries.push({
+        kind: 'step',
+        id: `test-${test.id}`,
+        seq: 0,
+        title: columnLabel('testing'),
+        ...(TEST_OUTCOME[test.status] ?? { outcome: 'neutral', label: test.status }),
+        summary: test.detail,
+        tab: 'changes',
+        at: test.endedAt,
+      })
+    }
+  }
+
+  return entries.sort((a, b) => a.at - b.at)
+}
+
+/** Places finished steps and the user's requests to the workflow between the chat messages, by time. */
+export function withWorkflowMilestones(timeline: readonly ChatTimelineEntry[], workflow: Workflow | null): ChatTimelineEntry[] {
+  const milestones = workflow ? workflowMilestones(workflow) : []
+
+  if (milestones.length === 0) {
+    return [...timeline]
+  }
+
+  const merged: ChatTimelineEntry[] = []
+  let next = 0
+
+  for (const entry of timeline) {
+    while (next < milestones.length && milestones[next]!.at < entry.at) {
+      merged.push(milestones[next]!)
+      next += 1
+    }
+
+    merged.push(entry)
+  }
+
+  return [...merged, ...milestones.slice(next)]
 }

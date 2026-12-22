@@ -44,6 +44,8 @@ export interface StepRun {
   /** Plan/Implement: findings to answer. Reviews: findings re-checked, with the producer's response. */
   openFindings: FindingThread[]
   findingResponses: FindingResponse[]
+  /** Set when note is the user's own text: the action it came with. */
+  requestedAs?: 'changeCode' | 'changeScope' | 'drag' | null
 }
 
 /** D11 review dialogue: the producer's answer to one finding. */
@@ -320,7 +322,9 @@ export const updateTicketModels = (ticketId: string, body: UpdateTicketModelsBod
 
 export const exportPlan = (ticketId: string) => api<{ path: string }>(`${base(ticketId)}/plan/export`, { method: 'POST' })
 
-export const dragTicket = (ticketId: string, column: Column) => api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: { column } })
+/** text: the user's answers to the Explain questions, sent along with Move to Plan. */
+export const dragTicket = (ticketId: string, column: Column, text?: string) =>
+  api<Workflow>(`${base(ticketId)}/drag`, { method: 'POST', body: text === undefined ? { column } : { column, text } })
 
 /** UI guidelines: the workflow part of a board card. */
 export interface WorkflowCard {
