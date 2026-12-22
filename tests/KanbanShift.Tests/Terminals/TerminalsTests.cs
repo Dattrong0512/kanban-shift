@@ -2159,19 +2159,17 @@ public sealed partial class TerminalsTests
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             TestContext.Current.CancellationToken);
 
-        // Execute the exact BuildShell UTF-8 init command followed by UTF-8 output checks directly under ConPTY.
-        // Pass -NoProfile -InputFormat None because non-interactive Windows PowerShell 5.1 hangs waiting for stdin
-        // when STARTF_USESTDHANDLES uses null handles under ConPTY on Windows Server CI.
+        // Execute the exact BuildShell UTF-8 init command followed by UTF-8 output checks under -NoLogo -NoExit -Command
+        // (matching production interactive launch flags without waiting for PSReadLine stdin or non-interactive exit).
         var ps51CheckCommand =
             winPsPlan.Arguments[^1]
             + "; Write-Output ('PS51_OK:' + [IO.File]::ReadAllText((Join-Path $PWD 'v.txt'), [Text.UTF8Encoding]::new($false)))"
-            + "; Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)"
-            + "; exit 0";
+            + "; Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage + '|PYUTF8=' + $env:PYTHONUTF8)";
 
         await using var proc = await launcher.StartAsync(
             new ConPtySpec(
                 winPsPlan.ExecutablePath,
-                ["-NoLogo", "-NoProfile", "-InputFormat", "None", "-Command", ps51CheckCommand],
+                ["-NoLogo", "-NoExit", "-Command", ps51CheckCommand],
                 env.Repo.Path,
                 "shell-test",
                 Cols: 200,
@@ -2180,30 +2178,22 @@ public sealed partial class TerminalsTests
             bytes => ring.Append(bytes.Span),
             ct: TestContext.Current.CancellationToken);
 
-        int? exitCode;
-        try
+        var expectedViet = $"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}";
+        await WaitConditionAsync(() =>
         {
-            exitCode = await proc.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(WaitLimit);
-        }
-        catch (TimeoutException)
+            var plain = StripAnsiSequences(ring.ReadSince(0).Text);
+            return plain.Contains(expectedViet, StringComparison.Ordinal)
+                   && plain.Contains("PS51_CP=65001|PYUTF8=1", StringComparison.Ordinal);
+        }, () =>
         {
-            var partial = StripAnsiSequences(ring.ReadSince(0).Text);
-            await proc.KillAsync();
-            Assert.Fail($"Windows PowerShell 5.1 ConPTY check timed out after {WaitLimit}. Output so far: {partial}");
-            return;
-        }
+            var raw = ring.ReadSince(0).Text;
+            var plain = StripAnsiSequences(raw);
+            return $"Windows PowerShell 5.1 UTF-8 output in ConPTY (rawLen={raw.Length}, plain={plain})";
+        });
 
-        Assert.Equal(0, exitCode);
-
-        var ps51Raw = ring.ReadSince(0).Text;
-        var ps51Plain = StripAnsiSequences(ps51Raw);
-        Assert.True(
-            ps51Plain.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal),
-            $"Expected Vietnamese UTF-8 output from Windows PowerShell 5.1 under ConPTY. Plain output: {ps51Plain}");
-        Assert.True(
-            ps51Plain.Contains("PS51_CP=65001|PYUTF8=1", StringComparison.Ordinal),
-            $"Expected UTF-8 codepage and PYTHONUTF8=1 from Windows PowerShell 5.1 under ConPTY. Plain output: {ps51Plain}");
+        var ps51Plain = StripAnsiSequences(ring.ReadSince(0).Text);
         Assert.DoesNotContain('\uFFFD', ps51Plain);
+        await proc.KillAsync();
     }
 
     private static string StripAnsiSequences(string input)
