@@ -71,7 +71,50 @@ public sealed record CommitResult(string Sha, string Summary, string HookOutput)
 
 public sealed record CommitMessageSuggestion(string Message, int FileCount, bool FromStaged);
 
-public sealed record MergeResult(string SourceBranch, string TargetBranch, string HeadSha, bool AlreadyUpToDate, string Output);
+public sealed record CleanupResult(
+    string? RemovedWorktreePath,
+    string? DeletedBranch,
+    bool WorktreeRemoved,
+    bool BranchDeleted);
+
+public sealed record MergePreview(
+    string SourceBranch,
+    string TargetBranch,
+    bool CanMerge,
+    bool HasConflicts,
+    bool AlreadyUpToDate,
+    bool TargetDirty,
+    int AheadCommits,
+    int BehindCommits,
+    IReadOnlyList<string> ConflictingFiles,
+    string? Detail = null);
+
+public sealed record MergeResult(string SourceBranch, string TargetBranch, string HeadSha, bool AlreadyUpToDate, string Output)
+{
+    public CleanupResult? Cleanup { get; init; }
+}
+
+public sealed record SyncResult(
+    string Branch,
+    string BaseBranch,
+    string Strategy,
+    string HeadSha,
+    bool AlreadyUpToDate,
+    string Output);
+
+public sealed record CommitInfo(
+    string Sha,
+    string ShortSha,
+    string Subject,
+    string Author,
+    long CommittedAt,
+    bool IsMerge);
+
+public sealed record RevertResult(
+    string RevertedSha,
+    string NewHeadSha,
+    string Summary,
+    string Output);
 
 public enum DiffMode
 {

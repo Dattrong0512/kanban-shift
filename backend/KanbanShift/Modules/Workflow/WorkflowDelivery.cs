@@ -3,6 +3,7 @@ using System.Text;
 using Dapper;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Git.Contracts;
+using KanbanShift.Modules.Projects.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 
@@ -35,10 +36,10 @@ internal sealed partial class WorkflowEngine
         }, ct);
 
     public Task<WorkingTreeStatus> StageDeliveryAsync(string ticketId, IReadOnlyList<string> paths, CancellationToken ct = default) =>
-        RunWorkspaceTreeMutationAsync(ticketId, "staging files", path => workspaces.StageAsync(path, paths, ct), ct);
+        RunWorkspaceMutationAsync(ticketId, "staging files", (_, path) => workspaces.StageAsync(path, paths, ct), ct);
 
     public Task<WorkingTreeStatus> UnstageDeliveryAsync(string ticketId, IReadOnlyList<string> paths, CancellationToken ct = default) =>
-        RunWorkspaceTreeMutationAsync(ticketId, "unstaging files", path => workspaces.UnstageAsync(path, paths, ct), ct);
+        RunWorkspaceMutationAsync(ticketId, "unstaging files", (_, path) => workspaces.UnstageAsync(path, paths, ct), ct);
 
     public async Task<CommitMessageSuggestion> GenerateDeliveryCommitMessageAsync(string ticketId, CancellationToken ct = default)
     {
@@ -62,7 +63,28 @@ internal sealed partial class WorkflowEngine
         return await DeliveryGitAsync(() => workspaces.BranchesAsync(project.RepoPath, preferredBase, ct)).ConfigureAwait(false);
     }
 
-    public async Task<MergeResult> MergeDeliveryAsync(string ticketId, CancellationToken ct = default)
+    public async Task<MergePreview> PreviewMergeDeliveryAsync(string ticketId, CancellationToken ct = default)
+    {
+        var (row, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(row.Branch))
+        {
+            throw new WorkflowException("no_branch", "This ticket has no branch to merge.");
+        }
+
+        var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
+                      ?? throw new WorkflowException("not_found", "Project not found.");
+        return await DeliveryGitAsync(() => workspaces.PreviewMergeAsync(project.RepoPath, row.Branch, ct)).ConfigureAwait(false);
+    }
+
+    public Task<MergeResult> MergeDeliveryAsync(string ticketId, CancellationToken ct = default) =>
+        MergeDeliveryAsync(ticketId, cleanupAfterMerge: false, deleteBranch: true, ct);
+
+    public async Task<MergeResult> MergeDeliveryAsync(
+        string ticketId,
+        bool cleanupAfterMerge,
+        bool deleteBranch = true,
+        CancellationToken ct = default)
     {
         var (initial, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
         var repo = _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1));
@@ -85,7 +107,15 @@ internal sealed partial class WorkflowEngine
 
                 var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
                               ?? throw new WorkflowException("not_found", "Project not found.");
-                return await DeliveryGitAsync(() => workspaces.MergeAsync(project.RepoPath, row.Branch, ct)).ConfigureAwait(false);
+                var mergeResult = await DeliveryGitAsync(() => workspaces.MergeAsync(project.RepoPath, row.Branch, ct)).ConfigureAwait(false);
+
+                if (!cleanupAfterMerge)
+                {
+                    return mergeResult;
+                }
+
+                var cleanup = await CleanupTicketWorkspaceLockedAsync(row, project, deleteBranch, ct).ConfigureAwait(false);
+                return mergeResult with { Cleanup = cleanup };
             }
             finally
             {
@@ -98,10 +128,123 @@ internal sealed partial class WorkflowEngine
         }
     }
 
-    private async Task<WorkingTreeStatus> RunWorkspaceTreeMutationAsync(
+    public async Task<CleanupResult> CleanupTicketWorkspaceAsync(string ticketId, bool deleteBranch = true, CancellationToken ct = default)
+    {
+        var initial = await StartedTicketRowAsync(ticketId, ct).ConfigureAwait(false);
+        var repo = _locks.GetOrAdd("repo:" + initial.Project_Id, _ => new SemaphoreSlim(1, 1));
+        await repo.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            var gate = _locks.GetOrAdd(ticketId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+
+            try
+            {
+                var row = await StartedTicketRowAsync(ticketId, ct).ConfigureAwait(false);
+                RequireNoRunningStep(row, "cleaning up the workspace");
+                var project = await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false)
+                              ?? throw new WorkflowException("not_found", "Project not found.");
+                return await CleanupTicketWorkspaceLockedAsync(row, project, deleteBranch, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        finally
+        {
+            repo.Release();
+        }
+    }
+
+    public Task<SyncResult> SyncDeliveryAsync(
+        string ticketId,
+        string? baseBranch = null,
+        string? strategy = null,
+        bool fetchFirst = false,
+        CancellationToken ct = default) =>
+        RunWorkspaceMutationAsync(ticketId, "syncing", async (row, path) =>
+        {
+            var resolvedBase = !string.IsNullOrWhiteSpace(baseBranch)
+                ? baseBranch
+                : !string.IsNullOrWhiteSpace(row.Base_Branch)
+                    ? row.Base_Branch
+                    : (await projects.GetAsync(row.Project_Id, ct).ConfigureAwait(false))?.DefaultBaseBranch;
+            return await workspaces.SyncFromBaseAsync(path, resolvedBase, strategy, fetchFirst, ct).ConfigureAwait(false);
+        }, ct);
+
+    public Task<IReadOnlyList<CommitInfo>> ListDeliveryCommitsAsync(
+        string ticketId,
+        int limit = 15,
+        string? baseRef = null,
+        CancellationToken ct = default) =>
+        ReadWorkspaceAsync(ticketId, path => workspaces.ListCommitsAsync(path, limit, baseRef, ct), ct);
+
+    public Task<RevertResult> RevertDeliveryAsync(string ticketId, string sha, CancellationToken ct = default) =>
+        RunWorkspaceMutationAsync(ticketId, "reverting a commit", (_, path) => workspaces.RevertCommitAsync(path, sha, ct), ct);
+
+    private async Task<CleanupResult> CleanupTicketWorkspaceLockedAsync(Row row, ProjectDto project, bool deleteBranch, CancellationToken ct)
+    {
+        var worktreePath = string.Equals(row.Workspace_Mode, "worktree", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(row.Workspace_Path)
+            ? row.Workspace_Path
+            : null;
+        var branchName = string.IsNullOrWhiteSpace(row.Branch) ? null : row.Branch;
+
+        if (worktreePath is null && (!deleteBranch || branchName is null))
+        {
+            return new CleanupResult(null, null, WorktreeRemoved: false, BranchDeleted: false);
+        }
+
+        var result = await DeliveryGitAsync(() =>
+                workspaces.CleanupWorkspaceAsync(project.RepoPath, worktreePath, branchName, deleteBranch, ct))
+            .ConfigureAwait(false);
+
+        if (result.WorktreeRemoved)
+        {
+            ReleaseWorkspaceWatch(row.Ticket_Id);
+        }
+
+        if (result.WorktreeRemoved || result.BranchDeleted)
+        {
+            var now = Now();
+            await db.WriteAsync(async (c, tx) =>
+            {
+                await c.ExecuteAsync(new CommandDefinition(
+                    """
+                    UPDATE ticket_workflow
+                    SET workspace_path = CASE WHEN @worktreeRemoved = 1 THEN NULL ELSE workspace_path END,
+                        branch = CASE WHEN @branchDeleted = 1 THEN NULL ELSE branch END,
+                        updated_at = @now
+                    WHERE ticket_id = @ticketId
+                    """, new
+                    {
+                        ticketId = row.Ticket_Id,
+                        worktreeRemoved = result.WorktreeRemoved ? 1 : 0,
+                        branchDeleted = result.BranchDeleted ? 1 : 0,
+                        now,
+                    }, tx, cancellationToken: ct)).ConfigureAwait(false);
+
+                await EventStore.AppendAsync(c, tx, EventEnvelope.Create(WorkflowEvents.Changed, new
+                {
+                    ticketId = row.Ticket_Id,
+                    column = row.Col,
+                    substate = row.Substate,
+                    reason = row.Reason,
+                    revision = (int)row.Revision,
+                }, row.Project_Id, row.Ticket_Id, at: time.GetUtcNow()), ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
+
+            outbox.Notify();
+        }
+
+        return result;
+    }
+
+    private async Task<T> RunWorkspaceMutationAsync<T>(
         string ticketId,
         string operation,
-        Func<string, Task<WorkingTreeStatus>> action,
+        Func<Row, string, Task<T>> action,
         CancellationToken ct)
     {
         var (initial, _) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
@@ -122,7 +265,7 @@ internal sealed partial class WorkflowEngine
                 var (row, path) = await DeliveryWorkspaceAsync(ticketId, ct).ConfigureAwait(false);
                 RequireNoRunningStep(row, operation);
                 await TicketTreeAsync(row, path, ct).ConfigureAwait(false);
-                return await DeliveryGitAsync(() => action(path)).ConfigureAwait(false);
+                return await DeliveryGitAsync(() => action(row, path)).ConfigureAwait(false);
             }
             finally
             {
@@ -199,7 +342,7 @@ internal sealed partial class WorkflowEngine
         await RefreshDeliveryStateAsync(row, path, ct).ConfigureAwait(false);
     }
 
-    private async Task<(Row Row, string Path)> DeliveryWorkspaceAsync(string ticketId, CancellationToken ct)
+    private async Task<Row> StartedTicketRowAsync(string ticketId, CancellationToken ct)
     {
         if (await tickets.GetAsync(ticketId, ct).ConfigureAwait(false) is null)
         {
@@ -207,6 +350,7 @@ internal sealed partial class WorkflowEngine
         }
 
         var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
+
         if (row is null)
         {
             throw new WorkflowException("not_started", "This ticket has not been started.");
@@ -221,6 +365,13 @@ internal sealed partial class WorkflowEngine
         {
             throw new WorkflowException("not_started", "This ticket has not been started.");
         }
+
+        return row;
+    }
+
+    private async Task<(Row Row, string Path)> DeliveryWorkspaceAsync(string ticketId, CancellationToken ct)
+    {
+        var row = await StartedTicketRowAsync(ticketId, ct).ConfigureAwait(false);
 
         if (row.Workspace_Path is not { } path || !Directory.Exists(path))
         {

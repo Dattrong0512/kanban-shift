@@ -72,8 +72,26 @@ public interface IWorkspaces
     /// <summary><c>push -u</c> the first time, plain push afterwards; never forced (D26).</summary>
     Task<PushResult> PushAsync(string workspacePath, bool acknowledgeSecrets, string? previewToken = null, CancellationToken ct = default);
 
+    /// <summary>Read-only pre-merge preview checking ahead/behind counts and conflicts without touching the working tree (D26).</summary>
+    Task<MergePreview> PreviewMergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default);
+
     /// <summary>Merges a local branch into the repository's current branch; refuses cleanly on dirty working trees or conflicts (D26).</summary>
     Task<MergeResult> MergeAsync(string repoPath, string sourceBranch, CancellationToken ct = default);
+
+    /// <summary>Safely removes a merged/pushed worktree and optionally deletes its merged local branch (D26).</summary>
+    Task<CleanupResult> CleanupWorkspaceAsync(string repoPath, string? worktreePath, string? branchName, bool deleteBranch = true, CancellationToken ct = default);
+
+    /// <summary>Safely deletes a merged local branch (<c>git branch -d</c>); never force-deletes (D26).</summary>
+    Task DeleteBranchAsync(string repoPath, string branchName, CancellationToken ct = default);
+
+    /// <summary>Syncs the current branch from a target/base branch via merge or rebase; auto-aborts on conflicts (D26).</summary>
+    Task<SyncResult> SyncFromBaseAsync(string workspacePath, string? baseBranch = null, string? strategy = null, bool fetchFirst = false, CancellationToken ct = default);
+
+    /// <summary>Lists recent commits on HEAD or in <c>baseRef..HEAD</c>.</summary>
+    Task<IReadOnlyList<CommitInfo>> ListCommitsAsync(string workspacePath, int limit = 15, string? baseRef = null, CancellationToken ct = default);
+
+    /// <summary>Creates a non-destructive revert commit for a non-merge commit; auto-aborts on conflicts (D26).</summary>
+    Task<RevertResult> RevertCommitAsync(string workspacePath, string sha, CancellationToken ct = default);
 }
 
 /// <summary>A workspace operation failed; <see cref="Code"/> is stable (e.g. "exists", "preview_problems").</summary>
