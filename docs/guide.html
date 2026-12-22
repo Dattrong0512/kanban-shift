@@ -124,8 +124,6 @@
       color: var(--muted);
     }
     .legend-item { display: inline-flex; align-items: center; gap: .32rem; white-space: nowrap; }
-    .swatch-dot { width: .58rem; height: .58rem; border-radius: 999px; background: var(--warn); }
-    .swatch-wait { width: .58rem; height: .58rem; border-radius: 999px; background: var(--wait); }
     .swatch-dash { width: 1rem; height: 0; border-top: 2px dashed var(--warn); }
     .swatch-solid { width: 1rem; height: 0; border-top: 2px solid var(--accent); }
     .swatch-human { width: .72rem; height: .55rem; border-radius: .2rem; border: 1.5px dashed var(--accent); background: var(--accent-soft); }
@@ -144,128 +142,72 @@
     .mini-btn:hover { border-color: var(--accent); color: var(--accent); }
     .mini-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent); }
 
-    /* Ticket workflow map */
-    .workflow { display: flex; flex-direction: column; gap: 0; }
-    .workflow[hidden] { display: none; }
-    .flow-row {
+    /* Ticket workflow: top-down activity diagram with the stage details beside it */
+    .swatch-gate { width: .8rem; height: .55rem; border-radius: .2rem; border: 1.5px solid var(--warn); background: var(--warn-fill); }
+    .swatch-wait { width: 1rem; height: 0; border-top: 2px dotted var(--wait); }
+    .wf-layout {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 1.4rem minmax(0, 1fr) 1.4rem minmax(0, 1fr) 1.4rem minmax(0, 1fr);
-      align-items: stretch;
+      grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+      gap: 1.25rem;
+      align-items: start;
     }
-    .stage-btn {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      justify-content: flex-start;
-      gap: .3rem;
-      min-height: 5.5rem;
-      padding: .7rem .8rem;
+    .wf-scroll {
+      overflow-x: auto;
       border: 1px solid var(--line);
-      border-top: 3px solid var(--line-strong);
-      border-radius: .72rem;
-      background: var(--card);
-      cursor: pointer;
-      text-align: left;
-      transition: border-color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
+      border-radius: .8rem;
+      background: var(--paper);
     }
-    .stage-btn:hover { border-color: var(--accent); }
-    .stage-btn[aria-pressed="true"] {
-      border-color: var(--accent);
-      border-top-color: var(--accent);
-      background: var(--selected);
-      box-shadow: 0 0 0 1px var(--accent);
-    }
-    .stage-btn[data-kind="gate"] { border-top-color: var(--warn); }
-    .stage-btn[data-kind="gate"][aria-pressed="true"] { border-top-color: var(--accent); }
-    .stage-btn[data-kind="done"] { border-top-color: var(--ok); }
-    .stage-btn[data-kind="done"][aria-pressed="true"] { border-top-color: var(--accent); }
-    .stage-meta { display: flex; width: 100%; min-height: 1.45rem; align-items: center; justify-content: space-between; gap: .35rem; }
-    .stage-num { font: 600 .72rem/1 "JetBrains Mono", Consolas, monospace; color: var(--muted); }
-    .stage-pill {
-      padding: .1rem .4rem;
-      border-radius: 999px;
-      font-size: .66rem;
-      font-weight: 700;
-      letter-spacing: .04em;
-      text-transform: uppercase;
-      line-height: 1.25;
-      white-space: nowrap;
-      border: 1px solid transparent;
-    }
-    .stage-pill.gate { color: var(--warn); background: var(--warn-fill); border-color: var(--warn-line); }
-    .stage-pill.done { color: var(--ok); background: var(--ok-fill); border-color: var(--ok-line); }
-    .stage-pill.edit { color: var(--accent); background: var(--accent-soft); }
-    .stage-title { font-size: .96rem; font-weight: 650; line-height: 1.2; color: var(--ink); }
-    .stage-btn[aria-pressed="true"] .stage-title { color: var(--accent); }
-    .stage-hint { font-size: .75rem; line-height: 1.3; color: var(--muted); }
-    .stage-mobile-note { display: none; font-size: .72rem; line-height: 1.3; padding: .15rem .45rem; border-radius: .35rem; margin-top: .15rem; }
-    .stage-mobile-note.wait { color: var(--wait); background: var(--wait-fill); border: 1px solid var(--wait-line); }
-    .stage-mobile-note.reject { color: var(--warn); background: var(--warn-fill); border: 1px solid var(--warn-line); }
-    .flow-arrow { display: flex; align-items: center; justify-content: center; color: var(--muted); user-select: none; }
-    .flow-arrow svg { width: 1.2rem; height: 1.2rem; min-width: 0; display: block; }
-    .flow-arrow-v { display: none; }
+    .wf-svg { display: block; width: 100%; min-width: 30rem; height: auto; }
+    .wf-layout .workflow-example { position: sticky; top: 1rem; }
+    .wf-caption { margin: 0 0 .6rem; min-height: 2.7em; color: var(--ink); font-weight: 600; }
 
-    .branch-band { position: relative; height: 3.65rem; margin-bottom: .15rem; }
-    .branch-band svg { display: block; width: 100%; height: 100%; min-width: 0; }
-    .branch-label {
-      position: absolute;
-      padding: .1rem .48rem;
-      border-radius: 999px;
-      font-size: .69rem;
-      font-weight: 600;
-      line-height: 1.3;
-      white-space: nowrap;
-      transform: translateX(-50%);
+    .wf-stage { cursor: pointer; outline: none; }
+    .wf-stage rect {
+      fill: var(--card);
+      stroke: var(--line-strong);
+      stroke-width: 1.4;
+      transition: stroke 200ms ease-out, fill 200ms ease-out, stroke-width 200ms ease-out;
     }
-    .branch-label.reject { color: var(--warn); background: var(--warn-fill); border: 1px solid var(--warn-line); }
-    .branch-label.wait { color: var(--wait); background: var(--wait-fill); border: 1px solid var(--wait-line); }
+    .wf-stage[data-kind="gate"] rect { fill: var(--warn-fill); stroke: var(--warn-line); }
+    .wf-stage[data-kind="done"] rect { fill: var(--ok-fill); stroke: var(--ok-line); }
+    .wf-stage:hover rect { stroke: var(--accent); stroke-width: 2; }
+    .wf-stage:focus-visible rect { stroke: var(--accent); stroke-width: 2.6; }
+    .wf-stage[aria-pressed="true"] rect { fill: var(--selected); stroke: var(--accent); stroke-width: 2.6; }
+    .wf-stage text, .wf-human text { fill: var(--ink); font-size: 14.5px; font-weight: 650; }
+    .wf-stage .sub, .wf-human .sub { fill: var(--muted); font-size: 11.5px; font-weight: 500; }
+    .wf-stage[aria-pressed="true"] text:not(.sub) { fill: var(--accent); }
+    .wf-human rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .wf-decision path { fill: var(--card); stroke: var(--line-strong); stroke-width: 1.4; }
+    .wf-decision text { fill: var(--ink); font-size: 12.5px; font-weight: 600; }
+    .wf-start { fill: var(--ink); }
+    .wf-end-ring { fill: none; stroke: var(--ink); stroke-width: 2; }
 
-    .flow-bridge { position: relative; display: flex; align-items: center; justify-content: center; height: 2.3rem; }
-    .flow-bridge-svg { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; display: block; }
-    .flow-bridge-arrow { position: absolute; left: calc(11.6% - 6px); bottom: -1px; width: 12px; height: 10px; color: var(--accent); display: block; }
-    .flow-bridge-pill {
-      position: relative;
-      z-index: 1;
-      padding: .14rem .62rem;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      font-size: .72rem;
-      font-weight: 600;
-      color: var(--accent);
-      line-height: 1.25;
-      white-space: nowrap;
+    .wf-edge { fill: none; stroke: var(--line-strong); stroke-width: 1.7; transition: stroke 200ms ease-out, opacity 200ms ease-out; }
+    .wf-edge.reject { stroke: var(--warn); stroke-dasharray: 6 4; opacity: .8; }
+    .wf-edge.wait { stroke: var(--wait); stroke-dasharray: 2 4; stroke-linecap: round; opacity: .85; }
+    .wf-edge.route-active {
+      stroke: var(--accent);
+      stroke-width: 2.6;
+      opacity: 1;
+      stroke-dasharray: 8 5;
+      animation: route-flow 2.4s linear infinite;
     }
+    .wf-note-line { stroke: var(--wait-line); stroke-width: 1.4; stroke-dasharray: 2 3; }
+    .wf-pill.wait { fill: var(--wait-fill); stroke: var(--wait-line); }
+    .wf-pill.reject { fill: var(--warn-fill); stroke: var(--warn-line); }
+    .wf-pill-text { font-size: 10.5px; font-weight: 600; }
+    .wf-pill-text.wait { fill: var(--wait); }
+    .wf-pill-text.reject { fill: var(--warn); }
+    .wf-branch { fill: var(--muted); font-size: 11px; font-weight: 600; }
+    .wf-branch.wait { fill: var(--wait); }
 
-    .flow-footer {
-      display: grid;
-      grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-      gap: .65rem;
-      margin-top: .65rem;
-      padding-top: .8rem;
-      border-top: 1px dashed var(--line-strong);
-    }
-    .state-distinction { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
-    .state-box { padding: .58rem .75rem; border-radius: .65rem; font-size: .75rem; line-height: 1.38; }
-    .state-box strong { display: block; font-size: .76rem; margin-bottom: .15rem; }
+    .state-distinction { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; margin-top: 1rem; }
+    .state-box { padding: .58rem .75rem; border-radius: .65rem; font-size: .8rem; line-height: 1.4; }
+    .state-box strong { display: block; font-size: .8rem; margin-bottom: .15rem; }
     .state-box.reject { background: var(--warn-fill); border: 1px solid var(--warn-line); color: var(--ink); }
     .state-box.reject strong { color: var(--warn); }
     .state-box.wait { background: var(--wait-fill); border: 1px solid var(--wait-line); color: var(--ink); }
     .state-box.wait strong { color: var(--wait); }
-
-    .delivery-box {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: .2rem;
-      padding: .62rem .85rem;
-      border: 1.5px dashed var(--accent);
-      border-radius: .65rem;
-      background: var(--accent-soft);
-    }
-    .delivery-kicker { font-size: .68rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--accent); }
-    .delivery-title { font-size: .9rem; font-weight: 650; color: var(--ink); line-height: 1.25; }
-    .delivery-detail { font-size: .75rem; color: var(--muted); line-height: 1.32; }
 
     .workflow-example { border: 1px solid var(--line); border-radius: .8rem; background: var(--card); padding: clamp(1rem, 3vw, 1.65rem); }
     .gate { color: var(--warn); background: var(--warn-fill); width: fit-content; padding: .15rem .48rem; border-radius: .35rem; font-size: .86rem; font-weight: 600; }
@@ -333,7 +275,7 @@
       background: var(--paper);
     }
     .arch-scroll-hint { display: none; font-size: .75rem; color: var(--muted); margin: 0 0 .4rem; }
-    .arch-svg { display: block; width: 100%; min-width: 56rem; height: auto; }
+    .arch-svg { display: block; width: 100%; max-width: 60rem; min-width: 46rem; height: auto; margin-inline: auto; }
 
     .arch-zone { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.5; }
     .arch-zone-host { fill: var(--surface); stroke: var(--accent); stroke-width: 1.6; }
@@ -355,8 +297,8 @@
     .arch-node:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
     .arch-node[aria-expanded="true"] rect { stroke: var(--accent); stroke-width: 2.6; fill: var(--selected); stroke-dasharray: none; }
     .arch-node.route-hit rect { stroke: var(--accent); stroke-width: 2.6; fill: var(--accent-soft); stroke-dasharray: none; }
-    .arch-node text { fill: var(--ink); font-size: 13.5px; font-weight: 650; }
-    .arch-node .sub { fill: var(--muted); font-size: 11px; font-weight: 500; }
+    .arch-node text { fill: var(--ink); font-size: 14.5px; font-weight: 650; }
+    .arch-node .sub { fill: var(--muted); font-size: 11.5px; font-weight: 500; }
     .arch-node .gtag { fill: var(--accent); font-size: 9.8px; font-weight: 700; letter-spacing: .08em; }
     .arch-node .chip-txt { fill: var(--muted); font-size: 9.5px; font-weight: 700; letter-spacing: .04em; }
 
@@ -372,7 +314,7 @@
       stroke-width: 2.8;
       opacity: 1;
       stroke-dasharray: 8 5;
-      animation: route-flow 0.9s linear infinite;
+      animation: route-flow 2.4s linear infinite;
     }
     .arch-edge.route-active.rev { animation-direction: reverse; }
     .arch-edge-bg { fill: var(--paper); }
@@ -437,22 +379,16 @@
 
     footer { color: var(--muted); padding-block: 1.35rem; }
 
-    @media (max-width: 820px) {
-      .flow-row { grid-template-columns: minmax(0, 1fr); }
-      .stage-btn { min-height: auto; padding: .65rem .8rem; }
-      .stage-mobile-note { display: inline-block; }
-      .flow-arrow-h, .branch-band, .flow-bridge-svg, .flow-bridge-pill, .flow-bridge-arrow { display: none; }
-      .flow-arrow-v { display: flex; align-items: center; justify-content: center; height: 1.2rem; }
-      .flow-bridge { height: 1.7rem; }
-      .flow-bridge::before { content: "↓  Approved plan → Implement"; font-size: .74rem; font-weight: 600; color: var(--accent); }
-      .flow-footer, .state-distinction { grid-template-columns: minmax(0, 1fr); }
+    @media (max-width: 900px) {
+      .wf-layout { grid-template-columns: minmax(0, 1fr); }
+      .wf-layout .workflow-example { position: static; }
       .arch-scroll-hint { display: block; }
     }
 
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
-      .stage-btn, .arch-node rect, .arch-edge, .arch-edge-label { transition: none; }
-      .arch-edge.route-active { animation: none; }
+      .wf-stage rect, .wf-edge, .arch-node rect, .arch-edge, .arch-edge-label { transition: none; }
+      .arch-edge.route-active, .wf-edge.route-active { animation: none; }
     }
   </style>
 </head>
@@ -479,7 +415,7 @@
     <section class="section" id="workflow">
       <div class="container">
         <h2>Follow a ticket</h2>
-        <p class="intro">Watch a ticket step through all eight stages once automatically, or click any stage to pause and inspect its rules and return paths.</p>
+        <p class="intro">Read it from top to bottom. A dot walks one ticket through the stages, including one failed test run. Click any stage to stop and read what happens there.</p>
 
         <div class="diagram-card" id="workflow-card">
           <div class="card-head">
@@ -489,11 +425,11 @@
             </div>
             <div class="head-right">
               <div class="legend" aria-label="Workflow legend">
-                <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Forward step</span>
-                <span class="legend-item"><span class="swatch-dot" aria-hidden="true"></span>Gate</span>
-                <span class="legend-item"><span class="swatch-dash" aria-hidden="true"></span>Rejection loop</span>
-                <span class="legend-item"><span class="swatch-wait" aria-hidden="true"></span>Waiting / paused</span>
-                <span class="legend-item"><span class="swatch-human" aria-hidden="true"></span>Human action</span>
+                <span class="legend-item"><span class="swatch-solid" aria-hidden="true"></span>Next step</span>
+                <span class="legend-item"><span class="swatch-gate" aria-hidden="true"></span>Gate (can say no)</span>
+                <span class="legend-item"><span class="swatch-dash" aria-hidden="true"></span>Rework loop</span>
+                <span class="legend-item"><span class="swatch-wait" aria-hidden="true"></span>Waits for you</span>
+                <span class="legend-item"><span class="swatch-human" aria-hidden="true"></span>Your action</span>
               </div>
               <div class="mini-controls" role="group" aria-label="Workflow autoplay">
                 <button type="button" class="mini-btn" id="wf-toggle" aria-pressed="false">Pause</button>
@@ -502,199 +438,178 @@
             </div>
           </div>
 
-          <div class="workflow" role="group" aria-label="Ticket stages" hidden>
-            <div class="flow-row">
-              <button type="button" class="stage-btn" aria-pressed="true" data-stage="backlog">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">01</span></span>
-                <span class="stage-title">Backlog</span>
-                <span class="stage-hint" aria-hidden="true">Import, branch, choose agents</span>
-              </button>
+          <div class="wf-layout">
+            <div class="wf-diagram">
+              <p class="route-caption wf-caption" id="wf-caption">Click any stage to read what happens there.</p>
+              <div class="wf-scroll" tabindex="0" role="region" aria-label="Scrollable ticket workflow diagram">
+                <svg class="wf-svg" id="wf-svg" viewBox="0 0 620 896" role="group" aria-labelledby="wf-title" aria-describedby="wf-desc">
+                  <title id="wf-title">Ticket workflow activity diagram</title>
+                  <desc id="wf-desc">From top to bottom: Backlog, Explain, Plan, Plan Review, then a plan approval decision that loops back to Plan. Implement, Testing, and a checks decision that loops back to Implement. Code Review and an approval decision that loops back to Implement. Done, then you commit, merge, or push. A manual edit after Done sends the ticket back to Testing.</desc>
+                  <defs>
+                    <marker id="wf-m-muted" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--line-strong)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                    <marker id="wf-m-accent" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                    <marker id="wf-m-warn" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--warn)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                    <marker id="wf-m-wait" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--wait)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                  </defs>
 
-              <span class="flow-arrow flow-arrow-h" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
-              </span>
-              <span class="flow-arrow flow-arrow-v" aria-hidden="true">↓</span>
+                  <!-- Connections -->
+                  <path class="wf-edge" id="e-start-backlog" d="M 310 34 V 57" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-backlog-explain" d="M 310 104 V 127" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-explain-plan" d="M 310 174 V 197" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-plan-plan-review" d="M 310 244 V 267" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-plan-review-d-plan" d="M 310 314 V 337" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-d-plan-implement" d="M 310 370 V 393" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-implement-testing" d="M 310 440 V 463" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-testing-d-tests" d="M 310 510 V 533" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-d-tests-code-review" d="M 310 566 V 589" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-code-review-d-review" d="M 310 636 V 659" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-d-review-done" d="M 310 692 V 715" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-done-delivery" d="M 310 762 V 785" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge" id="e-delivery-end" d="M 310 832 V 855" marker-end="url(#wf-m-muted)"/>
+                  <path class="wf-edge reject" id="e-d-plan-plan" d="M 398 354 H 440 Q 448 354 448 346 V 229 Q 448 221 440 221 H 419" marker-end="url(#wf-m-warn)"/>
+                  <path class="wf-edge reject" id="e-d-tests-implement" d="M 398 550 H 440 Q 448 550 448 542 V 433 Q 448 425 440 425 H 419" marker-end="url(#wf-m-warn)"/>
+                  <path class="wf-edge reject" id="e-d-review-implement" d="M 398 676 H 472 Q 480 676 480 668 V 417 Q 480 409 472 409 H 419" marker-end="url(#wf-m-warn)"/>
+                  <path class="wf-edge wait" id="e-done-testing" d="M 202 739 H 60 Q 52 739 52 731 V 495 Q 52 487 60 487 H 201" marker-end="url(#wf-m-wait)"/>
 
-              <button type="button" class="stage-btn" aria-pressed="false" data-stage="explain">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">02</span></span>
-                <span class="stage-title">Explain</span>
-                <span class="stage-hint" aria-hidden="true">Map code &amp; acceptance criteria</span>
-                <span class="stage-mobile-note wait" aria-hidden="true">Waiting: missing AC pauses for user</span>
-              </button>
+                  <!-- Loop and decision labels -->
+                  <text class="wf-branch" x="404" y="348">no</text>
+                  <rect class="wf-pill reject" x="456" y="246" width="83" height="20" rx="10"/>
+                  <text class="wf-pill-text reject" x="497.6" y="259.6" text-anchor="middle">Rework plan</text>
+                  <text class="wf-branch" x="404" y="544">no</text>
+                  <rect class="wf-pill reject" x="456" y="504.5" width="101" height="20" rx="10"/>
+                  <text class="wf-pill-text reject" x="506.7" y="518.1" text-anchor="middle">Fix and retest</text>
+                  <text class="wf-branch" x="404" y="670">no</text>
+                  <rect class="wf-pill reject" x="488" y="634.5" width="83" height="20" rx="10"/>
+                  <text class="wf-pill-text reject" x="529.5" y="648.1" text-anchor="middle">Rework code</text>
+                  <text class="wf-branch" x="317" y="385">yes</text>
+                  <text class="wf-branch" x="317" y="581">yes</text>
+                  <text class="wf-branch" x="317" y="707">yes</text>
+                  <text class="wf-branch wait" x="62" y="731">Manual edit: retest</text>
 
-              <span class="flow-arrow flow-arrow-h" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
-              </span>
-              <span class="flow-arrow flow-arrow-v" aria-hidden="true">↓</span>
+                  <!-- Notes for waiting states -->
+                  <path class="wf-note-line" d="M 190 151 H 201"/>
+                  <rect class="wf-pill wait" x="70.3" y="141" width="120" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="130.2" y="154.6" text-anchor="middle">Missing AC: waits</text>
+                  <path class="wf-note-line" d="M 190 221 H 201"/>
+                  <rect class="wf-pill wait" x="64.2" y="211" width="126" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="127.1" y="224.6" text-anchor="middle">Jira update: waits</text>
+                  <path class="wf-note-line" d="M 190 291 H 201"/>
+                  <rect class="wf-pill wait" x="82.5" y="281" width="108" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="136.2" y="294.6" text-anchor="middle">Question: waits</text>
+                  <path class="wf-note-line" d="M 190 613 H 201"/>
+                  <rect class="wf-pill wait" x="82.5" y="603" width="108" height="20" rx="10"/>
+                  <text class="wf-pill-text wait" x="136.2" y="616.6" text-anchor="middle">Question: waits</text>
 
-              <button type="button" class="stage-btn" aria-pressed="false" data-stage="plan">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">03</span></span>
-                <span class="stage-title">Plan</span>
-                <span class="stage-hint" aria-hidden="true">Draft plan in SQLite before edits</span>
-                <span class="stage-mobile-note wait" aria-hidden="true">Jira change pauses here (new revision)</span>
-              </button>
-
-              <span class="flow-arrow flow-arrow-h" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
-              </span>
-              <span class="flow-arrow flow-arrow-v" aria-hidden="true">↓</span>
-
-              <button type="button" class="stage-btn" aria-pressed="false" data-stage="plan-review" data-kind="gate">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">04</span><span class="stage-pill gate">Gate</span></span>
-                <span class="stage-title">Plan Review</span>
-                <span class="stage-hint" aria-hidden="true">Read-only review against AC</span>
-                <span class="stage-mobile-note reject" aria-hidden="true">↩ Rejected → Plan (retry limit) · ? Waits</span>
-              </button>
-            </div>
-
-            <div class="branch-band" aria-hidden="true">
-              <svg viewBox="0 0 1000 58" preserveAspectRatio="none" fill="none">
-                <path d="M 368 0 V 24" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-                <path d="M 852 0 V 24 Q 852 34 842 34 H 644 Q 634 34 634 24 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
-                <path d="M 629 11 L 634 3 L 639 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-                <path d="M 922 0 V 24" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-              </svg>
-              <span class="branch-label wait" style="left: 36.8%; top: 18px;">Waits: confirm AC</span>
-              <span class="branch-label reject" style="left: 74.3%; top: 22px;">Changes → Plan (retry limit)</span>
-              <span class="branch-label wait" style="left: 92.2%; top: 18px;">Question waits</span>
-            </div>
-
-            <div class="flow-bridge" aria-hidden="true">
-              <svg class="flow-bridge-svg" viewBox="0 0 1000 38" preserveAspectRatio="none" fill="none">
-                <path d="M 885 0 V 13 Q 885 19 879 19 H 122 Q 116 19 116 25 V 34" stroke="var(--accent)" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
-              </svg>
-              <svg class="flow-bridge-arrow" viewBox="0 0 12 10" fill="none">
-                <path d="M 1 2 L 6 8 L 11 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span class="flow-bridge-pill">Approved plan → Implement (auto-update pauses for approval)</span>
-            </div>
-
-            <div class="flow-row">
-              <button type="button" class="stage-btn" aria-pressed="false" data-stage="implement" data-kind="edit">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">05</span><span class="stage-pill edit">Edit</span></span>
-                <span class="stage-title">Implement</span>
-                <span class="stage-hint" aria-hidden="true">Edits workspace under writer lease</span>
-              </button>
-
-              <span class="flow-arrow flow-arrow-h" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
-              </span>
-              <span class="flow-arrow flow-arrow-v" aria-hidden="true">↓</span>
-
-              <button type="button" class="stage-btn" aria-pressed="false" data-stage="testing" data-kind="gate">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">06</span><span class="stage-pill gate">Gate</span></span>
-                <span class="stage-title">Testing</span>
-                <span class="stage-hint" aria-hidden="true">Approved checks + fingerprint</span>
-                <span class="stage-mobile-note reject" aria-hidden="true">↩ Checks failed → Implement (retry limit)</span>
-              </button>
-
-              <span class="flow-arrow flow-arrow-h" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
-              </span>
-              <span class="flow-arrow flow-arrow-v" aria-hidden="true">↓</span>
-
-              <button type="button" class="stage-btn" aria-pressed="false" data-stage="code-review" data-kind="gate">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">07</span><span class="stage-pill gate">Gate</span></span>
-                <span class="stage-title">Code Review</span>
-                <span class="stage-hint" aria-hidden="true">Reviews the verified fingerprint</span>
-                <span class="stage-mobile-note reject" aria-hidden="true">↩ Rejected → Implement · ? Waits</span>
-              </button>
-
-              <span class="flow-arrow flow-arrow-h" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15m-5-5 5 5-5 5"/></svg>
-              </span>
-              <span class="flow-arrow flow-arrow-v" aria-hidden="true">↓</span>
-
-              <button type="button" class="stage-btn" aria-pressed="false" data-stage="done" data-kind="done">
-                <span class="stage-meta" aria-hidden="true"><span class="stage-num">08</span><span class="stage-pill done">Verified</span></span>
-                <span class="stage-title">Done</span>
-                <span class="stage-hint" aria-hidden="true">Tests &amp; review passed</span>
-                <span class="stage-mobile-note wait" aria-hidden="true">Manual edit → Testing · Human Git delivery</span>
-              </button>
-            </div>
-
-            <div class="branch-band" style="height: 4.6rem;" aria-hidden="true">
-              <svg viewBox="0 0 1000 74" preserveAspectRatio="none" fill="none">
-                <path d="M 354 0 V 20 Q 354 26 344 26 H 152 Q 142 26 142 20 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
-                <path d="M 137 11 L 142 3 L 147 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-                <path d="M 590 0 V 48 Q 590 55 580 55 H 100 Q 90 55 90 48 V 5" stroke="var(--warn)" stroke-width="1.8" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
-                <path d="M 85 11 L 90 3 L 95 11" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-                <path d="M 668 0 V 20" stroke="var(--wait)" stroke-width="1.6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-                <path d="M 885 0 V 59 Q 885 66 875 66 H 440 Q 430 66 430 59 V 5" stroke="var(--wait)" stroke-width="1.7" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-                <path d="M 425 11 L 430 3 L 435 11" stroke="var(--wait)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-              </svg>
-              <span class="branch-label reject" style="left: 25%; top: 15px;">Tests failed → Implement</span>
-              <span class="branch-label reject" style="left: 26%; top: 43px;">Review rejected → Implement</span>
-              <span class="branch-label wait" style="left: 66.8%; top: 14px;">Question waits</span>
-              <span class="branch-label wait" style="left: 71.5%; top: 53px;">Manual edit → Testing (waits)</span>
-            </div>
-          </div>
-
-          <div class="flow-footer">
-            <div class="state-distinction">
-              <div class="state-box reject">
-                <strong>Rejection loop (automatic retry)</strong>
-                Plan Review, Testing, or Code Review returns to Plan/Implement within budget (default 3 per step, 5 total rework). Exhausting the budget marks the step <em>Blocked</em>.
-              </div>
-              <div class="state-box wait">
-                <strong>Waiting / Blocked (paused, no budget spent)</strong>
-                Missing AC, reviewer question, manual edit after verification, Jira requirement update (new revision at Plan), missing test command, timeout, or expired sign-in.
+                  <!-- Nodes -->
+                  <circle class="wf-start" id="wf-start" cx="310" cy="25" r="9"/>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Backlog" data-stage="backlog">
+                    <rect x="202" y="58" width="216" height="46" rx="12"/>
+                    <text x="310" y="78" text-anchor="middle">Backlog</text>
+                    <text class="sub" x="310" y="94" text-anchor="middle">Import ticket · pick branch and agents</text>
+                  </g>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Explain" data-stage="explain">
+                    <rect x="202" y="128" width="216" height="46" rx="12"/>
+                    <text x="310" y="148" text-anchor="middle">Explain</text>
+                    <text class="sub" x="310" y="164" text-anchor="middle">Map the code to acceptance criteria</text>
+                  </g>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Plan" data-stage="plan">
+                    <rect x="202" y="198" width="216" height="46" rx="12"/>
+                    <text x="310" y="218" text-anchor="middle">Plan</text>
+                    <text class="sub" x="310" y="234" text-anchor="middle">Draft the plan (kept out of Git)</text>
+                  </g>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Plan Review" data-stage="plan-review" data-kind="gate">
+                    <rect x="202" y="268" width="216" height="46" rx="12"/>
+                    <text x="310" y="288" text-anchor="middle">Plan Review</text>
+                    <text class="sub" x="310" y="304" text-anchor="middle">Gate · read-only review of the plan</text>
+                  </g>
+                  <g class="wf-decision" id="d-plan"><path d="M 222 354 L 236 338 H 384 L 398 354 L 384 370 H 236 Z"/><text x="310" y="358.5" text-anchor="middle">Plan approved?</text></g>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Implement" data-stage="implement" data-kind="edit">
+                    <rect x="202" y="394" width="216" height="46" rx="12"/>
+                    <text x="310" y="414" text-anchor="middle">Implement</text>
+                    <text class="sub" x="310" y="430" text-anchor="middle">Agent edits the ticket workspace</text>
+                  </g>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Testing" data-stage="testing" data-kind="gate">
+                    <rect x="202" y="464" width="216" height="46" rx="12"/>
+                    <text x="310" y="484" text-anchor="middle">Testing</text>
+                    <text class="sub" x="310" y="500" text-anchor="middle">Gate · run the approved checks</text>
+                  </g>
+                  <g class="wf-decision" id="d-tests"><path d="M 222 550 L 236 534 H 384 L 398 550 L 384 566 H 236 Z"/><text x="310" y="554.5" text-anchor="middle">Checks pass?</text></g>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Code Review" data-stage="code-review" data-kind="gate">
+                    <rect x="202" y="590" width="216" height="46" rx="12"/>
+                    <text x="310" y="610" text-anchor="middle">Code Review</text>
+                    <text class="sub" x="310" y="626" text-anchor="middle">Gate · review the verified diff</text>
+                  </g>
+                  <g class="wf-decision" id="d-review"><path d="M 222 676 L 236 660 H 384 L 398 676 L 384 692 H 236 Z"/><text x="310" y="680.5" text-anchor="middle">Changes approved?</text></g>
+                  <g class="wf-stage" role="button" tabindex="0" aria-pressed="false" aria-label="Done" data-stage="done" data-kind="done">
+                    <rect x="202" y="716" width="216" height="46" rx="12"/>
+                    <text x="310" y="736" text-anchor="middle">Done</text>
+                    <text class="sub" x="310" y="752" text-anchor="middle">Verified for this exact diff</text>
+                  </g>
+                  <g class="wf-human" id="wf-delivery"><rect x="202" y="786" width="216" height="46" rx="12"/><text x="310" y="806" text-anchor="middle">You commit, merge or push</text><text class="sub" x="310" y="822" text-anchor="middle">From Changes · never automatic</text></g>
+                  <circle class="wf-end-ring" cx="310" cy="868" r="11"/>
+                  <circle class="wf-start" cx="310" cy="868" r="6"/>
+                  <circle class="hop-dot" id="wf-dot" r="6" cx="0" cy="0" hidden/>
+                </svg>
               </div>
             </div>
 
-            <div class="delivery-box">
-              <span class="delivery-kicker">After Done · Explicit human action</span>
-              <div class="delivery-title">Git delivery from Changes</div>
-              <div class="delivery-detail">Commit, merge, or push only when you choose. Done cards track Uncommitted, Committed, or Pushed.</div>
+            <div class="workflow-example">
+              <p class="eyebrow">Example · APP-248 · Add CSV export to the activity report</p>
+              <article class="step" id="backlog">
+                <h3>Backlog</h3>
+                <p>Import the Jira ticket, select the base branch and workspace mode, and choose a coding and review agent. Start the workflow when the setup is ready.</p>
+              </article>
+              <article class="step" id="explain">
+                <h3>Explain</h3>
+                <p>The agent explains the existing report and maps the request to acceptance criteria. Missing criteria pause the ticket for you to confirm them.</p>
+                <p class="step-note wait"><strong>Waiting state (no budget spent):</strong> If Jira has no acceptance criteria, Explain proposes some and pauses at <code>AwaitingUser</code> until you confirm them locally.</p>
+              </article>
+              <article class="step" id="plan">
+                <h3>Plan</h3>
+                <p>The agent proposes changes and checks for CSV headings, escaping, and an empty report. Plans are stored in SQLite so they never pollute your Git diff.</p>
+                <p class="step-note wait"><strong>Jira change (new revision):</strong> A requirement update stops at Plan in <code>AwaitingUser</code> with a fresh retry budget. Auto-update plans also stop after Plan Review for your approval.</p>
+              </article>
+              <article class="step" id="plan-review">
+                <h3>Plan Review</h3>
+                <p class="gate">Gate · Read-only review</p>
+                <p>The reviewer checks every acceptance criterion. A question pauses for your answer. Blocking findings send the plan back for rework.</p>
+                <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Plan</strong> (spending Plan Review retry budget); questions pause without spending budget.</p>
+              </article>
+              <article class="step" id="implement">
+                <h3>Implement</h3>
+                <p>The coding agent edits the ticket workspace under a writer lease. A writable interactive terminal holds that lease until it hands control back or exits.</p>
+                <p class="step-note reject"><strong>Re-entry:</strong> Failed checks from Testing or blocking findings from Code Review return here with truncated evidence.</p>
+              </article>
+              <article class="step" id="testing">
+                <h3>Testing</h3>
+                <p class="gate">Gate · Approved verification commands</p>
+                <p>KanbanShift runs the required checks and records the workspace fingerprint. Missing commands or timeouts block the step.</p>
+                <p class="step-note reject"><strong>Rejection vs waiting:</strong> Failed checks loop back to <strong>Implement</strong> (spending budget); manual edits after verification pause here until you re-run or revert.</p>
+              </article>
+              <article class="step" id="code-review">
+                <h3>Code Review</h3>
+                <p class="gate">Gate · Review of the verified fingerprint</p>
+                <p>The review agent reads the diff, criteria, and verification results. Approval requires passing checks for the current workspace and ticket version.</p>
+                <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Implement</strong> (requiring fresh Testing + Code Review); reviewer questions pause without spending budget.</p>
+              </article>
+              <article class="step" id="done">
+                <h3>Done</h3>
+                <p>Testing and Code Review passed for this workspace fingerprint. An edit after verification invalidates prior checks and sends the ticket back to Testing.</p>
+                <p class="step-note delivery"><strong>Explicit human Git delivery:</strong> Commit, merge, or push from <strong>Changes</strong> only when you choose. KanbanShift never commits or pushes automatically.</p>
+              </article>
+              <div class="workflow-actions" role="group" aria-label="Example workflow actions" hidden></div>
+              <div class="state-distinction">
+                <div class="state-box reject">
+                  <strong>Rejection loop (automatic retry)</strong>
+                  Plan Review, Testing, or Code Review returns to Plan/Implement within budget (default 3 per step, 5 total rework). Exhausting the budget marks the step <em>Blocked</em>.
+                </div>
+                <div class="state-box wait">
+                  <strong>Waiting / Blocked (paused, no budget spent)</strong>
+                  Missing AC, reviewer question, manual edit after verification, Jira requirement update (new revision at Plan), missing test command, timeout, or expired sign-in.
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-
-        <div class="workflow-example">
-          <p class="eyebrow">Example · APP-248 · Add CSV export to the activity report</p>
-          <article class="step" id="backlog">
-            <h3>Backlog</h3>
-            <p>Import the Jira ticket, select the base branch and workspace mode, and choose a coding and review agent. Start the workflow when the setup is ready.</p>
-          </article>
-          <article class="step" id="explain">
-            <h3>Explain</h3>
-            <p>The agent explains the existing report and maps the request to acceptance criteria. Missing criteria pause the ticket for you to confirm them.</p>
-            <p class="step-note wait"><strong>Waiting state (no budget spent):</strong> If Jira has no acceptance criteria, Explain proposes some and pauses at <code>AwaitingUser</code> until you confirm them locally.</p>
-          </article>
-          <article class="step" id="plan">
-            <h3>Plan</h3>
-            <p>The agent proposes changes and checks for CSV headings, escaping, and an empty report. Plans are stored in SQLite so they never pollute your Git diff.</p>
-            <p class="step-note wait"><strong>Jira change (new revision):</strong> A requirement update stops at Plan in <code>AwaitingUser</code> with a fresh retry budget. Auto-update plans also stop after Plan Review for your approval.</p>
-          </article>
-          <article class="step" id="plan-review">
-            <h3>Plan Review</h3>
-            <p class="gate">Gate · Read-only review</p>
-            <p>The reviewer checks every acceptance criterion. A question pauses for your answer. Blocking findings send the plan back for rework.</p>
-            <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Plan</strong> (spending Plan Review retry budget); questions pause without spending budget.</p>
-          </article>
-          <article class="step" id="implement">
-            <h3>Implement</h3>
-            <p>The coding agent edits the ticket workspace under a writer lease. A writable interactive terminal holds that lease until it hands control back or exits.</p>
-            <p class="step-note reject"><strong>Re-entry:</strong> Failed checks from Testing or blocking findings from Code Review return here with truncated evidence.</p>
-          </article>
-          <article class="step" id="testing">
-            <h3>Testing</h3>
-            <p class="gate">Gate · Approved verification commands</p>
-            <p>KanbanShift runs the required checks and records the workspace fingerprint. Missing commands or timeouts block the step.</p>
-            <p class="step-note reject"><strong>Rejection vs waiting:</strong> Failed checks loop back to <strong>Implement</strong> (spending budget); manual edits after verification pause here until you re-run or revert.</p>
-          </article>
-          <article class="step" id="code-review">
-            <h3>Code Review</h3>
-            <p class="gate">Gate · Review of the verified fingerprint</p>
-            <p>The review agent reads the diff, criteria, and verification results. Approval requires passing checks for the current workspace and ticket version.</p>
-            <p class="step-note reject"><strong>Rejection vs waiting:</strong> Blocking findings loop back to <strong>Implement</strong> (requiring fresh Testing + Code Review); reviewer questions pause without spending budget.</p>
-          </article>
-          <article class="step" id="done">
-            <h3>Done</h3>
-            <p>Testing and Code Review passed for this workspace fingerprint. An edit after verification invalidates prior checks and sends the ticket back to Testing.</p>
-            <p class="step-note delivery"><strong>Explicit human Git delivery:</strong> Commit, merge, or push from <strong>Changes</strong> only when you choose. KanbanShift never commits or pushes automatically.</p>
-          </article>
-          <div class="workflow-actions" role="group" aria-label="Example workflow actions" hidden></div>
         </div>
       </div>
     </section>
@@ -702,12 +617,12 @@
     <section class="section" id="architecture">
       <div class="container">
         <h2>Architecture</h2>
-        <p class="intro">One technical architecture map illustrating three real routes across local and external boundaries. Click any component to inspect its details and source.</p>
+        <p class="intro">Read it from top to bottom: your browser, the local host, its modules, local storage, then the internet. A dot follows three real routes. Click any box to read its details.</p>
 
         <div class="diagram-card" id="architecture-card">
           <div class="card-head">
             <div>
-              <h3 class="card-title">System architecture</h3>
+              <h3 class="card-title">System architecture, top to bottom</h3>
               <p class="card-sub">Grounded in <code>AppModules.cs</code>. Illustrative routes only — no live host traffic.</p>
             </div>
             <div class="legend" aria-label="Architecture legend">
@@ -731,181 +646,130 @@
           <!-- Single on-demand detail card shown directly above the map so mobile readers never hunt below it -->
           <div class="arch-detail-panel" id="arch-detail-panel" hidden></div>
 
-          <p class="arch-scroll-hint">Scroll sideways inside the diagram to inspect all component groups.</p>
+          <p class="arch-scroll-hint">Scroll sideways inside the diagram to see every column.</p>
           <div class="arch-scroll" tabindex="0" role="region" aria-label="Scrollable KanbanShift system architecture diagram">
-            <svg class="arch-svg" id="arch-svg" viewBox="0 0 1120 606" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
-              <title id="architecture-title">KanbanShift technical architecture map</title>
-              <desc id="architecture-desc">Local Windows x64 machine contains the embedded React browser UI with xterm.js, the ASP.NET Core loopback host with all 13 feature modules, child CLI processes in Windows Job Objects, and local storage (SQLite single writer, Git workspace, Windows Credential Manager). External services over HTTPS are Atlassian Remote MCP and model providers.</desc>
+            <svg class="arch-svg" id="arch-svg" viewBox="0 0 840 668" role="group" aria-labelledby="architecture-title" aria-describedby="architecture-desc">
+              <title id="architecture-title">KanbanShift architecture, top to bottom</title>
+              <desc id="architecture-desc">Top to bottom: the browser UI talks to the local host on 127.0.0.1 over HTTP and SignalR. The host contains four module groups: Workflow, Agent runtime, Git and data, and the Jira gateway. Below them on the same Windows PC are the SQLite database, the agent CLIs, the Git workspace, and Windows Credential Manager. At the bottom, over HTTPS, are the model providers and Atlassian Remote MCP.</desc>
               <defs>
-                <marker id="m-muted" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse">
-                  <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--line-strong)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-                </marker>
-                <marker id="m-accent" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse">
-                  <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </marker>
+                <marker id="m-muted" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--line-strong)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                <marker id="m-accent" markerWidth="8" markerHeight="8" refX="6.5" refY="4" orient="auto-start-reverse"><path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
               </defs>
 
-              <!-- Deployment boundary: Local Windows x64 machine -->
-              <rect class="arch-zone" x="14" y="14" width="828" height="578" rx="14"/>
-              <text class="arch-zone-title" x="32" y="36">LOCAL WINDOWS X64 MACHINE</text>
+              <!-- Zones: this PC (top) and the internet (bottom) -->
+              <rect class="arch-zone" x="12" y="12" width="790" height="490" rx="14"/>
+              <text class="arch-zone-title" x="30" y="34">YOUR WINDOWS PC</text>
+              <rect class="arch-zone-host" x="28" y="140" width="758" height="222" rx="12"/>
+              <text class="arch-zone-title accent" x="44" y="160">KANBAN-SHIFT.EXE · LOCAL HOST</text>
+              <rect class="arch-zone-ext" x="12" y="524" width="816" height="132" rx="14"/>
+              <text class="arch-zone-title accent" x="30" y="546">INTERNET (HTTPS)</text>
 
-              <!-- Deployment boundary: External services -->
-              <rect class="arch-zone-ext" x="866" y="14" width="240" height="578" rx="14"/>
-              <text class="arch-zone-title accent" x="884" y="36">EXTERNAL SERVICES (HTTPS)</text>
+              <!-- Connections (drawn behind boxes and labels) -->
+              <path class="arch-edge" id="edge-browser-host" data-routes="jira terminal" d="M 407 106 V 172" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-workflow" data-routes="jira" d="M 118 222 V 262" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-runtime" data-routes="agent terminal" d="M 310 222 V 262" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-data" data-routes="agent" d="M 502 222 V 262" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-gw" data-routes="jira" d="M 694 222 V 262" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-db" data-routes="jira agent" d="M 118 340 V 406" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-cli-stdio" data-routes="agent terminal" d="M 310 340 V 406" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-git" data-routes="agent" d="M 502 340 V 406" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-host-creds" data-routes="jira" d="M 694 340 V 406" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-cli-mcp" data-routes="agent" d="M 228 453 H 222 Q 214 453 214 445 V 222" marker-end="url(#m-muted)"/>
+              <path class="arch-edge" id="edge-cli-git" data-routes="agent" d="M 392 441 H 420" marker-end="url(#m-muted)"/>
+              <path class="arch-edge ext" id="edge-cli-providers" data-routes="agent terminal" d="M 310 476 V 568" marker-start="url(#m-accent)" marker-end="url(#m-accent)"/>
+              <path class="arch-edge ext" id="edge-jira-atlassian" data-routes="jira" d="M 776 301 H 804 Q 812 301 812 309 V 593 Q 812 601 804 601 H 776" marker-start="url(#m-accent)" marker-end="url(#m-accent)"/>
 
-              <!-- Group: ASP.NET Core loopback host -->
-              <rect class="arch-zone-host" x="40" y="156" width="776" height="220" rx="12"/>
-              <text class="arch-zone-title accent" x="56" y="177">ASP.NET CORE LOOPBACK HOST · KANBAN-SHIFT.EXE (127.0.0.1)</text>
-
-              <!-- Group: Host-owned storage & local platform -->
-              <rect class="arch-zone-storage" x="276" y="438" width="540" height="116" rx="10"/>
-              <text class="arch-zone-title" x="290" y="547">LOCAL WORKSPACE &amp; HOST-ONLY STORAGE / CREDENTIALS</text>
-
-              <!-- Connections (drawn behind labels) -->
-              <path class="arch-edge" id="edge-browser-host" data-routes="jira terminal" d="M 518 118 V 188" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
-              <path class="arch-edge" id="edge-cli-stdio" data-routes="agent terminal" d="M 304 358 V 394 Q 304 402 296 402 H 112 Q 104 402 104 410 V 448" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
-              <path class="arch-edge ext" id="edge-cli-mcp" data-routes="agent" d="M 192 450 V 420 Q 192 412 200 412 H 674 Q 682 412 682 404 V 360" marker-end="url(#m-accent)"/>
-              <path class="arch-edge" id="edge-cli-git" data-routes="agent" d="M 252 492 H 288" marker-start="url(#m-muted)" marker-end="url(#m-muted)"/>
-              <path class="arch-edge" id="edge-host-git" data-routes="agent" d="M 480 358 V 412 Q 480 420 472 420 H 374 Q 366 420 366 428 V 448" marker-end="url(#m-muted)"/>
-              <path class="arch-edge" id="edge-host-db" data-routes="jira agent" d="M 552 358 V 448" marker-end="url(#m-muted)"/>
-              <path class="arch-edge" id="edge-host-creds" data-routes="jira" d="M 738 358 V 448" marker-end="url(#m-muted)"/>
-              <path class="arch-edge ext" id="edge-jira-atlassian" data-routes="jira" d="M 798 309 H 882" marker-start="url(#m-accent)" marker-end="url(#m-accent)"/>
-              <path class="arch-edge ext" id="edge-cli-providers" data-routes="agent terminal" d="M 146 534 V 566 Q 146 574 154 574 H 974 Q 986 574 986 562 V 534" marker-start="url(#m-accent)" marker-end="url(#m-accent)"/>
-
-              <!-- Nodes (semantic clickable buttons opening detail card below) -->
+              <!-- Boxes, top to bottom -->
               <g class="arch-node" id="react" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="react" data-routes="jira terminal">
-                <rect x="174" y="48" width="508" height="68" rx="10"/>
-                <text x="192" y="75">Browser frontend · React 19 (embedded build)</text>
-                <text class="sub" x="192" y="96">Board · Changes · Memory · Usage · Settings  |  xterm.js terminal + metadata wrapper</text>
+                <rect x="217" y="50" width="380" height="56" rx="10"/>
+                <text x="407" y="74" text-anchor="middle">Browser UI · React</text>
+                <text class="sub" x="407" y="92" text-anchor="middle">Board · Changes · Memory · Terminal (xterm.js)</text>
               </g>
-
               <g class="arch-node primary" id="host" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="host" data-routes="jira terminal">
-                <rect x="58" y="190" width="740" height="52" rx="8"/>
-                <text x="74" y="213">Local host and MCP boundary · Kestrel (127.0.0.1)</text>
-                <text class="sub" x="74" y="230">Session cookie · Origin/CSRF · REST API · SignalR (/hubs/app) · Read-only MCP (/mcp/agent)</text>
+                <rect x="44" y="172" width="726" height="50" rx="10"/>
+                <text x="407" y="193" text-anchor="middle">Local host · Kestrel on 127.0.0.1</text>
+                <text class="sub" x="407" y="211" text-anchor="middle">Sign-in cookie · CSRF checks · REST · SignalR · read-only /mcp/agent</text>
               </g>
-
-              <!-- 4 Backend module groups (all 13 modules from AppModules.cs) -->
               <g class="arch-node primary" id="modules" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="modules" data-routes="jira agent">
-                <rect x="58" y="260" width="174" height="98" rx="8"/>
-                <text class="gtag" x="70" y="279">ORCHESTRATION</text>
-                <text x="70" y="299">Workflow</text>
-                <text class="sub" x="70" y="317">Tickets · Projects</text>
-                <text class="sub" x="70" y="334">Onboarding · Revisions</text>
-                <text class="chip-txt" x="70" y="350">13 MODULES TOTAL</text>
+                <rect x="36" y="262" width="164" height="78" rx="10"/>
+                <text x="118" y="286" text-anchor="middle">Workflow</text>
+                <text class="sub" x="118" y="304" text-anchor="middle">Tickets · Projects</text>
+                <text class="sub" x="118" y="320" text-anchor="middle">Revisions</text>
               </g>
-
               <g class="arch-node primary" id="mod-runtime" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="agents" data-routes="agent terminal">
-                <rect x="246" y="260" width="174" height="98" rx="8"/>
-                <text class="gtag" x="258" y="279">AGENT RUNTIME</text>
-                <text x="258" y="299">Sessions · Terminals</text>
-                <text class="sub" x="258" y="317">Providers · sign-in</text>
-                <text class="sub" x="258" y="334">stdio / --acp · ConPTY</text>
-                <text class="chip-txt" x="258" y="350">JOB OBJECTS (D9)</text>
+                <rect x="228" y="262" width="164" height="78" rx="10"/>
+                <text x="310" y="286" text-anchor="middle">Agent runtime</text>
+                <text class="sub" x="310" y="304" text-anchor="middle">Sessions · Terminals</text>
+                <text class="sub" x="310" y="320" text-anchor="middle">Providers</text>
               </g>
-
               <g class="arch-node primary" id="mod-data" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="modules" data-routes="agent">
-                <rect x="434" y="260" width="174" height="98" rx="8"/>
-                <text class="gtag" x="446" y="279">WORKSPACE &amp; DATA</text>
-                <text x="446" y="299">Git · Automation</text>
-                <text class="sub" x="446" y="317">Memory (FTS5 / vec)</text>
-                <text class="sub" x="446" y="334">Usage · Hooks &amp; skills</text>
-                <text class="chip-txt" x="446" y="350">HOST-ONLY STORAGE</text>
+                <rect x="420" y="262" width="164" height="78" rx="10"/>
+                <text x="502" y="286" text-anchor="middle">Git and data</text>
+                <text class="sub" x="502" y="304" text-anchor="middle">Git · Automation</text>
+                <text class="sub" x="502" y="320" text-anchor="middle">Memory · Usage</text>
               </g>
-
               <g class="arch-node primary" id="mod-gw" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="atlassian" data-routes="jira agent">
-                <rect x="622" y="260" width="176" height="98" rx="8"/>
-                <text class="gtag" x="634" y="279">GATEWAYS</text>
-                <text x="634" y="299">IssueTracking</text>
-                <text class="sub" x="634" y="317">Read-only Jira MCP</text>
-                <text class="sub" x="634" y="334">McpProxy (/mcp/agent)</text>
-                <text class="chip-txt" x="634" y="350">BEARER-SCOPED (D14)</text>
+                <rect x="612" y="262" width="164" height="78" rx="10"/>
+                <text x="694" y="286" text-anchor="middle">Jira gateway</text>
+                <text class="sub" x="694" y="304" text-anchor="middle">IssueTracking</text>
+                <text class="sub" x="694" y="320" text-anchor="middle">McpProxy</text>
               </g>
-
-              <!-- Child CLI processes (outside host, inside local machine) -->
-              <g class="arch-node" id="agents" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="agents" data-routes="agent terminal">
-                <rect x="40" y="450" width="212" height="86" rx="9"/>
-                <text x="54" y="476">Agent CLIs &amp; ConPTY</text>
-                <text class="sub" x="54" y="495">Claude Code · Codex</text>
-                <text class="sub" x="54" y="511">Gemini CLI · isolated homes</text>
-                <text class="chip-txt" x="54" y="527">NO DIRECT DB / KEYS</text>
-              </g>
-
-              <!-- Host-owned local storage & credentials -->
-              <g class="arch-node" id="workspace" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="workspace" data-routes="agent">
-                <rect x="290" y="450" width="160" height="82" rx="8"/>
-                <text x="303" y="475">Git workspace</text>
-                <text class="sub" x="303" y="494">Worktree / branch</text>
-                <text class="sub" x="303" y="510">Temp-index hash</text>
-                <text class="chip-txt" x="303" y="524">WRITER LEASE (D17)</text>
-              </g>
-
               <g class="arch-node" id="database" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="database" data-routes="jira agent">
-                <rect x="468" y="450" width="160" height="82" rx="8"/>
-                <text x="481" y="475">SQLite database</text>
-                <text class="sub" x="481" y="494">Single writer</text>
-                <text class="sub" x="481" y="510">Migrations · FTS5</text>
-                <text class="chip-txt" x="481" y="524">HOST-ONLY · NO PTY</text>
+                <rect x="36" y="406" width="164" height="70" rx="10"/>
+                <text x="118" y="430" text-anchor="middle">SQLite database</text>
+                <text class="sub" x="118" y="448" text-anchor="middle">Single writer · FTS5</text>
               </g>
-
+              <g class="arch-node" id="agents" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="agents" data-routes="agent terminal">
+                <rect x="228" y="406" width="164" height="70" rx="10"/>
+                <text x="310" y="430" text-anchor="middle">Agent CLIs</text>
+                <text class="sub" x="310" y="448" text-anchor="middle">Claude Code · Codex · Gemini</text>
+              </g>
+              <g class="arch-node" id="workspace" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="workspace" data-routes="agent">
+                <rect x="420" y="406" width="164" height="70" rx="10"/>
+                <text x="502" y="430" text-anchor="middle">Git workspace</text>
+                <text class="sub" x="502" y="448" text-anchor="middle">Worktree or branch</text>
+              </g>
               <g class="arch-node" id="credentials" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="credentials" data-routes="jira">
-                <rect x="646" y="450" width="154" height="82" rx="8"/>
-                <text x="659" y="475">Credential Mgr</text>
-                <text class="sub" x="659" y="494">Jira OAuth / token</text>
-                <text class="sub" x="659" y="510">Optional API keys</text>
-                <text class="chip-txt" x="659" y="524">HOST-ONLY (D12)</text>
+                <rect x="612" y="406" width="164" height="70" rx="10"/>
+                <text x="694" y="430" text-anchor="middle">Credential Manager</text>
+                <text class="sub" x="694" y="448" text-anchor="middle">Jira token · API keys</text>
               </g>
-
-              <!-- External services -->
-              <g class="arch-node ext" id="atlassian" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="atlassian" data-routes="jira">
-                <rect x="886" y="260" width="200" height="98" rx="10"/>
-                <text x="902" y="289">Atlassian</text>
-                <text x="902" y="308">Remote MCP</text>
-                <text class="sub" x="902" y="328">Jira &amp; Confluence</text>
-                <text class="sub" x="902" y="344">Read-only (D13)</text>
-              </g>
-
               <g class="arch-node ext" id="providers" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="providers" data-routes="agent terminal">
-                <rect x="886" y="450" width="200" height="82" rx="10"/>
-                <text x="902" y="476">Model providers</text>
-                <text class="sub" x="902" y="496">Anthropic · OpenAI</text>
-                <text class="sub" x="902" y="512">Google · CLI auth (D5)</text>
+                <rect x="228" y="568" width="164" height="66" rx="10"/>
+                <text x="310" y="592" text-anchor="middle">Model providers</text>
+                <text class="sub" x="310" y="610" text-anchor="middle">Anthropic · OpenAI · Google</text>
+              </g>
+              <g class="arch-node ext" id="atlassian" role="button" tabindex="0" aria-expanded="false" aria-controls="arch-detail-panel" data-component="atlassian" data-routes="jira">
+                <rect x="612" y="568" width="164" height="66" rx="10"/>
+                <text x="694" y="592" text-anchor="middle">Atlassian MCP</text>
+                <text class="sub" x="694" y="610" text-anchor="middle">Jira · Confluence (read-only)</text>
               </g>
 
               <!-- Connection labels drawn last so edges never cut through text -->
-              <rect class="arch-edge-bg" x="528" y="128" width="150" height="17" rx="4"/>
-              <text class="arch-edge-label" data-routes="jira terminal" x="534" y="140">HTTP + SignalR (/hubs/app)</text>
+              <rect class="arch-edge-bg" x="415" y="115" width="93" height="15" rx="4"/>
+              <text class="arch-edge-label" data-routes="jira terminal" x="420" y="126">HTTP + SignalR</text>
+              <rect class="arch-edge-bg" x="125" y="366" width="87" height="15" rx="4"/>
+              <text class="arch-edge-label" data-routes="jira agent" x="130" y="377">single writer</text>
+              <rect class="arch-edge-bg" x="317" y="366" width="93" height="15" rx="4"/>
+              <text class="arch-edge-label" data-routes="agent terminal" x="322" y="377">stdio · ConPTY</text>
+              <rect class="arch-edge-bg" x="509" y="366" width="75" height="15" rx="4"/>
+              <text class="arch-edge-label" data-routes="agent" x="514" y="377">fingerprint</text>
+              <rect class="arch-edge-bg" x="701" y="366" width="75" height="15" rx="4"/>
+              <text class="arch-edge-label" data-routes="jira" x="706" y="377">reads token</text>
+              <rect class="arch-edge-bg" x="394" y="424" width="40" height="15" rx="4"/>
+              <text class="arch-edge-label" data-routes="agent" x="399" y="435">edits</text>
+              <rect class="arch-edge-bg" x="179.5" y="293" width="69" height="15" rx="4" transform="rotate(-90 214 304)"/>
+              <text class="arch-edge-label" data-routes="agent" x="184.5" y="304" transform="rotate(-90 214 304)">/mcp/agent</text>
+              <rect class="arch-edge-bg" x="317" y="515" width="98" height="15" rx="4"/>
+              <text class="arch-edge-label" data-routes="agent terminal" x="322" y="526">own CLI sign-in</text>
+              <rect class="arch-edge-bg" x="780.45" y="430" width="63" height="15" rx="4" transform="rotate(90 812 441)"/>
+              <text class="arch-edge-label" data-routes="jira" x="785.45" y="441" transform="rotate(90 812 441)">HTTPS MCP</text>
 
-              <rect class="arch-edge-bg" x="46" y="388" width="128" height="16" rx="4"/>
-              <text class="arch-edge-label" data-routes="agent terminal" x="52" y="400">stdio / --acp · ConPTY</text>
-
-              <rect class="arch-edge-bg" x="298" y="404" width="180" height="16" rx="4"/>
-              <text class="arch-edge-label" data-routes="agent" x="304" y="416">/mcp/agent (read-only bearer)</text>
-
-              <rect class="arch-edge-bg" x="255" y="473" width="30" height="14" rx="3"/>
-              <text class="arch-edge-label" data-routes="agent" x="258" y="483">edits</text>
-
-              <rect class="arch-edge-bg" x="378" y="422" width="60" height="14" rx="3"/>
-              <text class="arch-edge-label" data-routes="agent" x="382" y="432">fingerprint</text>
-
-              <rect class="arch-edge-bg" x="558" y="388" width="70" height="15" rx="3"/>
-              <text class="arch-edge-label" data-routes="jira agent" x="562" y="399">Single writer</text>
-
-              <rect class="arch-edge-bg" x="744" y="388" width="46" height="15" rx="3"/>
-              <text class="arch-edge-label" data-routes="jira" x="748" y="399">Tokens</text>
-
-              <rect class="arch-edge-bg" x="802" y="290" width="80" height="16" rx="4"/>
-              <text class="arch-edge-label" data-routes="jira" x="806" y="302">HTTPS MCP</text>
-
-              <rect class="arch-edge-bg" x="458" y="565" width="194" height="16" rx="4"/>
-              <text class="arch-edge-label" data-routes="agent terminal" x="466" y="577">Official CLI HTTPS auth (D5)</text>
-
-              <!-- Moving marker dot along the active hop edge -->
-              <circle class="hop-dot" id="hop-dot" r="5.5" cx="0" cy="0" hidden/>
+              <circle class="hop-dot" id="hop-dot" r="6" cx="0" cy="0" hidden/>
             </svg>
           </div>
 
-          <p class="route-caption" id="route-caption">Overview — click any component box to inspect its details, or pick a route above.</p>
+          <p class="route-caption" id="route-caption">Overview · click any box to read its details, or pick a route above.</p>
 
           <div class="arch-caption">
             <span>Only the host accesses SQLite and Credential Manager. Agents receive scoped read-only context via <code>/mcp/agent</code>.</span>
@@ -962,11 +826,14 @@
   <script>
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    // 1. Ticket workflow controller (autoplays Backlog -> Done once when visible; stops on manual interaction or Done)
+    // 1. Ticket workflow: a dot walks one ticket down the activity diagram once when it comes into view.
+    //    Any click on a stage stops the tour and shows that stage.
     const wfCard = document.getElementById('workflow-card');
-    const wfOrder = ['backlog', 'explain', 'plan', 'plan-review', 'implement', 'testing', 'code-review', 'done'];
-    const controls = document.querySelector('.workflow');
-    const buttons = [...controls.querySelectorAll('[data-stage]')];
+    const wfSvg = document.getElementById('wf-svg');
+    const wfDot = document.getElementById('wf-dot');
+    const wfCaption = document.getElementById('wf-caption');
+    const wfEdges = [...wfSvg.querySelectorAll('.wf-edge')];
+    const buttons = [...wfSvg.querySelectorAll('[data-stage]')];
     const steps = [...document.querySelectorAll('.step')];
     const actions = document.querySelector('.workflow-actions');
     const wfToggle = document.getElementById('wf-toggle');
@@ -981,8 +848,27 @@
       'code-review': [['Approve reviewed changes', 'done'], ['Request code changes', 'implement']],
       done: [['Restart example', 'backlog']],
     };
+    // One scripted ticket: each hop follows its edges, then rests on the stage it reaches.
+    const wfTour = [
+      { edges: ['e-start-backlog'], stage: 'backlog', text: 'The ticket is imported into Backlog.' },
+      { edges: ['e-backlog-explain'], stage: 'explain', text: 'Explain maps the code to the acceptance criteria.' },
+      { edges: ['e-explain-plan'], stage: 'plan', text: 'Plan drafts the change. The plan stays out of Git.' },
+      { edges: ['e-plan-plan-review'], stage: 'plan-review', text: 'Plan Review checks the plan against every criterion.' },
+      { edges: ['e-plan-review-d-plan', 'e-d-plan-implement'], stage: 'implement', text: 'Plan approved, so the agent starts editing.' },
+      { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the approved checks.' },
+      { edges: ['e-testing-d-tests', 'e-d-tests-implement'], stage: 'implement', text: 'A check failed: back to Implement (retry 1 of 3).' },
+      { edges: ['e-implement-testing'], stage: 'testing', text: 'Testing runs the checks again.' },
+      { edges: ['e-testing-d-tests', 'e-d-tests-code-review'], stage: 'code-review', text: 'Checks pass, so Code Review reads the verified diff.' },
+      { edges: ['e-code-review-d-review', 'e-d-review-done'], stage: 'done', text: 'Changes approved: the ticket is Done.' },
+      { edges: ['e-done-delivery', 'e-delivery-end'], stage: null, text: 'Now you decide when to commit, merge, or push.' },
+    ];
+    const WF_SPEED = 70; // SVG units per second: slow enough to follow.
+    const WF_REST_MS = 1800;
     let currentStage = 'backlog';
+    let wfHop = 0;
     let wfTimer = null;
+    let wfFrame = null;
+    let wfRunning = false;
     let wfStarted = false;
     let wfDone = false;
 
@@ -1001,6 +887,7 @@
         button.addEventListener('click', () => {
           stopWfAuto(true);
           showStage(target, true);
+          wfCaption.textContent = `${label}.`;
         });
         return button;
       });
@@ -1013,59 +900,125 @@
       }
     }
 
-    function stopWfAuto(permanently = false) {
+    function markEdges(ids) {
+      for (const edge of wfEdges) {
+        const active = ids.includes(edge.id);
+        edge.classList.toggle('route-active', active);
+        const base = edge.classList.contains('reject') ? 'wf-m-warn' : edge.classList.contains('wait') ? 'wf-m-wait' : 'wf-m-muted';
+        edge.setAttribute('marker-end', `url(#${active ? 'wf-m-accent' : base})`);
+      }
+    }
+
+    function clearWfMotion() {
       if (wfTimer !== null) {
-        clearInterval(wfTimer);
+        clearTimeout(wfTimer);
         wfTimer = null;
       }
+      if (wfFrame !== null) {
+        cancelAnimationFrame(wfFrame);
+        wfFrame = null;
+      }
+      wfDot.setAttribute('hidden', '');
+    }
+
+    // Moves the dot along each edge in turn at WF_SPEED, then calls done.
+    function walkEdges(ids, done) {
+      const paths = ids.map((id) => document.getElementById(id)).filter(Boolean);
+      const lengths = paths.map((path) => path.getTotalLength());
+      const total = lengths.reduce((sum, len) => sum + len, 0);
+      const duration = Math.max(900, (total / WF_SPEED) * 1000);
+      const start = performance.now();
+      wfDot.removeAttribute('hidden');
+      function frame(now) {
+        let travelled = Math.min(1, (now - start) / duration) * total;
+        let index = 0;
+        while (index < paths.length - 1 && travelled > lengths[index]) {
+          travelled -= lengths[index];
+          index += 1;
+        }
+        const point = paths[index].getPointAtLength(Math.min(travelled, lengths[index]));
+        wfDot.setAttribute('cx', point.x.toFixed(1));
+        wfDot.setAttribute('cy', point.y.toFixed(1));
+        if (now - start < duration) {
+          wfFrame = requestAnimationFrame(frame);
+        } else {
+          wfFrame = null;
+          done();
+        }
+      }
+      wfFrame = requestAnimationFrame(frame);
+    }
+
+    function playHop() {
+      const hop = wfTour[wfHop];
+      if (!hop) {
+        stopWfAuto(true);
+        return;
+      }
+      markEdges(hop.edges);
+      wfCaption.textContent = `Step ${wfHop + 1} of ${wfTour.length} · ${hop.text}`;
+      walkEdges(hop.edges, () => {
+        if (hop.stage) {
+          showStage(hop.stage, false);
+        }
+        wfHop += 1;
+        if (wfHop >= wfTour.length) {
+          wfDone = true;
+          wfRunning = false;
+          wfToggle.textContent = 'Play';
+          wfToggle.setAttribute('aria-pressed', 'false');
+          return;
+        }
+        wfTimer = setTimeout(playHop, WF_REST_MS);
+      });
+    }
+
+    function stopWfAuto(permanently = false) {
+      clearWfMotion();
+      wfRunning = false;
       if (permanently) {
         wfDone = true;
+        markEdges([]);
       }
       wfToggle.textContent = 'Play';
       wfToggle.setAttribute('aria-pressed', 'true');
     }
 
     function startWfAuto(reset = false) {
-      if (wfTimer !== null) {
+      if (wfRunning) {
         return;
       }
-      if (reset) {
+      if (reset || wfHop >= wfTour.length) {
+        wfHop = 0;
         wfDone = false;
         showStage('backlog');
       }
-      if (currentStage === 'done') {
-        wfDone = true;
-        wfToggle.textContent = 'Play';
-        wfToggle.setAttribute('aria-pressed', 'false');
-        return;
-      }
+      wfRunning = true;
       wfToggle.textContent = 'Pause';
       wfToggle.setAttribute('aria-pressed', 'false');
-      wfTimer = setInterval(() => {
-        const idx = wfOrder.indexOf(currentStage);
-        if (idx < 0 || idx >= wfOrder.length - 1) {
-          stopWfAuto(true);
-          return;
-        }
-        const next = wfOrder[idx + 1];
-        showStage(next, false);
-        if (next === 'done') {
-          stopWfAuto(true);
-        }
-      }, 900);
+      playHop();
+    }
+
+    function pickStage(button) {
+      stopWfAuto(true);
+      showStage(button.dataset.stage);
+      wfCaption.textContent = `${button.getAttribute('aria-label')} · read the details beside the diagram.`;
     }
 
     for (const button of buttons) {
-      button.addEventListener('click', () => {
-        stopWfAuto(true);
-        showStage(button.dataset.stage);
+      button.addEventListener('click', () => pickStage(button));
+      button.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          pickStage(button);
+        }
       });
     }
     wfToggle.addEventListener('click', () => {
-      if (wfTimer !== null) {
+      if (wfRunning) {
         stopWfAuto(false);
       } else {
-        startWfAuto(currentStage === 'done');
+        startWfAuto(false);
       }
     });
     wfReplay.addEventListener('click', () => {
@@ -1073,7 +1026,6 @@
       startWfAuto(true);
     });
 
-    controls.hidden = false;
     showStage('backlog');
     if (reducedMotion) {
       wfToggle.textContent = 'Play';
@@ -1096,24 +1048,28 @@
     const routeOrder = ['jira', 'agent', 'terminal'];
     const routeHops = {
       jira: [
-        { edge: 'edge-browser-host', dir: 1, nodes: ['react', 'host'], text: '1/5 · Browser sends Load / Import to host.' },
-        { edge: 'edge-host-creds', dir: 1, nodes: ['mod-gw', 'credentials'], text: '2/5 · IssueTracking reads Jira token from Credential Manager.' },
-        { edge: 'edge-jira-atlassian', dir: 1, nodes: ['mod-gw', 'atlassian'], text: '3/5 · IssueTracking calls Atlassian Remote MCP (read-only).' },
-        { edge: 'edge-jira-atlassian', dir: -1, nodes: ['atlassian', 'mod-gw'], text: '4/5 · Atlassian reply returns to host.' },
-        { edge: 'edge-host-db', dir: 1, nodes: ['modules', 'mod-gw', 'database'], text: '5/5 · Host saves ticket & AC IDs to SQLite.' },
+        { edge: 'edge-browser-host', dir: 1, nodes: ['react', 'host'], text: '1/6 · The browser asks the host to import a Jira ticket.' },
+        { edge: 'edge-host-gw', dir: 1, nodes: ['host', 'mod-gw'], text: '2/6 · The host hands the request to the Jira gateway.' },
+        { edge: 'edge-host-creds', dir: 1, nodes: ['mod-gw', 'credentials'], text: '3/6 · The gateway reads the Jira token from Credential Manager.' },
+        { edge: 'edge-jira-atlassian', dir: 1, nodes: ['mod-gw', 'atlassian'], text: '4/6 · The gateway calls Atlassian Remote MCP (read-only).' },
+        { edge: 'edge-jira-atlassian', dir: -1, nodes: ['atlassian', 'mod-gw'], text: '5/6 · The ticket and its acceptance criteria come back.' },
+        { edge: 'edge-host-db', dir: 1, nodes: ['modules', 'database'], text: '6/6 · Workflow saves the ticket to SQLite.' },
       ],
       agent: [
-        { edge: 'edge-cli-stdio', dir: 1, nodes: ['modules', 'mod-runtime', 'agents'], text: '1/5 · Workflow launches structured CLI (stdio / --acp).' },
-        { edge: 'edge-cli-mcp', dir: 1, nodes: ['agents', 'mod-gw'], text: '2/5 · CLI fetches scoped context via /mcp/agent.' },
-        { edge: 'edge-cli-git', dir: 1, nodes: ['agents', 'workspace'], text: '3/5 · CLI edits files in the ticket Git workspace.' },
-        { edge: 'edge-host-git', dir: 1, nodes: ['mod-data', 'workspace'], text: '4/5 · Host computes workspace fingerprint.' },
-        { edge: 'edge-host-db', dir: 1, nodes: ['mod-data', 'database'], text: '5/5 · Host saves verification & verdict in SQLite.' },
+        { edge: 'edge-cli-stdio', dir: 1, nodes: ['mod-runtime', 'agents'], text: '1/6 · Agent runtime starts the CLI (stdio / --acp).' },
+        { edge: 'edge-cli-mcp', dir: 1, nodes: ['agents', 'host'], text: '2/6 · The CLI reads ticket context from /mcp/agent (read-only).' },
+        { edge: 'edge-cli-providers', dir: 1, nodes: ['agents', 'providers'], text: '3/6 · The CLI talks to its model provider with its own sign-in.' },
+        { edge: 'edge-cli-git', dir: 1, nodes: ['agents', 'workspace'], text: '4/6 · The CLI edits files in the ticket workspace.' },
+        { edge: 'edge-host-git', dir: 1, nodes: ['mod-data', 'workspace'], text: '5/6 · The host fingerprints the workspace.' },
+        { edge: 'edge-host-db', dir: 1, nodes: ['modules', 'database'], text: '6/6 · Workflow saves the checks and the verdict to SQLite.' },
       ],
       terminal: [
-        { edge: 'edge-browser-host', dir: 1, nodes: ['react', 'host'], text: '1/4 · xterm.js sends keys/paste/resize over SignalR.' },
-        { edge: 'edge-cli-stdio', dir: 1, nodes: ['mod-runtime', 'agents'], text: '2/4 · Terminals module forwards bytes to ConPTY.' },
-        { edge: 'edge-cli-stdio', dir: -1, nodes: ['agents', 'mod-runtime'], text: '3/4 · CLI returns ConPTY output to host.' },
-        { edge: 'edge-browser-host', dir: -1, nodes: ['host', 'react'], text: '4/4 · Host returns CLI output to browser (not saved to DB).' },
+        { edge: 'edge-browser-host', dir: 1, nodes: ['react', 'host'], text: '1/6 · xterm.js sends your keys over SignalR.' },
+        { edge: 'edge-host-runtime', dir: 1, nodes: ['host', 'mod-runtime'], text: '2/6 · The host passes them to the Terminals module.' },
+        { edge: 'edge-cli-stdio', dir: 1, nodes: ['mod-runtime', 'agents'], text: '3/6 · Terminals writes them to the CLI through ConPTY.' },
+        { edge: 'edge-cli-stdio', dir: -1, nodes: ['agents', 'mod-runtime'], text: '4/6 · The CLI output comes back through ConPTY.' },
+        { edge: 'edge-host-runtime', dir: -1, nodes: ['mod-runtime', 'host'], text: '5/6 · Terminals hands the output to the host.' },
+        { edge: 'edge-browser-host', dir: -1, nodes: ['host', 'react'], text: '6/6 · The host streams it to the browser. It is never saved.' },
       ],
     };
     const routeNames = { jira: 'Route 1 of 3 · Jira import', agent: 'Route 2 of 3 · Agent execution', terminal: 'Route 3 of 3 · Terminal I/O' };
@@ -1257,12 +1213,12 @@
       }
       if (!hop) {
         stopDot();
-        routeCaption.textContent = 'Overview — click any component box to inspect its details, or pick a route above.';
+        routeCaption.textContent = 'Overview · click any box to read its details, or pick a route above.';
         return;
       }
       routeCaption.textContent = `${routeNames[routeId]} · ${hop.text}`;
       if (animate) {
-        animateDot(document.getElementById(hop.edge), hop.dir, 720);
+        animateDot(document.getElementById(hop.edge), hop.dir, 1600);
       } else {
         stopDot();
       }
@@ -1308,7 +1264,7 @@
       archToggle.textContent = 'Pause';
       archToggle.setAttribute('aria-pressed', 'false');
       renderHop(routeOrder[activeRouteIdx], activeHopIdx, true);
-      archTimer = setInterval(advanceArch, 820);
+      archTimer = setInterval(advanceArch, 3200);
     }
 
     for (const pill of routePills) {
