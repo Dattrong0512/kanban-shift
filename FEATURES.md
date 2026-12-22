@@ -2,6 +2,14 @@
 
 KanbanShift feature history and roadmap.
 
+## v0.8.1
+
+- Top-right **Update & Restart** button (`TopBar`, `WorkspaceNavbar`, Command Palette) with verified GitHub Release `SHA256SUMS.txt` download, Windows Job Object breakaway handoff, and atomic executable replacement.
+- Complete 11-feature Git lifecycle inside `MergeBranchDialog` and `RightSidebarGitCard`: read-only pre-merge Conflict Detection (`git merge-tree --write-tree`), post-merge Cleanup (worktree + safe `git branch -d`), Sync from base branch (`merge`/`rebase` with conflict auto-abort), and safe Revert of recent commits (`git revert --no-edit` with conflict auto-abort).
+- Auto-switch model/provider fallback on error across workflow steps and Ticket Chat (same-provider models first, then ready signed-in cross-provider fallback, bounded retry cap, zero silent API billing).
+- One-click full-size Terminal promotion into Center-Right with transient-fit guards, PowerShell UTF-8 (`chcp 65001` + `PYTHONUTF8=1`), full Vietnamese `unicode-range` Inter & JetBrains Mono italic subsets, and xterm WebGL `document.fonts.ready` atlas refresh.
+- Compact Worktree / Local branch quick-start modal for Backlog tickets, hardened Chat multi-session history & deduplication (IME `isComposing`, queue delivery/cancel, race guards), auto-active Memory without a Verify queue (Add & Delete only), and lazy-loaded `TicketWorkspaceOverlay` (~521 KiB initial `index-*.js`).
+
 ## v0.8.0
 
 - Native Windows system tray icon with double-click / right-click `Open KanbanShift`, right-click `Exit`, Explorer restart recovery, zero-dependency Win32 integration, and multi-resolution branded executable/tray icon.

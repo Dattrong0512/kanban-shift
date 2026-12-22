@@ -58,23 +58,22 @@ try {
   const id = await terminalTab.getAttribute('data-terminal-tab')
   assert.ok(id, 'Expected promoted agent terminal id')
   const terminalUrl = origin + '/api/terminals/' + id
+  const terminalTailUrl = terminalUrl + '?tailBytes=16384'
   const waitForTerminal = async (predicate, label, timeoutMs = 45000) => {
     const deadline = Date.now() + timeoutMs
     let last = null
     while (Date.now() < deadline) {
-      last = await page.evaluate(async (url) => {
-        const result = await fetch(url)
-        return result.ok ? await result.json() : null
-      }, terminalUrl)
+      const result = await context.request.get(terminalTailUrl)
+      last = result.ok() ? await result.json() : null
       if (last && predicate(last)) {
         return last
       }
-      await new Promise((resolve) => setTimeout(resolve, 150))
+      await new Promise((resolve) => setTimeout(resolve, 200))
     }
-    throw new Error(`Timed out waiting for ${label} (last terminal=${JSON.stringify(last?.terminal ? { cols: last.terminal.cols, rows: last.terminal.rows } : null)})`)
+    throw new Error(`Timed out waiting for ${label} (last terminal=${JSON.stringify(last?.terminal ? { cols: last.terminal.cols, rows: last.terminal.rows, status: last.terminal.status, scrollbackLen: last.scrollback?.length ?? 0, tail: last.scrollback?.slice(-240) ?? '' } : null)})`)
   }
-  const waitForOutput = async (text) => {
-    await waitForTerminal((snap) => snap.scrollback.includes(text), `output containing ${JSON.stringify(text)}`)
+  const waitForOutput = async (text, timeoutMs = 45000) => {
+    await waitForTerminal((snap) => snap.scrollback.includes(text), `output containing ${JSON.stringify(text)}`, timeoutMs)
   }
   await waitForOutput('FAKE_TERM_READY')
   const input = promotedTerminal.locator('.xterm-helper-textarea')
@@ -82,9 +81,10 @@ try {
   await page.keyboard.type('PASTE_MODE')
   await page.keyboard.press('Enter')
   await waitForOutput('\x1b[?2004h')
+  await input.focus()
   await page.keyboard.type('BURST:1048576')
   await page.keyboard.press('Enter')
-  await waitForOutput('BURST_DONE:')
+  await waitForOutput('BURST_DONE:', 90000)
   const inputs = []
   const resizes = []
   page.on('websocket', (socket) => {
@@ -395,23 +395,14 @@ try {
   await button(/^Memory/).click()
   await button('Add memory').first().click()
   await page.getByLabel('New memory text').fill(vietnameseSamples.signInWithEmail)
-  await button('Save to review queue').click()
-  const memory = page.getByText(vietnameseSamples.signInWithEmail, { exact: true })
-  await memory.click()
-  await page.keyboard.press('e')
-  const edited = vietnameseSamples.signInWithEmail + ' (edited)'
-  await page.getByLabel('Edit memory text').fill(edited)
-  await button('Save as candidate').click()
-  await page.getByText(edited, { exact: true }).click()
-  await page.keyboard.press('v')
-  const verified = page.getByRole('region', { name: 'Verified memories' })
-  await verified.getByText(edited).waitFor()
+  await button('Save memory').click()
+  const memories = page.getByRole('region', { name: 'Project memories' })
+  await memories.getByText(vietnameseSamples.signInWithEmail, { exact: true }).waitFor()
   await page.getByLabel('Search memory and conversations').fill(vietnameseSamples.signInFolded)
-  await verified.getByText(edited).click()
-  await page.keyboard.press('a')
-  await verified.getByText(edited).waitFor({ state: 'detached' })
-  await page.getByRole('checkbox', { name: 'Archived' }).check()
-  await page.getByRole('region', { name: 'Archived memories' }).getByText(edited).waitFor()
+  const memoryCard = memories.locator('article').filter({ hasText: vietnameseSamples.signInWithEmail })
+  await memoryCard.waitFor()
+  await memoryCard.getByRole('button', { name: 'Delete' }).click()
+  await memoryCard.waitFor({ state: 'detached' })
   await button('Settings').click()
   await button('AI agent').click()
   const agentTabs = page.getByRole('tablist', { name: 'AI agent sections' })

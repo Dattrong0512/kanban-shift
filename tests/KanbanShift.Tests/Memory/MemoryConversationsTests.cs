@@ -393,14 +393,15 @@ public sealed class MemoryConversationsTests
 
         var page1 = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/memory?limit=50&offset=0");
         Assert.Equal(116, page1.GetProperty("totalCount").GetInt32());
-        Assert.Equal(116, page1.GetProperty("pendingCount").GetInt32());
+        Assert.Equal(0, page1.GetProperty("pendingCount").GetInt32());
+        Assert.Equal(116, page1.GetProperty("verifiedCount").GetInt32());
         Assert.Equal(50, page1.GetProperty("items").GetArrayLength());
 
         var page3 = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/memory?limit=50&offset=100");
         Assert.Equal(116, page3.GetProperty("totalCount").GetInt32());
         Assert.Equal(16, page3.GetProperty("items").GetArrayLength());
 
-        // Verify the ticket-linked learning and recall it twice with ticketId to assert recall tracking.
+        // Ticket-linked learning is immediately active (no pending Verify queue); recall it twice with ticketId to assert recall tracking.
         var searchRes = await env.Ctx.JsonAsync(HttpMethod.Get, $"/api/projects/{env.ProjectId}/memory?q=cartItem");
         var linked = Assert.Single(searchRes.GetProperty("items").EnumerateArray());
         var linkedId = linked.GetProperty("id").GetString()!;

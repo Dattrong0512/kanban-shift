@@ -2134,10 +2134,10 @@ public sealed partial class TerminalsTests
         // Split the Vietnamese literal so ConPTY input echo cannot satisfy the assertion before PowerShell executes it.
         await env.Ctx.JsonAsync(HttpMethod.Post, $"/api/terminals/{terminalId}/input", new
         {
-            data = "Write-Output ('VIET_OK:' + 'Tiếng ' + 'Việt ổn định'); Write-Output ('PYUTF8' + '=' + $env:PYTHONUTF8 + '|CP=' + [Console]::OutputEncoding.CodePage)\r",
+            data = $"Write-Output ('VIET_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PYUTF8' + '=' + $env:PYTHONUTF8 + '|CP=' + [Console]::OutputEncoding.CodePage)\r",
         }, HttpStatusCode.NoContent);
 
-        var snap = await WaitScrollbackContainsAsync(env, terminalId, "VIET_OK:Tiếng Việt ổn định");
+        var snap = await WaitScrollbackContainsAsync(env, terminalId, $"VIET_OK:{VietnameseSamples.TerminalVietnameseFull}");
         await WaitScrollbackContainsAsync(env, terminalId, "PYUTF8=1|CP=65001");
         var text = snap.GetProperty("scrollback").GetString()!;
         Assert.DoesNotContain('\uFFFD', text);
@@ -2162,13 +2162,13 @@ public sealed partial class TerminalsTests
             ct: TestContext.Current.CancellationToken);
 
         await proc.WriteInputAsync(
-            "Write-Output ('PS51_OK:' + 'Tiếng ' + 'Việt ổn định'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)\r",
+            $"Write-Output ('PS51_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)\r",
             TestContext.Current.CancellationToken);
 
         await WaitConditionAsync(() =>
         {
             var output = ring.ReadSince(0).Text;
-            return output.Contains("PS51_OK:Tiếng Việt ổn định", StringComparison.Ordinal)
+            return output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal)
                    && output.Contains("PS51_CP=65001", StringComparison.Ordinal);
         }, "Windows PowerShell 5.1 UTF-8 Vietnamese output in ConPTY");
 

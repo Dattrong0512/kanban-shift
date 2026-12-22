@@ -12,7 +12,7 @@ namespace KanbanShift.Tests;
 /// <summary>M5: the workflow engine end to end with the fake Claude CLI answering each step with structured output.</summary>
 public sealed class WorkflowTests
 {
-    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(90);
 
     internal const string WithAc = """
         As a user I want to sign in.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+- **Top-right Update & Restart (`TopBar`, `WorkspaceNavbar`, Command Palette):** added one-click self-update with verified GitHub Release `SHA256SUMS.txt` download, Windows Job Object breakaway handoff, and atomic executable replacement.
+- **Complete 11-feature Git lifecycle (P0 + P1):** added read-only pre-merge **Conflict Detection** (`git merge-tree --write-tree`), post-merge **Cleanup** (worktree removal + safe `git branch -d`), **Sync** from base branch (`merge`/`rebase` with conflict auto-abort), and safe **Revert** of recent commits (`git revert --no-edit` with conflict auto-abort) inside `MergeBranchDialog` and `RightSidebarGitCard`.
+- **Auto-switch model/provider on error:** added bounded automatic fallback for both workflow steps and Ticket Chat — trying same-provider fallback models first and then cross-provider fallback across ready signed-in providers with zero silent API billing.
+- **Full-size Terminal promotion & Vietnamese font/UTF-8 fixes:** clicking `Terminal` in the Right Sidebar now promotes directly to a spacious Center-Right pane (preventing `93x154` sidebar squeeze) with transient-fit guards, PowerShell UTF-8 (`chcp 65001` + `PYTHONUTF8=1`), full `unicode-range` Inter & JetBrains Mono italic subsets, and xterm WebGL `document.fonts.ready` atlas refresh.
+- **Compact Worktree / Branch quick-start modal, Chat & Memory polish, and lazy workspace bundle:** dragging Backlog tickets to Explain (or clicking `Start ticket`) opens a compact Worktree / Local branch quick-start modal pre-filled with saved project defaults; hardened Chat multi-session history & deduplication (IME `isComposing`, queue delivery/cancel, race guards); simplified Memory to auto-active entries without a Verify queue (every assistant reply auto-saved as active, Add & Delete UI only); and lazy-loaded `TicketWorkspaceOverlay` (reducing initial `index-*.js` to ~521 KiB).
+
 ## 0.8.0
 
 - **Native Windows system tray icon & right-click Exit:** added a zero-dependency Win32 notification-area icon (`Open KanbanShift` on double-click or context menu, `Exit` to stop the local server cleanly, automatic restoration after Explorer restarts, and clean removal on shutdown) plus a multi-resolution branded Windows executable and tray icon (`16x16`, `32x32`, `48x48`, `256x256`).
