@@ -612,7 +612,7 @@ export function ChatComposer({
                     title="Click to reset intent to Change code"
                     className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-muted px-2 text-meta font-medium text-foreground transition-colors duration-150 hover:bg-border/60"
                   >
-                    <span>{intent === 'ask' ? 'Ask · Read-only' : 'Change scope'}</span>
+                    <span>{intent === 'ask' ? 'Ask' : 'Change scope'}</span>
                     <X aria-hidden="true" className="size-3 text-muted-foreground" />
                   </button>
                 )}
@@ -640,7 +640,7 @@ export function ChatComposer({
                 />
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {streaming && onStop && (
                   <button
                     type="button"

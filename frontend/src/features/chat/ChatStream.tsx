@@ -473,11 +473,6 @@ export function ChatStream({
   })
   const showJumpToBottom = jumpState.ticketId === ticketId && jumpState.visible
 
-  useEffect(() => {
-    stuckToBottomRef.current = true
-    lastScrollTopRef.current = 0
-  }, [ticketId])
-
   const displayTimeline = useMemo(() => buildDisplayTimeline(timeline), [timeline])
   const hasStreamingEntry = useMemo(
     () =>
@@ -526,6 +521,24 @@ export function ChatStream({
     overscan: 6,
     initialRect: { width: 720, height: 600 },
   })
+  const virtualizerRef = useRef(virtualizer)
+
+  // At the bottom the lock owns the position, so the virtualizer must not correct it when older rows are measured.
+  const setStuckToBottom = useCallback((stuck: boolean) => {
+    stuckToBottomRef.current = stuck
+    virtualizerRef.current.shouldAdjustScrollPositionOnItemSizeChange = stuck ? () => false : undefined
+  }, [])
+
+  useLayoutEffect(() => {
+    setStuckToBottom(true)
+    lastScrollTopRef.current = 0
+  }, [ticketId, setStuckToBottom])
+
+  const pinToBottom = useCallback((el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight
+    lastScrollTopRef.current = el.scrollTop
+    lastSizeRef.current = { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
+  }, [])
 
   const handleToggleAccordion = useCallback(() => {
     accordionAnchorUntilRef.current = Date.now() + ACCORDION_ANCHOR_FREEZE_MS
@@ -546,36 +559,40 @@ export function ChatStream({
     lastSizeRef.current = { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
 
     // Shorter content or a taller pane moves the scroll position up on its own; only the user releases the lock.
+    if (distanceFromBottom <= UPWARD_SCROLL_RELEASE_PX) {
+      setStuckToBottom(true)
+      setJumpState({ ticketId, visible: false })
+      return
+    }
+
     if (stuckToBottomRef.current && (el.scrollHeight < lastSize.scrollHeight || el.clientHeight > lastSize.clientHeight)) {
-      el.scrollTop = el.scrollHeight
-      lastScrollTopRef.current = el.scrollTop
+      pinToBottom(el)
       return
     }
 
     if (deltaUp > UPWARD_SCROLL_RELEASE_PX || (deltaUp > 0 && distanceFromBottom > BOTTOM_LOCK_THRESHOLD_PX)) {
-      stuckToBottomRef.current = false
+      setStuckToBottom(false)
       setJumpState({ ticketId, visible: true })
       return
     }
 
     if (distanceFromBottom <= BOTTOM_LOCK_THRESHOLD_PX) {
-      stuckToBottomRef.current = true
+      setStuckToBottom(true)
       setJumpState({ ticketId, visible: false })
     } else if (!stuckToBottomRef.current) {
       setJumpState({ ticketId, visible: true })
     }
-  }, [ticketId])
+  }, [ticketId, pinToBottom, setStuckToBottom])
 
   const handleJumpToBottom = useCallback(() => {
     const el = scrollRef.current
-    stuckToBottomRef.current = true
+    setStuckToBottom(true)
     setJumpState({ ticketId, visible: false })
 
     if (el) {
-      el.scrollTop = el.scrollHeight
-      lastScrollTopRef.current = el.scrollTop
+      pinToBottom(el)
     }
-  }, [ticketId])
+  }, [ticketId, pinToBottom, setStuckToBottom])
 
   // useLayoutEffect bottom-lock: stays pinned during live streaming unless user scrolled up > 5px or toggled an accordion within 250ms.
   useLayoutEffect(() => {
@@ -585,9 +602,8 @@ export function ChatStream({
       return
     }
 
-    el.scrollTop = el.scrollHeight
-    lastScrollTopRef.current = el.scrollTop
-  }, [displayTimeline, workflow?.column, workflow?.substate])
+    pinToBottom(el)
+  }, [displayTimeline, pinToBottom, workflow?.column, workflow?.substate])
 
   // Live step output and the action area above the composer also change the height; keep the newest line in view.
   useEffect(() => {
@@ -600,14 +616,13 @@ export function ChatStream({
 
     const observer = new ResizeObserver(() => {
       if (stuckToBottomRef.current && Date.now() >= accordionAnchorUntilRef.current) {
-        el.scrollTop = el.scrollHeight
-        lastScrollTopRef.current = el.scrollTop
+        pinToBottom(el)
       }
     })
     observer.observe(el)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [])
+  }, [pinToBottom])
 
   // Compensate scrollTop when composer grows/shrinks so chat content stays visually anchored.
   useEffect(() => {
@@ -650,17 +665,17 @@ export function ChatStream({
       }
 
       if (stuckToBottomRef.current) {
-        scrollEl.scrollTop = scrollEl.scrollHeight
-      } else {
-        scrollEl.scrollTop += delta
+        pinToBottom(scrollEl)
+        return
       }
 
+      scrollEl.scrollTop += delta
       lastScrollTopRef.current = scrollEl.scrollTop
     })
 
     observer.observe(composerEl)
     return () => observer.disconnect()
-  }, [composerRef])
+  }, [composerRef, pinToBottom])
 
   const isBacklogUnconfigured =
     isBacklogUnconfiguredProp !== undefined

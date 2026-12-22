@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ReviewResult, StepRun, Workflow } from '../workflow/workflowApi'
 import { ChatDock, type ChatDockProps } from './ChatDock'
@@ -184,17 +184,26 @@ describe('withWorkflowMilestones', () => {
 
 describe('ChatStream bottom lock', () => {
   it('stays on the newest line when content shrinks, and lets go only when the user scrolls up', () => {
-    render(
+    const message = (id: string, seq: number): ChatTimelineEntry => ({
+      kind: 'user',
+      id,
+      seq,
+      text: 'Hello',
+      status: 'complete',
+      at: 50 + seq,
+    })
+    const stream = (timeline: ChatTimelineEntry[]) => (
       <ChatStream
         ticketId="t1"
         ticket={null}
         workflow={workflow()}
         realtime={null}
         session={null}
-        timeline={[{ kind: 'user', id: 'u1', seq: 1, text: 'Hello', status: 'complete', at: 50 }]}
+        timeline={timeline}
         workflowBusy={false}
-      />,
+      />
     )
+    const { rerender } = render(stream([message('u1', 1)]))
     const scroll = screen.getByTestId('chat-stream-scroll')
     const size = { scrollHeight: 2000, clientHeight: 500 }
     let top = 1500
@@ -215,9 +224,104 @@ describe('ChatStream bottom lock', () => {
     expect(top).toBe(1300)
     expect(screen.queryByRole('button', { name: /Jump to bottom/ })).not.toBeInTheDocument()
 
+    // A new message pins the bottom, then rows settle a little shorter before the browser reports the scroll.
+    size.scrollHeight = 2200
+    rerender(stream([message('u1', 1), message('u2', 2)]))
+    expect(top).toBe(1700)
+    size.scrollHeight = 2100
+    top = 1600
+    fireEvent.scroll(scroll)
+    expect(top).toBe(1600)
+    expect(screen.queryByRole('button', { name: /Jump to bottom/ })).not.toBeInTheDocument()
+
     top = 1100
     fireEvent.scroll(scroll)
     expect(top).toBe(1100)
     expect(screen.getByRole('button', { name: /Jump to bottom/ })).toBeInTheDocument()
+  })
+
+  it('stays on the newest line when older rows turn out shorter than estimated', () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Set<Element> }> = []
+    class FakeResizeObserver {
+      private readonly record: { callback: ResizeObserverCallback; targets: Set<Element> }
+
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: new Set() }
+        observers.push(this.record)
+      }
+
+      observe(target: Element) {
+        this.record.targets.add(target)
+      }
+
+      unobserve(target: Element) {
+        this.record.targets.delete(target)
+      }
+
+      disconnect() {
+        this.record.targets.clear()
+      }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const offsetHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-index') ? 20 : 600
+    })
+    const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600)
+    const timeline = Array.from({ length: 60 }, (_, index) => ({
+      kind: 'user' as const,
+      id: `u${index}`,
+      seq: index,
+      text: `Message ${index}`,
+      status: 'complete' as const,
+      at: index,
+    }))
+    render(
+      <ChatStream
+        ticketId="t1"
+        ticket={null}
+        workflow={workflow()}
+        realtime={null}
+        session={null}
+        timeline={timeline}
+        workflowBusy={false}
+      />,
+    )
+    const scroll = screen.getByTestId('chat-stream-scroll')
+    const max = 2000
+    let top = 0
+    Object.defineProperty(scroll, 'scrollHeight', { get: () => max + 600 })
+    Object.defineProperty(scroll, 'scrollTop', {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, max)
+      },
+    })
+    const scrollTo = vi.fn((options: ScrollToOptions) => {
+      top = Math.min(options.top ?? top, max)
+    })
+    Object.defineProperty(scroll, 'scrollTo', { value: scrollTo })
+
+    top = max
+    fireEvent.scroll(scroll)
+    act(() => {
+      for (const { callback, targets } of observers) {
+        const rows = Array.from(targets).filter((target) => target.hasAttribute('data-index'))
+
+        if (rows.length > 0) {
+          callback(
+            rows.map((target) => ({ target }) as unknown as ResizeObserverEntry),
+            {} as ResizeObserver,
+          )
+        }
+      }
+    })
+    fireEvent.scroll(scroll)
+
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(top).toBe(max)
+    expect(screen.queryByRole('button', { name: /Jump to bottom/ })).not.toBeInTheDocument()
+    offsetHeight.mockRestore()
+    clientHeight.mockRestore()
+    vi.unstubAllGlobals()
   })
 })
