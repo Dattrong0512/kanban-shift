@@ -5,6 +5,7 @@ namespace KanbanShift.Infrastructure.Windows;
 /// <summary>P/Invoke declarations (P-7). Kept in one place; callers wrap them in safe types.</summary>
 internal static partial class Kernel32
 {
+    internal const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800;
     internal const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
     internal const int JobObjectBasicProcessIdList = 3;
     internal const int JobObjectExtendedLimitInformation = 9;
@@ -13,7 +14,11 @@ internal static partial class Kernel32
     internal const uint STILL_ACTIVE = 259;
     internal const uint CTRL_BREAK_EVENT = 1;
     internal const uint CREATE_SUSPENDED = 0x00000004;
+    internal const uint DETACHED_PROCESS = 0x00000008;
+    internal const uint CREATE_NEW_PROCESS_GROUP = 0x00000200;
     internal const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+    internal const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+    internal const uint CREATE_NO_WINDOW = 0x08000000;
     internal const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     internal const int STARTF_USESTDHANDLES = 0x00000100;
     internal static readonly nint PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
@@ -161,6 +166,12 @@ internal static partial class Kernel32
 
     [LibraryImport("kernel32.dll")]
     internal static partial void DeleteProcThreadAttributeList(nint lpAttributeList);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CreateProcessW(string? lpApplicationName, nint lpCommandLine, nint lpProcessAttributes, nint lpThreadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles, uint dwCreationFlags, nint lpEnvironment, string? lpCurrentDirectory,
+        ref STARTUPINFOW lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
 
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace KanbanShift.Cli;
 
 public enum CliCommand
@@ -5,7 +7,13 @@ public enum CliCommand
     Launch, Help, Version, Doctor, Status, Stop, Update
 }
 
-public sealed record CliArgs(CliCommand Command, string? ProjectPath, bool NoBrowser, string? Error)
+public sealed record CliArgs(
+    CliCommand Command,
+    string? ProjectPath,
+    bool NoBrowser,
+    string? Error,
+    int? WaitPid = null,
+    string? ReplaceExePath = null)
 {
     private static readonly Dictionary<string, CliCommand> Words = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -30,18 +38,66 @@ public sealed record CliArgs(CliCommand Command, string? ProjectPath, bool NoBro
         var noBrowser = false;
         CliCommand? command = null;
         string? path = null;
-        foreach (var a in args)
+        int? waitPid = null;
+        string? replaceExePath = null;
+
+        for (var i = 0; i < args.Count; i++)
         {
+            var a = args[i];
             if (string.Equals(a, "--no-browser", StringComparison.OrdinalIgnoreCase))
             {
                 noBrowser = true;
                 continue;
             }
+
+            if (string.Equals(a, "--wait-pid", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Count)
+                {
+                    return new CliArgs(CliCommand.Help, null, noBrowser, "Option '--wait-pid' requires a positive integer PID.");
+                }
+
+                var rawPid = args[++i];
+                if (!int.TryParse(rawPid, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPid) || parsedPid <= 0)
+                {
+                    return new CliArgs(CliCommand.Help, null, noBrowser, $"Invalid value '{rawPid}' for '--wait-pid'. Expected a positive integer.");
+                }
+
+                waitPid = parsedPid;
+                continue;
+            }
+
+            if (string.Equals(a, "--replace-exe", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Count)
+                {
+                    return new CliArgs(CliCommand.Help, null, noBrowser, "Option '--replace-exe' requires a file path.");
+                }
+
+                var rawReplace = args[++i];
+                if (string.IsNullOrWhiteSpace(rawReplace) || !Path.IsPathFullyQualified(rawReplace))
+                {
+                    return new CliArgs(CliCommand.Help, null, noBrowser, $"Invalid value '{rawReplace}' for '--replace-exe'. Expected a full path.");
+                }
+
+                try
+                {
+                    replaceExePath = Path.GetFullPath(rawReplace);
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    return new CliArgs(CliCommand.Help, null, noBrowser, $"'{rawReplace}' is not a valid path for '--replace-exe'.");
+                }
+
+                continue;
+            }
+
             if (command is null && path is null && Words.TryGetValue(a, out var c))
             {
                 command = c;
                 continue;
             }
+
             if (a.StartsWith('-'))
             {
                 return new CliArgs(CliCommand.Help, null, noBrowser, $"Unknown option '{a}'.");
@@ -61,6 +117,7 @@ public sealed record CliArgs(CliCommand Command, string? ProjectPath, bool NoBro
             {
                 return new CliArgs(CliCommand.Help, null, noBrowser, $"'{a}' is not a valid path.");
             }
+
             if (!Directory.Exists(full))
             {
                 return new CliArgs(CliCommand.Help, null, noBrowser, $"Unknown command or folder '{a}'.");
@@ -68,7 +125,8 @@ public sealed record CliArgs(CliCommand Command, string? ProjectPath, bool NoBro
 
             path = Path.TrimEndingDirectorySeparator(full);
         }
-        return new CliArgs(command ?? CliCommand.Launch, path, noBrowser, null);
+
+        return new CliArgs(command ?? CliCommand.Launch, path, noBrowser, null, waitPid, replaceExePath);
     }
 
     public const string HelpText = """

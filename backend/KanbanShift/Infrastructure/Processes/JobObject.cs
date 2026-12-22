@@ -10,7 +10,7 @@ public sealed class JobObject : IDisposable
 {
     private nint _handle;
 
-    public JobObject()
+    public JobObject(bool allowBreakaway = false)
     {
         _handle = Kernel32.CreateJobObjectW(0, null);
         if (_handle == 0)
@@ -18,9 +18,18 @@ public sealed class JobObject : IDisposable
             throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
 
+        var limitFlags = Kernel32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (allowBreakaway)
+        {
+            limitFlags |= Kernel32.JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        }
+
         var info = new Kernel32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
         {
-            BasicLimitInformation = new() { LimitFlags = Kernel32.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE },
+            BasicLimitInformation = new()
+            {
+                LimitFlags = limitFlags,
+            },
         };
         var size = Marshal.SizeOf<Kernel32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
         var ptr = Marshal.AllocHGlobal(size);
@@ -29,7 +38,10 @@ public sealed class JobObject : IDisposable
             Marshal.StructureToPtr(info, ptr, false);
             if (!Kernel32.SetInformationJobObject(_handle, Kernel32.JobObjectExtendedLimitInformation, ptr, (uint)size))
             {
-                throw new Win32Exception(Marshal.GetLastPInvokeError());
+                var err = Marshal.GetLastPInvokeError();
+                Kernel32.CloseHandle(_handle);
+                _handle = 0;
+                throw new Win32Exception(err);
             }
         }
         finally

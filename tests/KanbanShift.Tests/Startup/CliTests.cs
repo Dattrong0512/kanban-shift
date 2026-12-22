@@ -44,6 +44,42 @@ public class CliTests
         Assert.NotNull(a.Error);
     }
 
+    [Fact]
+    public void Parses_restart_handoff_options()
+    {
+        var waitOnly = CliArgs.Parse(["--wait-pid", "4242"], Cwd);
+        Assert.Null(waitOnly.Error);
+        Assert.Equal(CliCommand.Launch, waitOnly.Command);
+        Assert.Equal(4242, waitOnly.WaitPid);
+        Assert.Null(waitOnly.ReplaceExePath);
+        Assert.False(waitOnly.NoBrowser);
+
+        var target = Path.Combine(Path.GetTempPath(), "kanban-shift-portable", "kanban-shift.exe");
+        var combined = CliArgs.Parse(["--no-browser", "--wait-pid", "9876", "--replace-exe", target], Cwd);
+        Assert.Null(combined.Error);
+        Assert.Equal(CliCommand.Launch, combined.Command);
+        Assert.True(combined.NoBrowser);
+        Assert.Equal(9876, combined.WaitPid);
+        Assert.Equal(Path.GetFullPath(target), combined.ReplaceExePath);
+    }
+
+    [Theory]
+    [InlineData("--wait-pid", null)]
+    [InlineData("--wait-pid", "0")]
+    [InlineData("--wait-pid", "-5")]
+    [InlineData("--wait-pid", "not-a-pid")]
+    [InlineData("--replace-exe", null)]
+    [InlineData("--replace-exe", "")]
+    [InlineData("--replace-exe", "   ")]
+    [InlineData("--replace-exe", "relative\\kanban-shift.exe")]
+    public void Rejects_invalid_restart_handoff_options(string flag, string? value)
+    {
+        var args = value is null ? new[] { flag } : new[] { flag, value };
+        var a = CliArgs.Parse(args, Cwd);
+        Assert.Equal(CliCommand.Help, a.Command);
+        Assert.NotNull(a.Error);
+    }
+
     [Theory]
     [InlineData("0.1.0-dev", "0.1.0", -1)]
     [InlineData("v0.2.0", "0.1.9", 1)]

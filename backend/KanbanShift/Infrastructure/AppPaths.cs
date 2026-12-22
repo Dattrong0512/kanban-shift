@@ -9,6 +9,7 @@ public sealed class AppPaths
     }
 
     public string Root { get; }
+    public string Bin => Path.Combine(Root, "bin");
     public string Data => Path.Combine(Root, "data");
     public string Database => Path.Combine(Data, "kanban-shift.db");
     public string Extensions => Path.Combine(Root, "extensions");
