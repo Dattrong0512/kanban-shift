@@ -2173,8 +2173,10 @@ public sealed partial class TerminalsTests
         }, "Windows PowerShell 5.1 prompt ready in ConPTY");
 
         await proc.WriteInputAsync(
-            $"Write-Output ('PS51_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)\r",
+            $"Write-Output ('PS51_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)",
             TestContext.Current.CancellationToken);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
 
         await WaitConditionAsync(() =>
         {
