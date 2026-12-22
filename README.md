@@ -44,7 +44,7 @@ Open the [diagram chooser](https://dattrong0512.github.io/kanban-shift/) to view
 
 ### System architecture
 
-[![KanbanShift hierarchical architecture showing local Windows boundaries, loopback host modules, child CLIs, local infrastructure, and external services](docs/media/architecture-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
+[![Hand-drawn KanbanShift architecture: three flows from the browser through the local host and modules to Atlassian and the agent CLIs, with SQLite events pushed back to the browser](docs/media/architecture-preview.png)](https://dattrong0512.github.io/kanban-shift/guide.html#architecture)
 
 ## Reference
 

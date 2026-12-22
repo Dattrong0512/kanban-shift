@@ -22,20 +22,28 @@ try {
   await page.getByRole('button', { name: 'Approve reviewed changes' }).press('Enter')
   assert.equal(await page.locator('#done').isVisible(), true)
 
-  const host = page.locator('#host')
+  const host = page.locator('#arch-api-0')
   await host.press('Enter')
-  assert.equal(await host.getAttribute('aria-expanded'), 'true')
+  assert.equal(await host.getAttribute('aria-pressed'), 'true')
   assert.equal(await page.locator('#arch-detail-host').isVisible(), true)
-  await page.locator('#database').press('Enter')
-  assert.equal(await page.locator('#database').getAttribute('aria-expanded'), 'true')
-  assert.equal(await host.getAttribute('aria-expanded'), 'false')
+  const database = page.locator('#arch-db')
+  await database.press('Enter')
+  assert.equal(await database.getAttribute('aria-pressed'), 'true')
+  assert.equal(await host.getAttribute('aria-pressed'), 'false')
   assert.equal(await page.locator('#arch-detail-host').count(), 0)
   assert.equal(await page.locator('#arch-detail-database').isVisible(), true)
 
-  assert.equal(await page.locator('#runtime-flows').count(), 0)
   await page.locator('[data-route="terminal"]').press('Enter')
-  assert.equal(await page.locator('#arch-svg.has-route').count(), 1)
   assert.match(await page.locator('#route-caption').innerText(), /Terminal I\/O/)
+
+  // Every hop and box must resolve, or a tour or click would stop midway.
+  const missing = await page.evaluate(() => [
+    ...Object.values(archTours).flat().flatMap((hop) => [hop.edge, hop.node]).filter((name) => !archEl(name)),
+    ...archNodes.map((node) => node.dataset.component).filter((id) => !detailTitles[id] || !archTemplates.querySelector(`[data-detail="${id}"]`)),
+  ])
+  assert.deepEqual(missing, [])
+  await page.goto(`${page.url().split('#')[0]}#providers`)
+  assert.equal(await page.locator('#arch-detail-providers').isVisible(), true)
 
   assert.deepEqual(errors, [])
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true)
