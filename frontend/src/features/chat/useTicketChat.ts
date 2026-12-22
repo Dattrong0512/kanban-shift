@@ -1383,11 +1383,9 @@ export function useTicketChat(
             let updated: Session
 
             if (canReuseSession && session) {
-              const shouldQueue =
-                session.status === 'running' || session.status === 'queued' || session.status === 'starting'
               updated = await sendChatMessage(session.id, {
                 text: trimmed,
-                delivery: shouldQueue ? 'queue' : 'inject',
+                delivery: 'queue',
                 approvalMode: attemptApproval,
                 confirmFullAccess: attemptApproval === 'fullAccess' && isFullAccessConfirmed,
               })
