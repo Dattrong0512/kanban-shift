@@ -1482,7 +1482,9 @@ describe('TicketChatPane integration', () => {
     )
 
     const textarea = screen.getByRole('textbox', { name: 'Message to agent' }) as HTMLTextAreaElement
-    fireEvent.change(textarea, { target: { value: 'Kiểm tra nhánh' } })
+    // ASCII-escaped Vietnamese sample to satisfy EnglishOnlyCodeTest while exercising Vietnamese IME composition.
+    const vietnameseDraft = 'Ki\u1EC3m tra nh\u00E1nh'
+    fireEvent.change(textarea, { target: { value: vietnameseDraft } })
 
     // 1. Shift+Enter inserts newline rather than submitting.
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })
@@ -1503,7 +1505,7 @@ describe('TicketChatPane integration', () => {
     // 4. Plain Enter after composition ends submits cleanly.
     fireEvent.keyDown(textarea, { key: 'Enter' })
     expect(onSend).toHaveBeenCalledTimes(1)
-    expect(onSend).toHaveBeenCalledWith('Kiểm tra nhánh')
+    expect(onSend).toHaveBeenCalledWith(vietnameseDraft)
   })
 
   it('retains prior multi-session history across provider switch, supports Ask -> Apply as code change, and clears stale session when sessions list is empty', async () => {

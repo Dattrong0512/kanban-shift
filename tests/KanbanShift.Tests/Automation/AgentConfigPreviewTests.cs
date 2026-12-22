@@ -556,10 +556,10 @@ public sealed class AgentConfigPreviewTests
             body = "",
         }, HttpStatusCode.NoContent);
 
-        // Agent steps report verifiedCount == 2 and wouldInject == true, with zero memory content anywhere in the response.
+        // All 4 memories added via action="add" are immediately active (verified); archiving ArchivedDelta leaves verifiedCount == 3 with zero memory content anywhere in the response.
         var planPreview = await env.Ctx.JsonAsync(HttpMethod.Get, $"{previewPath}?step=plan&provider=claudeCode");
         var planMemory = planPreview.GetProperty("memory");
-        Assert.Equal(2, planMemory.GetProperty("verifiedCount").GetInt32());
+        Assert.Equal(3, planMemory.GetProperty("verifiedCount").GetInt32());
         Assert.True(planMemory.GetProperty("wouldInject").GetBoolean());
         Assert.Equal(["verifiedCount", "wouldInject"],
             planMemory.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal));
@@ -575,7 +575,7 @@ public sealed class AgentConfigPreviewTests
         {
             var nonAgentPreview = await env.Ctx.JsonAsync(HttpMethod.Get, $"{previewPath}?step={nonAgentStep}&provider=claudeCode");
             var nonAgentMemory = nonAgentPreview.GetProperty("memory");
-            Assert.Equal(2, nonAgentMemory.GetProperty("verifiedCount").GetInt32());
+            Assert.Equal(3, nonAgentMemory.GetProperty("verifiedCount").GetInt32());
             Assert.False(nonAgentMemory.GetProperty("wouldInject").GetBoolean());
         }
     }

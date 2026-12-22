@@ -191,22 +191,28 @@ try {
   await card.waitFor()
   const dragInfo = await dragCardToColumn(card, explainColumn, 'Explain')
 
-  // Setup Gate Modal opens with Open live interactive terminal UNCHECKED and no Workspace preview / Git commands blocks.
-  const setupDialog = page.getByRole('dialog', { name: /Set up PROJ-30/ })
+  // Compact quick-start modal opens with Worktree / Local branch picker, collapsed Agent & options,
+  // Open live interactive terminal UNCHECKED, and no Workspace preview / Git commands blocks.
+  const setupDialog = page.getByRole('dialog', { name: /Start PROJ-30/ })
   try {
     await setupDialog.waitFor()
   } catch (err) {
-    throw new Error(`Setup dialog did not open after drag (${JSON.stringify(dragInfo)}): ${err.message}`)
+    throw new Error(`Compact quick-start dialog did not open after drag (${JSON.stringify(dragInfo)}): ${err.message}`)
   }
   const startForm = setupDialog.getByRole('form', { name: 'Start ticket' })
+  await startForm.getByRole('button', { name: /Worktree/ }).waitFor()
+  await startForm.getByRole('button', { name: /Local branch/ }).waitFor()
+  const agentOptionsBtn = startForm.getByRole('button', { name: /Agent & options/ })
+  if ((await agentOptionsBtn.getAttribute('aria-expanded')) !== 'true') {
+    await agentOptionsBtn.click()
+  }
   await startForm.getByRole('combobox', { name: 'Code agent' }).selectOption('claudeCode')
-  await startForm.getByRole('button', { name: /Workspace options/ }).click()
   assert.equal(await startForm.getByRole('region', { name: 'Workspace preview' }).count(), 0, 'Workspace preview block should be removed')
   assert.equal(await startForm.getByRole('button', { name: /Git commands/ }).count(), 0, 'Git commands block should be removed')
   const liveTerminalToggle = startForm.getByRole('checkbox', { name: /Open live interactive terminal/ })
   assert.equal(await liveTerminalToggle.isChecked(), false, 'Start/Backlog drop must not auto-check interactive terminal')
 
-  await startForm.getByRole('button', { name: 'Start', exact: true }).click()
+  await startForm.getByRole('button', { name: 'Start Explain', exact: true }).click()
   await setupDialog.waitFor({ state: 'detached' })
   await workspace.waitFor()
 
@@ -257,21 +263,31 @@ try {
   assert.equal(await workspace.getByRole('tab', { name: 'Logs' }).count(), 0, 'No Logs tab inside ticket workspace')
   assert.equal(await workspace.getByRole('region', { name: 'Agent terminals' }).count(), 0, 'No global AgentDock inside ticket workspace')
 
-  // Expanding Right Sidebar Terminal launches a lock-free PowerShell workspace shell (kind: "shell") by default.
+  // Clicking Right Sidebar Terminal promotes the full-size PowerShell workspace shell directly into Center-Right.
   const sidebar = workspace.getByTestId('workspace-right-sidebar')
   const terminalAccordion = sidebar.getByRole('button', { name: /^Terminal/ })
   assert.equal(await terminalAccordion.getAttribute('aria-expanded'), 'false', 'Terminal accordion starts collapsed by default')
   await terminalAccordion.click()
-  const sidebarTerminal = workspace.getByTestId('sidebar-workspace-terminal')
-  const shellTab = sidebarTerminal.locator('[data-terminal-tab]').first()
+  const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')
+  await promotedTerminal.waitFor()
+  const shellTab = promotedTerminal.locator('[data-terminal-tab]').first()
   await shellTab.waitFor()
   const shellTerminalId = await shellTab.getAttribute('data-terminal-tab')
   assert.ok(shellTerminalId, 'Expected workspace shell terminal id')
   assert.match(await shellTab.innerText(), /Shell/)
+  const promotedBox = await promotedTerminal.boundingBox()
+  assert.ok(
+    promotedBox && promotedBox.width >= 350 && promotedBox.height >= 250,
+    `Expected full-size promoted workspace terminal (>=350x250), got ${JSON.stringify(promotedBox)}`,
+  )
 
-  // Clicking ⤢ promotes the exact same shell terminal into Center-Right, and ⤡ collapses it back to Changes.
+  // Clicking ⤡ collapses the shell into the sidebar accordion, and ⤢ promotes it back to Center-Right cleanly.
+  await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
+  await workspace.getByRole('region', { name: 'Workspace changes' }).waitFor()
+  const sidebarTerminal = workspace.getByTestId('sidebar-workspace-terminal')
+  await sidebarTerminal.waitFor()
+  await sidebarTerminal.locator(`[data-terminal-tab="${shellTerminalId}"]`).waitFor()
   await sidebar.getByRole('button', { name: 'Expand terminal to main pane' }).click()
-  const promotedTerminal = workspace.getByTestId('promoted-workspace-terminal')
   await promotedTerminal.waitFor()
   await promotedTerminal.locator(`[data-terminal-tab="${shellTerminalId}"]`).waitFor()
   await promotedTerminal.getByRole('button', { name: 'Collapse terminal to sidebar' }).click()
@@ -311,9 +327,15 @@ try {
     throw new Error(`Expected forward-drag guard alert after drag (${JSON.stringify(guardDrag)}), alerts=${JSON.stringify(alerts)}: ${err.message}`)
   }
 
-  // 9. Second backlog ticket reuses saved project defaults without showing Setup dialog again.
+  // 9. Second backlog ticket opens compact Worktree / Local branch picker pre-filled with saved project defaults.
   await openCardWorkspace('PROJ-1')
   await workspace.getByRole('button', { name: 'Start ticket', exact: true }).click()
+  const proj1StartDialog = page.getByRole('dialog', { name: /Start PROJ-1/ })
+  await proj1StartDialog.waitFor()
+  await proj1StartDialog.getByRole('button', { name: /Worktree/ }).waitFor()
+  await proj1StartDialog.getByRole('button', { name: /Local branch/ }).waitFor()
+  await proj1StartDialog.getByRole('button', { name: 'Start Explain', exact: true }).click()
+  await proj1StartDialog.waitFor({ state: 'detached' })
   await workspace.getByRole('button', { name: 'Back to board' }).click()
   await workspace.waitFor({ state: 'detached' })
   await page.locator('[data-column="explain"] [data-card]').filter({ hasText: 'PROJ-1' }).waitFor()

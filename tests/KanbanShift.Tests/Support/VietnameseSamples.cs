@@ -52,6 +52,11 @@ internal static class VietnameseSamples
     // UTF-8 scrollback boundary test sample ("Correct result: mapping complete").
     public const string TerminalUtf8Result = "KẾT QUẢ ĐÚNG: ánh xạ hoàn tất";
 
+    // PowerShell UTF-8 ConPTY Vietnamese output test sample (split in command so input echo cannot satisfy output assertions).
+    public const string TerminalVietnamesePart1 = "Tiếng ";
+    public const string TerminalVietnamesePart2 = "Việt ổn định";
+    public const string TerminalVietnameseFull = TerminalVietnamesePart1 + TerminalVietnamesePart2;
+
     // Conversation FTS5 diacritic-insensitive search samples ("Director").
     public const string DirectorTitle = "giám đốc";
     public const string DirectorSentence = "Phê duyệt quyền giám đốc điều hành cho hệ thống nội bộ.";
