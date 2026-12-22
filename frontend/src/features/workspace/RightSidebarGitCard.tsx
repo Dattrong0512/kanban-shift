@@ -11,21 +11,30 @@ import {
   GitCommitHorizontal,
   GitMerge,
   Loader2,
+  RefreshCw,
   Sparkles,
+  Trash2,
+  Undo2,
   Upload,
+  X,
 } from 'lucide-react'
 import { apiErrorMessage } from '../../lib/api'
 import type { Realtime } from '../../lib/realtime'
 import { Button } from '../../shared/ui/Button'
-import { useWorkflowCard } from '../board/useWorkflowCards'
+import { refreshWorkflowCards, useWorkflowCard } from '../board/useWorkflowCards'
 import { hasActiveTicketDiffStore, loadTicketChanges } from '../git/diffStore'
 import {
   changedPaths,
   gitBranches,
+  gitCleanupWorkspace,
   gitGenerateCommitMessage,
+  gitListCommits,
   gitPublishPreview,
+  gitRevertCommit,
   gitStage,
+  gitSyncBranch,
   type BranchList,
+  type CommitInfo,
   type MergeResult,
   type PublishPreview,
 } from '../git/gitApi'
@@ -35,6 +44,8 @@ import { commitDelivery, getDelivery, pushDelivery } from '../workflow/workflowA
 const LazyMergeBranchDialog = lazy(() =>
   import('../git/MergeBranchDialog').then((m) => ({ default: m.MergeBranchDialog })),
 )
+
+type BusyAction = 'generate' | 'commit' | 'preview' | 'push' | 'pr' | 'sync' | 'commits' | 'revert' | 'cleanup' | null
 
 export interface RightSidebarGitCardProps {
   projectId: string
@@ -46,8 +57,8 @@ export interface RightSidebarGitCardProps {
 
 /**
  * Zone 4 `Git` accordion body (`vibe-kanban` aesthetic):
- * 1. Crisp white Repo card (repo name, read-only base branch metadata, ↑ahead / ↓behind, Commit / Push / Merge / Copy PR actions).
- * 2. Crisp white Working Branch card (branch name + copy button).
+ * 1. Crisp white Repo card (repo name, read-only base branch metadata, ↑ahead / ↓behind, Commit / Push / Merge / Copy PR / Sync / Revert actions).
+ * 2. Crisp white Working Branch card (branch name, copy button, and explicit worktree/branch cleanup confirmation).
  */
 export const RightSidebarGitCard = memo(function RightSidebarGitCard({
   projectId,
@@ -63,14 +74,21 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
 
   const [branches, setBranches] = useState<BranchList | null>(null)
   const [commitMessage, setCommitMessage] = useState('')
-  const [busy, setBusy] = useState<'generate' | 'commit' | 'preview' | 'push' | 'pr' | null>(null)
+  const [busy, setBusy] = useState<BusyAction>(null)
   const [preview, setPreview] = useState<PublishPreview | null>(null)
   const [secretsReviewed, setSecretsReviewed] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [syncStrategy, setSyncStrategy] = useState<'merge' | 'rebase'>('merge')
+  const [commitsOpen, setCommitsOpen] = useState(false)
+  const [commits, setCommits] = useState<CommitInfo[] | null>(null)
+  const [confirmRevertSha, setConfirmRevertSha] = useState<string | null>(null)
+  const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false)
   const [copiedBranch, setCopiedBranch] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const commitsAbortRef = useRef<AbortController | null>(null)
 
   const running = workflow?.substate === 'running'
   const workingBranch = status?.branch ?? (hasWorkspace ? workflow?.branch ?? null : null)
@@ -80,6 +98,8 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
       }
+
+      commitsAbortRef.current?.abort()
     }
   }, [])
 
@@ -131,6 +151,30 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
       status.hasCommits &&
       (status.upstream === null || status.ahead > 0),
   )
+
+  const loadCommits = useCallback(async () => {
+    commitsAbortRef.current?.abort()
+    const controller = new AbortController()
+    commitsAbortRef.current = controller
+    setBusy('commits')
+
+    try {
+      const list = await gitListCommits(projectId, ticketId, 8, controller.signal)
+
+      if (!controller.signal.aborted) {
+        setCommits(Array.isArray(list) ? list : [])
+      }
+    } catch (e: unknown) {
+      if (!controller.signal.aborted) {
+        setCommits([])
+        setError(apiErrorMessage(e, 'Could not load recent commits.'))
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setBusy((prev) => (prev === 'commits' ? null : prev))
+      }
+    }
+  }, [projectId, ticketId])
 
   const handleCopyBranch = useCallback(() => {
     if (!workingBranch) {
@@ -219,6 +263,8 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
     setBusy('preview')
     setError(null)
     setNotice(null)
+    setSyncOpen(false)
+    setCleanupConfirmOpen(false)
     setSecretsReviewed(false)
 
     try {
@@ -275,14 +321,154 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
     }
   }
 
+  const handleToggleSync = () => {
+    setError(null)
+    setNotice(null)
+    setPreview(null)
+    setSyncOpen((prev) => !prev)
+  }
+
+  const handleConfirmSync = async () => {
+    if (!hasWorkspace || running || busy !== null) {
+      return
+    }
+
+    setBusy('sync')
+    setError(null)
+    setNotice(null)
+
+    try {
+      const result = await gitSyncBranch(projectId, {
+        ticketId,
+        baseBranch: effectiveBase,
+        strategy: syncStrategy,
+        fetch: true,
+      })
+      setSyncOpen(false)
+      setNotice(
+        result.alreadyUpToDate
+          ? `Already up to date with ${result.baseBranch}`
+          : `Synced with ${result.baseBranch} (${result.strategy})`,
+      )
+      refresh()
+
+      if (hasActiveTicketDiffStore(ticketId)) {
+        void loadTicketChanges(ticketId, { silent: true })
+      }
+
+      if (commitsOpen) {
+        void loadCommits()
+      }
+    } catch (e: unknown) {
+      setError(apiErrorMessage(e, 'Sync failed and was aborted cleanly.'))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleToggleCommits = () => {
+    if (commitsOpen) {
+      commitsAbortRef.current?.abort()
+      setCommitsOpen(false)
+      setConfirmRevertSha(null)
+      return
+    }
+
+    setError(null)
+    setNotice(null)
+    setConfirmRevertSha(null)
+    setCommitsOpen(true)
+    void loadCommits()
+  }
+
+  const handleConfirmRevert = async (commit: CommitInfo) => {
+    if (!hasWorkspace || running || busy !== null) {
+      return
+    }
+
+    setBusy('revert')
+    setError(null)
+    setNotice(null)
+
+    try {
+      const result = await gitRevertCommit(projectId, commit.sha, ticketId)
+      setConfirmRevertSha(null)
+      setNotice(`Reverted ${commit.shortSha} (${result.newHeadSha.slice(0, 7)})`)
+      refresh()
+
+      if (hasActiveTicketDiffStore(ticketId)) {
+        void loadTicketChanges(ticketId, { silent: true })
+      }
+
+      const updatedCommits = await gitListCommits(projectId, ticketId, 8).catch(() => null)
+
+      if (Array.isArray(updatedCommits)) {
+        setCommits(updatedCommits)
+      }
+    } catch (e: unknown) {
+      setError(apiErrorMessage(e, 'Could not revert the commit.'))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleConfirmCleanup = async () => {
+    if (!hasWorkspace || running || busy !== null) {
+      return
+    }
+
+    setBusy('cleanup')
+    setError(null)
+    setNotice(null)
+
+    try {
+      const result = await gitCleanupWorkspace(projectId, ticketId, true)
+      setCleanupConfirmOpen(false)
+      setSyncOpen(false)
+      setCommitsOpen(false)
+      setConfirmRevertSha(null)
+      setPreview(null)
+
+      const parts: string[] = []
+
+      if (result.worktreeRemoved) {
+        parts.push('worktree removed')
+      }
+
+      if (result.branchDeleted && result.deletedBranch) {
+        parts.push(`deleted ${result.deletedBranch}`)
+      } else if (result.branchDeleted) {
+        parts.push('branch deleted')
+      }
+
+      setNotice(parts.length > 0 ? `Cleaned up (${parts.join(', ')})` : 'Workspace cleaned up')
+      refreshWorkflowCards(projectId)
+      refresh()
+    } catch (e: unknown) {
+      setError(apiErrorMessage(e, 'Could not clean up workspace.'))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const handleMerged = (result: MergeResult) => {
     setMergeOpen(false)
     setError(null)
+    const cleaned = Boolean(result.cleanup && (result.cleanup.worktreeRemoved || result.cleanup.branchDeleted))
     setNotice(
       result.alreadyUpToDate
-        ? `${result.targetBranch} is up to date`
-        : `Merged into ${result.targetBranch}`,
+        ? cleaned
+          ? `${result.targetBranch} is up to date & cleaned up`
+          : `${result.targetBranch} is up to date`
+        : cleaned
+          ? `Merged into ${result.targetBranch} & cleaned up`
+          : `Merged into ${result.targetBranch}`,
     )
+
+    if (cleaned) {
+      refreshWorkflowCards(projectId)
+    }
+
     refresh()
 
     if (hasActiveTicketDiffStore(ticketId)) {
@@ -435,47 +621,229 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-1.5">
-                  <Button
-                    variant="primary"
-                    disabled={running || busy !== null || !hasChanges || commitMessage.trim().length === 0}
-                    onClick={() => void handleCommit()}
-                    className="h-7 gap-1 rounded-md px-2 text-[12px]"
-                  >
-                    <GitCommitHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span>{busy === 'commit' ? 'Committing…' : 'Commit'}</span>
-                  </Button>
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      variant="primary"
+                      disabled={running || busy !== null || !hasChanges || commitMessage.trim().length === 0}
+                      onClick={() => void handleCommit()}
+                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                    >
+                      <GitCommitHorizontal aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>{busy === 'commit' ? 'Committing…' : 'Commit'}</span>
+                    </Button>
 
-                  <Button
-                    variant="secondary"
-                    disabled={!canPush || busy !== null}
-                    onClick={() => void handleStartPush()}
-                    className="h-7 gap-1 rounded-md px-2 text-[12px]"
-                  >
-                    <Upload aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span>{pushLabel}</span>
-                  </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={!canPush || busy !== null}
+                      onClick={() => void handleStartPush()}
+                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                    >
+                      <Upload aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>{pushLabel}</span>
+                    </Button>
 
-                  <Button
-                    variant="secondary"
-                    disabled={running || busy !== null || !workingBranch}
-                    onClick={() => setMergeOpen(true)}
-                    className="h-7 gap-1 rounded-md px-2 text-[12px]"
-                  >
-                    <GitMerge aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span>Merge</span>
-                  </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={running || busy !== null || !workingBranch}
+                      onClick={() => setMergeOpen(true)}
+                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                    >
+                      <GitMerge aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>Merge</span>
+                    </Button>
 
-                  <Button
-                    variant="secondary"
-                    disabled={busy !== null}
-                    onClick={() => void handleCopyPr()}
-                    className="h-7 gap-1 rounded-md px-2 text-[12px]"
-                  >
-                    <ClipboardCopy aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span>Copy PR</span>
-                  </Button>
-                </div>
+                    <Button
+                      variant="secondary"
+                      disabled={busy !== null}
+                      onClick={() => void handleCopyPr()}
+                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                    >
+                      <ClipboardCopy aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>Copy PR</span>
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      aria-expanded={syncOpen}
+                      disabled={running || busy !== null || !workingBranch}
+                      onClick={handleToggleSync}
+                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                    >
+                      <RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>Sync</span>
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      aria-expanded={commitsOpen}
+                      disabled={busy === 'revert' || (!commitsOpen && (running || busy !== null || !workingBranch))}
+                      onClick={handleToggleCommits}
+                      className="h-7 gap-1 rounded-md px-2 text-[12px]"
+                    >
+                      <Undo2 aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span>Revert</span>
+                    </Button>
+                  </div>
+
+                  {syncOpen && (
+                    <div
+                      data-testid="right-sidebar-sync-panel"
+                      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2.5 text-[12px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate font-medium text-foreground" title={`Sync from ${effectiveBase}`}>
+                          Sync from <code className="font-mono">{effectiveBase}</code>
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Sync strategy"
+                          className="inline-flex shrink-0 items-center rounded-md border border-border bg-card p-0.5"
+                        >
+                          {(['merge', 'rebase'] as const).map((strategy) => (
+                            <button
+                              key={strategy}
+                              type="button"
+                              role="radio"
+                              aria-checked={syncStrategy === strategy}
+                              disabled={busy === 'sync'}
+                              onClick={() => setSyncStrategy(strategy)}
+                              className={`h-6 cursor-pointer rounded px-2 text-[12px] transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
+                                syncStrategy === strategy
+                                  ? 'bg-muted font-semibold text-foreground'
+                                  : 'text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              {strategy === 'merge' ? 'Merge' : 'Rebase'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="primary"
+                          disabled={running || busy !== null}
+                          onClick={() => void handleConfirmSync()}
+                          className="h-7 flex-1 rounded-md px-2 text-[12px]"
+                        >
+                          {busy === 'sync' ? (
+                            <>
+                              <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+                              <span>Syncing…</span>
+                            </>
+                          ) : (
+                            <span>Confirm sync</span>
+                          )}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          disabled={busy === 'sync'}
+                          onClick={() => setSyncOpen(false)}
+                          className="h-7 rounded-md px-2 text-[12px]"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {commitsOpen && (
+                    <div
+                      data-testid="right-sidebar-commits-panel"
+                      className="flex flex-col gap-1.5 rounded-md border border-border bg-surface p-2 text-[12px]"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <span className="font-medium text-foreground">Recent commits</span>
+                        <button
+                          type="button"
+                          disabled={busy === 'revert'}
+                          onClick={() => {
+                            commitsAbortRef.current?.abort()
+                            setCommitsOpen(false)
+                            setConfirmRevertSha(null)
+                          }}
+                          aria-label="Close recent commits"
+                          className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <X aria-hidden="true" className="size-3.5" />
+                        </button>
+                      </div>
+
+                      {busy === 'commits' && commits === null ? (
+                        <p className="flex items-center gap-1.5 px-0.5 py-1 text-muted-foreground">
+                          <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+                          <span>Loading commits…</span>
+                        </p>
+                      ) : !commits || commits.length === 0 ? (
+                        <p className="px-0.5 py-1 text-muted-foreground">No commits on this branch yet.</p>
+                      ) : (
+                        <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+                          {commits.map((commit) => {
+                            const confirming = confirmRevertSha === commit.sha
+                            return (
+                              <li
+                                key={commit.sha}
+                                className="flex flex-col gap-1.5 rounded border border-border/70 bg-card px-2 py-1.5"
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <code className="shrink-0 font-mono text-[12px] text-muted-foreground">
+                                    {commit.shortSha}
+                                  </code>
+                                  <span className="min-w-0 flex-1 truncate text-[12px] text-foreground" title={commit.subject}>
+                                    {commit.subject}
+                                  </span>
+                                  {!confirming && (
+                                    <button
+                                      type="button"
+                                      disabled={running || busy !== null || commit.isMerge}
+                                      onClick={() => {
+                                        setError(null)
+                                        setNotice(null)
+                                        setConfirmRevertSha(commit.sha)
+                                      }}
+                                      title={
+                                        commit.isMerge
+                                          ? 'Merge commits cannot be reverted automatically'
+                                          : `Revert ${commit.shortSha}`
+                                      }
+                                      aria-label={`Revert ${commit.shortSha}`}
+                                      className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded border border-border bg-surface px-1.5 text-[12px] font-medium text-foreground transition-colors duration-150 hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
+                                    >
+                                      Revert
+                                    </button>
+                                  )}
+                                </div>
+                                {confirming && (
+                                  <div className="flex items-center justify-between gap-1.5 border-t border-border/60 pt-1.5">
+                                    <span className="truncate font-medium text-foreground">Revert {commit.shortSha}?</span>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <Button
+                                        variant="primary"
+                                        disabled={running || busy === 'revert'}
+                                        onClick={() => void handleConfirmRevert(commit)}
+                                        className="h-6 rounded px-2 text-[12px]"
+                                      >
+                                        {busy === 'revert' ? 'Reverting…' : 'Confirm'}
+                                      </Button>
+                                      <Button
+                                        variant="secondary"
+                                        disabled={busy === 'revert'}
+                                        onClick={() => setConfirmRevertSha(null)}
+                                        className="h-6 rounded px-2 text-[12px]"
+                                      >
+                                        Cancel
+                                      </Button>
+                                    </div>
+                                  </div>
+                                )}
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </>
@@ -503,9 +871,28 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
         data-testid="right-sidebar-working-branch-card"
         className="flex flex-col gap-1.5 rounded-md border border-border bg-card p-3"
       >
-        <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
-          <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
-          <span>Working Branch</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
+            <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>Working Branch</span>
+          </div>
+
+          {hasWorkspace && workingBranch && !cleanupConfirmOpen && (
+            <button
+              type="button"
+              disabled={running || busy !== null}
+              onClick={() => {
+                setError(null)
+                setNotice(null)
+                setCleanupConfirmOpen(true)
+              }}
+              title="Remove worktree & delete merged branch"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Clean up</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center justify-between gap-1.5 rounded-md bg-surface px-2 py-1.5">
@@ -532,6 +919,33 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
             </button>
           )}
         </div>
+
+        {cleanupConfirmOpen && (
+          <div
+            data-testid="right-sidebar-cleanup-confirm"
+            className="flex flex-col gap-2 rounded-md border border-border bg-surface p-2 text-[12px]"
+          >
+            <p className="font-medium text-foreground">Remove worktree &amp; delete merged branch?</p>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="primary"
+                disabled={running || busy === 'cleanup'}
+                onClick={() => void handleConfirmCleanup()}
+                className="h-7 flex-1 rounded-md px-2 text-[12px]"
+              >
+                {busy === 'cleanup' ? 'Cleaning up…' : 'Confirm'}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={busy === 'cleanup'}
+                onClick={() => setCleanupConfirmOpen(false)}
+                className="h-7 rounded-md px-2 text-[12px]"
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {mergeOpen && (

@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, GitMerge, Loader2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, GitMerge, Info, Loader2 } from 'lucide-react'
 import { Button, FIELD_INPUT_CLASS, Field } from '../../shared/ui'
 import { ApiError } from '../../lib/api'
-import { gitBranches, gitMerge, type BranchList, type MergeResult } from './gitApi'
+import {
+  gitBranches,
+  gitMerge,
+  gitMergePreview,
+  type BranchList,
+  type MergePreview,
+  type MergeResult,
+} from './gitApi'
 import { CalmError } from '../../shared/ui/CalmError'
 
 interface MergeBranchDialogProps {
@@ -13,6 +20,21 @@ interface MergeBranchDialogProps {
   hasUncommittedChanges: boolean
   onCancel: () => void
   onMerged: (result: MergeResult) => void
+}
+
+function isValidMergePreview(value: unknown): value is MergePreview {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false
+  }
+
+  const candidate = value as Partial<MergePreview>
+  return (
+    typeof candidate.canMerge === 'boolean' &&
+    typeof candidate.hasConflicts === 'boolean' &&
+    typeof candidate.alreadyUpToDate === 'boolean' &&
+    typeof candidate.targetDirty === 'boolean' &&
+    Array.isArray(candidate.conflictingFiles)
+  )
 }
 
 /**
@@ -39,6 +61,11 @@ function MergeBranchDialogBody({
   const [branches, setBranches] = useState<BranchList | null>(null)
   const [selectedSource, setSelectedSource] = useState('')
   const [loading, setLoading] = useState(true)
+  const [previewState, setPreviewState] = useState<{ key: string; data: MergePreview | null }>({
+    key: '',
+    data: null,
+  })
+  const [cleanupAfterMerge, setCleanupAfterMerge] = useState(false)
   const [merging, setMerging] = useState(false)
   const [error, setError] = useState<{ message: string; detail?: string | null } | null>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
@@ -104,7 +131,60 @@ function MergeBranchDialogBody({
   const sourceBranch = ticketId ? (currentBranch ?? '') : selectedSource
   const mergeableBranches = (branches?.local ?? []).filter((b) => !b.isCurrent)
   const sameBranch = Boolean(sourceBranch && targetBranch && sourceBranch === targetBranch)
-  const canConfirm = !loading && !merging && Boolean(sourceBranch) && Boolean(targetBranch) && !sameBranch
+  const shouldPreview = !loading && Boolean(sourceBranch) && Boolean(targetBranch) && !sameBranch
+  const previewKey = shouldPreview ? `${projectId}:${ticketId ?? ''}:${sourceBranch}:${targetBranch ?? ''}` : ''
+
+  useEffect(() => {
+    if (!shouldPreview || !previewKey) {
+      return undefined
+    }
+
+    const controller = new AbortController()
+    let cancelled = false
+
+    gitMergePreview(projectId, sourceBranch, ticketId, controller.signal)
+      .then((result) => {
+        if (cancelled || controller.signal.aborted) {
+          return
+        }
+
+        setPreviewState({
+          key: previewKey,
+          data: isValidMergePreview(result) ? result : null,
+        })
+      })
+      .catch((e: unknown) => {
+        if (cancelled || controller.signal.aborted) {
+          return
+        }
+
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 501)) {
+          setPreviewState({ key: previewKey, data: null })
+          return
+        }
+
+        setPreviewState({ key: previewKey, data: null })
+      })
+
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [shouldPreview, previewKey, projectId, sourceBranch, ticketId])
+
+  const previewLoading = shouldPreview && previewState.key !== previewKey
+  const preview = shouldPreview && previewState.key === previewKey ? previewState.data : null
+  const blockedByPreview = Boolean(
+    preview && (preview.hasConflicts || preview.targetDirty || (!preview.canMerge && !preview.alreadyUpToDate)),
+  )
+  const canConfirm =
+    !loading &&
+    !previewLoading &&
+    !merging &&
+    Boolean(sourceBranch) &&
+    Boolean(targetBranch) &&
+    !sameBranch &&
+    !blockedByPreview
 
   const confirmMerge = async () => {
     if (!canConfirm) {
@@ -115,7 +195,12 @@ function MergeBranchDialogBody({
     setError(null)
 
     try {
-      const result = await gitMerge(projectId, sourceBranch, ticketId)
+      const result = await gitMerge(
+        projectId,
+        sourceBranch,
+        ticketId,
+        ticketId && cleanupAfterMerge ? { cleanupAfterMerge: true, deleteBranch: true } : undefined,
+      )
       onMerged(result)
     } catch (e: unknown) {
       if (e instanceof ApiError) {
@@ -186,6 +271,80 @@ function MergeBranchDialogBody({
                 </p>
               )}
 
+              {previewLoading && (
+                <div
+                  role="status"
+                  data-testid="merge-preview-checking"
+                  className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px] text-muted-foreground"
+                >
+                  <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+                  <span>Checking for merge conflicts…</span>
+                </div>
+              )}
+
+              {preview && preview.hasConflicts && (
+                <div
+                  role="alert"
+                  data-testid="merge-preview-conflicts"
+                  className="flex flex-col gap-1.5 rounded-card border border-danger/40 bg-danger/10 px-3 py-2.5 text-[12.5px] text-foreground"
+                >
+                  <p className="flex items-center gap-1.5 font-semibold text-danger">
+                    <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+                    <span>Conflicts detected</span>
+                  </p>
+                  <p className="text-[12px] text-muted-foreground">
+                    Resolve these conflicts before merging into{' '}
+                    <code className="font-mono text-foreground">{preview.targetBranch}</code>:
+                  </p>
+                  {preview.conflictingFiles.length > 0 && (
+                    <ul className="max-h-32 list-disc space-y-0.5 overflow-y-auto pl-5 font-mono text-[12px] break-all text-foreground">
+                      {preview.conflictingFiles.map((file) => (
+                        <li key={file}>{file}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {preview && preview.targetDirty && (
+                <div
+                  role="alert"
+                  data-testid="merge-preview-dirty"
+                  className="flex items-start gap-2 rounded-card border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-foreground"
+                >
+                  <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+                  <span>
+                    Target checkout <code className="font-mono text-[12px] text-foreground">{preview.targetBranch}</code> has uncommitted tracked changes. Commit or discard them before merging.
+                  </span>
+                </div>
+              )}
+
+              {preview && !preview.hasConflicts && !preview.targetDirty && preview.alreadyUpToDate && (
+                <div
+                  role="status"
+                  data-testid="merge-preview-uptodate"
+                  className="flex items-center gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px] text-foreground"
+                >
+                  <Info aria-hidden="true" className="size-4 shrink-0 text-running" />
+                  <span>
+                    Already up to date with <code className="font-mono text-[12px]">{preview.targetBranch}</code>
+                  </span>
+                </div>
+              )}
+
+              {preview && !preview.hasConflicts && !preview.targetDirty && preview.canMerge && !preview.alreadyUpToDate && (
+                <div
+                  role="status"
+                  data-testid="merge-preview-ready"
+                  className="flex items-center gap-2 rounded-card border border-success/35 bg-success/10 px-3 py-2 text-[12.5px] text-foreground"
+                >
+                  <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-success" />
+                  <span>
+                    Ready to merge ({preview.aheadCommits} {preview.aheadCommits === 1 ? 'commit' : 'commits'} ahead, no conflicts)
+                  </span>
+                </div>
+              )}
+
               {hasUncommittedChanges && (
                 <p className="flex items-start gap-1.5 text-warning">
                   <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -195,6 +354,19 @@ function MergeBranchDialogBody({
                       : 'The current checkout has tracked changes. Commit or discard them before merging; KanbanShift refuses dirty merges.'}
                   </span>
                 </p>
+              )}
+
+              {!loading && ticketId && (
+                <label className="flex cursor-pointer items-start gap-2 rounded-card border border-border bg-surface px-3 py-2 text-[12.5px] text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={cleanupAfterMerge}
+                    disabled={merging}
+                    onChange={(e) => setCleanupAfterMerge(e.target.checked)}
+                    className="mt-0.5 shrink-0"
+                  />
+                  <span>Remove worktree &amp; merged branch after merge</span>
+                </label>
               )}
 
               <p>If conflicts occur, KanbanShift aborts the merge cleanly so your working tree is never left half-merged.</p>
