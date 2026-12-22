@@ -34,7 +34,7 @@ internal static class TerminalCommandBuilder
     internal const string CodexMcpTokenEnvVar = "KANBANSHIFT_MCP_TOKEN";
 
     internal const string ShellUtf8InitCommand =
-        "chcp 65001 > $null; [Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding";
+        "[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding";
 
     public static void ValidateOptions(
         ProviderKind provider,
