@@ -81,8 +81,14 @@ export const TicketChatPane = memo(function TicketChatPane({
     message: null,
   })
   const composerRef = useRef<HTMLDivElement | null>(null)
+  const resumingTerminalRef = useRef(false)
+  const ticketIdRef = useRef(ticketId)
   const summary = useAgentSummary(projectId, ticketId)
   const resumeError = resumeErrorState.ticketId === ticketId ? resumeErrorState.message : null
+
+  useEffect(() => {
+    ticketIdRef.current = ticketId
+  }, [ticketId])
 
   if (draftState.ticketId !== ticketId) {
     setDraftState({ ticketId, text: loadDraft(ticketId) })
@@ -131,7 +137,7 @@ export const TicketChatPane = memo(function TicketChatPane({
       activeTerminal.role !== 'shell' &&
       isTerminalActive(activeTerminal.status),
   )
-  const isUnconfiguredBacklog = (!chat.workflow || chat.workflow.column === 'backlog') && !chat.workflow?.branch
+  const isUnconfiguredBacklog = chat.isUnconfiguredBacklog
 
   const handleInsertBrief = useCallback(() => {
     const brief = chat.formatTicketBrief()
@@ -147,6 +153,11 @@ export const TicketChatPane = memo(function TicketChatPane({
     setResumeErrorState({ ticketId, message: null })
 
     if (chat.session && chat.session.cliSessionId && onResumeSessionInTerminal) {
+      if (resumingTerminalRef.current) {
+        return
+      }
+
+      resumingTerminalRef.current = true
       const targetTicketId = ticketId
       void onResumeSessionInTerminal(targetTicketId, {
         kind: 'agent',
@@ -175,6 +186,9 @@ export const TicketChatPane = memo(function TicketChatPane({
             message: apiErrorMessage(error, 'Could not open this session in terminal.'),
           })
         })
+        .finally(() => {
+          resumingTerminalRef.current = false
+        })
       return
     }
 
@@ -186,19 +200,25 @@ export const TicketChatPane = memo(function TicketChatPane({
       chat.setIntent('changeCode')
       const excerpt = assistantText.length > 600 ? `${assistantText.slice(0, 600)}…` : assistantText
       setDraft(`Apply the recommended changes:\n\n${excerpt}`)
+      composerRef.current?.querySelector('textarea')?.focus()
     },
     [chat, setDraft],
   )
 
   const handleCancelQueuedMessage = useCallback(
     (messageId: string) => {
+      const targetTicketId = ticketId
       void chat.cancelQueuedFollowUp(messageId).then((restoredText) => {
+        if (ticketIdRef.current !== targetTicketId) {
+          return
+        }
+
         if (restoredText && restoredText.trim().length > 0) {
           setDraft((prev) => (prev.trim().length > 0 ? `${prev.trimEnd()}\n${restoredText}` : restoredText))
         }
       })
     },
-    [chat, setDraft],
+    [chat, setDraft, ticketId],
   )
 
   const defaultRenderStatsTrigger = useCallback(
@@ -230,9 +250,12 @@ export const TicketChatPane = memo(function TicketChatPane({
         approvalError={chat.approvalError}
         workflowBusy={chat.workflowBusy}
         streamError={chat.streamError ?? resumeError}
+        autoSwitchNotice={chat.autoSwitchNotice}
+        isBacklogUnconfigured={isUnconfiguredBacklog}
         composerRef={composerRef}
         onMoveToPlan={() => void chat.moveToPlan()}
         onStartTicket={onRequestStart ? () => onRequestStart(ticketId) : undefined}
+        onDismissAutoSwitchNotice={chat.dismissAutoSwitchNotice}
         onRunWorkflowAction={(action) => void chat.runAction(action)}
         onConfirmAc={chat.confirmWorkflowAc}
         onAnswerReview={chat.answerWorkflowReview}
@@ -242,6 +265,7 @@ export const TicketChatPane = memo(function TicketChatPane({
         onPromoteAskToCode={handlePromoteAskToCode}
         onQuickPrompt={(prompt) => {
           setDraft(prompt)
+          composerRef.current?.querySelector('textarea')?.focus()
         }}
       />
 

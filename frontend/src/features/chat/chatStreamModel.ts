@@ -1,4 +1,4 @@
-import type { SessionEvent, SessionMessage } from '../agents/sessionApi'
+import type { AgentMode, Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
 
 export type ToolRowStatus = 'running' | 'completed' | 'error'
 
@@ -38,6 +38,7 @@ export interface ChatAssistantEntry {
   seq: number
   text: string
   streaming: boolean
+  sessionMode?: AgentMode
   at: number
 }
 
@@ -479,6 +480,25 @@ function extractReasoningTextFromEvent(event: SessionEvent): string | null {
   return null
 }
 
+export interface ChatTimelineOptions {
+  sessionId?: string
+  sessionMode?: AgentMode
+}
+
+export interface ChatHistorySession {
+  session: Session
+  messages: readonly SessionMessage[]
+  events: readonly SessionEvent[]
+}
+
+function normalizeMessageText(value: string): string {
+  return value.replace(/\r\n/g, '\n').trim()
+}
+
+function scopeEntryId(id: string, sessionId?: string): string {
+  return sessionId ? `${sessionId}:${id}` : id
+}
+
 /**
  * Derives a clean chronological Claude-style timeline from persisted session messages + monotonic D18 session events.
  * Combines persisted history with live streaming deltas, reasoning blocks, and compact 1-line tool rows without duplicates.
@@ -487,76 +507,238 @@ export function buildChatTimeline(
   messages: readonly SessionMessage[],
   events: readonly SessionEvent[],
   sessionRunning: boolean,
+  options?: ChatTimelineOptions,
 ): ChatTimelineEntry[] {
+  const sessionId = options?.sessionId
+  const sessionMode = options?.sessionMode
   const orderedMessages = [...messages].sort((a, b) => a.seq - b.seq)
   const orderedEvents = [...events].sort((a, b) => a.seq - b.seq)
 
   const timeline: ChatTimelineEntry[] = []
-  const coveredAssistantRanges: Array<{ seq: number; seqLast: number; entry: ChatAssistantEntry }> = []
+  const userEntryMessageIds = new Map<string, string>()
+  const persistedUsers: Array<{
+    id: string
+    seq: number
+    normalizedText: string
+    matched: boolean
+    entry: ChatUserEntry
+  }> = []
+  const coveredAssistantRanges: Array<{
+    id: string
+    seq: number
+    seqLast: number
+    entry: ChatAssistantEntry
+  }> = []
+  const coveredAssistantById = new Map<
+    string,
+    {
+      id: string
+      seq: number
+      seqLast: number
+      entry: ChatAssistantEntry
+    }
+  >()
 
   for (const msg of orderedMessages) {
     if (msg.role === 'user') {
-      timeline.push({
+      const entry: ChatUserEntry = {
         kind: 'user',
-        id: `msg-user-${msg.id}`,
+        id: scopeEntryId(`msg-user-${msg.id}`, sessionId),
         seq: msg.seq,
         text: msg.content,
         status: msg.status,
         at: msg.createdAt,
+      }
+      timeline.push(entry)
+      userEntryMessageIds.set(entry.id, msg.id)
+      persistedUsers.push({
+        id: msg.id,
+        seq: msg.seq,
+        normalizedText: normalizeMessageText(msg.content),
+        matched: false,
+        entry,
       })
     } else if (msg.role === 'assistant') {
       const entry: ChatAssistantEntry = {
         kind: 'assistant',
-        id: `msg-assistant-${msg.id}`,
+        id: scopeEntryId(`msg-assistant-${msg.id}`, sessionId),
         seq: msg.seq,
         text: msg.content,
         streaming: msg.status === 'partial' && sessionRunning,
+        sessionMode,
         at: msg.createdAt,
       }
-      timeline.push(entry)
-      coveredAssistantRanges.push({
+      const range = {
+        id: msg.id,
         seq: msg.seq,
         seqLast: Math.max(msg.seq, msg.seqLast),
         entry,
-      })
+      }
+      timeline.push(entry)
+      coveredAssistantRanges.push(range)
+
+      if (msg.id) {
+        coveredAssistantById.set(msg.id, range)
+      }
     }
   }
 
+  const emittedUserMessageIds = new Set<string>()
   const toolsByCallId = new Map<string, ChatToolEntry>()
   const openAnonymousTools: ChatToolEntry[] = []
   let activeReasoning: ChatReasoningEntry | null = null
   let liveAssistant: ChatAssistantEntry | null = null
+  let lastBoundarySeq = 0
 
-  const findCoveringAssistant = (seq: number): ChatAssistantEntry | null => {
+  const closePriorPartialAssistants = (upToSeq: number) => {
+    for (const range of coveredAssistantRanges) {
+      if (range.seq <= upToSeq) {
+        range.entry.streaming = false
+      }
+    }
+  }
+
+  const findCoveringAssistant = (seq: number) => {
     for (const range of coveredAssistantRanges) {
       if (seq >= range.seq && seq <= range.seqLast) {
-        return range.entry
+        return range
       }
     }
 
     return null
   }
 
-  const maxPersistedAssistantSeq = coveredAssistantRanges.reduce((acc, r) => Math.max(acc, r.seqLast), 0)
+  const findAdjacentPersistedAssistant = (seq: number, chunk: string) => {
+    const normChunk = normalizeMessageText(chunk)
+
+    for (let i = coveredAssistantRanges.length - 1; i >= 0; i--) {
+      const range = coveredAssistantRanges[i]!
+
+      if (lastBoundarySeq > range.seqLast && lastBoundarySeq < seq) {
+        continue
+      }
+
+      const nearEnd = seq >= range.seq && seq <= range.seqLast + 2
+      const nearStart = Math.abs(seq - range.seq) <= 2
+
+      if (!nearEnd && !nearStart) {
+        continue
+      }
+
+      const normExisting = normalizeMessageText(range.entry.text)
+      const exactOrEndsWith =
+        normExisting === normChunk ||
+        (normChunk.length > 0 && normExisting.endsWith(normChunk)) ||
+        (normExisting.length > 0 && normChunk.startsWith(normExisting))
+
+      if (range.entry.streaming || exactOrEndsWith) {
+        return range
+      }
+    }
+
+    return null
+  }
 
   for (const event of orderedEvents) {
     const data = event.data ?? {}
 
+    if (event.type === 'userMessageCancelled') {
+      const cancelledId = readString(data.messageId) ?? readString(data.id)
+
+      if (cancelledId) {
+        for (let i = timeline.length - 1; i >= 0; i--) {
+          const item = timeline[i]!
+
+          if (item.kind === 'user' && item.status === 'queued' && userEntryMessageIds.get(item.id) === cancelledId) {
+            timeline.splice(i, 1)
+          }
+        }
+      }
+
+      continue
+    }
+
     if (event.type === 'userMessage') {
       const text = readString(data.text) ?? readString(data.content)
-      const alreadyPersisted = timeline.some(
-        (item) => item.kind === 'user' && (item.seq === event.seq || (text !== null && item.text.trim() === text && Math.abs(item.seq - event.seq) <= 3)),
-      )
+      const eventMessageId = readString(data.messageId) ?? readString(data.id)
+      const eventStatus: 'queued' | 'complete' = data.status === 'queued' ? 'queued' : 'complete'
+      let matchedPersisted = false
 
-      if (text && !alreadyPersisted) {
+      if (eventMessageId) {
+        const byId = persistedUsers.find((u) => u.id === eventMessageId)
+
+        if (byId) {
+          byId.matched = true
+
+          if (eventStatus === 'complete' && byId.entry.status === 'queued') {
+            byId.entry.status = 'complete'
+          }
+
+          matchedPersisted = true
+        }
+      }
+
+      if (!matchedPersisted) {
+        const bySeq = persistedUsers.find((u) => u.seq === event.seq)
+
+        if (bySeq) {
+          bySeq.matched = true
+          matchedPersisted = true
+        }
+      }
+
+      if (!matchedPersisted && text !== null) {
+        const normText = normalizeMessageText(text)
+        let nearest: (typeof persistedUsers)[number] | null = null
+        let bestDistance = Number.POSITIVE_INFINITY
+
+        for (const candidate of persistedUsers) {
+          if (candidate.matched || candidate.normalizedText !== normText) {
+            continue
+          }
+
+          // When the event carries an explicit messageId that differs from a completed persisted message's id,
+          // treat them as separate user turns (e.g. repeating "continue"). Still dedup against queued/id-less entries.
+          if (eventMessageId && candidate.id && candidate.id !== eventMessageId && candidate.entry.status !== 'queued') {
+            continue
+          }
+
+          const dist = Math.abs(candidate.seq - event.seq)
+
+          if (dist < bestDistance) {
+            bestDistance = dist
+            nearest = candidate
+          }
+        }
+
+        if (nearest) {
+          nearest.matched = true
+
+          if (eventStatus === 'complete' && nearest.entry.status === 'queued') {
+            nearest.entry.status = 'complete'
+          }
+
+          matchedPersisted = true
+        }
+      }
+
+      const duplicateEmitted = Boolean(eventMessageId && emittedUserMessageIds.has(eventMessageId))
+
+      if (text && !matchedPersisted && !duplicateEmitted) {
+        const entryId = scopeEntryId(`ev-user-${event.seq}`, sessionId)
         timeline.push({
           kind: 'user',
-          id: `ev-user-${event.seq}`,
+          id: entryId,
           seq: event.seq,
           text,
-          status: 'complete',
+          status: eventStatus,
           at: event.at,
         })
+
+        if (eventMessageId) {
+          emittedUserMessageIds.add(eventMessageId)
+          userEntryMessageIds.set(entryId, eventMessageId)
+        }
       }
 
       if (activeReasoning) {
@@ -569,6 +751,8 @@ export function buildChatTimeline(
         liveAssistant = null
       }
 
+      closePriorPartialAssistants(event.seq)
+      lastBoundarySeq = Math.max(lastBoundarySeq, event.seq)
       continue
     }
 
@@ -578,7 +762,7 @@ export function buildChatTimeline(
       if (!activeReasoning) {
         activeReasoning = {
           kind: 'reasoning',
-          id: `ev-reason-${event.seq}`,
+          id: scopeEntryId(`ev-reason-${event.seq}`, sessionId),
           seq: event.seq,
           text: reasoningChunk,
           streaming: sessionRunning,
@@ -603,12 +787,15 @@ export function buildChatTimeline(
         liveAssistant = null
       }
 
+      closePriorPartialAssistants(event.seq)
+      lastBoundarySeq = Math.max(lastBoundarySeq, event.seq)
+
       const name = readString(data.name) ?? readString(data.toolName) ?? readString(data.tool) ?? 'Tool'
       const callId = extractToolCallId(data)
       const actionType = inferActionType(name, data)
       const entry: ChatToolEntry = {
         kind: 'tool',
-        id: callId ? `tool-${callId}-${event.seq}` : `tool-${event.seq}`,
+        id: scopeEntryId(callId ? `tool-${callId}-${event.seq}` : `tool-${event.seq}`, sessionId),
         seq: event.seq,
         name,
         summary: formatToolSummary(name, data),
@@ -645,7 +832,7 @@ export function buildChatTimeline(
         const name = readString(data.name) ?? readString(data.toolName) ?? readString(data.tool) ?? 'Tool'
         timeline.push({
           kind: 'tool',
-          id: `tool-done-${event.seq}`,
+          id: scopeEntryId(`tool-done-${event.seq}`, sessionId),
           seq: event.seq,
           name,
           summary: formatToolSummary(name, data),
@@ -657,6 +844,7 @@ export function buildChatTimeline(
         })
       }
 
+      lastBoundarySeq = Math.max(lastBoundarySeq, event.seq)
       continue
     }
 
@@ -664,7 +852,7 @@ export function buildChatTimeline(
       const message = readString(data.message) ?? readString(data.detail) ?? readString(data.error) ?? 'The agent encountered an error.'
       timeline.push({
         kind: 'error',
-        id: `ev-error-${event.seq}`,
+        id: scopeEntryId(`ev-error-${event.seq}`, sessionId),
         seq: event.seq,
         message,
         code: readString(data.code),
@@ -681,6 +869,8 @@ export function buildChatTimeline(
         liveAssistant = null
       }
 
+      closePriorPartialAssistants(event.seq)
+      lastBoundarySeq = Math.max(lastBoundarySeq, event.seq)
       continue
     }
 
@@ -695,6 +885,8 @@ export function buildChatTimeline(
         liveAssistant = null
       }
 
+      closePriorPartialAssistants(event.seq)
+      lastBoundarySeq = Math.max(lastBoundarySeq, event.seq)
       continue
     }
 
@@ -706,18 +898,94 @@ export function buildChatTimeline(
         activeReasoning = null
       }
 
-      // Skip deltas already folded into a persisted SessionMessage range so we never double-render text.
-      if (findCoveringAssistant(event.seq)) {
+      const eventMessageId = readString(data.messageId) ?? readString(data.id)
+
+      // 1. Exact messageId match against persisted SessionMessage prevents duplicate streaming & completion renders.
+      if (eventMessageId) {
+        const byId = coveredAssistantById.get(eventMessageId)
+
+        if (byId) {
+          if (event.type === 'message') {
+            byId.entry.text = chunk
+            byId.entry.streaming = false
+            byId.seqLast = Math.max(byId.seqLast, event.seq)
+            continue
+          }
+
+          if (event.seq <= byId.seqLast) {
+            continue
+          }
+
+          if (byId.entry.streaming) {
+            byId.entry.text += chunk
+            byId.seqLast = event.seq
+          }
+
+          continue
+        }
+      }
+
+      // 2. Skip deltas/messages already folded into a persisted SessionMessage seq range.
+      const coveredBySeq = findCoveringAssistant(event.seq)
+
+      if (coveredBySeq) {
+        if (event.type === 'message') {
+          if (
+            coveredBySeq.entry.streaming ||
+            normalizeMessageText(chunk).length >= normalizeMessageText(coveredBySeq.entry.text).length
+          ) {
+            coveredBySeq.entry.text = chunk
+          }
+
+          coveredBySeq.entry.streaming = false
+        }
+
         continue
       }
 
-      // If this delta continues a partial persisted assistant message right after its flushed seqLast, append to it.
+      // 3. Handle MessageCompleted (`message`) arriving right after a flushed SessionMessage (`seqLast + 1`).
+      if (event.type === 'message') {
+        if (liveAssistant) {
+          liveAssistant.text = chunk
+          liveAssistant.streaming = false
+          liveAssistant = null
+          continue
+        }
+
+        const adjacentPersisted = findAdjacentPersistedAssistant(event.seq, chunk)
+
+        if (adjacentPersisted) {
+          if (
+            adjacentPersisted.entry.streaming ||
+            normalizeMessageText(chunk).length >= normalizeMessageText(adjacentPersisted.entry.text).length
+          ) {
+            adjacentPersisted.entry.text = chunk
+          }
+
+          adjacentPersisted.entry.streaming = false
+          adjacentPersisted.seqLast = Math.max(adjacentPersisted.seqLast, event.seq)
+          continue
+        }
+
+        timeline.push({
+          kind: 'assistant',
+          id: scopeEntryId(`ev-msg-${event.seq}`, sessionId),
+          seq: event.seq,
+          text: chunk,
+          streaming: false,
+          sessionMode,
+          at: event.at,
+        })
+        continue
+      }
+
+      // 4. Streaming delta continuing a partial persisted assistant message right after its flushed seqLast.
       const lastPersistedRange = coveredAssistantRanges[coveredAssistantRanges.length - 1]
       const canAppendToPartialPersisted =
-        (event.type === 'delta' || event.type === 'textDelta') &&
         lastPersistedRange &&
         lastPersistedRange.entry.streaming &&
-        event.seq > maxPersistedAssistantSeq &&
+        event.seq > lastPersistedRange.seqLast &&
+        lastBoundarySeq <= lastPersistedRange.seqLast &&
         !liveAssistant
 
       if (canAppendToPartialPersisted && lastPersistedRange) {
@@ -726,35 +994,19 @@ export function buildChatTimeline(
         continue
       }
 
-      if (event.type === 'message') {
-        if (liveAssistant) {
-          liveAssistant.text = chunk
-          liveAssistant.streaming = false
-          liveAssistant = null
-        } else {
-          timeline.push({
-            kind: 'assistant',
-            id: `ev-msg-${event.seq}`,
-            seq: event.seq,
-            text: chunk,
-            streaming: false,
-            at: event.at,
-          })
+      if (!liveAssistant) {
+        liveAssistant = {
+          kind: 'assistant',
+          id: scopeEntryId(`ev-delta-${event.seq}`, sessionId),
+          seq: event.seq,
+          text: chunk,
+          streaming: sessionRunning,
+          sessionMode,
+          at: event.at,
         }
+        timeline.push(liveAssistant)
       } else {
-        if (!liveAssistant) {
-          liveAssistant = {
-            kind: 'assistant',
-            id: `ev-delta-${event.seq}`,
-            seq: event.seq,
-            text: chunk,
-            streaming: sessionRunning,
-            at: event.at,
-          }
-          timeline.push(liveAssistant)
-        } else {
-          liveAssistant.text += chunk
-        }
+        liveAssistant.text += chunk
       }
     }
   }
@@ -771,4 +1023,46 @@ export function buildChatTimeline(
 
   timeline.sort((a, b) => a.seq - b.seq)
   return timeline
+}
+
+/**
+ * Combines prior standalone chat sessions chronologically (oldest-first by createdAt) above the active live session,
+ * preserving each session's internal seq order and scoping entry IDs so switching providers/intents or recovering from
+ * errors never wipes prior conversation history.
+ */
+export function buildMultiSessionTimeline(
+  priorSessions: readonly ChatHistorySession[],
+  activeSession: ChatHistorySession | null,
+  activeRunning: boolean,
+): ChatTimelineEntry[] {
+  const activeId = activeSession?.session.id ?? null
+  const orderedPrior = priorSessions
+    .filter((item) => item.session.id !== activeId)
+    .sort((a, b) => (a.session.createdAt - b.session.createdAt) || a.session.id.localeCompare(b.session.id))
+
+  const combined: ChatTimelineEntry[] = []
+
+  for (const prior of orderedPrior) {
+    const entries = buildChatTimeline(prior.messages, prior.events, false, {
+      sessionId: prior.session.id,
+      sessionMode: prior.session.mode,
+    })
+
+    for (const entry of entries) {
+      combined.push(entry)
+    }
+  }
+
+  if (activeSession) {
+    const activeEntries = buildChatTimeline(activeSession.messages, activeSession.events, activeRunning, {
+      sessionId: orderedPrior.length > 0 ? activeSession.session.id : undefined,
+      sessionMode: activeSession.session.mode,
+    })
+
+    for (const entry of activeEntries) {
+      combined.push(entry)
+    }
+  }
+
+  return combined
 }

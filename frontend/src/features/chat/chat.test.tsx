@@ -1,11 +1,14 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { EventEnvelope, Realtime } from '../../lib/realtime'
 import type { Session, SessionEvent, SessionMessage } from '../agents/sessionApi'
+import { refreshWorkflowCards } from '../board/useWorkflowCards'
 import type { ProviderStatus } from '../providers/providerApi'
+import { StartTicketModal } from '../workflow/StartTicketModal'
 import type { Workflow } from '../workflow/workflowApi'
 import { ChatComposer } from './ChatComposer'
 import { ChatStream } from './ChatStream'
-import { buildChatTimeline, buildDisplayTimeline } from './chatStreamModel'
+import { buildChatTimeline, buildDisplayTimeline, buildMultiSessionTimeline } from './chatStreamModel'
 import { ModelEffortPopover } from './ModelEffortPopover'
 import { PermissionModePopover } from './PermissionModePopover'
 import { TicketChatPane } from './TicketChatPane'
@@ -1335,5 +1338,1054 @@ describe('TicketChatPane integration', () => {
     fireEvent.click(openBtn)
     await waitFor(() => expect(onPromoteTerminal).toHaveBeenCalledTimes(1))
     expect(onFocusTerminal).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates queued user messages across > 3 intervening events and MessageCompleted arriving at seqLast + 1', () => {
+    // Queued user message persisted at seq 2, followed by 8 tool/delta events, then userMessage event at seq 11.
+    const queuedTimeline = buildChatTimeline(
+      [
+        {
+          id: 'u-queued-1',
+          role: 'user',
+          content: 'Verify edge cases',
+          seq: 2,
+          seqLast: 2,
+          status: 'queued',
+          createdAt: 1000,
+          completedAt: null,
+        },
+        {
+          id: 'a-flushed-1',
+          role: 'assistant',
+          content: 'Checking edge cases',
+          seq: 4,
+          seqLast: 12,
+          status: 'partial',
+          createdAt: 1002,
+          completedAt: null,
+        },
+      ],
+      [
+        { seq: 3, type: 'toolStarted', at: 1001, data: { callId: 'c1', name: 'Read', input: { file_path: 'a.ts' } } },
+        { seq: 5, type: 'toolCompleted', at: 1003, data: { callId: 'c1', name: 'Read', output: 'ok' } },
+        { seq: 6, type: 'toolStarted', at: 1004, data: { callId: 'c2', name: 'Read', input: { file_path: 'b.ts' } } },
+        { seq: 7, type: 'toolCompleted', at: 1005, data: { callId: 'c2', name: 'Read', output: 'ok' } },
+        { seq: 11, type: 'userMessage', at: 1009, data: { messageId: 'u-queued-1', text: 'Verify edge cases', status: 'complete' } },
+        { seq: 13, type: 'message', at: 1011, data: { messageId: 'a-flushed-1', text: 'Checking edge cases — all passed.' } },
+      ],
+      false,
+    )
+
+    const users = queuedTimeline.filter((e) => e.kind === 'user')
+    expect(users).toHaveLength(1)
+    expect(users[0]?.text).toBe('Verify edge cases')
+
+    const assistants = queuedTimeline.filter((e) => e.kind === 'assistant')
+    expect(assistants).toHaveLength(1)
+    expect(assistants[0]?.text).toBe('Checking edge cases — all passed.')
+
+    // Also deduplicates without messageId when userMessage has > 3 seq gap and message arrives at seqLast + 1 with matching text.
+    const noIdTimeline = buildChatTimeline(
+      [
+        {
+          id: 'u-noid',
+          role: 'user',
+          content: 'Check again',
+          seq: 1,
+          seqLast: 1,
+          status: 'queued',
+          createdAt: 2000,
+          completedAt: null,
+        },
+        {
+          id: 'a-noid',
+          role: 'assistant',
+          content: 'Everything looks clean.',
+          seq: 5,
+          seqLast: 9,
+          status: 'complete',
+          createdAt: 2005,
+          completedAt: 2009,
+        },
+      ],
+      [
+        { seq: 8, type: 'userMessage', at: 2008, data: { text: 'Check again' } },
+        { seq: 10, type: 'message', at: 2010, data: { text: 'Everything looks clean.' } },
+      ],
+      false,
+    )
+
+    expect(noIdTimeline.filter((e) => e.kind === 'user')).toHaveLength(1)
+    expect(noIdTimeline.filter((e) => e.kind === 'assistant')).toHaveLength(1)
+
+    // Distinct repeated user prompts with different messageIds are both kept, and cancelled queued messages are removed.
+    const multiPromptTimeline = buildChatTimeline(
+      [
+        { id: 'u-1', role: 'user', content: 'continue', seq: 1, seqLast: 1, status: 'complete', createdAt: 1000, completedAt: 1000 },
+        { id: 'u-cancel', role: 'user', content: 'abort me', seq: 2, seqLast: 2, status: 'queued', createdAt: 1001, completedAt: null },
+      ],
+      [
+        { seq: 3, type: 'userMessageCancelled', at: 1002, data: { messageId: 'u-cancel' } },
+        { seq: 4, type: 'userMessage', at: 1003, data: { messageId: 'u-2', text: 'continue' } },
+      ],
+      false,
+    )
+
+    expect(multiPromptTimeline.filter((e) => e.kind === 'user').map((e) => e.text)).toEqual(['continue', 'continue'])
+
+    // Multi-session timeline preserves chronological session order with unique IDs.
+    const multi = buildMultiSessionTimeline(
+      [
+        {
+          session: makeSession({ id: 'sess-first', mode: 'ask', createdAt: 100 }),
+          messages: [{ id: 'm1', role: 'user', content: 'First prompt', seq: 1, seqLast: 1, status: 'complete', createdAt: 101, completedAt: 101 }],
+          events: [],
+        },
+      ],
+      {
+        session: makeSession({ id: 'sess-second', mode: 'write', createdAt: 200 }),
+        messages: [{ id: 'm1', role: 'user', content: 'Second prompt', seq: 1, seqLast: 1, status: 'complete', createdAt: 201, completedAt: 201 }],
+        events: [],
+      },
+      false,
+    )
+
+    expect(multi.filter((e) => e.kind === 'user').map((e) => e.text)).toEqual(['First prompt', 'Second prompt'])
+    expect(new Set(multi.map((e) => e.id)).size).toBe(2)
+  })
+
+  it('never submits mid-composition for Vietnamese IME (isComposing / compositionStart / keyCode 229) or Shift+Enter', () => {
+    const onSend = vi.fn()
+
+    render(
+      <ChatComposer
+        ticketId="t-ime"
+        sessionId={null}
+        provider="claudeCode"
+        providers={[makeProvider()]}
+        model="claude-opus-5-5"
+        effort="medium"
+        approvalMode="autoEdits"
+        intent="changeCode"
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        tokenUsage={null}
+        contextPercent={null}
+        streaming={false}
+        busy={false}
+        onSend={onSend}
+        onIntentChange={vi.fn()}
+        onModelEffortChange={vi.fn()}
+        onApprovalModeChange={vi.fn()}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' }) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: 'Kiểm tra nhánh' } })
+
+    // 1. Shift+Enter inserts newline rather than submitting.
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })
+    expect(onSend).not.toHaveBeenCalled()
+
+    // 2. Active Vietnamese IME composition via compositionStart -> Enter must NOT submit.
+    fireEvent.compositionStart(textarea)
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(onSend).not.toHaveBeenCalled()
+    fireEvent.compositionEnd(textarea)
+
+    // 3. Native isComposing=true or Process / keyCode 229 must NOT submit.
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(textarea, { key: 'Process', keyCode: 229 })
+    fireEvent.keyDown(textarea, { key: 'Enter', keyCode: 229 })
+    expect(onSend).not.toHaveBeenCalled()
+
+    // 4. Plain Enter after composition ends submits cleanly.
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(onSend).toHaveBeenCalledWith('Kiểm tra nhánh')
+  })
+
+  it('retains prior multi-session history across provider switch, supports Ask -> Apply as code change, and clears stale session when sessions list is empty', async () => {
+    const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
+    const codexProvider = makeProvider({
+      kind: 'codex',
+      displayName: 'Codex',
+      models: [
+        {
+          id: 'gpt-6.2-sol',
+          displayName: 'GPT-6.2 Sol',
+          isDefault: true,
+          efforts: ['low', 'medium', 'high'],
+          defaultEffort: 'medium',
+        },
+      ],
+    })
+
+    const askSession = makeSession({
+      id: 'sess-ask-1',
+      provider: 'claudeCode',
+      mode: 'ask',
+      status: 'completed',
+      createdAt: 1000,
+    })
+    const writeSession = makeSession({
+      id: 'sess-write-2',
+      provider: 'claudeCode',
+      mode: 'write',
+      status: 'completed',
+      createdAt: 2000,
+    })
+    const codexSession = makeSession({
+      id: 'sess-codex-3',
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      mode: 'write',
+      status: 'completed',
+      createdAt: 3000,
+    })
+
+    let currentTicketSessions: Session[] = [askSession, writeSession]
+    const startedBodies: unknown[] = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([claudeProvider, codexProvider]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-hist') || url.endsWith('/tickets/t-empty')) {
+          const id = url.endsWith('/tickets/t-empty') ? 't-empty' : 't-hist'
+          return Promise.resolve(Response.json({ id, projectId: 'p1', issueKey: 'PROJ-101', title: 'History test', acceptanceCriteria: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-hist/workflow') || url.endsWith('/tickets/t-empty/workflow')) {
+          const id = url.includes('t-empty') ? 't-empty' : 't-hist'
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: id, column: 'implement', substate: 'idle' })))
+        }
+
+        if (method === 'GET' && url.endsWith('/tickets/t-hist/sessions')) {
+          return Promise.resolve(Response.json(currentTicketSessions))
+        }
+
+        if (method === 'GET' && url.endsWith('/tickets/t-empty/sessions')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (method === 'POST' && url.endsWith('/tickets/t-hist/sessions')) {
+          startedBodies.push(init?.body ? JSON.parse(String(init.body)) : undefined)
+          currentTicketSessions = [askSession, writeSession, codexSession]
+          return Promise.resolve(Response.json(codexSession))
+        }
+
+        if (url.endsWith('/sessions/sess-ask-1')) {
+          return Promise.resolve(
+            Response.json({
+              session: askSession,
+              messages: [
+                { id: 'u-ask', role: 'user', content: 'Explain token refresh', seq: 1, seqLast: 1, status: 'complete', createdAt: 1001, completedAt: 1001 },
+                { id: 'a-ask', role: 'assistant', content: 'Rotate refresh tokens on every use.', seq: 2, seqLast: 2, status: 'complete', createdAt: 1002, completedAt: 1002 },
+              ],
+              events: [],
+            }),
+          )
+        }
+
+        if (url.endsWith('/sessions/sess-write-2')) {
+          return Promise.resolve(
+            Response.json({
+              session: writeSession,
+              messages: [
+                { id: 'u-write', role: 'user', content: 'Add rotation helper', seq: 1, seqLast: 1, status: 'complete', createdAt: 2001, completedAt: 2001 },
+                { id: 'a-write', role: 'assistant', content: 'Implemented rotateToken().', seq: 2, seqLast: 2, status: 'complete', createdAt: 2002, completedAt: 2002 },
+              ],
+              events: [],
+            }),
+          )
+        }
+
+        if (url.endsWith('/sessions/sess-codex-3')) {
+          return Promise.resolve(
+            Response.json({
+              session: codexSession,
+              messages: [
+                { id: 'u-codex', role: 'user', content: 'Add unit tests', seq: 1, seqLast: 1, status: 'complete', createdAt: 3001, completedAt: 3001 },
+                { id: 'a-codex', role: 'assistant', content: 'Added unit tests with Codex.', seq: 2, seqLast: 2, status: 'complete', createdAt: 3002, completedAt: 3002 },
+              ],
+              events: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    const { rerender } = render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-hist"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    // Both prior Ask session AND latest Write session messages appear chronologically!
+    expect(await screen.findByText('Explain token refresh')).toBeInTheDocument()
+    expect(screen.getByText('Rotate refresh tokens on every use.')).toBeInTheDocument()
+    expect(screen.getByText('Add rotation helper')).toBeInTheDocument()
+    expect(screen.getByText('Implemented rotateToken().')).toBeInTheDocument()
+
+    // Ask reply retains "Apply as code change" CTA and promotes into Change code draft!
+    fireEvent.click(screen.getByRole('button', { name: 'Apply as code change' }))
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' }) as HTMLTextAreaElement
+    expect(textarea.value).toContain('Rotate refresh tokens on every use.')
+
+    // Switch provider to Codex and send a new message -> prior history is NEVER wiped!
+    fireEvent.click(screen.getByRole('button', { name: 'Model Opus 5.5, effort Medium' }))
+    fireEvent.click(screen.getByRole('button', { name: /More models/ }))
+    fireEvent.click(screen.getByRole('button', { name: /GPT-6\.2 Sol/ }))
+
+    fireEvent.change(textarea, { target: { value: 'Add unit tests' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    expect(await screen.findByText('Added unit tests with Codex.')).toBeInTheDocument()
+    expect(startedBodies).toHaveLength(1)
+    expect(startedBodies[0]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Add unit tests' })
+    expect(screen.getByText('Explain token refresh')).toBeInTheDocument()
+    expect(screen.getByText('Implemented rotateToken().')).toBeInTheDocument()
+
+    // Switching to a ticket whose sessions list is [] clears prior session & messages cleanly!
+    rerender(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-empty"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    await waitFor(() => expect(screen.queryByText('Explain token refresh')).not.toBeInTheDocument())
+    expect(screen.queryByText('Added unit tests with Codex.')).not.toBeInTheDocument()
+  })
+
+  it('queues messages when session is starting/queued, interrupts cleanly on Stop, and unlocks Backlog chat once started', async () => {
+    const sentMessages: unknown[] = []
+    let interruptedCount = 0
+    let startingStatus: Session['status'] = 'starting'
+    const startingSession = () => makeSession({ id: 'sess-start', status: startingStatus })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([makeProvider()]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-start')) {
+          return Promise.resolve(Response.json({ id: 't-start', projectId: 'p1', issueKey: 'PROJ-50', title: 'Queue start', acceptanceCriteria: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-start/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-start', column: 'implement', substate: 'running' })))
+        }
+
+        if (url.endsWith('/tickets/t-start/sessions')) {
+          return Promise.resolve(Response.json([startingSession()]))
+        }
+
+        if (url.endsWith('/sessions/sess-start')) {
+          return Promise.resolve(Response.json({ session: startingSession(), messages: [], events: [] }))
+        }
+
+        if (url.endsWith('/sessions/sess-start/queue')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (method === 'POST' && url.endsWith('/sessions/sess-start/messages')) {
+          sentMessages.push(init?.body ? JSON.parse(String(init.body)) : undefined)
+          return Promise.resolve(Response.json(startingSession()))
+        }
+
+        if (method === 'POST' && url.endsWith('/sessions/sess-start/interrupt')) {
+          interruptedCount += 1
+          startingStatus = 'idle'
+          return Promise.resolve(new Response(null, { status: 204 }))
+        }
+
+        if (url.endsWith('/tickets/t-backlog')) {
+          return Promise.resolve(Response.json({ id: 't-backlog', projectId: 'p-backlog', issueKey: 'PROJ-51', title: 'Backlog ticket', acceptanceCriteria: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-backlog/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-backlog', projectId: 'p-backlog', column: 'backlog', branch: null, workspacePath: null })))
+        }
+
+        if (url.endsWith('/tickets/t-backlog/sessions')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (url.endsWith('/projects/p-backlog/workflows')) {
+          return Promise.resolve(
+            Response.json([
+              {
+                ticketId: 't-backlog',
+                column: 'explain',
+                substate: 'running',
+                reason: null,
+                revision: 1,
+                branch: 'PROJ-51-Backlog',
+                codeProvider: 'claudeCode',
+                lastTest: null,
+                lastCodeReview: null,
+                updatedAt: 5000,
+              },
+            ]),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    const { unmount } = render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-start"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    // Session in 'starting' shows Stop button and sends delivery: 'queue' (not 'inject').
+    const stopBtn = await screen.findByRole('button', { name: 'Stop response' })
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
+    fireEvent.change(textarea, { target: { value: 'Follow up while starting' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Queue follow-up message' }))
+
+    await waitFor(() => expect(sentMessages).toHaveLength(1))
+    expect(sentMessages[0]).toMatchObject({ text: 'Follow up while starting', delivery: 'queue' })
+
+    // Clicking Stop calls /interrupt and refreshes session snapshot so streaming ends!
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(interruptedCount).toBe(1))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument())
+    unmount()
+
+    // Unconfigured Backlog ticket shows inline "Start ticket" CTA and immediately enables typing once started!
+    const onRequestStart = vi.fn()
+    render(
+      <TicketChatPane
+        projectId="p-backlog"
+        projectName="shop-api"
+        ticketId="t-backlog"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+        onRequestStart={onRequestStart}
+      />,
+    )
+
+    const startBtn = await screen.findByRole('button', { name: 'Start ticket' })
+    const backlogInput = screen.getByRole('textbox', { name: 'Message to agent' }) as HTMLTextAreaElement
+    expect(backlogInput).toBeDisabled()
+    fireEvent.click(startBtn)
+    expect(onRequestStart).toHaveBeenCalledWith('t-backlog')
+
+    refreshWorkflowCards('p-backlog')
+    await waitFor(() => expect(backlogInput).toBeEnabled())
+  })
+
+  it('auto-switches fallback model on sync model_unavailable error and switches providers on rate_limited error with strict 2-switch loop cap', async () => {
+    const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
+    const codexProvider = makeProvider({
+      kind: 'codex',
+      displayName: 'Codex',
+      models: [
+        {
+          id: 'gpt-6.2-sol',
+          displayName: 'GPT-6.2 Sol',
+          isDefault: true,
+          efforts: ['low', 'medium', 'high'],
+          defaultEffort: 'medium',
+        },
+      ],
+    })
+    const geminiProvider = makeProvider({
+      kind: 'geminiCli',
+      displayName: 'Gemini CLI',
+      supportedApprovalModes: ['ask', 'autoEdits', 'fullAccess'],
+      models: [
+        {
+          id: 'gemini-2.5-pro',
+          displayName: 'Gemini 2.5 Pro',
+          isDefault: true,
+          efforts: [],
+        },
+      ],
+    })
+
+    const startBodies: Array<{ provider: string; model?: string | null; text: string }> = []
+    let scenario: 'same-provider-model' | 'cross-provider' | 'loop-cap' = 'same-provider-model'
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([claudeProvider, codexProvider, geminiProvider]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-switch')) {
+          return Promise.resolve(Response.json({ id: 't-switch', projectId: 'p1', issueKey: 'PROJ-70', title: 'Auto switch', acceptanceCriteria: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-switch/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-switch', column: 'implement', substate: 'idle' })))
+        }
+
+        if (method === 'GET' && url.endsWith('/tickets/t-switch/sessions')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (method === 'POST' && url.endsWith('/tickets/t-switch/sessions')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { provider: string; model?: string | null; text: string }
+          startBodies.push(body)
+
+          if (scenario === 'same-provider-model') {
+            if (body.model === 'claude-opus-5-5') {
+              return Promise.resolve(
+                new Response(JSON.stringify({ code: 'model_unavailable', error: 'Opus 5.5 is temporarily unavailable' }), {
+                  status: 503,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+
+            const okSession = makeSession({ id: 'sess-sonnet', provider: 'claudeCode', model: 'claude-sonnet-5-5', status: 'completed' })
+            return Promise.resolve(Response.json(okSession))
+          }
+
+          if (scenario === 'cross-provider') {
+            if (body.provider === 'claudeCode') {
+              return Promise.resolve(
+                new Response(JSON.stringify({ code: 'rate_limited', error: 'Rate limit reached' }), {
+                  status: 429,
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            }
+
+            const codexOk = makeSession({ id: 'sess-codex-fb', provider: 'codex', model: 'gpt-6.2-sol', status: 'completed' })
+            return Promise.resolve(Response.json(codexOk))
+          }
+
+          return Promise.resolve(
+            new Response(JSON.stringify({ code: 'provider_unavailable', error: `${body.provider} unavailable` }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        }
+
+        if (url.endsWith('/sessions/sess-sonnet')) {
+          return Promise.resolve(
+            Response.json({
+              session: makeSession({ id: 'sess-sonnet', provider: 'claudeCode', model: 'claude-sonnet-5-5', status: 'completed' }),
+              messages: [{ id: 'a-s', role: 'assistant', content: 'Handled by Sonnet 5.5', seq: 1, seqLast: 1, status: 'complete', createdAt: 1000, completedAt: 1000 }],
+              events: [],
+            }),
+          )
+        }
+
+        if (url.endsWith('/sessions/sess-codex-fb')) {
+          return Promise.resolve(
+            Response.json({
+              session: makeSession({ id: 'sess-codex-fb', provider: 'codex', model: 'gpt-6.2-sol', status: 'completed' }),
+              messages: [{ id: 'a-c', role: 'assistant', content: 'Handled by Codex fallback', seq: 1, seqLast: 1, status: 'complete', createdAt: 2000, completedAt: 2000 }],
+              events: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-switch"
+        realtime={null}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    await screen.findByRole('button', { name: 'Model Opus 5.5, effort Medium' })
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
+
+    // 1. Model-specific error falls back to another model on the same ready provider first (Opus -> Sonnet).
+    fireEvent.change(textarea, { target: { value: 'Refactor mapper' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    expect(await screen.findByText('Handled by Sonnet 5.5')).toBeInTheDocument()
+    const notice1 = screen.getByTestId('chat-auto-switch-notice')
+    expect(notice1).toHaveTextContent('Switched to Claude Code (claude-sonnet-5-5)')
+    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual([
+      'claudeCode:claude-opus-5-5',
+      'claudeCode:claude-sonnet-5-5',
+    ])
+
+    // 2. Provider-level rate_limited error switches cross-provider (Claude Code -> Codex) and keeps prior history!
+    startBodies.length = 0
+    scenario = 'cross-provider'
+    fireEvent.change(textarea, { target: { value: 'Write tests' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    expect(await screen.findByText('Handled by Codex fallback')).toBeInTheDocument()
+    const notice2 = screen.getByTestId('chat-auto-switch-notice')
+    expect(notice2).toHaveTextContent('Switched to Codex (gpt-6.2-sol) because Claude Code failed: Rate limit reached')
+    expect(screen.getByText('Handled by Sonnet 5.5')).toBeInTheDocument()
+    expect(startBodies.map((b) => `${b.provider}:${b.model}`)).toEqual([
+      'claudeCode:claude-sonnet-5-5',
+      'codex:gpt-6.2-sol',
+    ])
+
+    // 3. Strict loop cap (<= 2 switches per user prompt): 3 failing providers stop after 1 initial + 2 fallbacks = 3 calls!
+    startBodies.length = 0
+    scenario = 'loop-cap'
+    fireEvent.change(textarea, { target: { value: 'Trigger cap' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => expect(startBodies).toHaveLength(3))
+    expect(await screen.findByRole('alert')).toHaveTextContent('unavailable')
+  })
+
+  it('auto-switches on asynchronous SignalR session error event and ignores historical failed sessions loaded on open', async () => {
+    const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
+    const codexProvider = makeProvider({
+      kind: 'codex',
+      displayName: 'Codex',
+      models: [
+        {
+          id: 'gpt-6.2-sol',
+          displayName: 'GPT-6.2 Sol',
+          isDefault: true,
+          efforts: ['low', 'medium', 'high'],
+          defaultEffort: 'medium',
+        },
+      ],
+    })
+
+    const subscribers = new Set<(batch: EventEnvelope[]) => void>()
+    const fakeRealtime = {
+      subscribe: (fn: (batch: EventEnvelope[]) => void) => {
+        subscribers.add(fn)
+        return () => {
+          subscribers.delete(fn)
+        }
+      },
+      subscribeProject: () => () => undefined,
+      subscribeTicket: () => () => undefined,
+      subscribeTerminal: () => () => undefined,
+      onReconnected: () => () => undefined,
+    } as unknown as Realtime
+
+    const oldFailedSession = makeSession({
+      id: 'sess-old-failed',
+      provider: 'claudeCode',
+      status: 'failed',
+      statusCode: 'rate_limited',
+      statusDetail: 'Old rate limit',
+      createdAt: 500,
+    })
+    const liveClaudeSession = makeSession({
+      id: 'sess-async-claude',
+      provider: 'claudeCode',
+      status: 'running',
+      createdAt: 1000,
+    })
+    const fallbackCodexSession = makeSession({
+      id: 'sess-async-codex',
+      provider: 'codex',
+      model: 'gpt-6.2-sol',
+      status: 'completed',
+      createdAt: 2000,
+    })
+
+    const startBodies: Array<{ provider: string; model?: string | null; text: string }> = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([claudeProvider, codexProvider]))
+        }
+
+        if (url.endsWith('/approval-modes')) {
+          return Promise.resolve(Response.json({ projectId: 'p1', fullAccessConfirmed: false, providers: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-async')) {
+          return Promise.resolve(Response.json({ id: 't-async', projectId: 'p1', issueKey: 'PROJ-71', title: 'Async switch', acceptanceCriteria: [] }))
+        }
+
+        if (url.endsWith('/tickets/t-async/workflow')) {
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-async', column: 'implement', substate: 'idle' })))
+        }
+
+        if (method === 'GET' && url.endsWith('/tickets/t-async/sessions')) {
+          return Promise.resolve(Response.json([oldFailedSession]))
+        }
+
+        if (method === 'POST' && url.endsWith('/tickets/t-async/sessions')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { provider: string; model?: string | null; text: string }
+          startBodies.push(body)
+
+          if (body.provider === 'claudeCode') {
+            return Promise.resolve(Response.json(liveClaudeSession))
+          }
+
+          return Promise.resolve(Response.json(fallbackCodexSession))
+        }
+
+        if (url.endsWith('/sessions/sess-old-failed')) {
+          return Promise.resolve(
+            Response.json({
+              session: oldFailedSession,
+              messages: [{ id: 'u-old', role: 'user', content: 'Old failed prompt', seq: 1, seqLast: 1, status: 'complete', createdAt: 501, completedAt: 501 }],
+              events: [],
+            }),
+          )
+        }
+
+        if (url.endsWith('/sessions/sess-async-claude')) {
+          return Promise.resolve(
+            Response.json({
+              session: liveClaudeSession,
+              messages: [{ id: 'u-live', role: 'user', content: 'Fix async bug', seq: 1, seqLast: 1, status: 'complete', createdAt: 1001, completedAt: 1001 }],
+              events: [],
+            }),
+          )
+        }
+
+        if (url.endsWith('/sessions/sess-async-claude/queue')) {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (url.endsWith('/sessions/sess-async-codex')) {
+          return Promise.resolve(
+            Response.json({
+              session: fallbackCodexSession,
+              messages: [{ id: 'a-live-fb', role: 'assistant', content: 'Recovered via Codex async fallback', seq: 1, seqLast: 1, status: 'complete', createdAt: 2001, completedAt: 2001 }],
+              events: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <TicketChatPane
+        projectId="p1"
+        projectName="shop-api"
+        ticketId="t-async"
+        realtime={fakeRealtime}
+        diffStats={{ filesChanged: 0, linesAdded: 0, linesRemoved: 0 }}
+        activeTerminal={null}
+        onFocusChanges={vi.fn()}
+        onFocusTerminal={vi.fn()}
+      />,
+    )
+
+    // Historical failed session renders its history but NEVER auto-resends on mount!
+    expect(await screen.findByText('Old failed prompt')).toBeInTheDocument()
+    expect(startBodies).toHaveLength(0)
+
+    // Send fresh prompt -> Claude starts running -> SignalR emits async error event -> auto-switches to Codex!
+    const textarea = screen.getByRole('textbox', { name: 'Message to agent' })
+    fireEvent.change(textarea, { target: { value: 'Fix async bug' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+
+    await waitFor(() => expect(startBodies).toHaveLength(1))
+    expect(startBodies[0]?.provider).toBe('claudeCode')
+
+    act(() => {
+      for (const sub of subscribers) {
+        sub([
+          {
+            id: 'env-err-1',
+            type: 'SessionEvent',
+            projectId: 'p1',
+            ticketId: 't-async',
+            sessionId: 'sess-async-claude',
+            seq: 2,
+            at: 1005,
+            payload: {
+              seq: 2,
+              type: 'error',
+              at: 1005,
+              data: { code: 'rate_limited', message: 'Claude quota exceeded' },
+            },
+          },
+        ])
+      }
+    })
+
+    expect(await screen.findByText('Recovered via Codex async fallback')).toBeInTheDocument()
+    expect(startBodies).toHaveLength(2)
+    expect(startBodies[1]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', text: 'Fix async bug' })
+    expect(screen.getByTestId('chat-auto-switch-notice')).toHaveTextContent(
+      'Switched to Codex (gpt-6.2-sol) because Claude Code failed: Claude quota exceeded',
+    )
+    expect(screen.getByText('Old failed prompt')).toBeInTheDocument()
+  })
+})
+
+describe('StartTicketModal compact worktree/branch quick-start', () => {
+  it('renders max-w-md quick-start with project defaults pre-loaded, Worktree/Local branch toggle, Base/Existing branch controls, collapsed Agent & options, and submits Start Explain', async () => {
+    const startRequests: unknown[] = []
+    const claudeProvider = makeProvider({ kind: 'claudeCode', displayName: 'Claude Code' })
+    const codexProvider = makeProvider({
+      kind: 'codex',
+      displayName: 'Codex',
+      models: [{ id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'high' }],
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? 'GET').toUpperCase()
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([claudeProvider, codexProvider]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (url.endsWith('/workflow-defaults')) {
+          return Promise.resolve(Response.json({ codeProvider: 'codex', reviewProvider: 'claudeCode' }))
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(
+            Response.json({
+              current: 'feature/existing-work',
+              defaultBase: 'origin/main',
+              local: [
+                { name: 'main', isCurrent: false },
+                { name: 'feature/existing-work', isCurrent: true },
+              ],
+              remote: [{ name: 'origin/main', remote: 'origin' }],
+            }),
+          )
+        }
+
+        if (url.endsWith('/start/preview')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { workspaceMode?: string; branchName?: string; baseBranch?: string; reuseExisting?: boolean }
+          return Promise.resolve(
+            Response.json({
+              branch: body.branchName || 'PROJ-42-Quick-Start',
+              path: body.workspaceMode === 'localBranch' ? 'C:/repo' : 'C:/repo.worktrees/PROJ-42',
+              mode: body.workspaceMode ?? 'worktree',
+              baseBranch: body.baseBranch ?? 'origin/main',
+              branchExists: false,
+              pathExists: false,
+              branchCheckedOutAt: null,
+              canReuse: false,
+              mainTreeDirty: false,
+              commands: [],
+              problems: [],
+            }),
+          )
+        }
+
+        if (method === 'POST' && url.endsWith('/workflow/start')) {
+          const body = JSON.parse(String(init?.body ?? '{}'))
+          startRequests.push(body)
+          return Promise.resolve(Response.json(makeWorkflow({ ticketId: 't-quick', column: 'explain', substate: 'running' })))
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    const onStarted = vi.fn()
+    const onClose = vi.fn()
+
+    render(
+      <StartTicketModal
+        open
+        compact
+        projectId="p1"
+        ticketId="t-quick"
+        ticketKey="PROJ-42"
+        ticketTitle="Quick-start worktree modal"
+        targetColumn="explain"
+        onClose={onClose}
+        onStarted={onStarted}
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.className).toContain('max-w-md')
+
+    // Pre-loaded project defaults appear in collapsed 1-line "Agent & options" disclosure!
+    const agentDisclosure = await within(dialog).findByRole('button', { name: /Agent & options/ })
+    expect(agentDisclosure).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() => expect(agentDisclosure).toHaveTextContent('Codex → Claude Code'))
+
+    // 1. Workspace side-by-side buttons: Worktree (default) vs Local branch.
+    const worktreeBtn = within(dialog).getByRole('button', { name: /Worktree/ })
+    const localBtn = within(dialog).getByRole('button', { name: /Local branch/ })
+    expect(worktreeBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(localBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // 2. Branch controls: Base branch picker, pre-filled editable Branch name, and Use existing branch checkbox.
+    const branchInput = within(dialog).getByLabelText('Branch name') as HTMLInputElement
+    await waitFor(() => expect(branchInput.value).toBe('PROJ-42-Quick-Start'))
+    expect(within(dialog).getByLabelText('Base branch')).toBeInTheDocument()
+
+    // Toggling "Use existing branch" swaps Base branch for Existing local branch dropdown.
+    const reuseCheckbox = within(dialog).getByLabelText('Use existing branch')
+    fireEvent.click(reuseCheckbox)
+    expect(within(dialog).getByLabelText('Existing local branch')).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Base branch')).not.toBeInTheDocument()
+
+    // Uncheck back to Worktree + custom branch name, then submit [Start Explain].
+    fireEvent.click(reuseCheckbox)
+    fireEvent.click(localBtn)
+    expect(localBtn).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.change(branchInput, { target: { value: 'PROJ-42-Custom' } })
+
+    const submitBtn = within(dialog).getByRole('button', { name: 'Start Explain' })
+    await waitFor(() => expect(submitBtn).toBeEnabled())
+    fireEvent.click(submitBtn)
+
+    await waitFor(() => expect(startRequests).toHaveLength(1))
+    expect(startRequests[0]).toMatchObject({
+      workspaceMode: 'localBranch',
+      branchName: 'PROJ-42-Custom',
+      reuseExisting: false,
+      codeProvider: 'codex',
+      reviewProvider: 'claudeCode',
+    })
+    expect(onStarted).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto-expands Agent & options in compact mode when no project defaults exist and no ready provider is signed in', async () => {
+    const signedOutClaude = makeProvider({
+      kind: 'claudeCode',
+      displayName: 'Claude Code',
+      auth: { state: 'loggedOut', method: null, plan: null, account: null, detail: null, checkedAt: 1 },
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+
+        if (url === '/api/providers') {
+          return Promise.resolve(Response.json([signedOutClaude]))
+        }
+
+        if (url === '/api/providers/additional') {
+          return Promise.resolve(Response.json([]))
+        }
+
+        if (url.endsWith('/workflow-defaults')) {
+          return Promise.resolve(Response.json(null))
+        }
+
+        if (url.includes('/git/branches')) {
+          return Promise.resolve(Response.json({ local: [{ name: 'main', isCurrent: true }], remote: [], defaultBase: 'main' }))
+        }
+
+        if (url.endsWith('/start/preview')) {
+          return Promise.resolve(
+            Response.json({
+              branch: 'PROJ-99-First',
+              path: 'C:/repo.worktrees/PROJ-99',
+              mode: 'worktree',
+              baseBranch: 'main',
+              branchExists: false,
+              pathExists: false,
+              branchCheckedOutAt: null,
+              canReuse: false,
+              mainTreeDirty: false,
+              commands: [],
+              problems: [],
+            }),
+          )
+        }
+
+        return Promise.resolve(Response.json({}))
+      }),
+    )
+
+    render(
+      <StartTicketModal
+        open
+        compact
+        projectId="p-first"
+        ticketId="t-first"
+        ticketKey="PROJ-99"
+        ticketTitle="First project ticket"
+        onClose={vi.fn()}
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    const agentDisclosure = within(dialog).getByRole('button', { name: /Agent & options/ })
+    await waitFor(() => expect(agentDisclosure).toHaveAttribute('aria-expanded', 'true'))
+    expect(within(dialog).getByLabelText('Code agent')).toBeInTheDocument()
   })
 })

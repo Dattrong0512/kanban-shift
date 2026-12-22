@@ -19,6 +19,7 @@ export interface StartTicketModalProps {
   jiraConnected?: boolean
   targetColumn?: Column
   defaultOpenTerminal?: boolean
+  compact?: boolean
   onClose: () => void
   onTicketRefreshed?: () => void
   onStarted?: (workflow: Workflow, startedWith: StartTicketBody) => void
@@ -37,6 +38,7 @@ export function StartTicketModal({
   jiraConnected = false,
   targetColumn,
   defaultOpenTerminal = false,
+  compact = false,
   onClose,
   onTicketRefreshed,
   onStarted,
@@ -108,6 +110,10 @@ export function StartTicketModal({
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) {
+          return
+        }
+
         if (!busyRef.current) {
           e.preventDefault()
           onCloseRef.current()
@@ -202,16 +208,21 @@ export function StartTicketModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[90vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none"
+        className={`flex max-h-[90vh] w-full flex-col overflow-y-auto rounded-dialog border border-border bg-card p-5 shadow-card-drag focus:outline-none ${
+          compact ? 'max-w-md gap-3.5' : 'max-w-xl gap-4'
+        }`}
       >
         <div className="flex items-start gap-2.5">
           <Rocket aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <h2 id={titleId} className="font-serif text-[18px] font-medium leading-snug text-foreground">
-              Set up <span className="font-mono text-[16px]">{ticketKey}</span>
+              {compact ? 'Start' : 'Set up'} <span className="font-mono text-[16px]">{ticketKey}</span>
             </h2>
             {displayTitle && (
-              <p className="line-clamp-2 text-[13px] text-muted-foreground" title={displayTitle}>
+              <p
+                className={`${compact ? 'line-clamp-1' : 'line-clamp-2'} text-[13px] text-muted-foreground`}
+                title={displayTitle}
+              >
                 {displayTitle}
               </p>
             )}
@@ -233,6 +244,7 @@ export function StartTicketModal({
           ticketKey={ticketKey}
           busy={busy}
           embedded
+          compact={compact}
           previewRefreshKey={previewRefreshKey}
           startError={error}
           defaultOpenTerminal={defaultOpenTerminal}
