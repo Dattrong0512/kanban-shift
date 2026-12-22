@@ -2172,30 +2172,49 @@ public sealed partial class TerminalsTests
             return banner.Contains("PS ", StringComparison.Ordinal) && banner.Contains('>', StringComparison.Ordinal);
         }, "Windows PowerShell 5.1 prompt ready in ConPTY");
 
-        await proc.WriteInputAsync(
-            $"Write-Output ('PS51_OK:' + '{VietnameseSamples.TerminalVietnamesePart1}' + '{VietnameseSamples.TerminalVietnamesePart2}'); Write-Output ('PS51_CP=' + [Console]::OutputEncoding.CodePage)",
-            TestContext.Current.CancellationToken);
-
-        // Wait until PSReadLine finishes echoing the full line before pressing Enter; resend Enter if a busy CI VM eats the first CR.
-        await WaitConditionAsync(
-            () => ring.ReadSince(0).Text.Contains("CodePage)", StringComparison.Ordinal),
-            () => $"Windows PowerShell 5.1 command echo in ConPTY. Last output: {ring.ReadSince(0).Text}");
+        // Run two short single-line commands (fitting inside 120 cols after the prompt) so PSReadLine 2.0 on Windows
+        // Server CI never wraps mid-paste or drops the trailing CR; also keep the exact BuildShell -Command startup intact.
+        var vietCmd = $"echo ('PS51_OK:'+'{VietnameseSamples.TerminalVietnamesePart1}'+'{VietnameseSamples.TerminalVietnamesePart2}')";
+        await proc.WriteInputAsync(vietCmd, TestContext.Current.CancellationToken);
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
 
         var ps51Deadline = DateTime.UtcNow + WaitLimit;
-        var nextSubmitAt = DateTime.UtcNow;
+        var nextSubmitAt = DateTime.UtcNow + TimeSpan.FromSeconds(2);
         while (DateTime.UtcNow < ps51Deadline)
         {
+            var output = ring.ReadSince(0).Text;
+            if (output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal))
+            {
+                break;
+            }
+
             if (DateTime.UtcNow >= nextSubmitAt)
             {
                 await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
                 nextSubmitAt = DateTime.UtcNow + TimeSpan.FromSeconds(2);
             }
 
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        await proc.WriteInputAsync("echo ('PS51_CP='+[Console]::OutputEncoding.CodePage)", TestContext.Current.CancellationToken);
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
+
+        nextSubmitAt = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (DateTime.UtcNow < ps51Deadline)
+        {
             var output = ring.ReadSince(0).Text;
-            if (output.Contains($"PS51_OK:{VietnameseSamples.TerminalVietnameseFull}", StringComparison.Ordinal)
-                && output.Contains("PS51_CP=65001", StringComparison.Ordinal))
+            if (output.Contains("PS51_CP=65001", StringComparison.Ordinal))
             {
                 break;
+            }
+
+            if (DateTime.UtcNow >= nextSubmitAt)
+            {
+                await proc.WriteInputAsync("\r", TestContext.Current.CancellationToken);
+                nextSubmitAt = DateTime.UtcNow + TimeSpan.FromSeconds(2);
             }
 
             await Task.Delay(100, TestContext.Current.CancellationToken);

@@ -59,7 +59,8 @@ internal sealed partial class WorkflowEngine(
     WorkflowOptions options,
     TimeProvider time,
     ILogger<WorkflowEngine> log,
-    IAppSettings? appSettings = null) : IWorkflow, ITicketRemovalHook, IHostedService, IDisposable
+    IAppSettings? appSettings = null,
+    IServiceProvider? services = null) : IWorkflow, ITicketRemovalHook, IHostedService, IDisposable
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
     private readonly ConcurrentDictionary<long, Task> _background = new();

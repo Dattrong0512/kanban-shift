@@ -284,9 +284,9 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
             }
         }
 
-        await GitRunner.RunCheckedAsync(repo, ["worktree", "remove", target.Path], "worktree_failed", ct: ct).ConfigureAwait(false);
-        await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
         watcher?.UnwatchPath(target.Path);
+        await RemoveWorktreeDirectoryAsync(repo, target.Path, ct).ConfigureAwait(false);
+        await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
         cache?.Invalidate(target.Path);
         cache?.InvalidateRepository(repo);
     }
@@ -383,9 +383,9 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
                     }
                 }
 
-                await GitRunner.RunCheckedAsync(repo, ["worktree", "remove", target.Path], "worktree_failed", ct: ct).ConfigureAwait(false);
-                await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
                 watcher?.UnwatchPath(target.Path);
+                await RemoveWorktreeDirectoryAsync(repo, target.Path, ct).ConfigureAwait(false);
+                await GitRunner.RunAsync(repo, ["worktree", "prune"], ct: ct).ConfigureAwait(false);
                 cache?.Invalidate(target.Path);
                 cache?.InvalidateRepository(repo);
                 removedPath = target.Path;
@@ -420,6 +420,69 @@ internal sealed partial class WorktreeService(GitService git, WorkspaceGitCache?
         }
 
         return new CleanupResult(removedPath, deletedBranch, worktreeRemoved, branchDeleted);
+    }
+
+    private static async Task RemoveWorktreeDirectoryAsync(string repo, string worktreePath, CancellationToken ct)
+    {
+        // Windows file watchers and exiting shells can hold a directory handle for a few hundred ms after close.
+        // Git may unregister .git/worktrees/<name> before failing to rmdir the last locked folder, so a retry can
+        // report "is not a working tree" even while the leftover directory still needs removal.
+        var removedMetadata = false;
+
+        for (var attempt = 0; ; attempt++)
+        {
+            if (!removedMetadata)
+            {
+                var res = await GitRunner.RunAsync(repo, ["worktree", "remove", worktreePath], ct: ct).ConfigureAwait(false);
+
+                if (res.Ok)
+                {
+                    return;
+                }
+
+                var detail = (res.Stdout + "\n" + res.Stderr).Trim();
+
+                if (attempt > 0 && detail.Contains("is not a working tree", StringComparison.OrdinalIgnoreCase))
+                {
+                    removedMetadata = true;
+                }
+                else
+                {
+                    var transientLock = detail.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
+                        || detail.Contains("Unable to delete", StringComparison.OrdinalIgnoreCase)
+                        || detail.Contains("failed to delete", StringComparison.OrdinalIgnoreCase)
+                        || detail.Contains("being used by another process", StringComparison.OrdinalIgnoreCase);
+
+                    if (!transientLock || attempt >= 10)
+                    {
+                        throw new GitOperationException("worktree_failed", res.Message, string.IsNullOrWhiteSpace(detail) ? null : detail);
+                    }
+
+                    await Task.Delay(200, ct).ConfigureAwait(false);
+                    continue;
+                }
+            }
+
+            if (!Directory.Exists(worktreePath))
+            {
+                return;
+            }
+
+            try
+            {
+                Directory.Delete(worktreePath, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 10)
+                {
+                    throw new GitOperationException("worktree_failed", $"Could not finish deleting worktree folder '{worktreePath}'.", ex.Message);
+                }
+
+                await Task.Delay(200, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     private static bool SamePath(string a, string b) =>

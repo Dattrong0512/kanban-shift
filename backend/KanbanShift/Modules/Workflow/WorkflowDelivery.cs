@@ -4,6 +4,7 @@ using Dapper;
 using KanbanShift.Infrastructure.Events;
 using KanbanShift.Modules.Git.Contracts;
 using KanbanShift.Modules.Projects.Contracts;
+using KanbanShift.Modules.Sessions.Contracts;
 using KanbanShift.Modules.Tickets.Contracts;
 using KanbanShift.Modules.Workflow.Contracts;
 
@@ -194,6 +195,54 @@ internal sealed partial class WorkflowEngine
         if (worktreePath is null && (!deleteBranch || branchName is null))
         {
             return new CleanupResult(null, null, WorktreeRemoved: false, BranchDeleted: false);
+        }
+
+        if (worktreePath is not null)
+        {
+            var ticketSessions = await sessions.ListForTicketAsync(row.Ticket_Id, ct).ConfigureAwait(false);
+
+            foreach (var session in ticketSessions)
+            {
+                if (session.Status is SessionStatus.Queued
+                    or SessionStatus.Starting
+                    or SessionStatus.Running
+                    or SessionStatus.AwaitingApproval
+                    or SessionStatus.Idle)
+                {
+                    var endStatus = session.Status == SessionStatus.Idle
+                        ? SessionStatus.Completed
+                        : SessionStatus.Cancelled;
+
+                    try
+                    {
+                        await sessions.EndAsync(session.Id, endStatus, "workspace_cleanup", ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Best-effort shutdown before worktree removal so Windows releases CWD directory handles.
+                    }
+                }
+            }
+
+            var terminals = services?.GetService(typeof(KanbanShift.Modules.Terminals.Contracts.ITerminalsModule))
+                as KanbanShift.Modules.Terminals.Contracts.ITerminalsModule;
+
+            if (terminals is not null)
+            {
+                foreach (var terminal in terminals.ListForTicket(row.Ticket_Id, includeEnded: false))
+                {
+                    try
+                    {
+                        await terminals.StopAsync(terminal.TerminalId, "workspace_cleanup", ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Best-effort shutdown before worktree removal so Windows releases CWD directory handles.
+                    }
+                }
+            }
+
+            ReleaseWorkspaceWatch(row.Ticket_Id);
         }
 
         var result = await DeliveryGitAsync(() =>

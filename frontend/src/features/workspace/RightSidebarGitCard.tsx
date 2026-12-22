@@ -443,7 +443,10 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
 
       setNotice(parts.length > 0 ? `Cleaned up (${parts.join(', ')})` : 'Workspace cleaned up')
       refreshWorkflowCards(projectId)
-      refresh()
+
+      if (!result.worktreeRemoved) {
+        refresh()
+      }
     } catch (e: unknown) {
       setError(apiErrorMessage(e, 'Could not clean up workspace.'))
     } finally {
@@ -455,6 +458,7 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
     setMergeOpen(false)
     setError(null)
     const cleaned = Boolean(result.cleanup && (result.cleanup.worktreeRemoved || result.cleanup.branchDeleted))
+    const worktreeRemoved = Boolean(result.cleanup?.worktreeRemoved)
     setNotice(
       result.alreadyUpToDate
         ? cleaned
@@ -469,10 +473,12 @@ export const RightSidebarGitCard = memo(function RightSidebarGitCard({
       refreshWorkflowCards(projectId)
     }
 
-    refresh()
+    if (!worktreeRemoved) {
+      refresh()
 
-    if (hasActiveTicketDiffStore(ticketId)) {
-      void loadTicketChanges(ticketId, { silent: true })
+      if (hasActiveTicketDiffStore(ticketId)) {
+        void loadTicketChanges(ticketId, { silent: true })
+      }
     }
   }
 
