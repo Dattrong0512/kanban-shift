@@ -3,6 +3,7 @@ import { LogOut, Monitor, Moon, PanelRightClose, PanelRightOpen, Search, Sun, Wi
 import { Button } from '../shared/ui/Button'
 import { BranchMenu } from '../features/git/BranchMenu'
 import { useGitStatusState } from '../features/git/useGitStatus'
+import { UpdateButton } from '../features/system/UpdateButton'
 import type { ConnectionStatus } from '../lib/realtime'
 import type { Theme } from '../lib/theme'
 import type { Project } from '../lib/types'
@@ -149,6 +150,7 @@ export const TopBar = memo(function TopBar({
           <kbd className="rounded-pill border border-border bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">Ctrl+K</kbd>
         </button>
         <ConnectionIndicator status={connection} />
+        <UpdateButton variant="topbar" />
         <Button variant="icon" aria-label={themeAction.label} onClick={() => onThemeChange(themeAction.next)}>
           <ThemeIcon aria-hidden="true" className="size-4" />
         </Button>
