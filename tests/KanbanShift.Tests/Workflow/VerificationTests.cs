@@ -69,6 +69,11 @@ public sealed class VerificationTests
                 return w;
             }
 
+            if (NeedsPlanApproval(w))
+            {
+                await ApprovePlanAsync(env);
+            }
+
             await Task.Delay(150);
         }
 

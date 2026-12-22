@@ -564,6 +564,8 @@ internal sealed partial class WorkflowEngine(
 
     private static string ProjectDefaultsKey(string projectId) => "project_defaults:" + projectId;
 
+    private static string WorkflowSettingsKey(string projectId) => "project_workflow_settings:" + projectId;
+
     private static string ResumeFloorKey(string ticketId) => "wf_resume_floor:" + ticketId;
 
     internal async Task<ResumeFloor> ReadResumeFloorAsync(string ticketId, CancellationToken ct = default)
@@ -644,6 +646,37 @@ internal sealed partial class WorkflowEngine(
             string.IsNullOrWhiteSpace(row.Code_Profile_Id) ? null : row.Code_Profile_Id,
             KindOf(row.Review_Provider),
             string.IsNullOrWhiteSpace(row.Review_Profile_Id) ? null : row.Review_Profile_Id);
+    }
+
+    /// <summary>D11: plan approval is on unless the user turned it off for the project.</summary>
+    public async Task<ProjectWorkflowSettingsDto> GetWorkflowSettingsAsync(string projectId, CancellationToken ct = default)
+    {
+        var raw = appSettings is null ? null : await appSettings.GetValueAsync(WorkflowSettingsKey(projectId), ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return new ProjectWorkflowSettingsDto();
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<ProjectWorkflowSettingsDto>(raw, EventEnvelope.Json) ?? new ProjectWorkflowSettingsDto();
+        }
+        catch (JsonException)
+        {
+            return new ProjectWorkflowSettingsDto();
+        }
+    }
+
+    public async Task<ProjectWorkflowSettingsDto> SaveWorkflowSettingsAsync(string projectId, ProjectWorkflowSettingsDto settings, CancellationToken ct = default)
+    {
+        _ = await projects.GetAsync(projectId, ct).ConfigureAwait(false) ?? throw new WorkflowException("not_found", "Project not found.");
+        if (appSettings is not null)
+        {
+            await appSettings.SetValueAsync(WorkflowSettingsKey(projectId), JsonSerializer.Serialize(settings, EventEnvelope.Json), ct)
+                .ConfigureAwait(false);
+        }
+
+        return settings;
     }
 
     private async Task SaveProjectDefaultsAsync(string projectId, StartTicketRequest request, CancellationToken ct)
@@ -818,12 +851,12 @@ internal sealed partial class WorkflowEngine(
             }
         }
 
-        if (command is ApproveImplementationCommand)
+        // D23: an automatic re-plan also needs an unchanged workspace. A plan the user asked for may sit on top of earlier code changes.
+        if (command is ApproveImplementationCommand && await ReadRowAsync(ticketId, ct).ConfigureAwait(false) is { Auto_Version: not null } row)
         {
             var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
-            var row = await ReadRowAsync(ticketId, ct).ConfigureAwait(false);
             var plan = await ReadPlanAsync(ticketId, "approved", ct).ConfigureAwait(false);
-            if (ticket is null || row?.Auto_Version != ticket.Version || plan?.TicketVersion != ticket.Version
+            if (ticket is null || row.Auto_Version != ticket.Version || plan?.TicketVersion != ticket.Version
                 || row.Workspace_Path is not { } path || !(await TicketTreeAsync(row, path, ct).ConfigureAwait(false)).IsClean)
             {
                 throw new WorkflowException("stale_plan", "Check the ticket version, approved plan and workspace before implementing.");
@@ -976,6 +1009,8 @@ internal sealed partial class WorkflowEngine(
             var ticket = await tickets.GetAsync(ticketId, ct).ConfigureAwait(false);
             var ticketVersion = ensureRow?.TicketVersion ?? ticket?.Version;
             var allowZeroAc = ticket is not null && AllowsZeroAc(ticket);
+            var projectId = ensureRow?.ProjectId ?? ticket?.ProjectId;
+            var requirePlanApproval = projectId is null || (await GetWorkflowSettingsAsync(projectId, ct).ConfigureAwait(false)).RequirePlanApproval;
             try
             {
                 decision = await db.WriteAsync(async (c, tx) =>
@@ -1028,7 +1063,11 @@ internal sealed partial class WorkflowEngine(
                     var effectiveCommand = adjustCommand is null
                         ? command
                         : await adjustCommand(c, tx, row, command).ConfigureAwait(false);
-                    var d = WorkflowDecider.Decide(state, effectiveCommand, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId, allowZeroAc, IsPersistedConfigured(row), hasPassedExplain));
+                    var d = WorkflowDecider.Decide(state, effectiveCommand, new DecideContext(hasAc, options.Limits, hasApprovedPlan, activeRunId, allowZeroAc, IsPersistedConfigured(row), hasPassedExplain)
+                    {
+                        RequirePlanApproval = requirePlanApproval,
+                        PlanApprovedByUser = hasApprovedPlan && await UserApprovedPlanAtAsync(c, tx, ticketId, ct).ConfigureAwait(false) is not null,
+                    });
                     if (d.Error is not null)
                     {
                         throw new WorkflowException(d.Error, d.ErrorMessage ?? d.Error);
@@ -1228,6 +1267,18 @@ internal sealed partial class WorkflowEngine(
             version = ticketVersion,
         }, tx, cancellationToken: ct)).ConfigureAwait(false) > 0;
     }
+
+    /// <summary>When the user approved the latest reviewed plan, or null (an approval of an older version does not count).</summary>
+    internal static Task<long?> UserApprovedPlanAtAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, CancellationToken ct) =>
+        c.ExecuteScalarAsync<long?>(new CommandDefinition(
+            """
+            SELECT MAX(at) FROM workflow_transitions
+            WHERE ticket_id = @ticketId AND cause = 'approveImplementation' AND actor = 'user'
+                AND at >= (SELECT MAX(approved_at) FROM plans WHERE ticket_id = @ticketId AND status = 'approved')
+            """, new
+            {
+                ticketId,
+            }, tx, cancellationToken: ct));
 
     internal static async Task<bool> HasPassedExplainAsync(SqliteConnection c, SqliteTransaction? tx, string ticketId, int? ticketVersion, int revision, CancellationToken ct)
     {

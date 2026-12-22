@@ -109,6 +109,9 @@ internal sealed partial class WorkflowEngine
         var hasScope = hasConfirmedAc || AllowsZeroAc(currentTicket);
         var hasApprovedPlan = plan is { Status: "approved" }
                               && (currentTicket is null || plan.TicketVersion == currentTicket.Version);
+        var userApprovedAt = hasApprovedPlan ? await UserApprovedPlanAtAsync(c, null, ticketId, ct).ConfigureAwait(false) : null;
+        plan = plan is null ? null : plan with { UserApprovedAt = userApprovedAt };
+        var requirePlanApproval = (await GetWorkflowSettingsAsync(row.Project_Id, ct).ConfigureAwait(false)).RequirePlanApproval;
         var hasPassedExplain = state.Column == Column.Explain
             && await HasPassedExplainAsync(c, null, ticketId, currentTicket?.Version, state.Revision, ct).ConfigureAwait(false);
         var waiting = await c.QueryFirstOrDefaultAsync<(string? Waiting, string? Detail)>(new CommandDefinition(
@@ -123,7 +126,7 @@ internal sealed partial class WorkflowEngine
                 "localBranch" => WorkspaceMode.LocalBranch,
                 _ => null,
             }, row.Branch, KindOf(row.Code_Provider), KindOf(row.Review_Provider), steps, ac, plan, reviews,
-            WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan, hasPassedExplain))
+            WorkflowDecider.AllowedActions(state, hasScope, hasApprovedPlan, hasPassedExplain, requirePlanApproval, userApprovedAt is not null))
         {
             Tests = tests,
             Explain = explain,

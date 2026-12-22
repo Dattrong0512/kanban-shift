@@ -127,6 +127,12 @@ internal sealed record Decision(WorkflowState State, IReadOnlyList<WorkflowEffec
 internal sealed record DecideContext(bool HasConfirmedAc, RetryLimits Limits, bool HasApprovedPlan = false, string? ActiveRunId = null, bool AllowZeroAc = false, bool IsConfigured = false, bool HasPassedExplain = false)
 {
     public bool HasScope => HasConfirmedAc || AllowZeroAc;
+
+    /// <summary>D11: the project asks the user to approve every reviewed plan before code changes start.</summary>
+    public bool RequirePlanApproval { get; init; }
+
+    /// <summary>The user already approved the current plan version.</summary>
+    public bool PlanApprovedByUser { get; init; }
 }
 
 /// <summary>
@@ -149,10 +155,10 @@ internal static class WorkflowDecider
         ApproveImplementationCommand when s is
         {
             Column: Column.PlanReview, Substate: Substate.AwaitingUser,
-            Reason: "approveImplementation", AutoVersion: not null
+            Reason: WorkflowReasons.ApproveImplementation
         } => RequirePlanForImplement(s, ctx) ?? Run(s with { AutoVersion = null }, Column.Implement),
-        ReworkCommand { Scope: false } when s.AutoVersion is not null =>
-            Decision.Reject(s, "approval_required", "Approve the reviewed plan before implementing."),
+        ApproveImplementationCommand => Decision.Reject(s, "not_awaiting_approval", "This ticket is not waiting for plan approval."),
+        ReworkCommand { Scope: false } when s.AutoVersion is not null => RejectUnapproved(s),
         StartCommand start => Start(s, start, ctx),
         StepCompletedCommand c => StepCompleted(s, c, ctx),
         ConfirmAcCommand => ConfirmAc(s),
@@ -172,7 +178,8 @@ internal static class WorkflowDecider
     };
 
     /// <summary>Actions the UI may offer in this state (the decider still re-checks each one).</summary>
-    public static IReadOnlyList<string> AllowedActions(WorkflowState s, bool hasConfirmedAc = false, bool hasApprovedPlan = false, bool hasPassedExplain = false)
+    public static IReadOnlyList<string> AllowedActions(WorkflowState s, bool hasConfirmedAc = false, bool hasApprovedPlan = false, bool hasPassedExplain = false,
+        bool requirePlanApproval = false, bool planApprovedByUser = false)
     {
         var actions = new List<string>();
         if (s.Column == Column.Backlog)
@@ -222,16 +229,14 @@ internal static class WorkflowDecider
             actions.Add("runTests");
         }
 
-        if (s.AutoVersion is null)
-        {
-            if (hasConfirmedAc && hasApprovedPlan && (s.Column != Column.Explain || hasPassedExplain))
-            {
-                actions.Add("changeCode");
-            }
-        }
-        else if (s.Reason == "approveImplementation")
+        if (IsAwaitingApproval(s))
         {
             actions.Add("approveImplementation");
+        }
+        else if (s.AutoVersion is null && !NeedsUserApproval(s, requirePlanApproval, planApprovedByUser)
+            && hasConfirmedAc && hasApprovedPlan && (s.Column != Column.Explain || hasPassedExplain))
+        {
+            actions.Add("changeCode");
         }
 
         if (hasConfirmedAc && s.Column != Column.Explain)
@@ -262,6 +267,11 @@ internal static class WorkflowDecider
                 if (StepGate(s.To(col, Substate.Idle), ctx.HasScope, ctx.HasApprovedPlan) is { } gated)
                 {
                     return gated;
+                }
+
+                if (Index(col) >= Index(Column.Implement) && NeedsUserApproval(s, ctx.RequirePlanApproval, ctx.PlanApprovedByUser))
+                {
+                    return RejectUnapproved(s);
                 }
             }
 
@@ -333,9 +343,11 @@ internal static class WorkflowDecider
             (Column.PlanReview, OutcomeKind.Passed) when !ctx.HasApprovedPlan =>
                 new Decision(next.To(Column.PlanReview, Substate.Blocked, WorkflowReasons.ReviewInvalid,
                     "An approved plan is required before implementing."), []),
-            (Column.PlanReview, OutcomeKind.Passed) when s.AutoVersion is not null =>
-                new Decision(next.To(Column.PlanReview, Substate.AwaitingUser, "approveImplementation",
-                    "Review the plan for this Jira version before allowing any code changes."), []),
+            (Column.PlanReview, OutcomeKind.Passed) when s.AutoVersion is not null || ctx.RequirePlanApproval =>
+                new Decision(next.To(Column.PlanReview, Substate.AwaitingUser, WorkflowReasons.ApproveImplementation,
+                    s.AutoVersion is not null
+                        ? "Review the plan for this Jira version before allowing any code changes."
+                        : "Read the plan, then approve it or request changes. No code changes until you approve."), []),
             (Column.PlanReview, OutcomeKind.Passed) => Run(next, Column.Implement),
             (Column.PlanReview or Column.CodeReview, OutcomeKind.NeedsAnswer) =>
                 new Decision(next.To(s.Column, Substate.AwaitingUser, WorkflowReasons.ReviewQuestion, o.Detail), []),
@@ -485,6 +497,11 @@ internal static class WorkflowDecider
         {
             return Decision.Reject(s, "explain_required",
                 "A successful Explain for the current ticket version and revision is required before implementing.");
+        }
+
+        if (!r.Scope && NeedsUserApproval(s, ctx.RequirePlanApproval, ctx.PlanApprovedByUser))
+        {
+            return RejectUnapproved(s);
         }
 
         var target = r.Scope ? Column.Plan : Column.Implement;
@@ -734,6 +751,16 @@ internal static class WorkflowDecider
 
         return new Decision(s.To(Column.Done, Substate.Idle), []);
     }
+
+    private static bool IsAwaitingApproval(WorkflowState s) =>
+        s is { Column: Column.PlanReview, Substate: Substate.AwaitingUser, Reason: WorkflowReasons.ApproveImplementation };
+
+    /// <summary>D11: before Implement, code may change only from a plan version the user approved.</summary>
+    private static bool NeedsUserApproval(WorkflowState s, bool required, bool approvedByUser) =>
+        IsAwaitingApproval(s) || (required && !approvedByUser && Index(s.Column) < Index(Column.Implement));
+
+    private static Decision RejectUnapproved(WorkflowState s) =>
+        Decision.Reject(s, "approval_required", "Approve the reviewed plan before implementing.");
 
     private static Decision? RequireConfirmedAcForPlan(WorkflowState s, DecideContext ctx) =>
         ctx.HasScope

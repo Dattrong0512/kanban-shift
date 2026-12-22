@@ -35,7 +35,7 @@ const REASON_TEXT: Record<WorkflowReason, string> = {
   ticketChanged: 'The Jira requirement changed; review the updates, then continue.',
   cancelled: 'The step was stopped.',
   appRestarted: 'KanbanShift closed while this step was running.',
-  approveImplementation: 'Review the updated plan before allowing code changes.',
+  approveImplementation: 'Read the plan, then approve it or request changes.',
 }
 
 interface ReconnectBanner {

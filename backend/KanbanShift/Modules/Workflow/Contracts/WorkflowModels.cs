@@ -53,6 +53,8 @@ public static class WorkflowReasons
     public const string ReviewInvalid = "reviewInvalid";
     public const string TicketChanged = "ticketChanged";
     public const string ReviewQuestion = "reviewQuestion";
+    /// <summary>D11: the AI review passed; the user approves the plan before any code changes.</summary>
+    public const string ApproveImplementation = "approveImplementation";
     public const string BranchChanged = "branch_changed";
     public const string Cancelled = "cancelled";
     public const string AppRestarted = "appRestarted";
@@ -116,7 +118,11 @@ public sealed record ExplainResultDto(
     long CreatedAt);
 
 public sealed record PlanDto(string Id, int Version, int TicketVersion, string Markdown, IReadOnlyList<PlanAcMappingDto> AcMapping, string Hash,
-    string Status, string CreatedBy, long CreatedAt, long? ApprovedAt);
+    string Status, string CreatedBy, long CreatedAt, long? ApprovedAt)
+{
+    /// <summary>When the user approved this version; null when only the AI review passed (or approval is turned off).</summary>
+    public long? UserApprovedAt { get; init; }
+}
 
 public sealed record PlanAcMappingDto(string CriterionId, string Approach);
 
@@ -345,6 +351,9 @@ public sealed record ProjectWorkflowDefaultsDto(
     string? CodeProfileId,
     ProviderKind? ReviewProvider,
     string? ReviewProfileId);
+
+/// <summary>Per-project workflow options the user controls in Settings.</summary>
+public sealed record ProjectWorkflowSettingsDto(bool RequirePlanApproval = true);
 
 public interface IWorkflow
 {

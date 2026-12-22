@@ -7,6 +7,7 @@ import { MemoryCard } from './ProjectMemoryCard'
 import { AgentOverviewSlot } from './agent/AgentOverviewSlot'
 import { AgentTabPanel, AgentTabs } from './agent/AgentTabs'
 import { ExportConfigDialog } from './agent/ExportConfigDialog'
+import { PlanApprovalCard } from './agent/PlanApprovalCard'
 import { HooksTab } from './agent/HooksTab'
 import { SkillsTab } from './agent/SkillsTab'
 import { ToolsPermissionsTab } from './agent/ToolsPermissionsTab'
@@ -89,7 +90,10 @@ export function ProjectSettings({ project, section, realtime = null, onSectionCh
 
       <AgentTabPanel tabId={activeTab}>
         {activeTab === 'overview' && (
-          <AgentOverviewSlot key={project.id} projectId={project.id} projectName={project.name} onSelectTab={handleSelectTab} />
+          <div className="flex flex-col gap-4">
+            <PlanApprovalCard key={project.id} projectId={project.id} />
+            <AgentOverviewSlot key={project.id} projectId={project.id} projectName={project.name} onSelectTab={handleSelectTab} />
+          </div>
         )}
         {activeTab === 'skills' && <SkillsTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}
         {activeTab === 'hooks' && <HooksTab key={project.id} projectId={project.id} externalRefreshKey={exportRefreshKey} />}

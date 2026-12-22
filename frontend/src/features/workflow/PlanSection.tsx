@@ -3,7 +3,7 @@ import { CheckCircle2, FileDown, Pencil, XCircle } from 'lucide-react'
 import { Button } from '../../shared/ui/Button'
 import { Markdown } from '../../shared/ui/Markdown'
 import { apiErrorMessage } from '../../lib/api'
-import { exportPlan, type Plan } from './workflowApi'
+import { exportPlan, planStatusLabel, type Plan } from './workflowApi'
 
 interface Props {
   ticketId: string
@@ -54,7 +54,7 @@ export function PlanSection({ ticketId, plan, canEdit, busy, confirmExport: cont
     <section aria-label="Plan" className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[12.5px] text-muted-foreground">
-          v{plan.version} · {plan.status === 'approved' ? 'approved' : 'draft'}
+          v{plan.version} · {planStatusLabel(plan)}
           {plan.createdBy === 'user' ? ' · edited by you' : ''}
         </span>
         {draft === null && (

@@ -877,6 +877,9 @@ public sealed class CodexReviewSessionSecurityTests
         await WorkflowTests.MoveToPlanAfterExplainAsync(env);
         var worktreePath = wfStarted.GetProperty("workspacePath").GetString()!;
 
+        await WorkflowTests.WaitAsync(env, "planReview/awaitingUser");
+        await WorkflowTests.ApprovePlanAsync(env);
+
         // Wait until the Implement write session is running, then queue a follow-up message before turn 1 completes.
         string? implementSessionId = null;
         var deadline = DateTime.UtcNow + WaitLimit;

@@ -105,6 +105,17 @@ export interface Plan {
   createdBy: 'agent' | 'user'
   createdAt: number
   approvedAt: number | null
+  /** When the user approved this version; null while only the AI review passed. */
+  userApprovedAt?: number | null
+}
+
+/** The AI review and the user's approval are separate steps, so the label never mixes them. */
+export function planStatusLabel(plan: Plan): string {
+  if (plan.status !== 'approved') {
+    return 'Draft'
+  }
+
+  return plan.userApprovedAt ? 'Approved by you' : 'Reviewed by AI'
 }
 
 export interface ReviewFinding {
@@ -381,6 +392,17 @@ export const pushDelivery = (ticketId: string, acknowledgeSecrets: boolean, prev
     method: 'POST',
     body: previewToken !== undefined ? { acknowledgeSecrets, previewToken } : { acknowledgeSecrets },
   })
+
+export interface ProjectWorkflowSettings {
+  /** Stop after Plan Review until the user approves the plan. */
+  requirePlanApproval: boolean
+}
+
+export const getProjectWorkflowSettings = (projectId: string) =>
+  api<ProjectWorkflowSettings>(`/api/projects/${encodeURIComponent(projectId)}/workflow-settings`)
+
+export const saveProjectWorkflowSettings = (projectId: string, settings: ProjectWorkflowSettings) =>
+  api<ProjectWorkflowSettings>(`/api/projects/${encodeURIComponent(projectId)}/workflow-settings`, { method: 'PUT', body: settings })
 
 export interface ProjectWorkflowDefaults {
   codeProvider: ProviderKind

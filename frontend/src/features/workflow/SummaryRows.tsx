@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Markdown } from '../../shared/ui/Markdown'
-import type { ReviewResult, StepRun, Workflow } from './workflowApi'
+import { planStatusLabel, type ReviewResult, type StepRun, type Workflow } from './workflowApi'
 import { PlanSection } from './PlanSection'
 import { REVIEW_EFFECTIVE, REVIEW_NEEDS_ANSWER, ReviewRunList, TEST_STATUS, TestRunList } from './WorkflowResults'
 
@@ -81,8 +81,12 @@ function planRowStatus(workflow: Workflow | null): RowStatus {
   }
 
   if (workflow?.plan) {
+    if (workflow.reason === 'approveImplementation') {
+      return { icon: HelpCircle, label: 'Needs your approval', tone: 'text-warning' }
+    }
+
     if (workflow.plan.status === 'approved') {
-      return { icon: CheckCircle2, label: 'Approved', tone: 'text-success' }
+      return { icon: CheckCircle2, label: planStatusLabel(workflow.plan), tone: 'text-success' }
     }
 
     if (latestPlanReview && latestPlanReview.effective === 'rejected') {
