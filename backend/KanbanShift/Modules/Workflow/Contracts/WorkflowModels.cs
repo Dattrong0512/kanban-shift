@@ -327,6 +327,14 @@ public sealed record DeliveryStageRequest(IReadOnlyList<string>? Paths);
 
 public sealed record DeliveryPushRequest(bool AcknowledgeSecrets, string? PreviewToken = null);
 
+public sealed record CleanupTicketWorkspaceRequest(bool DeleteBranch = true);
+
+public sealed record MergeTicketRequest(bool CleanupAfterMerge = false, bool DeleteBranch = true);
+
+public sealed record DeliverySyncRequest(string? BaseBranch = null, string? Strategy = null, bool FetchFirst = false, bool? Fetch = null);
+
+public sealed record DeliveryRevertRequest(string? Sha);
+
 /// <summary>Result of Commit or Push: the new delivery state plus the commit sha and what git/hooks printed.</summary>
 public sealed record DeliveryResultDto(DeliveryDto Delivery, string? Sha, string Output);
 
